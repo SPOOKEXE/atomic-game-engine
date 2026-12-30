@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -140,6 +141,7 @@ namespace client {
 					// An animated graph writes its row on every frame and asks for nothing new.
 					if (!world.ReadsRows || MoveInputs(store, world)) return;
 				}
+				ENGINE_DELTA("client.imagegraphs.survey");
 				world.Seen = seen;
 				world.Values = values;
 				world.References.assign(shown.References.begin(), shown.References.end());
@@ -256,6 +258,7 @@ namespace client {
 		}
 		if (unread.empty()) return;
 		ENGINE_PROFILE_CAT("imagegraph document read", core::ProfileCategory::Images);
+		ENGINE_DELTA("client.imagegraphs.read");
 		// A document is parsed and compiled twice over, so even two are worth a dispatch.
 		parallel::Jobs::For(
 			unread.size(),
@@ -499,6 +502,7 @@ namespace client {
 							 });
 			changed = Apply(host, demand) || changed;
 		}
+		if (!Demands.empty()) ENGINE_DELTA("client.imagegraphs.apply");
 		if (!moved) return changed;
 
 		std::vector<core::Name> retired;

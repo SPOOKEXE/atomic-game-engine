@@ -1,5 +1,6 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Mp3.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -498,6 +499,7 @@ namespace client {
 		store.Each<const engine::gui::VideoSource>(
 			[&](engine::ecs::Entity instance, const engine::gui::VideoSource &) { Found.push_back(instance); }
 		);
+		if (!Found.empty()) ENGINE_DELTA("client.videos.advance");
 		for (const engine::ecs::Entity instance : Found) {
 			AdvanceOne(store, instance, catalogue, seconds, authority);
 		}

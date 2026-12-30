@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -153,6 +154,7 @@ namespace client {
 		}
 
 		const size_t bytes = Fit(*slot, list.size(), joints.size());
+		ENGINE_DELTA("client.worlds.rows.publish");
 		Prefix prefix;
 		prefix.Frame = frame;
 		prefix.Camera = camera;
@@ -349,6 +351,7 @@ namespace client {
 		} else {
 			// Sized once, so a steady list neither reallocates nor
 			// value-initialises rows it is about to overwrite.
+			ENGINE_DELTA("client.worlds.rows.combine");
 			Combined.resize(totalInstances);
 			CombinedJoints.resize(totalJoints);
 			size_t before = 0;

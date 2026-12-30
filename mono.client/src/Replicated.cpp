@@ -2,6 +2,7 @@
 #include "EffectsPresentation.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -1150,6 +1151,7 @@ namespace client {
 		void
 		MakeEveryRow(Store &store, DrawList &drawList, RetainedRows &retained, ReplicatedRowMaker &maker) {
 			ENGINE_PROFILE_CAT("make every row", engine::core::ProfileCategory::Simulation);
+			ENGINE_DELTA("client.replica.rows.build");
 			drawList.Instances.clear();
 			drawList.Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
 			retained.RowOf.clear();
@@ -1755,10 +1757,13 @@ namespace client {
 		// Past a half of them, a walk over every body costs less than looking them up.
 		if (known && buffer->KeepsStanding() && changed.size() * 2 < store.CountMatching<Transform>()) {
 			ENGINE_PROFILE_CAT("record changed poses", engine::core::ProfileCategory::Network);
+			// arch-waiver delta-name: the list holds only bodies whose pose changed
+			ENGINE_DELTA_ROWS("client.replica.poses.changed", changed.size(), changed.size());
 			for (const Entity entity : changed)
 				RecordPose(store, *buffer, tick, entity);
 		} else {
 			ENGINE_PROFILE_CAT("record poses", engine::core::ProfileCategory::Network);
+			ENGINE_DELTA("client.replica.poses.record");
 			using engine::scene::PortalTransit;
 			store.Query<const Transform>().Without<PortalTransit>().Each(
 				[buffer, tick](Entity entity, const Transform &transform) {

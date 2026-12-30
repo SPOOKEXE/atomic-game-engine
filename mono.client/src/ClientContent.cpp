@@ -9,6 +9,7 @@
 #include <engine/assets/Packaged.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -858,6 +859,7 @@ namespace client {
 		// a path that runs whenever content has been requested. Unprofiled, that
 		// is a chunk of `content` with nothing in it to say what it was.
 		ENGINE_PROFILE_CAT("offer published content", engine::core::ProfileCategory::Engine);
+		ENGINE_DELTA("client.content.offer");
 
 		const engine::assets::Manifest *catalogue = content.Client ? content.Client->Catalogue() : nullptr;
 		if (catalogue == nullptr) {
@@ -921,6 +923,7 @@ namespace client {
 			content.ScannedAtRevision[world.Index] = revision;
 
 			changed = true;
+			ENGINE_DELTA("client.content.scan");
 			CollectWantedContent(store, content.Wanted);
 			content.GraphReferences[owner.Id()].clear();
 		});
@@ -943,6 +946,7 @@ namespace client {
 				scanned = revision;
 				changed = true;
 				wanted.clear();
+				ENGINE_DELTA("client.content.graphs.scan");
 				CollectWantedContent(store, wanted);
 			});
 			if (!changed) continue;
