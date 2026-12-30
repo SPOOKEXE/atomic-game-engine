@@ -42,7 +42,7 @@ layout(location = 4) out vec3 outNormal;
 // On a river, x metres along it and y across it from its middle, z metres fallen from a
 // lip, w foam from upstream. Zero elsewhere.
 layout(location = 5) out vec4 outChannel;
-// `WaterShown`'s width.
+// `WaterShown`'s width. Below 0 for a river that no ground is painted for.
 layout(location = 6) out float outWidth;
 
 // Metres a river's mouth is kept over the waves of the water it opens into.
@@ -91,7 +91,7 @@ void main() {
 		vec4 centre = mix(a.Centre, b.Centre, share);
 		vec2 right = normalize(mix(a.Right.xy, b.Right.xy, share));
 		rest = centre.xz + right * side * centre.w;
-		outWidth = 2.0 * centre.w * body.Row.Wind.w;
+		outWidth = centre.w * (body.Row.Wind.w > 0.0 ? 2.0 : -2.0);
 		surface = centre.y;
 		depth = mix(a.Right.z, b.Right.z, share) * (1.0 - side * side);
 		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Row.Extent.z, centre.w));

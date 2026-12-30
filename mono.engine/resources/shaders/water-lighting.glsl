@@ -253,7 +253,7 @@ float CarriedDown(vec3 channel, float speed) {
 // @param footprint Metres of the surface under one pixel.
 vec2 BeatenFoam(vec3 channel, float speed, float left, float landing, float footprint) {
 	// Slow water carries the skin as it is, and fast water pulls it long.
-	float pulled = mix(0.8, 0.35, smoothstep(0.6, 3.0, speed));
+	float pulled = mix(0.9, 0.6, smoothstep(0.6, 3.0, speed));
 	float white = 0.0, light = 0.0, boils = 0.0, share = clamp(0.2 + 0.9 * left, 0.0, 1.0);
 	for (int layer = 0; layer < 2; layer++) {
 		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer)), counts = 1.0 - abs(2.0 * age - 1.0);
@@ -362,10 +362,10 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	// clock wraps.
 	float left = view.Row.Eye.w - (falling - speed) / 9.81;
 	// Bodies that hold from the lip to the foot, strands in them, threads in those.
-	float strands = StrandNoise(vec2(beside * 1.3, left * 0.75), 768.0, 200u).x * 0.26 +
-					StrandNoise(vec2(beside * 5.3, left * 2.5), 2560.0, 201u).y * 0.38 +
+	float strands = StrandNoise(vec2(beside * 1.3, left * 0.75), 768.0, 200u).x * 0.18 +
+					StrandNoise(vec2(beside * 5.3, left * 2.5), 2560.0, 201u).y * 0.36 +
 					mix(0.5, StrandNoise(vec2(beside * 15.0, left * 9.0), 9216.0, 202u).z,
-						1.0 - smoothstep(0.025, 0.07, pixel)) * 0.36;
+						1.0 - smoothstep(0.025, 0.07, pixel)) * 0.46;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
 	// That is off a smooth weir. A lip of rock tears the thin sheet of a creek, by eye, in half
@@ -380,9 +380,9 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	sheet.White = smoothstep(0.1, 0.42, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
 	// so no strand ends in the air. The thinner it is, the more shows through.
-	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 14.0 * broken);
+	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 17.0 * broken);
 	// Spray hangs between them, so no strand ends in the air.
-	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.3 * broken);
+	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.17 * broken);
 	// Its sides have the least water and fray first, each strand of them by itself.
 	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
 	// Where it strikes, it is thrown up as froth that hides what is behind it, here higher and
@@ -448,9 +448,10 @@ float RiffleShare(vec2 channel) {
 // @param over The waves there.
 // @param left The foam waves have left there, 0 to 1, and the place of its pattern.
 // @param shoreDepth Metres straight down to the bed.
+// @param width Metres across a river, as `water-surface.vert` hands it over.
 vec4 WaterFoam(
 	vec3 world, float share, vec4 flow, vec4 channel, WaterSheet sheet, vec3 waveNormal, WaterShoreSurface over,
-	vec3 left, float footprint, float shoreDepth, vec3 sunlight, vec3 toSun
+	vec3 left, float footprint, float shoreDepth, float width, vec3 sunlight, vec3 toSun
 ) {
 	float lap = 0.75 + 0.25 * sin(view.Row.Eye.w * 1.1780972 + world.x * 0.35 + world.z * 0.27);
 	float washed = WashedMetres(flow.xz);
@@ -483,7 +484,9 @@ vec4 WaterFoam(
 	float riffle = int(body.Row.Extent.w) == WATER_RIVER && max(flow.w, channel.w) > 0.0 ? RiffleShare(channel.xy) : 1.0;
 	if (channel.w > 0.0 && sheet.Share < 1.0) {
 		// The white of a rapid below a fall is its own.
-		float landing = channel.z > 0.0 ? smoothstep(0.25, 0.75, channel.w) * (1.0 - smoothstep(0.4, 0.9, flow.w)) : 0.0;
+		// It boils a few metres far, here further and there less.
+		float tears = LookNoise(vec3(channel.xy * 0.8, view.Row.Eye.w * 0.25 + 4.0)) - 0.5;
+		float landing = channel.z > 0.0 ? smoothstep(0.45, 0.9, channel.w + 0.5 * tears) * (1.0 - smoothstep(0.4, 0.9, flow.w)) : 0.0;
 		// What a fall has left floats on over calm water in one string, whatever is under it.
 		float whole = max(landing, 1.0 - smoothstep(0.1, 0.5, flow.w));
 		// Toward its sides it tears sooner, and in no line.
@@ -493,7 +496,10 @@ vec4 WaterFoam(
 		// From low down a pixel is long and narrow, and the holes still show from side to side.
 		vec3 toEye = view.Row.Eye.xyz - world;
 		float seen = min(footprint, sqrt(footprint * WaterAway(length(toEye)) * view.Row.Images.z));
-		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz), channel.w * mix(riffle, 1.0, whole) * sides, landing, seen);
+		// The skin holds together and goes as the middle of the stream does, or the slow water at the
+		// sides would comb it into lines.
+		float side = width != 0.0 ? min(abs(channel.y * 2.0 / width), 1.0) : 0.0;
+		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz) / (1.0 - 0.7 * side * side), channel.w * mix(riffle, 1.0, whole) * sides, landing, seen);
 		beaten.x *= min(body.Row.Absorption.a, 1.0);
 		if (beaten.x > foam) {
 			foam = beaten.x;
@@ -530,7 +536,9 @@ vec4 WaterFoam(
 						  ? CarriedDown(vec3(channel.xy, 0.0), length(flow.xyz))
 						  : Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
 		foam = max(foam, FoamOver(clamp(breaks, 0.0, 1.0), grain));
-		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0) * mix(riffle, 1.0, sheet.Share), max(sheet.Share, sheet.Bent));
+		// It comes down as white in all places, and is a rapid with calm ones only from there on.
+		float falls = max(sheet.Share, sheet.Bent);
+		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0) * mix(riffle, 1.0, falls), falls);
 		grain = mix(grain, sheet.Strands, sheet.Share);
 		// The strands of a sheet stand out by their shade once all of it is white.
 		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.25, 0.9, grain) * 0.68 + 0.32, sheet.Share);

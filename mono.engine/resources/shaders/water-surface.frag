@@ -421,9 +421,10 @@ void main() {
 		// The bed of a river that `Terrain` dug has the same section all along. Stones and mud
 		// lie on it, and the rim of the water winds between them: in bends of some metres, with
 		// smaller ones on them. They go by the way along the river, which stays the same when the
-		// world's zero moves. Foam thins out before it gets there. A fall keeps its own edge.
+		// world's zero moves. Foam thins out before it gets there. A fall keeps its
+		// own edge, down to where it has landed, for the rock behind it is no shore.
 		float foamy = 1.0;
-		float near = (1.0 - smoothstep(40.0, 60.0, distance_)) * (1.0 - sheet.Share);
+		float near = (1.0 - smoothstep(40.0, 60.0, distance_)) * (1.0 - max(sheet.Share, sheet.Bent));
 		if (river && inWidth > 0.0 && near > 0.0) {
 			float side = min(abs(inChannel.y) * 2.0 / inWidth, 1.0);
 			float deep = inWater.y / max(1.0 - side * side, 0.05);
@@ -441,7 +442,7 @@ void main() {
 		shown *= risen * mix(smoothstep(0.0, film, shoreDepth), 1.0,
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)) * (1.0 - levels), max(sheet.Share, sheet.Bent)));
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
-			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
+			WaterLeft(over, inRest), footprint, shoreDepth, inWidth, sunlight, toSun);
 		foam.a = max(foam.a * foamy * (1.0 - sideways), farSea.White);
 		carries *= foam.a;
 		// The foam of two falls lies one over the other, and the clear water of the upper would hide the lower.

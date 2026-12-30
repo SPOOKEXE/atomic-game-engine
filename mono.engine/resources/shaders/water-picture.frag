@@ -162,7 +162,7 @@ void main() {
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
-			WaterLeft(over, inRest), footprint, lake || enclosed || painted ? inWater.y : below, sunlight, toSun);
+			WaterLeft(over, inRest), footprint, lake || enclosed || painted ? inWater.y : below, inWidth, sunlight, toSun);
 		foam.a = max(foam.a * (1.0 - sideways), farSea.White);
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);
