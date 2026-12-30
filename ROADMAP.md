@@ -146,6 +146,7 @@ DEMO:
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/terrain-system.md
+- [_] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([plan](docs/system-plans/PLAN-procedural-planets.md), waits for the answers D1 to D6)
 - [_] terrain diffusion as a noise generation option
 - [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
 - [_] U03 (Streaming media, adaptive music, and voice transport)
