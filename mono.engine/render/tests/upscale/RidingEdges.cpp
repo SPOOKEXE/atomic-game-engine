@@ -204,12 +204,12 @@ TEST_CASE("what crosses a still ground leaves no ghost behind it", "[render][ups
 		  Crossing{"a puff of smoke", 3.0f, 0.82f, 6, 0.05f, 0.08f},
 		  Crossing{"a slow puff", 0.7f, 0.82f, 6, 0.037f, 0.014f},
 		  Crossing{"a sprite", 4.0f, 0.02f, 1, 0.16f, 0.055f},
-		  Crossing{"a sprite of the engine's own", 4.0f, 0.02f, 1, 0.15f, 0.06f, 1, "temporal"},
-		  Crossing{"a sprite of the network", 4.0f, 0.02f, 1, 0.2f, 0.07f, 1, "neural", 0.5f},
-		  Crossing{"a slow sprite of the engine's own", 0.7f, 0.02f, 1, 0.17f, 0.05f, 1, "temporal"},
+		  Crossing{"a sprite of the engine's own", 4.0f, 0.02f, 1, 0.15f, 0.02f, 1, "temporal"},
+		  Crossing{"a sprite of the network", 4.0f, 0.02f, 1, 0.2f, 0.01f, 1, "neural", 0.5f},
+		  Crossing{"a slow sprite of the engine's own", 0.7f, 0.02f, 1, 0.19f, 0.055f, 1, "temporal"},
 		  Crossing{"a still sprite", 0.0f, 0.02f, 1, 0.055f, 0.002f},
-		  Crossing{"a still sprite of the engine's own", 0.0f, 0.02f, 1, 0.05f, 0.002f, 1, "temporal"},
-		  Crossing{"a still sprite of the network", 0.0f, 0.02f, 1, 0.045f, 0.002f, 1, "neural", 0.5f},
+		  Crossing{"a still sprite of the engine's own", 0.0f, 0.02f, 1, 0.045f, 0.002f, 1, "temporal"},
+		  Crossing{"a still sprite of the network", 0.0f, 0.02f, 1, 0.04f, 0.002f, 1, "neural", 0.5f},
 		  Crossing{"a thing in steps", 1.0f, 0.0f, 1, 0.07f, 0.004f, 2, "temporal", 1.0f},
 		  Crossing{"a thing in long steps", 1.0f, 0.0f, 1, 0.07f, 0.01f, 3, "temporal", 1.0f}}) {
 		Stage stage(WIDTH, HEIGHT);

@@ -138,6 +138,8 @@ class Frames:
     def inputs(self, frame):
         """The thirteen channels `Network.forward` takes."""
         colour, hints = (self.read(frame, kind, DRAWN) for kind in ("src", "hnt"))
+        # Under nought it is only what the pass that wrote it remembers.
+        hints[..., 3] = np.maximum(hints[..., 3], 0)
         note, eye, surface = self.note(frame), torch.from_numpy(self.eye(frame)), self.surface(frame)
         distance, own, depth, late = torch.from_numpy(surface).unbind(-1)
         reprojection = eye[:16].view(4, 4).T

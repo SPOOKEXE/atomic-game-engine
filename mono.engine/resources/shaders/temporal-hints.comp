@@ -21,8 +21,8 @@ layout(set = 0, binding = 6) uniform sampler2D glassImage;
 // What this pass said of the frame before.
 layout(set = 0, binding = 7) uniform sampler2D previousHints;
 // xy the motion, z 1 where the history belongs to something else, w what has no motion
-// of its own: to 1 how translucent the pixel is or was lately, and to 2 how much of it
-// is marked.
+// of its own: to 1 how translucent the pixel is, and to 2 how much of it is marked. Under
+// nought it is bare, and what `Passed` remembers of it is for this pass alone.
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
 // x the distance from the eye, y how far the surface around moved by itself, in
 // drawn pixels, z the nearest depth around, w how far that surface moved in one of the
@@ -89,24 +89,44 @@ float Translucent(ivec2 pixel) {
 	return translucent;
 }
 
+// Under this much translucency a pixel is bare.
+const float BARE = 0.05;
+
 // What has no motion, such as a spark, may be gone from a pixel whose history still holds it.
-// The jitter alone takes an edge over a pixel too, and then one of the four samples around the
-// place of the frame before still shows the thing. So a pixel remembers how translucent it was
-// for as long as one of those is, and only then has the thing left. x how translucent the pixel
-// is with that, y how much of it left or came since the last frame. `before` is where in the
-// last frame's pixels this one was.
-vec2 Lately(ivec2 pixel, vec2 before, float now) {
-	ivec2 last = ivec2(hints.Size.xy) - 1, same = ivec2(round(before));
-	float was = min(texelFetch(previousHints, clamp(same, ivec2(0), last), 0).w, 1.0), seen = min(now, 1.0);
-	if (abs(was - seen) < 0.02) return vec2(now, 0.0);
-	bool less = was > seen;
-	ivec2 corner = ivec2(floor(less ? vec2(pixel) + vec2(same) - before : before));
-	float most = 0.0;
+// The jitter alone takes an edge over a pixel too, and then a sample beyond the one that saw the
+// thing still sees it. Until that one does not either, a bare pixel beside the thing remembers
+// it, as a value under nought. `translucent` becomes what to store, and the result is how much of
+// the pixel left or came since the last frame. `before` is where in the last frame's pixels this
+// one was.
+float Passed(ivec2 pixel, vec2 before, inout float translucent) {
+	ivec2 last = ivec2(hints.Size.xy) - 1, corner = ivec2(floor(before));
+	float now = min(translucent, 1.0), was[4], most = 0.0;
 	for (int tap = 0; tap < 4; ++tap) {
 		ivec2 at = clamp(corner + ivec2(tap & 1, tap >> 1), ivec2(0), last);
-		most = max(most, less ? Translucent(at) : texelFetch(previousHints, at, 0).w);
+		was[tap] = clamp(texelFetch(previousHints, at, 0).w, 0.0, 1.0);
+		most = max(most, was[tap]);
 	}
-	return vec2(less ? max(now, min(was, most)) : now, max(max(was, seen) - most, 0.0));
+	ivec2 same = clamp(ivec2(round(before)), ivec2(0), last);
+	float kept = max(-texelFetch(previousHints, same, 0).w, 0.0);
+	float came = max(now - max(most, kept), 0.0);
+	if (max(most, kept) < now + 0.02) return came;
+	float around[9], beside = 0.0;
+	for (int tap = 0; tap < 9; ++tap) {
+		ivec2 to = ivec2(tap % 3, tap / 3) - 1;
+		around[tap] = tap == 4 ? now : min(Translucent(clamp(pixel + to, ivec2(0), last)), 1.0);
+		beside = max(beside, around[tap]);
+	}
+	float left = kept - beside;
+	for (int tap = 0; tap < 4; ++tap) {
+		// From this sample to where that one was, and the three samples beyond.
+		vec2 away = vec2(corner + ivec2(tap & 1, tap >> 1)) - before;
+		ivec2 to = ivec2(greaterThanEqual(away, vec2(0.0))) * 2 - 1;
+		float beyond = max(now, max(around[4 + to.x], max(around[4 + 3 * to.y], around[4 + to.x + 3 * to.y])));
+		left = max(left, was[tap] - beyond);
+	}
+	float remembered = min(max(most, kept), beside);
+	if (translucent < BARE && remembered > translucent) translucent = -remembered;
+	return max(came, left);
 }
 
 void main() {
@@ -175,9 +195,8 @@ void main() {
 
 	float translucent = Translucent(pixel);
 	if (hints.Jitter.z > 0.5) {
-		vec2 lately = Lately(pixel, before, translucent);
-		translucent = lately.x;
-		hidden = max(hidden, lately.y);
+		float passed = Passed(pixel, before, translucent);
+		hidden = max(hidden, passed);
 	}
 	imageStore(hintsImage, pixel, vec4(velocity, hidden, translucent));
 }

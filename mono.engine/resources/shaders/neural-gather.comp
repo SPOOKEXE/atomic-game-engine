@@ -104,6 +104,7 @@ void main() {
 		imageStore(historyImage, pixel, history);
 	}
 	vec4 hint = texelFetch(hintsImage, cell, 0);
+	hint.w = max(hint.w, 0.0);
 	vec4 surface = texelFetch(surfaceImage, cell, 0);
 	imageStore(featureA, cell, vec4(Root(Weighed(texelFetch(sourceImage, cell, 0).rgb)), hint.z));
 	vec3 motion = vec3(length(hint.xy * drawn), surface.g, surface.a);
