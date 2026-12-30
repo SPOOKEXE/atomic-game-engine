@@ -52,6 +52,8 @@
 
 local WORLD = workspace
 local CharacterService = game:GetService("CharacterService")
+local PhysicsService = game:GetService("PhysicsService")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 -- --- the shape ------------------------------------------------------------
@@ -527,6 +529,51 @@ block("SpawnLocation", Vector3.new(8, 1, 8), Vector3.new(0, 0.5, 30), FLOOR)
 -- straddle and leave exercises the path an interactive player uses.
 -- Player-free: the script drives it through `Humanoid:Move`, which takes a
 -- script lease, so no `Player` stands in for somebody at a keyboard.
+-- **It gives way to people.** Two bodies that meet in a tunnel this narrow stop
+-- each other, and one that stands behind a player pulls the follow camera to
+-- the player's head. So it keeps to its right while a player is near, and the
+-- two do not collide.
+local WALKER_GROUP, PLAYER_GROUP = "TunnelWalker", "TunnelPlayer"
+local STEP_ASIDE = 2 -- how far from the centre line it walks past a player
+local PLAYER_NEAR = 48 -- studs; longer than the building, which the skip crosses in one step
+
+local function joinGroup(model: Instance, group: string)
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			(part :: BasePart).CollisionGroup = group
+		end
+	end
+end
+
+local function playerIsNear(place: Vector3): boolean
+	for _, player in Players:GetPlayers() do
+		local body = (player :: Player).Character
+		local torso = if body ~= nil then body:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+		if torso ~= nil and (torso.Position - place).Magnitude < PLAYER_NEAR then
+			return true
+		end
+	end
+	return false
+end
+
+PhysicsService:RegisterCollisionGroup(WALKER_GROUP)
+PhysicsService:RegisterCollisionGroup(PLAYER_GROUP)
+PhysicsService:CollisionGroupSetCollidable(WALKER_GROUP, PLAYER_GROUP, false)
+
+local function welcome(arrived: Instance)
+	local player = arrived :: Player
+	player.CharacterAdded:Connect(function(body: Instance)
+		joinGroup(body, PLAYER_GROUP)
+	end)
+	if player.Character ~= nil then
+		joinGroup(player.Character, PLAYER_GROUP)
+	end
+end
+Players.PlayerAdded:Connect(welcome)
+for _, player in Players:GetPlayers() do
+	welcome(player)
+end
+
 local character = CharacterService:CreateCharacter({ Name = "TunnelWalker" })
 if character ~= nil then
 	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -539,6 +586,7 @@ if character ~= nil then
 			Vector3.new(LONG_X, 3, LONG / 2)
 		)
 		movingHumanoid.WalkSpeed = DRIFT_SPEED
+		joinGroup(character, WALKER_GROUP)
 		local heading = -1
 		RunService.Heartbeat:Connect(function(_deltaTime: number)
 			if movingRoot.Position.Z <= -(LONG / 2 + 6) then
@@ -546,7 +594,9 @@ if character ~= nil then
 			elseif movingRoot.Position.Z >= LONG / 2 + 6 then
 				heading = -1
 			end
-			movingHumanoid:Move(Vector3.new(0, 0, heading))
+			local lane = LONG_X - (if playerIsNear(movingRoot.Position) then heading * STEP_ASIDE else 0)
+			local aside = math.clamp((lane - movingRoot.Position.X) * 0.5, -0.7, 0.7)
+			movingHumanoid:Move(Vector3.new(aside, 0, heading))
 		end)
 	end
 end

@@ -126,6 +126,10 @@ return function(demo: LuaSourceContainer)
 		local angle = index / 88 * math.pi * 2
 		local out = 38 + 9 * hashed(index, 3)
 		local at = v(math.cos(angle) * out, 0, math.sin(angle) * out)
+		-- What would stand in the way out of a tunnel moves back to the end of its path.
+		if math.abs(at.X - LONG_X) < 5 or math.abs(at.X - SHORT_X) < 5 then
+			at = v(at.X, 0, math.sign(at.Z) * (43 + hashed(index, 3)))
+		end
 		if index % 3 == 0 then
 			local tall = 3 + 3 * hashed(index, 5)
 			local leaf = Color3.fromRGB(40, 92, 84):Lerp(Color3.fromRGB(120, 74, 128), hashed(index, 7))
