@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -977,6 +978,7 @@ namespace engine::effects {
 			flash.Age += delta;
 			return !store.Alive(flash.Light) || flash.Age >= flash.Duration + flash.FadeTime;
 		});
+		if (playing != 0) ENGINE_DELTA("effects.runs.step");
 		core::Metrics::SetGauge("effects.playing", static_cast<double>(playing));
 		core::Metrics::SetGauge("effects.followed", static_cast<double>(runs.Particles.size()));
 		RunsOf(store) = std::move(runs);

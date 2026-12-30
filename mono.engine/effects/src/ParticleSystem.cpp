@@ -1,6 +1,7 @@
 #include "ParticlePool.hpp"
 #include "PlacementCuts.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -1338,6 +1339,7 @@ namespace engine::effects {
 		// world moving many parents at once.
 		static thread_local std::vector<uint64_t> movedParents;
 		static thread_local std::vector<uint64_t> changedFields;
+		ENGINE_DELTA("effects.emitters.refresh");
 		movedParents.clear();
 		changedFields.clear();
 		bool fieldComponentsChanged = false;
@@ -2672,6 +2674,7 @@ namespace engine::effects {
 
 			{
 				ENGINE_PROFILE_CAT("particles.spawn", core::ProfileCategory::Particles);
+				if (!blocks.empty()) ENGINE_DELTA("effects.particles.step");
 
 				// **The buffer is taken by pointer, and naming it inside the body
 				// would have been a bug.** `plans` is `thread_local`, so a worker

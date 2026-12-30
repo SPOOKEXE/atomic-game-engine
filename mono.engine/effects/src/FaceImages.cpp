@@ -2,6 +2,7 @@
 
 #include "BeamGeometry.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -572,6 +573,7 @@ namespace engine::effects {
 		const uint64_t layout = store.LayoutRevision();
 		if (!complete || std::exchange(seen.Layout, layout) != layout) {
 			seen.Layout = layout;
+			ENGINE_DELTA("effects.faces.rows.follow");
 			FollowRows<Decal>(sync, faces.Decals, false);
 			FollowRows<Texture>(sync, faces.Textures, true);
 		}

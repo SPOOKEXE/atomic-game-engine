@@ -4,6 +4,7 @@
 #include "RowReading.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -112,6 +113,7 @@ namespace engine::effects {
 			}
 		);
 
+		if (recorded != 0) ENGINE_DELTA("effects.trails.points.record");
 		return recorded;
 	}
 
@@ -365,6 +367,7 @@ namespace engine::effects {
 
 		CarryFaceRuns(faces, leading, output);
 
+		if (!leading.empty()) ENGINE_DELTA("effects.ribbons.build");
 		core::Metrics::SetGauge("effects.ribbon.runs", static_cast<double>(buffer->Runs.size()));
 		core::Metrics::SetGauge("effects.ribbon.vertices", static_cast<double>(buffer->Vertices.size()));
 		core::Metrics::Count(

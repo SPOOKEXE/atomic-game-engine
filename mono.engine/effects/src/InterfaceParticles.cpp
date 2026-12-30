@@ -1,5 +1,6 @@
 #include "ParticlePool.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -325,6 +326,7 @@ namespace engine::effects {
 			held.PlacesOf = signature;
 		}
 
+		if (!held.Places.empty()) ENGINE_DELTA("effects.interface.particles.step");
 		const auto stale = [&](Entity entity) {
 			const InterfaceEmitterSlot *slot = store.Get<InterfaceEmitterSlot>(entity);
 			if (slot == nullptr) return;
@@ -495,6 +497,7 @@ namespace engine::effects {
 		const auto *held = store.Resource<InterfaceParticles>();
 		if (held == nullptr || held->Pool.Statistics.Blocks == 0) return;
 		ENGINE_PROFILE_CAT("collect interface particles", core::ProfileCategory::Particles);
+		ENGINE_DELTA("effects.interface.particles.collect");
 
 		std::vector<Place> scanned;
 		const bool known = signature != 0 && signature == held->PlacesOf;
