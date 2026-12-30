@@ -150,7 +150,7 @@ TEST_CASE(
 	"[client][gpu][imagegraph][materials][.]"
 ) {
 	// The hall alone: with the rooms behind its doorways a film moves the camera.
-	REQUIRE(examples::DeclareFlags());
+	REQUIRE((core::Flags::Has("demo.attributes") || examples::DeclareFlags()));
 	REQUIRE(
 		core::Flags::Set("demo.attributes", "Stage=false", core::FlagSource::CommandLine) ==
 		core::FlagStatus::Applied

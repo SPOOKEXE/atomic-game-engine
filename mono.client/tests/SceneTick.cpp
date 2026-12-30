@@ -164,7 +164,7 @@ namespace {
 
 			// Only the blocks of the rings, which are as many as ENTITIES.
 			const auto ask = [](std::string_view attributes) {
-				REQUIRE(engine::examples::DeclareFlags());
+				REQUIRE((engine::core::Flags::Has("demo.attributes") || engine::examples::DeclareFlags()));
 				REQUIRE(
 					engine::core::Flags::Set(
 						"demo.attributes", attributes, engine::core::FlagSource::CommandLine
