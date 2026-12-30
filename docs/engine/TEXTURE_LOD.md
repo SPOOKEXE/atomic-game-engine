@@ -93,8 +93,9 @@ the budget was set, the bytes uploaded in the last frame, and how many textures 
 ask. `engine::render::TextureStreaming` gives the requested and the resident level of one texture.
 
 The same values are metrics: `textures.streaming.budget_bytes`, `textures.streaming.held_bytes`,
-`textures.streaming.waiting`, `textures.streaming.rows_read` (parts read in the last frame) and
-`textures.streamed_bytes`. To read them from a running client, start it
+`textures.streaming.waiting`, `textures.streaming.rows_read` (parts weighed against a camera in the last
+frame), `textures.streaming.rows_named` (parts whose textures were looked up again, none while the parts
+of a world stay as they are) and `textures.streamed_bytes`. To read them from a running client, start it
 with `--mcp-port 8799` and call the MCP tool `metrics_read` with the prefix `textures.`. Held bytes are
 also reported with a budget of 0, so you can see what a scene takes whole before you choose a budget.
 

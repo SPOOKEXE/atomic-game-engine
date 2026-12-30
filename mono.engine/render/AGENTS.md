@@ -356,6 +356,9 @@ find what breaks them. What is there to use:
   acquired, used and submitted on one thread. They never prepare, cycle or publish
   shared resources. The owner joins them before composition, and a serial path
   stays available.
+- A pass that replaces a whole target cycles it by `Impl::CyclesTargets()`, not by
+  `true`. SDL keeps each copy a cycle makes, so every frame in flight holds the
+  target once more, and `MemoryStatistics` does not count those copies.
 - `SceneInstances` and `VisibleInstances` borrow the view's rows and are valid
   only inside `RenderView`. A plan that outlives it copies what it needs. To change
   a scene row, copy into `SceneInstanceRows` as `OrderWorldRows` does, never
