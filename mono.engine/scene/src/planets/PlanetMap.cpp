@@ -1,0 +1,342 @@
+// The map of a round body in memory: where its cells lie, and what is between them.
+//
+// Every machine must come to the same bits, so this file uses `+ - * /`, `floor` and the
+// square root alone. `CMakeLists.txt` keeps the compiler from fusing its products.
+
+#include "PlanetGrid.hpp"
+
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace engine::scene {
+	namespace {
+		using namespace detail;
+
+		// How far a cell reaches, in cells of the middle of a face, where they are widest. At this
+		// radius the weights of a level row of cells add up alike wherever one stands between
+		// them, so a slope has no ripple in it.
+		constexpr double REACH = 1.761;
+
+		// The ways of `PlanetCell::Fold`, by the axes of a face.
+		constexpr size_t FOLDS = 32;
+		struct FoldWay {
+			double Right, Down;
+		};
+		const std::array<FoldWay, FOLDS> &FoldWays() {
+			static const std::array<FoldWay, FOLDS> ways = [] {
+				std::array<FoldWay, FOLDS> made{};
+				for (size_t index = 0; index < FOLDS; ++index) {
+					// Half a turn, by the tangent of half the angle.
+					const double half = 0.5 * std::numbers::pi * double(index) / FOLDS;
+					// Past an eighth of a turn by its rest to a quarter.
+					const bool past = index > FOLDS / 2;
+					const double tangent = TangentOf(past ? 0.5 * std::numbers::pi - half : half);
+					const double under = 1.0 + tangent * tangent;
+					made[index] = {
+						(past ? tangent * tangent - 1.0 : 1.0 - tangent * tangent) / under,
+						2.0 * tangent / under
+					};
+				}
+				return made;
+			}();
+			return ways;
+		}
+
+		bool Fits(const PlanetMapAbout &about) {
+			const auto within = [](float value, float least, float most) {
+				// None is not within.
+				return value >= least && value <= most;
+			};
+			return about.Side >= PLANET_MAP_SIDE[0] && about.Side <= PLANET_MAP_SIDE[1] &&
+				   std::has_single_bit(about.Side) && about.Plates <= PLANET_PLATES[1] &&
+				   within(about.Radius, PLANET_RADIUS[0], PLANET_RADIUS[1]) &&
+				   within(about.SeaLevel, PLANET_SEA[0], PLANET_SEA[1]) &&
+				   within(about.Temperature, PLANET_TEMPERATURE[0], PLANET_TEMPERATURE[1]) &&
+				   within(about.LandShare, 0.0f, 1.0f) && within(about.Age, PLANET_AGE[0], PLANET_AGE[1]) &&
+				   within(about.Lowest, -about.Radius * PLANET_RELIEF_SHARE, about.Highest) &&
+				   within(about.Highest, about.Lowest, about.Radius * PLANET_RELIEF_SHARE) &&
+				   about.Highest > about.Lowest;
+		}
+
+		uint64_t Stir(uint64_t key, uint64_t value) {
+			key = (key ^ value) * 0x9e3779b97f4a7c15ull;
+			return key ^ (key >> 32);
+		}
+	}
+
+	std::shared_ptr<const PlanetMap>
+	PlanetMap::Make(const PlanetMapAbout &about, std::vector<PlanetCell> cells) {
+		if (!Fits(about) || cells.size() != size_t(FACES) * about.Side * about.Side) return nullptr;
+		for (const PlanetCell &cell : cells)
+			if ((cell.Way & 15) > PlanetCell::NOWHERE) return nullptr;
+		return std::make_shared<const PlanetMap>(Token{}, about, std::move(cells));
+	}
+
+	PlanetMap::PlanetMap(Token, const PlanetMapAbout &about, std::vector<PlanetCell> cells)
+		: Numbers(about), Held(std::move(cells)), Tangents(ColumnTangents(about.Side)),
+		  Step((double(about.Highest) - double(about.Lowest)) / 65535.0) {
+		uint64_t key = Stir(Stir(0x7061, about.Side), uint64_t(about.Seed) << 32 | about.Plates);
+		for (const float value :
+			 {about.Radius,
+			  about.SeaLevel,
+			  about.Temperature,
+			  about.LandShare,
+			  about.Age,
+			  about.HasSea ? 1.0f : 0.0f,
+			  about.Lowest,
+			  about.Highest})
+			key = Stir(key, std::bit_cast<uint32_t>(value == 0.0f ? 0.0f : value));
+		for (const PlanetCell &cell : Held)
+			key = Stir(
+				key,
+				uint64_t(cell.Height) | uint64_t(cell.Water) << 16 | uint64_t(cell.Moisture) << 32 |
+					uint64_t(cell.Flow) << 40 | uint64_t(cell.Way) << 48 | uint64_t(cell.Fold) << 56
+			);
+		Key = key == 0 ? 1 : key;
+	}
+
+	const char *PlanetMap::FaceName(uint32_t face) {
+		constexpr std::array<const char *, FACES> NAMES{"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+		return face < FACES ? NAMES[face] : "";
+	}
+
+	PlanetPlace PlanetMap::WayOf(uint32_t cell) const {
+		const uint32_t side = Numbers.Side, face = cell / (side * side), in = cell % (side * side);
+		const FaceAxes &axes = FACE_AXES[face];
+		const double right = Tangents[in % side], down = Tangents[in / side];
+		PlanetPlace way;
+		for (size_t axis = 0; axis < 3; ++axis)
+			way[axis] = axes.Out[axis] + axes.Right[axis] * right + axes.Down[axis] * down;
+		return Unit(way);
+	}
+
+	uint32_t PlanetMap::CellAt(const PlanetPlace &way) const {
+		const uint32_t side = Numbers.Side, face = FaceOf(way);
+		const FaceAxes &axes = FACE_AXES[face];
+		const double out = Dot(axes.Out, way);
+		const auto place = [&](const std::array<int32_t, 3> &axis) {
+			const double at = (AngleOf(Dot(axis, way) / out) * (2.0 / std::numbers::pi) + 0.5) * side;
+			return uint32_t(std::clamp(std::floor(at), 0.0, side - 1.0));
+		};
+		return (face * side + place(axes.Down)) * side + place(axes.Right);
+	}
+
+	uint32_t PlanetMap::Beside(uint32_t side, uint32_t cell, uint32_t way) {
+		constexpr std::array<std::array<int32_t, 2>, 8> WAYS{
+			{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}}
+		};
+		const uint32_t face = cell / (side * side), in = cell % (side * side);
+		const auto wide = int32_t(side);
+		int32_t x = int32_t(in % side) + WAYS[way][0], y = int32_t(in / side) + WAYS[way][1];
+		const bool offX = x < 0 || x >= wide, offY = y < 0 || y >= wide;
+		if (!offX && !offY) return (face * side + uint32_t(y)) * side + uint32_t(x);
+		if (offX && offY) return NO_CELL;
+		// Over an edge: the outermost cell of the face there, at the same place along the edge.
+		// In half cells from the middle of the cube.
+		const FaceAxes &axes = FACE_AXES[face];
+		const int32_t right = offX ? (x < 0 ? -wide : wide) : 2 * x + 1 - wide;
+		const int32_t down = offY ? (y < 0 ? -wide : wide) : 2 * y + 1 - wide;
+		std::array<int32_t, 3> at{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			at[axis] = axes.Out[axis] * (wide - 1) + axes.Right[axis] * right + axes.Down[axis] * down;
+		uint32_t to = 0;
+		for (size_t axis = 0; axis < 3; ++axis)
+			if (at[axis] == wide || at[axis] == -wide) to = uint32_t(axis) * 2 + (at[axis] < 0 ? 1u : 0u);
+		const auto place = [&](const std::array<int32_t, 3> &axis) {
+			return uint32_t(axis[0] * at[0] + axis[1] * at[1] + axis[2] * at[2] + wide - 1) / 2;
+		};
+		return (to * side + place(FACE_AXES[to].Down)) * side + place(FACE_AXES[to].Right);
+	}
+
+	namespace {
+		// The eighths of a doubling.
+		constexpr std::array<double, 8> EIGHTHS{
+			1.0,
+			1.0905077326652577,
+			1.189207115002721,
+			1.2968395546510096,
+			1.4142135623730951,
+			1.5422108254079407,
+			1.681792830507429,
+			1.8340080864093424
+		};
+	}
+
+	double PlanetMap::FlowOf(uint8_t flow) {
+		if (flow == 0) return 0.0;
+		const uint32_t steps = flow - 1u;
+		return 0.01 * EIGHTHS[steps % 8] * double(uint64_t(1) << (steps / 8));
+	}
+
+	uint8_t PlanetMap::FlowCode(double cubicMetresASecond) {
+		// The largest step that is not over it.
+		uint32_t low = 0, high = 255;
+		while (low < high) {
+			const uint32_t middle = (low + high + 1) / 2;
+			if (FlowOf(uint8_t(middle)) <= cubicMetresASecond)
+				low = middle;
+			else
+				high = middle - 1;
+		}
+		return uint8_t(low);
+	}
+
+	template <bool All> PlanetMapPlace PlanetMap::Gather(const PlanetPlace &way) const {
+		const auto side = int32_t(Numbers.Side);
+		const double cells = side * (2.0 / std::numbers::pi);
+		// A cell weighs by the square of the tangent of the angle to it, which no face changes.
+		const double reach = REACH / cells, share = 1.0 / (reach * reach);
+
+		double total = 0.0, height = 0.0;
+		PlanetPlace rise{}, shift{};
+		double sea = 0.0, moist = 0.0, rock = 0.0, foldAlong = 0.0, foldAcross = 0.0, lake = 0.0, lakes = 0.0;
+		uint16_t level = PlanetCell::NO_WATER;
+		// Two ways along the ground, to add up folds in.
+		PlanetPlace east{}, north{};
+		const std::array<FoldWay, FOLDS> &folds = FoldWays();
+		if constexpr (All) {
+			const bool upright = std::abs(way[1]) < 0.7;
+			east = Unit(upright ? PlanetPlace{way[2], 0.0, -way[0]} : PlanetPlace{0.0, -way[2], way[1]});
+			north = {
+				way[1] * east[2] - way[2] * east[1],
+				way[2] * east[0] - way[0] * east[2],
+				way[0] * east[1] - way[1] * east[0]
+			};
+		}
+
+		// All faces that have a cell in reach, which past the middle of one is that one alone.
+		for (uint32_t face = 0; face < FACES; ++face) {
+			const FaceAxes &axes = FACE_AXES[face];
+			const double out = Dot(axes.Out, way);
+			if (out < 0.5) continue;
+			const double right = Dot(axes.Right, way), down = Dot(axes.Down, way);
+			const double atX = right / out, atY = down / out;
+			if (std::abs(atX) > 1.2 || std::abs(atY) > 1.2) continue;
+			// How many columns and rows the reach is wide, and a little more.
+			const double wide = 1.0 + atX * atX, high = 1.0 + atY * atY;
+			const double overX = 1.05 * REACH * std::sqrt(1.0 + atY * atY / wide);
+			const double overY = 1.05 * REACH * std::sqrt(1.0 + atX * atX / high);
+			const double column = AngleOf(atX) * cells + 0.5 * side - 0.5;
+			const double row = AngleOf(atY) * cells + 0.5 * side - 0.5;
+			const int32_t fromX = std::max(int32_t(std::floor(column - overX)) + 1, 0);
+			const int32_t fromY = std::max(int32_t(std::floor(row - overY)) + 1, 0);
+			const int32_t toX = std::min(int32_t(std::floor(column + overX)), side - 1);
+			const int32_t toY = std::min(int32_t(std::floor(row + overY)), side - 1);
+			if (fromX > toX || fromY > toY) continue;
+
+			const PlanetCell *const cellsOfFace = Held.data() + size_t(face) * size_t(side) * size_t(side);
+			double sum = 0.0, high0 = 0.0;
+			// By the axes of the face: of the weights, and of the weights times their heights.
+			std::array<double, 3> turns{}, lifts{};
+			for (int32_t y = fromY; y <= toY; ++y) {
+				const double tangentY = Tangents[size_t(y)];
+				const double level0 = out + tangentY * down, under = 1.0 + tangentY * tangentY;
+				const PlanetCell *const line = cellsOfFace + size_t(y) * size_t(side);
+				for (int32_t x = fromX; x <= toX; ++x) {
+					const double tangentX = Tangents[size_t(x)];
+					const double along = level0 + tangentX * right, square = under + tangentX * tangentX;
+					const double scaled = square / (along * along);
+					const double near = 1.0 - (scaled - 1.0) * share;
+					if (near <= 0.0) continue;
+					const PlanetCell &cell = line[x];
+					const double weight = near * near * near, tall = cell.Height;
+					sum += weight, high0 += weight * tall;
+					if constexpr (!All) continue;
+					// How the weight grows along each axis of the face, but for a factor.
+					const double turn = near * near * scaled / along;
+					turns[0] += turn, turns[1] += turn * tangentX, turns[2] += turn * tangentY;
+					const double lift = turn * tall;
+					lifts[0] += lift, lifts[1] += lift * tangentX, lifts[2] += lift * tangentY;
+					moist += weight * cell.Moisture;
+					rock += weight * (cell.Way >> 4);
+					if (cell.IsSea())
+						sea += weight;
+					else if (cell.IsLake()) {
+						// Two lakes do not lie this near each other in a map we bake.
+						if (level != cell.Water && weight > lake) level = cell.Water;
+						lake = std::max(lake, weight);
+						lakes += weight;
+					}
+					if (const uint32_t young = cell.Fold >> 5; young != 0) {
+						const FoldWay &fold = folds[cell.Fold & 31];
+						PlanetPlace flat;
+						for (size_t axis = 0; axis < 3; ++axis)
+							flat[axis] = axes.Right[axis] * fold.Right + axes.Down[axis] * fold.Down;
+						const double toEast = Dot(flat, east), toNorth = Dot(flat, north);
+						const double much =
+							weight * young / std::max(toEast * toEast + toNorth * toNorth, 1.0e-9);
+						foldAlong += much * (toEast * toEast - toNorth * toNorth);
+						foldAcross += much * 2.0 * toEast * toNorth;
+					}
+				}
+			}
+			total += sum, height += high0;
+			if constexpr (All)
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const auto turned = [&](const std::array<double, 3> &of) {
+						return axes.Out[axis] * of[0] + axes.Right[axis] * of[1] + axes.Down[axis] * of[2];
+					};
+					shift[axis] += turned(turns);
+					rise[axis] += turned(lifts);
+				}
+		}
+
+		PlanetMapPlace place;
+		// Only a way that is none has no cell near it.
+		if (!(total > 0.0)) return place;
+		const double mean = height / total;
+		place.Height = double(Numbers.Lowest) + mean * Step;
+		if constexpr (!All) return place;
+		PlanetPlace up;
+		for (size_t axis = 0; axis < 3; ++axis)
+			up[axis] = rise[axis] - mean * shift[axis];
+		const double out = Dot(up, way);
+		const double scale = 6.0 * share / total * Step / double(Numbers.Radius);
+		for (size_t axis = 0; axis < 3; ++axis)
+			place.Slope[axis] = (up[axis] - out * way[axis]) * scale;
+		place.Sea = sea / total;
+		place.Lake = lakes / total;
+		if (level != PlanetCell::NO_WATER) place.Water = double(Numbers.Lowest) + level * Step;
+		place.Moisture = moist / total / 255.0;
+		place.Rock = rock / total / 15.0;
+		const double folded = std::sqrt(foldAlong * foldAlong + foldAcross * foldAcross);
+		if (folded > 1.0e-9) {
+			place.Folded = std::min(folded / total / 7.0, 1.0);
+			// Half the angle.
+			const double cosine = foldAlong / folded;
+			const double half = std::sqrt(std::max(0.5 + 0.5 * cosine, 0.0));
+			const double rest =
+				std::sqrt(std::max(0.5 - 0.5 * cosine, 0.0)) * (foldAcross < 0.0 ? -1.0 : 1.0);
+			for (size_t axis = 0; axis < 3; ++axis)
+				place.Fold[axis] = east[axis] * half + north[axis] * rest;
+		}
+		return place;
+	}
+
+	PlanetMapPlace PlanetMap::At(const PlanetPlace &way) const {
+		return Gather<true>(way);
+	}
+
+	double PlanetMap::HeightAt(const PlanetPlace &way) const {
+		return Gather<false>(way).Height;
+	}
+
+	std::shared_ptr<const PlanetMap> PlanetMapOf(ecs::Store &store, core::Name name) {
+		if (const auto *maps = store.Resource<PlanetMaps>(); maps != nullptr && name.IsValid())
+			for (const PlanetMaps::Row &row : maps->Rows)
+				if (row.Name == name) return row.Map;
+		return nullptr;
+	}
+
+	void SetPlanetMap(ecs::Store &store, core::Name name, std::shared_ptr<const PlanetMap> map) {
+		if (!name.IsValid()) return;
+		if (!store.HasResource<PlanetMaps>()) store.SetResource(PlanetMaps{});
+		std::vector<PlanetMaps::Row> &rows = store.ResourceMutable<PlanetMaps>()->Rows;
+		std::erase_if(rows, [&](const PlanetMaps::Row &row) { return row.Name == name; });
+		if (map != nullptr) rows.push_back({name, std::move(map)});
+	}
+}
