@@ -110,6 +110,11 @@ set(shared_libraries
 	BouncedLight/DemoPanel
 	BouncedLight/DemoViews
 	Fireworks/WildWalk
+	FloatingIslands/DemoViews
+	FloatingIslands/WildSky
+	FloatingIslands/WildSound
+	FloatingIslands/WildWalk
+	FloatingIslands/Wildwood
 	Orrery/HoleLight
 	Rings/DemoSet
 	Rings/DemoTour
