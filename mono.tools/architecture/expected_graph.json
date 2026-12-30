@@ -581,6 +581,20 @@
         "core"
       ]
     },
+    "planetbake": {
+      "tier": "shared",
+      "links": [
+        "collision",
+        "core",
+        "ecs",
+        "imagecodec",
+        "parallel",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
+      ]
+    },
     "loadtest": {
       "tier": "shared",
       "links": [

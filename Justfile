@@ -1288,6 +1288,15 @@ materials count="100": (build "contentimport")
 cook input output *options: (build "assetc")
     ./{{build}}/tools/assetc --input "{{input}}" --output "{{output}}" {{options}}
 
+# Bakes the map of a round body, for `TerrainPlanet.Map`. `--pictures FOLDER` draws it as
+# seen from space, and `--side 256` is a quick look at a seed.
+#
+#   just planet-bake --output aurelia.planet --seed 7 --radius 1000000 --pictures out
+[group('run')]
+[doc("Bake a planet's map: plates, climate, rivers and lakes.")]
+planet-bake *options: (build "planetbake")
+    nice -n 10 ./{{build}}/tools/planetbake {{options}}
+
 # Brings files into the local content store, cooks what changed and publishes it.
 #
 #   just content-cook ~/art --profiles all --mesh-lods

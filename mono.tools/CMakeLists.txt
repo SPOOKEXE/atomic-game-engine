@@ -90,6 +90,9 @@ add_subdirectory(buildoverlap)
 # Asset compiler; shared-tier and device-free.
 add_subdirectory(assetc)
 
+# Bakes the map of a round body and draws it on the CPU. Device-free as well.
+add_subdirectory(planetbake)
+
 # The tier rule is enforced at configure time; this compares the graph with its
 # checked-in architectural expectation.
 if(MONO_BUILD_TESTS)
