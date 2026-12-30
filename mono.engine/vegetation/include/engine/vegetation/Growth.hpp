@@ -137,7 +137,7 @@ namespace engine::vegetation {
 	};
 
 	// What is solid of the individual `request` grows, at `scale`: its stems as they lean and
-	// swell, and the arms and roots a body can reach. At most 16, and none for a species with
+	// swell, and the arms and roots a body can reach. At most 24, and none for a species with
 	// no `Collision` and for what one walks through. Plain arithmetic, so a server and its
 	// clients agree on it.
 	//

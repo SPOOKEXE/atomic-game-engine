@@ -864,7 +864,10 @@ namespace engine::vegetation {
 				if (ball) traits.Glitter = 0.2f;
 				if (swords) traits.Fold = std::min(2.0f * recipe.LeafWidth, 1.0f);
 				// The few boughs of the last level lie less over each other, so smaller ones cover as much.
-				const float size = length * leaf.Size * (ball && plan.Outer ? 0.94f : 1.0f);
+				// The largest would close the air between the layers of a whorled crown.
+				const bool layered = level + 1 == PLANT_LEVELS && recipe.Whorl >= 1.0f;
+				const float loose = 0.94f - (layered ? 0.24f * recipe.Flatness : 0.0f);
+				const float size = length * leaf.Size * (ball && plan.Outer ? loose : 1.0f);
 				Vector3 along = leaf.Along;
 				Vector3 facing = leaf.Facing;
 				if (plan.Outer) {

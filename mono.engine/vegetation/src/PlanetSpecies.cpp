@@ -836,7 +836,7 @@ namespace engine::vegetation {
 			r.BarkColour = Color3::FromRGB(140, 128, 110);
 			r.BarkAccent = Color3::FromRGB(98, 86, 72);
 			r.Moss = 0.4f;
-			r.RootCount = 16.0f;
+			r.RootCount = 11.0f;
 			r.RootHeight = 0.34f;
 			r.RootReach = 3.6f;
 			r.RootWeb = 0.05f;
@@ -984,7 +984,7 @@ namespace engine::vegetation {
 			r.Crook = 0.4f;
 			r.BarkColour = Color3::FromRGB(132, 108, 88);
 			r.BarkAccent = Color3::FromRGB(88, 70, 58);
-			r.RootCount = 15.0f;
+			r.RootCount = 11.0f;
 			r.RootHeight = 0.4f;
 			r.RootReach = 2.1f;
 			r.RootWeb = 0.0f;

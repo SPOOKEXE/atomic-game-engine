@@ -24,7 +24,7 @@ namespace engine::vegetation {
 
 		// Metres over the ground up to which arms and roots are solid. Nobody walks into more.
 		constexpr float WALKED = 3.2f;
-		constexpr size_t MOST_TRUNKS = 16;
+		constexpr size_t MOST_TRUNKS = 24;
 
 		// Sine and cosine by their series, in doubles: right to the last bit of a float for the
 		// turns asked here.
@@ -403,8 +403,9 @@ namespace engine::vegetation {
 		const float height = recipe.Height * AgeScale(age);
 		const float radius = recipe.StemRadius * AgeRadiusScale(age);
 		const float walked = WALKED / scale;
-		// Above the first branches nothing walks into the stem.
-		const float top = height * std::max(recipe.BareStem, 0.6f);
+		// Above the first branches nothing walks into the stem, once they are over a head.
+		const float top =
+			std::max(height * std::max(recipe.BareStem, 0.6f), std::min(height * 0.95f, walked));
 		switch (recipe.Form) {
 		case PlantForm::Tree: {
 			const Framework frame = RaiseStems(recipe, request, EVEN_CIRCLE);
