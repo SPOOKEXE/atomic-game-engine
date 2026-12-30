@@ -333,6 +333,8 @@ namespace engine::scene {
 
 		  private:
 			static constexpr uint16_t UNPLACED = UINT16_MAX;
+			// Metres along the shore of a lake for one up.
+			static constexpr double LAKE_SHORE = 8.0;
 
 			// Reads the corners from -1 to one past the far side. False when the
 			// surface cannot be here.
@@ -711,11 +713,19 @@ namespace engine::scene {
 				if (Field.Round != nullptr) {
 					const PlanetPlace place{along(0), along(1), along(2)};
 					const RoundGround::Body &body = Field.Round->Nearest(place);
-					PlanetRiver river;
-					if (body.Land == nullptr ||
-						!body.Land->RiverAt(Field.Round->UpAt(place), double(RiverNetwork::SHORE), river))
-						return INT16_MAX;
-					return int16_t(std::clamp(float(river.Away) * TERRAIN_SHORE_STEPS, -32767.0f, 32767.0f));
+					if (body.Land == nullptr) return INT16_MAX;
+					const PlanetPlace up = Field.Round->UpAt(place);
+					double away = double(INT16_MAX);
+					if (PlanetRiver river; body.Land->RiverAt(up, double(RiverNetwork::SHORE), river))
+						away = river.Away;
+					// A lake tells only how high it stands, and its shores are gentle.
+					if (const PlanetLake lake = body.Land->LakeAt(up); lake.Share > 0.0) {
+						const double x = place[0] - body.Middle[0], y = place[1] - body.Middle[1],
+									 z = place[2] - body.Middle[2];
+						const double over = std::sqrt(x * x + y * y + z * z) - body.Radius - lake.Level;
+						away = std::min(away, over * LAKE_SHORE);
+					}
+					return int16_t(std::clamp(float(away) * TERRAIN_SHORE_STEPS, -32767.0f, 32767.0f));
 				}
 				RiverShore shore;
 				if (!Field.Rivers->ShoreAt(along(0), along(2), shore)) return INT16_MAX;
