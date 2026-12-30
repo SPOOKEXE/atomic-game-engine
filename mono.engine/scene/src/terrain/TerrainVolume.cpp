@@ -26,12 +26,6 @@ namespace engine::scene {
 			return int8_t(steps < 0.0 ? steps - 0.5 : steps + 0.5);
 		}
 
-		struct ByKey {
-			bool operator()(const TerrainPlacedBrick &brick, const TerrainBrickKey &key) const {
-				return brick.Key < key;
-			}
-		};
-
 		// Joins two distances with a fillet `blend` metres wide.
 		float SmoothMinimum(float a, float b, float blend) {
 			if (blend <= 0.0f) return std::min(a, b);
@@ -191,9 +185,55 @@ namespace engine::scene {
 		return key == 0 ? 1 : key;
 	}
 
-	const TerrainBrick *TerrainVolume::Find(const TerrainBrickKey &key) const {
-		const auto at = std::lower_bound(Placed.begin(), Placed.end(), key, ByKey{});
-		return at != Placed.end() && at->Key == key ? at->Brick.get() : nullptr;
+	const TerrainPlacedBrick *TerrainVolume::FindPlaced(const TerrainBrickKey &key) const {
+		const auto after = std::ranges::upper_bound(Firsts, key);
+		if (after == Firsts.begin()) return nullptr;
+		const Leaf &leaf = *Leaves[size_t(after - Firsts.begin()) - 1];
+		const auto at = std::ranges::lower_bound(leaf, key, {}, &TerrainPlacedBrick::Key);
+		return at != leaf.end() && at->Key == key ? &*at : nullptr;
+	}
+
+	TerrainVolume::Iterator TerrainVolume::From(const TerrainBrickKey &key) const {
+		const auto *const first = Leaves.data();
+		const auto after = std::ranges::upper_bound(Firsts, key);
+		if (after == Firsts.begin()) return {first, 0};
+		const size_t index = size_t(after - Firsts.begin()) - 1;
+		const Leaf &leaf = *Leaves[index];
+		const auto at = std::ranges::lower_bound(leaf, key, {}, &TerrainPlacedBrick::Key);
+		if (at == leaf.end()) return {first + index + 1, 0};
+		return {first + index, size_t(at - leaf.begin())};
+	}
+
+	void TerrainVolume::Append(std::vector<TerrainPlacedBrick> bricks) {
+		if (bricks.empty()) return;
+		Count += bricks.size();
+		if (bricks.size() <= LEAF) {
+			Firsts.push_back(bricks.front().Key);
+			Leaves.push_back(std::make_shared<const Leaf>(std::move(bricks)));
+			return;
+		}
+		// Three quarters full, so the next few that come do not cut them again.
+		const size_t parts = (bricks.size() + LEAF * 3 / 4 - 1) / (LEAF * 3 / 4);
+		for (size_t part = 0; part < parts; ++part) {
+			const auto from = bricks.begin() + std::ptrdiff_t(bricks.size() * part / parts);
+			const auto to = bricks.begin() + std::ptrdiff_t(bricks.size() * (part + 1) / parts);
+			Firsts.push_back(from->Key);
+			Leaves.push_back(
+				std::make_shared<const Leaf>(std::make_move_iterator(from), std::make_move_iterator(to))
+			);
+		}
+	}
+
+	void TerrainVolume::Limit() {
+		while (Count > MAX_TERRAIN_BRICKS) {
+			Leaf last = *Leaves.back();
+			Count -= last.size();
+			Leaves.pop_back();
+			Firsts.pop_back();
+			if (Count >= MAX_TERRAIN_BRICKS) continue;
+			last.resize(MAX_TERRAIN_BRICKS - Count);
+			Append(std::move(last));
+		}
 	}
 
 	void TerrainVolume::Assign(std::vector<TerrainPlacedBrick> bricks) {
@@ -205,23 +245,71 @@ namespace engine::scene {
 		if (bricks.size() > MAX_TERRAIN_BRICKS) bricks.resize(MAX_TERRAIN_BRICKS);
 		for (TerrainPlacedBrick &brick : bricks)
 			if (brick.Signature == 0) brick.Signature = TerrainBrickSignature(*brick.Brick);
-		Placed = std::move(bricks);
+		Leaves.clear();
+		Firsts.clear();
+		Count = 0;
+		Append(std::move(bricks));
+	}
+
+	void TerrainVolume::Replace(std::span<const TerrainPlacedBrick> changes) {
+		if (changes.empty()) return;
+		TerrainVolume made;
+		made.Leaves.reserve(Leaves.size() + 1);
+		made.Firsts.reserve(Leaves.size() + 1);
+		size_t leaf = 0;
+		const auto keep = [&](size_t to) {
+			for (; leaf < to; ++leaf) {
+				made.Count += Leaves[leaf]->size();
+				made.Firsts.push_back(Firsts[leaf]);
+				made.Leaves.push_back(std::move(Leaves[leaf]));
+			}
+		};
+		static const Leaf NONE;
+		for (size_t next = 0; next < changes.size();) {
+			// The leaf the change belongs in, and all others that do.
+			const auto after = std::ranges::upper_bound(Firsts, changes[next].Key);
+			const size_t at = after == Firsts.begin() ? 0 : size_t(after - Firsts.begin()) - 1;
+			keep(std::min(at, Leaves.size()));
+			size_t last = next + 1;
+			while (last < changes.size() && (at + 1 >= Firsts.size() || changes[last].Key < Firsts[at + 1]))
+				++last;
+			const Leaf &old = at < Leaves.size() ? *Leaves[at] : NONE;
+			Leaf mixed;
+			mixed.reserve(old.size() + last - next);
+			auto stays = old.begin();
+			for (; next < last; ++next) {
+				const TerrainPlacedBrick &change = changes[next];
+				for (; stays != old.end() && stays->Key < change.Key; ++stays)
+					mixed.push_back(*stays);
+				if (stays != old.end() && stays->Key == change.Key) ++stays;
+				if (change.Brick == nullptr) continue;
+				mixed.push_back(change);
+				if (change.Signature == 0) mixed.back().Signature = TerrainBrickSignature(*change.Brick);
+			}
+			mixed.insert(mixed.end(), stays, old.end());
+			made.Append(std::move(mixed));
+			leaf = std::min(at + 1, Leaves.size());
+		}
+		keep(Leaves.size());
+		*this = std::move(made);
+		Limit();
+		// Leaves that lost most of theirs are joined, or a search would go over many for few.
+		if (Leaves.size() > 16 && Leaves.size() > Count / (LEAF / 8)) {
+			std::vector<TerrainPlacedBrick> all;
+			all.reserve(Count);
+			for (const TerrainPlacedBrick &brick : Bricks())
+				all.push_back(brick);
+			Assign(std::move(all));
+		}
 	}
 
 	bool TerrainVolume::Touches(const std::array<int32_t, 3> &low, const std::array<int32_t, 3> &high) const {
-		if (Placed.empty()) return false;
+		if (Count == 0) return false;
 		const TerrainBrickKey from = TerrainBrickOf(low[0], low[1], low[2]);
 		const TerrainBrickKey to = TerrainBrickOf(high[0], high[1], high[2]);
-		const auto inside = [&](const TerrainBrickKey &key) {
-			return key.X >= from.X && key.X <= to.X && key.Y >= from.Y && key.Y <= to.Y && key.Z >= from.Z &&
-				   key.Z <= to.Z;
-		};
-		const auto first = std::lower_bound(
-			Placed.begin(), Placed.end(), TerrainBrickKey{from.X, INT32_MIN, INT32_MIN}, ByKey{}
-		);
-		for (auto at = first; at != Placed.end() && at->Key.X <= to.X; ++at)
-			if (inside(at->Key)) return true;
-		return false;
+		bool any = false;
+		EachIn(from, to, [&](const TerrainPlacedBrick &) { return !(any = true); });
+		return any;
 	}
 
 	uint64_t
@@ -229,10 +317,8 @@ namespace engine::scene {
 		const TerrainBrickKey from = TerrainBrickOf(low[0], 0, low[1]);
 		const TerrainBrickKey to = TerrainBrickOf(high[0], 0, high[1]);
 		uint64_t key = 0;
-		auto at = std::lower_bound(
-			Placed.begin(), Placed.end(), TerrainBrickKey{from.X, INT32_MIN, INT32_MIN}, ByKey{}
-		);
-		for (; at != Placed.end() && at->Key.X <= to.X; ++at) {
+		const auto end = Bricks().end();
+		for (auto at = From({from.X, INT32_MIN, INT32_MIN}); at != end && at->Key.X <= to.X; ++at) {
 			if (at->Key.Z < from.Z || at->Key.Z > to.Z) continue;
 			key = TerrainMix(key == 0 ? 1 : key, at->Signature);
 			key = TerrainMix(key, uint64_t(uint32_t(at->Key.X)) << 32 | uint32_t(at->Key.Z));
@@ -245,35 +331,24 @@ namespace engine::scene {
 	uint64_t TerrainVolume::SignatureInBox(
 		const std::array<int32_t, 3> &low, const std::array<int32_t, 3> &high
 	) const {
-		const TerrainBrickKey from = TerrainBrickOf(low[0], low[1], low[2]);
-		const TerrainBrickKey to = TerrainBrickOf(high[0], high[1], high[2]);
 		uint64_t key = 0;
-		auto at = std::lower_bound(Placed.begin(), Placed.end(), from, ByKey{});
-		while (at != Placed.end() && at->Key.X <= to.X) {
-			// Steps over the rows outside the box, as its bricks are few of many.
-			const TerrainBrickKey &here = at->Key;
-			if (here.Y < from.Y || here.Y > to.Y || here.Z < from.Z || here.Z > to.Z) {
-				TerrainBrickKey next{here.X, from.Y, from.Z};
-				if (here.Y > to.Y || (here.Y == to.Y && here.Z > to.Z))
-					next = {here.X + 1, from.Y, from.Z};
-				else if (here.Y >= from.Y)
-					next = {here.X, here.Z > to.Z ? here.Y + 1 : here.Y, from.Z};
-				at = std::lower_bound(at, Placed.end(), next, ByKey{});
-				continue;
+		EachIn(
+			TerrainBrickOf(low[0], low[1], low[2]),
+			TerrainBrickOf(high[0], high[1], high[2]),
+			[&](const TerrainPlacedBrick &brick) {
+				key = TerrainMix(key == 0 ? 1 : key, brick.Signature);
+				key = TerrainMix(key, uint64_t(uint32_t(brick.Key.X)) << 32 | uint32_t(brick.Key.Z));
+				key = TerrainMix(key, uint32_t(brick.Key.Y));
+				if (key == 0) key = 1;
+				return true;
 			}
-			key = TerrainMix(key == 0 ? 1 : key, at->Signature);
-			key = TerrainMix(key, uint64_t(uint32_t(here.X)) << 32 | uint32_t(here.Z));
-			key = TerrainMix(key, uint32_t(here.Y));
-			if (key == 0) key = 1;
-			++at;
-		}
+		);
 		return key;
 	}
 
 	void TerrainVolume::Column(int32_t x, int32_t z, std::vector<int32_t> &heights) const {
-		const auto first =
-			std::lower_bound(Placed.begin(), Placed.end(), TerrainBrickKey{x, INT32_MIN, INT32_MIN}, ByKey{});
-		for (auto at = first; at != Placed.end() && at->Key.X == x; ++at)
+		const auto end = Bricks().end();
+		for (auto at = From({x, INT32_MIN, INT32_MIN}); at != end && at->Key.X == x; ++at)
 			if (at->Key.Z == z) heights.push_back(at->Key.Y);
 	}
 

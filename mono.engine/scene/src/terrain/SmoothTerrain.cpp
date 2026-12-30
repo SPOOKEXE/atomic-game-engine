@@ -382,7 +382,7 @@ namespace engine::scene {
 		// @param before The columns before, of which those no place reaches stay.
 		// @param places The regions that changed.
 		std::vector<detail::TerrainEditedColumn> EditedColumns(
-			std::span<const TerrainPlacedBrick> bricks,
+			const TerrainVolume::Range &bricks,
 			std::span<const detail::TerrainEditedColumn> before,
 			std::span<const std::array<int32_t, 3>> places
 		) {
@@ -1052,20 +1052,11 @@ namespace engine::scene {
 		const TerrainVolume &before, const TerrainVolume &after, std::vector<TerrainBrickKey> &out
 	) {
 		out.clear();
-		const auto old = before.Bricks(), now = after.Bricks();
-		size_t left = 0, right = 0;
-		while (left < old.size() || right < now.size()) {
-			const bool gone = right == now.size() || (left < old.size() && old[left].Key < now[right].Key);
-			const bool fresh = left == old.size() || (right < now.size() && now[right].Key < old[left].Key);
-			if (gone)
-				out.push_back(old[left++].Key);
-			else if (fresh)
-				out.push_back(now[right++].Key);
-			else {
-				if (old[left].Signature != now[right].Signature) out.push_back(now[right].Key);
-				++left, ++right;
+		EachTerrainDifference(
+			before, after, [&](const TerrainPlacedBrick *old, const TerrainPlacedBrick *now) {
+				out.push_back(old != nullptr ? old->Key : now->Key);
 			}
-		}
+		);
 	}
 
 	bool ChangedTerrainArea(
@@ -1398,7 +1389,7 @@ namespace engine::scene {
 		const TerrainSnapshot &water, std::array<double, 3> &low, std::array<double, 3> &high
 	) {
 		if (water.Volume == nullptr || water.Volume->Empty()) return false;
-		const std::span<const TerrainPlacedBrick> bricks = water.Volume->Bricks();
+		const TerrainVolume::Range bricks = water.Volume->Bricks();
 		TerrainBrickKey least = bricks.front().Key, most = least;
 		for (const TerrainPlacedBrick &brick : bricks) {
 			least = {

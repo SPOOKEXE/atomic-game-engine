@@ -286,21 +286,15 @@ namespace engine::scene::detail {
 						if (edits.Bricks == 0) Edited.erase({x, z, y});
 					}
 		};
-		const std::span<const TerrainPlacedBrick> before =
-			Volume != nullptr ? Volume->Bricks() : std::span<const TerrainPlacedBrick>();
-		const std::span<const TerrainPlacedBrick> after =
-			ground.Volume != nullptr ? ground.Volume->Bricks() : std::span<const TerrainPlacedBrick>();
-		auto old = before.begin(), now = after.begin();
-		while (old != before.end() || now != after.end()) {
-			if (now == after.end() || (old != before.end() && old->Key < now->Key))
-				add(*old++, false);
-			else if (old == before.end() || now->Key < old->Key)
-				add(*now++, true);
-			else {
-				if (old->Signature != now->Signature) add(*old, false), add(*now, true);
-				++old, ++now;
+		static const TerrainVolume NONE;
+		EachTerrainDifference(
+			Volume != nullptr ? *Volume : NONE,
+			ground.Volume != nullptr ? *ground.Volume : NONE,
+			[&](const TerrainPlacedBrick *before, const TerrainPlacedBrick *after) {
+				if (before != nullptr) add(*before, false);
+				if (after != nullptr) add(*after, true);
 			}
-		}
+		);
 		Volume = ground.Volume;
 	}
 

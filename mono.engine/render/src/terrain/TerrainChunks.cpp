@@ -72,24 +72,15 @@ namespace engine::render {
 				++Places;
 			}
 			if (volume == Volume) return;
-			static const std::vector<scene::TerrainPlacedBrick> NONE;
-			const auto &before = Volume != nullptr ? Volume->Bricks() : NONE;
-			const auto &after = volume != nullptr ? volume->Bricks() : NONE;
-			auto old = before.begin();
-			auto now = after.begin();
-			while (old != before.end() || now != after.end()) {
-				if (now == after.end() || (old != before.end() && old->Key < now->Key)) {
-					Add(*old++, false);
-				} else if (old == before.end() || now->Key < old->Key) {
-					Add(*now++, true);
-				} else {
-					if (old->Signature != now->Signature) {
-						Add(*old, false);
-						Add(*now, true);
-					}
-					++old, ++now;
+			static const scene::TerrainVolume NONE;
+			scene::EachTerrainDifference(
+				Volume != nullptr ? *Volume : NONE,
+				volume != nullptr ? *volume : NONE,
+				[&](const scene::TerrainPlacedBrick *before, const scene::TerrainPlacedBrick *after) {
+					if (before != nullptr) Add(*before, false);
+					if (after != nullptr) Add(*after, true);
 				}
-			}
+			);
 			Volume = volume;
 		}
 

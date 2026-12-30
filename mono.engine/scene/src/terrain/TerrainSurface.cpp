@@ -524,25 +524,10 @@ namespace engine::scene {
 				const int32_t wide = (CORNER_SIDE - 1) * Step;
 				const TerrainBrickKey from = TerrainBrickOf(low[0], low[1], low[2]);
 				const TerrainBrickKey to = TerrainBrickOf(low[0] + wide, low[1] + wide, low[2] + wide);
-				const std::span<const TerrainPlacedBrick> bricks = Field.Volume->Bricks();
-				const auto seek = [&](auto at, const TerrainBrickKey &key) {
-					return std::ranges::lower_bound(at, bricks.end(), key, {}, &TerrainPlacedBrick::Key);
-				};
-				// They are in order of their keys, so those outside the box are stepped over in
-				// runs.
-				for (auto at = seek(bricks.begin(), from); at != bricks.end() && at->Key.X <= to.X;) {
-					const TerrainBrickKey &key = at->Key;
-					if (key.Y < from.Y)
-						at = seek(at, {key.X, from.Y, from.Z});
-					else if (key.Y > to.Y)
-						at = seek(at, {key.X + 1, from.Y, from.Z});
-					else if (key.Z < from.Z)
-						at = seek(at, {key.X, key.Y, from.Z});
-					else if (key.Z > to.Z)
-						at = seek(at, {key.X, key.Y + 1, from.Z});
-					else
-						Write(*at++, low);
-				}
+				Field.Volume->EachIn(from, to, [&](const TerrainPlacedBrick &brick) {
+					Write(brick, low);
+					return true;
+				});
 			}
 
 			// Writes those corners of a brick that are the chunk's too.

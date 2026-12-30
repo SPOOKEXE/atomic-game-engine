@@ -1272,14 +1272,11 @@ namespace studio {
 		const auto take = [&changed](const engine::scene::TerrainVolume &volume) {
 			std::vector<engine::scene::TerrainPlacedBrick> out;
 			out.reserve(changed.size());
-			const auto placed = volume.Bricks();
 			for (const engine::scene::TerrainBrickKey &key : changed) {
-				const auto at =
-					std::ranges::lower_bound(placed, key, {}, &engine::scene::TerrainPlacedBrick::Key);
-				if (at != placed.end() && at->Key == key)
-					out.push_back(*at);
-				else
-					out.push_back({key, nullptr, 0});
+				const engine::scene::TerrainPlacedBrick *const placed = volume.FindPlaced(key);
+				out.push_back(
+					placed != nullptr ? *placed : engine::scene::TerrainPlacedBrick{key, nullptr, 0}
+				);
 			}
 			return out;
 		};

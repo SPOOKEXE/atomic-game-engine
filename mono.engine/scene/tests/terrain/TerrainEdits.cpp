@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <utility>
 #include <vector>
@@ -238,6 +239,95 @@ TEST_CASE("an edit makes the bricks a walk over every corner makes", "[scene][te
 			// The insides are one brick, held once.
 			CHECK(shared > 0);
 		}
+}
+
+TEST_CASE("bricks put in and taken out a few at a time are those put in at once", "[scene][terrain]") {
+	std::mt19937 random(11);
+	const auto brick = [](uint32_t mark) {
+		auto made = std::make_shared<TerrainBrick>();
+		made->Distance.fill(int8_t(mark % 100));
+		return made;
+	};
+	std::map<TerrainBrickKey, TerrainPlacedBrick> all;
+	TerrainVolume volume;
+	const auto pick = [&](int32_t wide) {
+		const auto part = [&] { return int32_t(random() % uint32_t(wide)) - wide / 2; };
+		return TerrainBrickKey{part(), part(), part()};
+	};
+	for (int round = 0; round < 120; ++round) {
+		INFO("round " << round);
+		const TerrainVolume before = volume;
+		// Grows, then is worn away, with a round now and then that is larger than a leaf.
+		const size_t count = round % 20 == 7 ? 900 : 1 + random() % 40;
+		std::map<TerrainBrickKey, TerrainPlacedBrick> changes;
+		for (size_t index = 0; index < count; ++index) {
+			TerrainBrickKey key = pick(30);
+			const bool goes = round > 70 || random() % 5 == 0;
+			if (goes && !all.empty()) {
+				const auto at = all.lower_bound(key);
+				key = at != all.end() ? at->first : all.begin()->first;
+			}
+			changes[key] = {key, goes ? nullptr : brick(random()), 0};
+		}
+		std::vector<TerrainPlacedBrick> rows;
+		for (const auto &[key, change] : changes) {
+			rows.push_back(change);
+			if (change.Brick == nullptr)
+				all.erase(key);
+			else
+				all[key] = {key, change.Brick, TerrainBrickSignature(*change.Brick)};
+		}
+		volume.Replace(rows);
+		TerrainVolume whole;
+		std::vector<TerrainPlacedBrick> list;
+		for (const auto &[key, placed] : all)
+			list.push_back(placed);
+		whole.Assign(list);
+		REQUIRE(volume.Bricks().size() == all.size());
+		REQUIRE(std::ranges::equal(volume.Bricks(), list, [](const auto &one, const auto &other) {
+			return one.Key == other.Key && one.Brick == other.Brick && one.Signature == other.Signature;
+		}));
+
+		// What differs, with leaves stepped over, is what a look at every brick finds.
+		size_t differs = 0;
+		EachTerrainDifference(before, volume, [&](const auto *old, const auto *now) {
+			const TerrainBrickKey key = old != nullptr ? old->Key : now->Key;
+			CHECK(changes.contains(key));
+			CHECK(before.FindPlaced(key) == old);
+			CHECK(volume.FindPlaced(key) == now);
+			++differs;
+		});
+		size_t apart = 0;
+		for (const auto &[key, change] : changes) {
+			const auto *const old = before.FindPlaced(key), *const now = volume.FindPlaced(key);
+			apart +=
+				(old == nullptr) != (now == nullptr) || (old != nullptr && old->Signature != now->Signature)
+					? 1
+					: 0;
+		}
+		CHECK(differs == apart);
+
+		for (int look = 0; look < 20; ++look) {
+			const TerrainBrickKey a = pick(34), b = pick(34);
+			const TerrainBrickKey from{std::min(a.X, b.X), std::min(a.Y, b.Y), std::min(a.Z, b.Z)};
+			const TerrainBrickKey to{std::max(a.X, b.X), std::max(a.Y, b.Y), std::max(a.Z, b.Z)};
+			std::vector<TerrainBrickKey> found, wanted;
+			volume.EachIn(from, to, [&](const TerrainPlacedBrick &placed) {
+				found.push_back(placed.Key);
+				return true;
+			});
+			for (const auto &[key, placed] : all)
+				if (key.X >= from.X && key.X <= to.X && key.Y >= from.Y && key.Y <= to.Y && key.Z >= from.Z &&
+					key.Z <= to.Z)
+					wanted.push_back(key);
+			REQUIRE(found == wanted);
+			const std::array<int32_t, 3> low{from.X * 16, from.Y * 16, from.Z * 16};
+			const std::array<int32_t, 3> high{to.X * 16 + 15, to.Y * 16 + 15, to.Z * 16 + 15};
+			CHECK(volume.Touches(low, high) == !wanted.empty());
+			CHECK(volume.SignatureInBox(low, high) == whole.SignatureInBox(low, high));
+			CHECK((volume.SignatureInBox(low, high) != 0) == !wanted.empty());
+		}
+	}
 }
 
 TEST_CASE("ground with bricks in it is meshed as a search for each corner has it", "[scene][terrain]") {

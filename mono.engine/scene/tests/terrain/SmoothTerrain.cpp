@@ -781,11 +781,9 @@ TEST_CASE("ground gathered edit by edit is the ground gathered at once", "[scene
 		const auto left = TerrainSnapshotOf(*live).Volume, right = TerrainSnapshotOf(*fresh).Volume;
 		REQUIRE(left->Bricks().size() == right->Bricks().size());
 		CHECK((left->Bricks().size() > 0) == (expected > 0));
-		bool same = true;
-		for (size_t index = 0; index < left->Bricks().size(); ++index)
-			same = same && left->Bricks()[index].Key == right->Bricks()[index].Key &&
-				   left->Bricks()[index].Signature == right->Bricks()[index].Signature;
-		CHECK(same);
+		CHECK(std::ranges::equal(left->Bricks(), right->Bricks(), [](const auto &one, const auto &other) {
+			return one.Key == other.Key && one.Signature == other.Signature;
+		}));
 		const auto chunks = [](ecs::Store &store) {
 			for (int round = 0; round < 200 && StreamTerrain(store, 64) != 0; ++round) {}
 			std::map<std::pair<int32_t, int32_t>, uint64_t> out;

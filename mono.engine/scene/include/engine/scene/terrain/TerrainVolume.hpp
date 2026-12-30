@@ -20,7 +20,9 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -80,13 +82,96 @@ namespace engine::scene {
 
 	// The bricks of a world, in key order. Copying one copies handles, so a worker
 	// keeps a copy and reads it while the world changes its own.
+	//
+	// They lie in leaves of at most `LEAF` that copies share, so a change costs the leaves
+	// it touches and not all that was ever built.
 	class TerrainVolume {
+		using Leaf = std::vector<TerrainPlacedBrick>;
+		static constexpr size_t LEAF = 256;
+
 	  public:
-		const TerrainBrick *Find(const TerrainBrickKey &key) const;
+		// Goes over the bricks in order. Good for as long as its volume stands unchanged.
+		class Iterator {
+		  public:
+			using iterator_concept = std::forward_iterator_tag;
+			using iterator_category = std::forward_iterator_tag;
+			using value_type = TerrainPlacedBrick;
+			using difference_type = std::ptrdiff_t;
+			using pointer = const TerrainPlacedBrick *;
+			using reference = const TerrainPlacedBrick &;
+
+			Iterator() = default;
+			reference operator*() const {
+				return (**At)[Slot];
+			}
+			pointer operator->() const {
+				return &**this;
+			}
+			Iterator &operator++() {
+				if (++Slot == (*At)->size()) ++At, Slot = 0;
+				return *this;
+			}
+			Iterator operator++(int) {
+				const Iterator was = *this;
+				++*this;
+				return was;
+			}
+			bool operator==(const Iterator &) const = default;
+
+			// Steps over a whole leaf that both are at the start of, as nothing in it differs.
+			//
+			// @return False, with neither moved, where they share none.
+			static bool SkipShared(Iterator &one, Iterator &other) {
+				if (one.Slot != 0 || other.Slot != 0 || *one.At != *other.At) return false;
+				++one.At, ++other.At;
+				return true;
+			}
+
+		  private:
+			friend class TerrainVolume;
+			Iterator(const std::shared_ptr<const Leaf> *at, size_t slot) : At(at), Slot(slot) {}
+			const std::shared_ptr<const Leaf> *At = nullptr;
+			size_t Slot = 0;
+		};
+		// All of them, for a loop.
+		class Range {
+		  public:
+			Range(Iterator first, Iterator last, size_t count) : First(first), Last(last), Count(count) {}
+			Iterator begin() const {
+				return First;
+			}
+			Iterator end() const {
+				return Last;
+			}
+			size_t size() const {
+				return Count;
+			}
+			bool empty() const {
+				return Count == 0;
+			}
+			const TerrainPlacedBrick &front() const {
+				return *First;
+			}
+
+		  private:
+			Iterator First, Last;
+			size_t Count;
+		};
+
+		const TerrainBrick *Find(const TerrainBrickKey &key) const {
+			const TerrainPlacedBrick *const placed = FindPlaced(key);
+			return placed != nullptr ? placed->Brick.get() : nullptr;
+		}
+		// The same with its signature, or null.
+		const TerrainPlacedBrick *FindPlaced(const TerrainBrickKey &key) const;
 
 		// Takes these bricks and no others. Of two with one key the first stays.
 		// Past the limit the last ones are dropped.
 		void Assign(std::vector<TerrainPlacedBrick> bricks);
+		// Puts bricks in, or takes them out where the handle is null, and leaves the others.
+		//
+		// @param changes In order of their keys, one for each.
+		void Replace(std::span<const TerrainPlacedBrick> changes);
 
 		// Whether a brick reaches into the box of corners from `low` to `high`,
 		// both included.
@@ -102,16 +187,72 @@ namespace engine::scene {
 		// Adds the heights, in bricks, of the bricks over one square.
 		void Column(int32_t x, int32_t z, std::vector<int32_t> &heights) const;
 
-		std::span<const TerrainPlacedBrick> Bricks() const {
-			return Placed;
+		Range Bricks() const {
+			const auto *const first = Leaves.data();
+			return {{first, 0}, {first + Leaves.size(), 0}, Count};
+		}
+		// The first brick whose key is not less, or the end of `Bricks`.
+		Iterator From(const TerrainBrickKey &key) const;
+		// Calls `visit(brick)` for the bricks from one key to another, both included on every
+		// axis, in order and until it says false. What lies outside is stepped over in runs, as
+		// the bricks of a box are few of many.
+		template <class Visit>
+		void EachIn(const TerrainBrickKey &from, const TerrainBrickKey &to, Visit &&visit) const {
+			const Iterator end = Bricks().end();
+			for (Iterator at = From(from); at != end && at->Key.X <= to.X;) {
+				const TerrainBrickKey &here = at->Key;
+				if (here.Y > to.Y || (here.Y == to.Y && here.Z > to.Z))
+					at = From({here.X + 1, from.Y, from.Z});
+				else if (here.Y < from.Y)
+					at = From({here.X, from.Y, from.Z});
+				else if (here.Z > to.Z)
+					at = From({here.X, here.Y + 1, from.Z});
+				else if (here.Z < from.Z)
+					at = From({here.X, here.Y, from.Z});
+				else if (visit(*at))
+					++at;
+				else
+					return;
+			}
 		}
 		bool Empty() const {
-			return Placed.empty();
+			return Count == 0;
 		}
 
 	  private:
-		std::vector<TerrainPlacedBrick> Placed;
+		// Adds leaves with some bricks in them.
+		void Append(std::vector<TerrainPlacedBrick> bricks);
+		// Drops the last bricks of a world that has too many.
+		void Limit();
+
+		std::vector<std::shared_ptr<const Leaf>> Leaves;
+		// The first key of each, which is all that a search reads of the others.
+		std::vector<TerrainBrickKey> Firsts;
+		size_t Count = 0;
 	};
+
+	// Calls `visit(before, after)` for each brick that differs between two volumes, in key
+	// order, with null for the one that has none there.
+	template <class Visit>
+	void EachTerrainDifference(const TerrainVolume &before, const TerrainVolume &after, Visit &&visit) {
+		auto old = before.Bricks().begin(), now = after.Bricks().begin();
+		const auto oldEnd = before.Bricks().end(), nowEnd = after.Bricks().end();
+		while (old != oldEnd || now != nowEnd) {
+			if (old != oldEnd && now != nowEnd && TerrainVolume::Iterator::SkipShared(old, now)) continue;
+			const TerrainPlacedBrick *const left = old != oldEnd ? &*old : nullptr;
+			const TerrainPlacedBrick *const right = now != nowEnd ? &*now : nullptr;
+			if (right == nullptr || (left != nullptr && left->Key < right->Key)) {
+				visit(left, static_cast<const TerrainPlacedBrick *>(nullptr));
+				++old;
+			} else if (left == nullptr || right->Key < left->Key) {
+				visit(static_cast<const TerrainPlacedBrick *>(nullptr), right);
+				++now;
+			} else {
+				if (left->Signature != right->Signature) visit(left, right);
+				++old, ++now;
+			}
+		}
+	}
 
 	// The brick a corner is in and where in it.
 	//@{
@@ -233,3 +374,7 @@ namespace engine::scene {
 	bool ReadTerrainBrick(core::ByteReader &reader, TerrainBrick &out);
 	//@}
 }
+
+// An iterator is into the volume and not into the range, as with a span.
+template <>
+inline constexpr bool std::ranges::enable_borrowed_range<engine::scene::TerrainVolume::Range> = true;
