@@ -436,6 +436,8 @@ Studio select the planet and press Bake planet in Properties, or open Windows > 
   planet at Stop. A bake whose planet or project is gone is thrown away.
 - The file is `planets/<name>-<number>.planet` in `baked/` of the local store. Publish the content
   to send it to players. Undo needs the older files, so Studio deletes none: delete them by hand.
+  Nor does it clean up as a project is saved or closed, because all projects of the machine share
+  that store and one cannot tell what another still names.
 - `just planet-bake` makes the same file without Studio.
 
 ### Climate
