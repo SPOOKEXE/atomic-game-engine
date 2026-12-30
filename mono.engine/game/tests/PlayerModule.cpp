@@ -28,6 +28,10 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -39,6 +43,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -244,6 +249,83 @@ TEST_CASE(
 	CHECK(Flat(eye.LookVector()).Dot(Flat(root.LookVector())) == Approx(1.0f).margin(1e-3f));
 	CHECK(eye.LookVector().Y == Approx(std::sin(-0.3f)).margin(1e-3f));
 	CHECK((eye.Position - client.Head()).Magnitude() == Approx(12.0f).margin(0.05f));
+}
+
+TEST_CASE(
+	"the default camera stands along the up of its subject and knows no poles", "[game][playermodule]"
+) {
+	using namespace game_player_module_test;
+	Client client;
+	scene::RegisterGravitySystem(client.Systems);
+	client.Frames(60);
+	const CFrame level = client.Eye();
+	REQUIRE(std::abs(level.RightVector().Y) < 1e-6f);
+
+	// Turned over, the picture rolls round with the body, in ticks and not at once.
+	const Entity controller =
+		client.Store.CreateInstance(ecs::Classes::Find(core::Name("GravityController")));
+	client.Store.SetParent(controller, client.Model);
+	scene::GravityController row;
+	const auto turn = [&](const Vector3 &down, const Vector3 &up) {
+		row.Direction = down;
+		client.Store.Set(controller, row);
+		float fastest = 0.0f;
+		for (int frame = 0; frame < 150; ++frame) {
+			const Vector3 look = client.Eye().LookVector();
+			const Vector3 over = client.Eye().UpVector();
+			client.Frames(1);
+			fastest = std::max(
+				{fastest, client.Eye().LookVector().Angle(look), client.Eye().UpVector().Angle(over)}
+			);
+		}
+		CHECK(fastest > 0.05f);
+		CHECK(fastest < 0.13f);
+		CHECK(std::abs(client.Eye().RightVector().Dot(up)) < 1e-3f);
+		CHECK(client.Eye().UpVector().Dot(up) > 0.9f);
+	};
+	turn(Vector3{0.0f, 1.0f, 0.0f}, Vector3{0.0f, -1.0f, 0.0f});
+	turn(Vector3{0.0f, 0.0f, 1.0f}, Vector3{0.0f, 0.0f, -1.0f});
+	client.Store.DestroyInstance(controller);
+	client.Frames(200);
+	CHECK(std::abs(client.Eye().RightVector().Y) < 1e-6f);
+	CHECK(client.Eye().UpVector().Y > 0.9f);
+
+	// On foot over the pole of a planet's axis: the picture never jumps, and follows the walk.
+	constexpr float BALL = 250.0f;
+	scene::PartDesc desc;
+	desc.Frame = CFrame(Vector3{0.0f, 2000.0f, 0.0f});
+	desc.Size = Vector3{BALL * 2, BALL * 2, BALL * 2};
+	desc.Shape = scene::ShapeKind::Sphere;
+	client.Store.SetParent(scene::MakePart(client.Store, desc), scene::WorkspaceOf(client.Store));
+	const Entity planet = client.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+	scene::TerrainPlanet body;
+	body.Position = desc.Frame.Position;
+	body.Radius = BALL;
+	client.Store.Set(planet, body);
+	client.Store.SetParent(planet, scene::TerrainInstanceOf(client.Store));
+	physics::SyncBroadphase(client.Store);
+	const Vector3 beside = (Vector3{0.0f, -1.0f, 0.0f} + Vector3{0.0f, 0.0f, 0.04f}).Unit();
+	client.Store.Set(client.Root, scene::Transform{CFrame(body.Position + beside * (BALL + 1.5f))});
+	client.Store.Set(client.Root, scene::Motion{});
+	client.Frames(200);
+	client.Input().Down.Set(scene::KeyCode::W, true);
+	const Vector3 begun = client.Store.Get<scene::Transform>(client.Root)->Frame.Position;
+	const Vector3 ahead = client.Eye().LookVector();
+	float jump = 0.0f, tilt = 0.0f;
+	for (int frame = 0; frame < 240; ++frame) {
+		const CFrame eye = client.Eye();
+		(void)scene::ApplyLocalIntent(client.Store);
+		client.Frames(1);
+		const Vector3 up =
+			(client.Store.Get<scene::Transform>(client.Root)->Frame.Position - body.Position).Unit();
+		jump = std::max(jump, client.Eye().LookVector().Angle(eye.LookVector()));
+		tilt = std::max(tilt, std::abs(client.Eye().RightVector().Dot(up)));
+	}
+	const Vector3 gone = client.Store.Get<scene::Transform>(client.Root)->Frame.Position - begun;
+	CHECK(gone.Magnitude() > 15.0f);
+	CHECK(gone.Unit().Dot(ahead) > 0.9f);
+	CHECK(jump < 0.01f);
+	CHECK(tilt < 0.002f);
 }
 
 TEST_CASE("a respawn keeps the player's zoom, however far off the last body fell", "[game][playermodule]") {

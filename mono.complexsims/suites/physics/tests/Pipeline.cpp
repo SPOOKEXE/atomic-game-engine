@@ -183,36 +183,39 @@ TEST_CASE("the systems land in the phases the plan names", "[physics][pipeline]"
 
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
-	REQUIRE(scheduler.SystemCount() == 7);
+	REQUIRE(scheduler.SystemCount() == 8);
 
 	scheduler.Tick(store, TICK);
 
 	const auto &timings = scheduler.Timings();
-	REQUIRE(timings.size() == 7);
+	REQUIRE(timings.size() == 8);
 
 	// **World membership before anything reads it**, so storage is skipped
 	// from the first walk - see `scene/WorldMembership.hpp`.
 	CHECK(timings[0].Name == "scene.world-membership");
 	CHECK(timings[0].RunPhase == Phase::PreSimulation);
+	// Before the simulation, or a body asleep on a wall hangs there a tick after it lets go.
+	CHECK(timings[1].Name == "physics.turned-gravity");
+	CHECK(timings[1].RunPhase == Phase::PreSimulation);
 	// **The bake next, and in its own phase.** A mesh a script built this tick
 	// has no collision shape until something makes one, and the broad phase
 	// indexes the collider that names it in the very next phase - see
 	// `scene::RefreshEditableMeshCollision`.
-	CHECK(timings[1].Name == "physics.editable-mesh");
-	CHECK(timings[1].RunPhase == Phase::PreSimulation);
-	CHECK(timings[2].Name == "physics.simulation");
-	CHECK(timings[2].RunPhase == Phase::Simulation);
-	CHECK(timings[3].Name == "physics.contacts");
-	CHECK(timings[3].RunPhase == Phase::PostSimulation);
-	// Pieces come off once the tick's last step is solved.
-	CHECK(timings[4].Name == "physics.destruction");
+	CHECK(timings[2].Name == "physics.editable-mesh");
+	CHECK(timings[2].RunPhase == Phase::PreSimulation);
+	CHECK(timings[3].Name == "physics.simulation");
+	CHECK(timings[3].RunPhase == Phase::Simulation);
+	CHECK(timings[4].Name == "physics.contacts");
 	CHECK(timings[4].RunPhase == Phase::PostSimulation);
+	// Pieces come off once the tick's last step is solved.
+	CHECK(timings[5].Name == "physics.destruction");
+	CHECK(timings[5].RunPhase == Phase::PostSimulation);
 	// And once more after everything, so a late reparent is read from the
 	// change records rather than paid for with a full walk next tick.
-	CHECK(timings[5].Name == "scene.world-membership.late");
-	CHECK(timings[5].RunPhase == Phase::Replication);
-	CHECK(timings[6].Name == "physics.query-record");
+	CHECK(timings[6].Name == "scene.world-membership.late");
 	CHECK(timings[6].RunPhase == Phase::Replication);
+	CHECK(timings[7].Name == "physics.query-record");
+	CHECK(timings[7].RunPhase == Phase::Replication);
 }
 
 TEST_CASE("a scheduled tick integrates before it indexes", "[physics][pipeline]") {
