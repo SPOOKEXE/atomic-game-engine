@@ -8,6 +8,8 @@
 #include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 
 #include <algorithm>
@@ -59,6 +61,18 @@ namespace engine::render {
 		}
 	}
 
+	namespace {
+		// What the renderer drew last, as a script reads it from the camera.
+		scene::CameraGround GroundShown(const Renderer &renderer) {
+			const GroundResidency drawn = renderer.DrawnGround();
+			scene::CameraGround shown;
+			shown.Chunks = int32_t(drawn.Chunks);
+			shown.Waiting = int32_t(drawn.ChunksWaiting);
+			shown.Whole = drawn.Settled;
+			return shown;
+		}
+	}
+
 	SceneTarget RenderCameraTarget(const scene::Camera &lens, const core::Vector2 &displayed) {
 		const bool sized = lens.ImageWidth > 0 && lens.ImageHeight > 0;
 		const double width = sized ? double(lens.ImageWidth) : std::max(1.0, double(displayed.X));
@@ -84,6 +98,9 @@ namespace engine::render {
 	}
 
 	size_t RenderCameras::Render(Renderer &renderer, ecs::Store &store, const RenderCameraFrame &frame) {
+		// The view drawn last is still the displayed one of the frame before.
+		if (const auto *active = store.Resource<scene::ActiveCamera>())
+			scene::NoteCameraGround(store, active->Entity, GroundShown(renderer));
 		if (frame.Owners.empty()) return 0;
 		const bool moved = World != store.Identity() || !std::ranges::equal(Owners, frame.Owners);
 		if (moved) {
@@ -194,6 +211,7 @@ namespace engine::render {
 				std::span<const View>(&view, 1), nothing, frame.Spatial != nullptr ? &spatial : nullptr, false
 			);
 			if (!result.Submitted) continue;
+			scene::NoteCameraGround(store, entry.Instance, GroundShown(renderer));
 			bool published = false;
 			{
 				// The first of a run also makes the pipeline that copies it.

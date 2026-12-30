@@ -851,6 +851,10 @@ namespace engine::scene::part_detail {
 		{"ShowTags", "Tags this camera draws, separated by commas; empty draws everything."},
 		{"HideTags", "Tags this camera leaves out, separated by commas; they win over ShowTags."},
 		{"ViewportSize", "Pixel size of the image this camera is drawn into; zero until something draws it."},
+		{"GroundReady",
+		 "Whether all smooth ground in the last picture was there, as fine as the camera asks for."},
+		{"GroundChunks", "Chunks of smooth ground in the last picture."},
+		{"GroundChunksWaiting", "Chunks of smooth ground still on their way when the last picture was drawn."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
 		{"CameraSubjectAutomatic", "Whether the local player's character supplies CameraSubject."},
@@ -1417,6 +1421,9 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(cameraClass, HideTagsProperty());
 		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
 		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
+		ecs::Classes::Computed(cameraClass, GroundReadyProperty());
+		ecs::Classes::Computed(cameraClass, GroundChunksProperty());
+		ecs::Classes::Computed(cameraClass, GroundChunksWaitingProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");
 		ecs::Classes::Property<&Camera::FarPlane>(cameraClass, "FarPlaneZ");
 		ecs::Classes::Property<&Camera::MaxImageWidth>(cameraClass, "MaxImageWidth");

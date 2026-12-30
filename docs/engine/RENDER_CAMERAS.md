@@ -122,6 +122,44 @@ minimap.ShowTags = "Map, Players"
 still casts its shadow and still shows in mirrors, which have a `TagFilter` of their
 own. Foliage fields and particles do not read these and are always drawn.
 
+## Ground that is not there yet
+
+[Smooth ground](SMOOTH_TERRAIN.md) far off is made while a camera looks at it, and that may take seconds
+on a planet. Every camera says how its last picture stands, the one of the screen too:
+
+| Property | What it says |
+|---|---|
+| `GroundReady` | Whether all of the ground was there, as fine as the camera asks for. False before the first picture. |
+| `GroundChunks` | How many chunks the picture showed. |
+| `GroundChunksWaiting` | How many were still on their way. |
+
+What one camera brings is there for all cameras of the world. So put a small one where a player will
+stand, and move the player when its ground is ready:
+
+```lua
+--!strict
+local planet = workspace.Terrain:WaitForChild("Aurelia") :: TerrainPlanet
+local camera = workspace.CurrentCamera :: Camera
+local place = planet:PointAt(18, -45, 3000)
+local up = workspace:GetUpAt(place)
+local frame = CFrame.lookAlong(place, up:Cross(Vector3.xAxis), up)
+
+local scout = Instance.new("RenderCamera")
+scout.ImageWidth, scout.ImageHeight = 320, 180
+scout.CFrame = frame
+scout.Parent = workspace
+local waited = 0
+while not scout.GroundReady and waited < 5 do
+	waited += task.wait()
+end
+camera:CutTo(frame)
+task.wait(1)
+scout:Destroy()
+```
+
+Destroy it a moment after the move, for what it holds goes with it. `PlanetTravel` of the `Planet` demo
+does all of this. On a server these read false and zero, since nothing is drawn there.
+
 ## What the frame allows
 
 The render pipeline can hold all cameras of a view back. On the `engine.geometry`

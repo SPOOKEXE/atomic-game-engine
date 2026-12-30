@@ -28,6 +28,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
@@ -3040,6 +3041,10 @@ namespace engine::scene {
 		 "Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its "
 		 "host, never saved or sent.",
 		 true},
+		{"scene.CameraGround",
+		 "On a camera a host has drawn: how much of the smooth ground its last picture shows, and whether "
+		 "that is all of it. Answers `Camera.GroundReady`. Never saved or sent.",
+		 true},
 		{"scene.TerrainPad",
 		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers "
 		 "it."},
@@ -4872,6 +4877,8 @@ namespace engine::scene {
 		RegisterUnsaved<PlanetMaps>("scene.PlanetMaps");
 		// Appended for the same reason: what is held until such a map is there.
 		RegisterPlanetWaitComponent();
+		// Appended for the same reason: how much of the ground a camera's picture shows.
+		RegisterUnsaved<CameraGround>("scene.CameraGround");
 	}
 
 	void RegisterSceneClasses() {

@@ -266,6 +266,9 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor CameraSubjectAutomaticProperty();
 	PropertyDescriptor FieldOfViewProperty();
 	PropertyDescriptor ViewportSizeProperty();
+	PropertyDescriptor GroundReadyProperty();
+	PropertyDescriptor GroundChunksProperty();
+	PropertyDescriptor GroundChunksWaitingProperty();
 	PropertyDescriptor GpuParticleLayersProperty();
 	PropertyDescriptor SurfaceEffectProperty();
 	PropertyDescriptor FaceProperty();

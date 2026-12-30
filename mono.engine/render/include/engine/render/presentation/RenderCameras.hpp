@@ -66,7 +66,8 @@ namespace engine::render {
 
 		// Draws every due camera and publishes its picture. Call before the main
 		// frame, with the world presented and the store entered. Returns how many
-		// were drawn; a world with no `RenderCamera` costs one count.
+		// were drawn; a world with no `RenderCamera` costs one count. Each camera
+		// drawn, and the world's active one, is told how much smooth ground it shows.
 		size_t Render(Renderer &renderer, ecs::Store &store, const RenderCameraFrame &frame);
 
 		// Drops every picture, for a world that is going away.

@@ -1,7 +1,9 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
@@ -84,5 +86,11 @@ namespace engine::scene {
 		const size_t count = ResolveRenderPasses(store, camera, own);
 		for (size_t index = 0; index < count && lighting.PassCount < lighting.Passes.size(); ++index)
 			lighting.Passes[lighting.PassCount++] = own[index];
+	}
+
+	void NoteCameraGround(ecs::Store &store, ecs::Entity camera, const CameraGround &shown) {
+		if (!store.Alive(camera) || !store.Has<Camera>(camera)) return;
+		const CameraGround *held = store.Get<CameraGround>(camera);
+		if (held == nullptr || *held != shown) store.Set(camera, shown);
 	}
 }

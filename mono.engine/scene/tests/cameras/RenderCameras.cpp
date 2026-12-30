@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
@@ -122,4 +123,37 @@ TEST_CASE("a snapshot keeps every field of a render pass", "[scene][render-camer
 	CHECK(back->Order == 7);
 	CHECK(back->Parameters[3] == 2.5f);
 	CHECK(back->ParameterMask == 8);
+}
+
+TEST_CASE("a camera tells how much smooth ground its last picture has", "[scene][render-camera]") {
+	Store store = Fresh("camera-ground");
+	const Entity camera = store.CreateInstance(engine::scene::RenderCameraClass(), "Scout");
+	const auto read = [&] {
+		engine::scene::CameraGround ground;
+		REQUIRE(store.GetProperty(camera, Name("GroundReady"), &ground.Whole, sizeof(bool)));
+		REQUIRE(store.GetProperty(camera, Name("GroundChunks"), &ground.Chunks, sizeof(int32_t)));
+		REQUIRE(store.GetProperty(camera, Name("GroundChunksWaiting"), &ground.Waiting, sizeof(int32_t)));
+		return ground;
+	};
+	// Nothing drew it yet.
+	CHECK(read() == engine::scene::CameraGround{});
+
+	engine::scene::CameraGround shown;
+	shown.Chunks = 312, shown.Waiting = 40;
+	engine::scene::NoteCameraGround(store, camera, shown);
+	CHECK(read() == shown);
+	shown.Waiting = 0, shown.Whole = true;
+	engine::scene::NoteCameraGround(store, camera, shown);
+	CHECK(read() == shown);
+
+	// Only a host says so.
+	const bool wanted = false;
+	CHECK_FALSE(store.SetProperty(camera, Name("GroundReady"), &wanted, sizeof(wanted)));
+	// Others than cameras have none, and a camera that is gone is left alone.
+	const Entity pass = AddPass(store, camera, "Grade", 1);
+	engine::scene::NoteCameraGround(store, pass, shown);
+	CHECK_FALSE(store.Has<engine::scene::CameraGround>(pass));
+	store.Destroy(camera);
+	engine::scene::NoteCameraGround(store, camera, shown);
+	CHECK_FALSE(store.Has<engine::scene::CameraGround>(camera));
 }

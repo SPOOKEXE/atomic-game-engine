@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/Interpolation.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 
 namespace engine::scene::part_detail {
@@ -776,6 +777,39 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		return property;
+	}
+
+	namespace {
+		// One read-only number of `CameraGround`; a camera nothing drew yet reads that of a new one.
+		template <auto Member> PropertyDescriptor CameraGroundProperty(std::string_view name) {
+			using Value = std::remove_cvref_t<decltype(std::declval<CameraGround>().*Member)>;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Writable = false;
+			property.Type = std::is_same_v<Value, bool> ? PropertyType::Bool : PropertyType::Int32;
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CameraGround>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
+				const CameraGround *held = store.Get<CameraGround>(camera);
+				*static_cast<Value *>(out) = held == nullptr ? CameraGround{}.*Member : held->*Member;
+				return true;
+			};
+			return property;
+		}
+	}
+
+	PropertyDescriptor GroundReadyProperty() {
+		return CameraGroundProperty<&CameraGround::Whole>("GroundReady");
+	}
+
+	PropertyDescriptor GroundChunksProperty() {
+		return CameraGroundProperty<&CameraGround::Chunks>("GroundChunks");
+	}
+
+	PropertyDescriptor GroundChunksWaitingProperty() {
+		return CameraGroundProperty<&CameraGround::Waiting>("GroundChunksWaiting");
 	}
 
 	namespace {
