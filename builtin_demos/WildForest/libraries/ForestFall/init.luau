@@ -37,14 +37,17 @@ local TOP = 8
 type Fall = { At: number, Half: number, Low: number, Depth: number, Speed: number, Way: { { number } } }
 local LEVEL = TOP - 0.3
 -- Where a fall has landed its water lies a hand over the pool, or the pool would hide its foam.
-local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.08 } }
+-- From its foot on a fall has `DRIFTS` more points, along which its foam floats off.
+local DRIFTS = 3
+local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.085 }, { 16, 0.08 } }
+local THIN = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.085 }, { 11, 0.08 } }
 local FALLS: { Fall } = {
 	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.18, Speed = 1.2, Way = FREE },
 	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.2, Speed = 1.3, Way = FREE },
-	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
+	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = THIN },
 	{ At = 4, Half = 2.9, Low = 0, Depth = 0.26, Speed = 1.5, Way = FREE },
-	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
-	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.08 } } },
+	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.12, Speed = 0.7, Way = THIN },
+	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.085 }, { 16, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
 local SHELF = { Middle = Vector3.new(0, 0, -24), Half = Vector2.new(17, 6.5) }
@@ -55,8 +58,8 @@ local REACH = 44
 -- Stones that fell from the wall: the piece, where it lies, how it is turned, its size and its lean.
 local STONES: { { any } } = {
 	-- At the foot of the falls, where the water breaks on them.
-	{ "block_3", -9.4, 0.1, -3.3, 40, 1.1, 8 }, { "block_2", -6.5, 0.1, -6.1, 110, 1.2, -10 }, { "block_2", 4.7, 0.1, -9.9, 20, 1.5, 6 },
-	{ "block_3", 6.1, -0.1, -8.1, 200, 1.15, -6 }, { "block_3", -3.3, 0.05, -9.8, 75, 1.05, 0 }, { "block_2", 1.1, 0.1, -10.2, 300, 1.05, 12 },
+	{ "block_3", -10.4, 0.1, -2.6, 40, 1.1, 8 }, { "block_2", -6.5, 0.1, -6.1, 110, 1.2, -10 }, { "block_2", 6.9, 0.1, -9, 20, 1.4, 6 },
+	{ "block_3", 3.9, -0.1, -8.9, 200, 1.05, -6 }, { "block_3", -5.2, 0.05, -9.9, 75, 0.95, 0 }, { "block_2", 1.1, 0.1, -10.2, 300, 1.05, 12 },
 	{ "block_1", -1.7, 0, -9.1, 10, 1.2, 0 }, { "block_4", 3.3, 0, -8.7, 60, 1.5, 0 }, { "block_1", 9.6, 0.1, -3.2, 140, 1.4, 0 },
 	-- On the ledges of the stepped fall, so its water breaks and has no straight edge.
 	{ "block_4", 7.7, 5.1, -8.3, 30, 1.1, 0 }, { "block_1", 8.3, 4.95, -7.7, 120, 0.62, 0 }, { "block_4", 8.8, 5.05, -6.9, 200, 1, 0 }, { "block_1", 9.5, 5, -6.5, 75, 0.7, 0 },
@@ -79,6 +82,9 @@ local BUSHES: { { number } } = {
 	{ -80, -1 }, { -72, -1.4 }, { -67, -0.5 }, { -52, -1.6 }, { -48, -0.4 }, { -45, -1.7 }, { -29, -1.2 }, { -14.5, -1.3 }, { -11, -0.4 },
 	{ 20, -1.3 }, { 34, -1.4 }, { 38, -0.4 }, { 62, -1 }, { 67, -0.2 }, { 73, -1 }, { 80, -0.8 },
 }
+
+-- The engine's own sixteen pictures of thrown water, which comes apart as it ages.
+local SPRAY = "engine.Spray"
 
 -- What is painted for the plants of the banks and for those of the rock.
 local BANK, LEDGES, EDGE = "Fall bank", "Fall ledges", "Fall edge"
@@ -187,6 +193,21 @@ end
 local function out(angle: number, metres: number, height: number): Vector3
 	local a, r = math.rad(angle), radius(angle) - metres
 	return Vector3.new(math.sin(a) * r, height, -math.cos(a) * r)
+end
+
+-- Whether a piece of the wall has its own shape already: no corner of its box is rock all the way up.
+local function isRead(wall: BasePart): boolean
+	local only = RaycastParams.new()
+	only.FilterType = "Include"
+	only.FilterDescendantsInstances = { wall }
+	local half = wall.Size / 2
+	for _, corner in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
+		local over = wall.CFrame:PointToWorldSpace(corner * half * 0.98 + Vector3.new(0, half.Y + 1, 0))
+		if workspace:Raycast(over, Vector3.new(0, -1.2, 0), only) == nil then
+			return true
+		end
+	end
+	return false
 end
 
 -- The way each fall takes, from the middle of the shelf's water on.
@@ -429,14 +450,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		local way = wayOf(fall)
 		for index, at in way do
 			-- What has landed opens like a fan and carries its foam a few metres.
-			local after = index - (#way - 2)
-			local wide = if index == 1 then 3 elseif after > 0 then 2 + 0.9 * after else 1.9
+			local after = index - (#way - DRIFTS)
+			local wide = if index == 1 then 3 elseif after > 0 then 2 + 0.8 * after else 1.9
 			table.insert(points, {
 				At = frame:PointToWorldSpace(at),
 				Width = fall.Half * wide,
 				-- In deep water, for a thin and fast sheet would shoot on as clear as glass and foam only where it stops.
 				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else fall.Depth,
-				Speed = if index < 3 then 0.6 elseif after == 0 then 2.6 elseif after == 1 then 1.6 elseif after == 2 then 1.1 else fall.Speed,
+				Speed = if index < 3 then 0.6 elseif after == 0 then 2.6 elseif after == 1 then 2 elseif after == 2 then 1.5 elseif after == 3 then 1.1 else fall.Speed,
 			})
 		end
 		local body = river(`Fall {number}`, points, folder)
@@ -478,14 +499,26 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		part.Anchored = true
 		part.CollisionShape = if string.sub(name, 1, 4) == "wall" then Enum.ShapeKind.Mesh else Enum.ShapeKind.Hull
 		part.MaterialInstance = rock
+		part.CollisionGeometry = part.MeshId
 		part:SetAttribute("Step", "Stone")
 		part.Parent = folder
 		return part
 	end
 	for name in pieces do
 		if string.sub(name, 1, 4) == "wall" then
-			-- Ferns and small green on its ledges, where the water leaves them alone.
-			MaskService:Fill(lay(name, CFrame.identity, 1), LEDGES, 0.8)
+			-- Ferns and small green on its ledges, where the water leaves them alone. Until its mesh has been read a part
+			-- is a box, and paint would lie on that.
+			local wall = lay(name, CFrame.identity, 1)
+			task.spawn(function()
+				for _ = 1, 200 do
+					if isRead(wall) then
+						MaskService:Fill(wall, LEDGES, 0.8)
+						return
+					end
+					task.wait(0.1)
+				end
+				warn(`ForestFall: the mesh of {name} never came, so nothing grows on it`)
+			end)
 		end
 	end
 	for _, stone in STONES do
@@ -494,32 +527,69 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		part.MaterialInstance = if stone[4] < -2 and stone[3] < 1 then drenched else rock
 	end
 
-	-- --- mist ----------------------------------------------------------------
-	-- A fog volume takes the sun whole, whatever stands before it, and would glow in the shade of the wood when the sun
-	-- is low. So its own colour goes down with the sun.
-	local mists = {} :: { FogVolume }
+	-- --- splash -------------------------------------------------------------
+	-- White water thrown up all along each foot, and mist that rises out of it and drifts off. Particles take the sun
+	-- whole, whatever stands before it, and would glow in the shade of the wood when the sun is low. So their own colour
+	-- goes down with it.
+	local thrown = {} :: { ParticleEmitter }
 	local function lit()
 		local high = math.cos((Lighting.ClockTime - 12) / 12 * math.pi) * math.cos(math.rad(Lighting.GeographicLatitude))
-		local share = 0.1 + 0.9 * smooth(0.25, 0.62, high)
-		for _, mist in mists do
-			mist.Color = Color3.new(0.6 * share, 0.8 * share, share)
+		local share = 0.12 + 0.88 * smooth(0.25, 0.62, high)
+		for _, emitter in thrown do
+			emitter.Color = ColorSequence.new(Color3.new(0.8 * share, 0.86 * share, 0.9 * share))
 		end
 	end
-	for _, fall in FALLS do
-		if fall.Half > 0.6 then
-			local foot = fall.Way[#fall.Way - 2]
-			local mist = Instance.new("FogVolume")
-			mist.Name = "Mist"
-			mist.Shape = Enum.VolumeShape.Ellipsoid
-			mist.Bounds = Vector3.new(fall.Half * 2 + 2.4, 2.8, 6)
-			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 2, 0.4)) * CFrame.Angles(0, -math.rad(fall.At), 0)
-			mist.Density = 0.05
-			mist.Extinction = 0.5
-			mist.Falloff = 1
-			mist.NoiseScale = 0.45
-			mist.NoiseStrength = 0.7
-			mist.Parent = folder
-			table.insert(mists, mist)
+	local function throw(foot: BasePart, wide: number, metres: number): ParticleEmitter
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Texture = SPRAY
+		emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid4x4
+		emitter.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
+		emitter.EmissionDirection = Enum.NormalId.Top
+		emitter.Shape = Enum.ParticleEmitterShape.Box
+		emitter.Rotation = NumberRange.new(0, 360)
+		emitter.LightInfluence = 1
+		-- As many for each metre, and as large as the fall is high.
+		emitter.Rate = wide * metres
+		emitter.Parent = foot
+		table.insert(thrown, emitter)
+		return emitter
+	end
+	local function splash(name: string, at: Vector3, angle: number, wide: number, size: number)
+		local foot = Instance.new("Part")
+		foot.Name = name
+		foot.Size = Vector3.new(wide, 0.1, 0.5)
+		foot.CFrame = home * CFrame.new(at) * CFrame.Angles(0, -math.rad(angle), 0)
+		foot.Anchored = true
+		foot.Transparency = 1
+		foot.CanCollide, foot.CanTouch, foot.CanQuery, foot.CastShadow = false, false, false, false
+		foot.Parent = folder
+		local white = throw(foot, wide, 26)
+		white.Lifetime = NumberRange.new(0.45, 0.9)
+		white.Speed = NumberRange.new(0.6 * size, 2.6 * size)
+		white.SpreadAngle = Vector2.new(35, 35)
+		white.Acceleration = Vector3.new(0, -6, 0)
+		white.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35 * size, 0.15 * size), NumberSequenceKeypoint.new(1, 1.1 * size, 0.4 * size) })
+		white.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(0.5, 0.6), NumberSequenceKeypoint.new(1, 1) })
+		white.DepthFade = 0.25
+		local mist = throw(foot, wide, 2.5)
+		mist.Lifetime = NumberRange.new(2.5, 5)
+		mist.Speed = NumberRange.new(0.3 * size, 0.9 * size)
+		mist.SpreadAngle = Vector2.new(50, 50)
+		mist.Drag = 0.4
+		mist.Acceleration = home:VectorToWorldSpace(Vector3.new(0.05, 0.02, 0.12))
+		mist.RotSpeed = NumberRange.new(-10, 10)
+		mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9 * size, 0.3 * size), NumberSequenceKeypoint.new(1, 3.4 * size, 0.9 * size) })
+		mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.8), NumberSequenceKeypoint.new(0.5, 0.9), NumberSequenceKeypoint.new(1, 1) })
+		mist.DepthFade = 1
+	end
+	for number, fall in FALLS do
+		local foot = fall.Way[#fall.Way - DRIFTS]
+		-- Before the sheet, which would hide it.
+		splash(`Splash {number}`, out(fall.At, foot[1] + 0.45, 0.08), fall.At, fall.Half * 2, if fall.Half > 0.6 then 1 else 0.6)
+		-- And a small one on each ledge it strikes on its way down.
+		for index = 1, #fall.Way - DRIFTS - 1, 2 do
+			local ledge = fall.Way[index]
+			splash(`Splash {number} on ledge {index}`, out(fall.At, ledge[1] + 0.2, ledge[2] + 0.05), fall.At, fall.Half * 1.8, 0.5)
 		end
 	end
 	Lighting:GetPropertyChangedSignal("ClockTime"):Connect(lit)
