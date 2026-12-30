@@ -138,6 +138,8 @@ export type Life = {
 	Settle: (self: Life, clock: number, eye: Vector3) -> (),
 	-- The nearest animal of a biome or of one kind: its place, its way ahead, its group's middle, and its kind.
 	Nearest: (self: Life, eye: Vector3, wanted: string?) -> (Vector3?, Vector3, Vector3, Species?),
+	-- The places of all animals of the group that the nearest one belongs to.
+	Group: (self: Life, eye: Vector3, wanted: string?) -> { Vector3 },
 	-- True: nothing shies from the eye, for a picture from near by.
 	Calm: boolean,
 	-- Animals and groups drawn in the last frame.
@@ -452,6 +454,12 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			if water == nil or need.Salt and not sea or need.Fresh and sea then
 				return false
 			end
+			if need.Warm ~= nil then
+				local climate = planet:GetClimateAt(above)
+				if climate == nil or climate.Temperature < need.Warm[1] or climate.Temperature > need.Warm[2] then
+					return false
+				end
+			end
 			if not sea then
 				-- A lake stands higher than the sea: its bed is the ground, and its surface that far over it.
 				local bed = ground:FindGround(above, out * -3000)
@@ -563,7 +571,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			groups += 1
 			local dx, dz = eyeX - herd.OX, eyeZ - herd.OZ
 			local ex, ey, ez = dx * herd.Cos + dz * herd.Sin, eyeY - herd.OY, dz * herd.Cos - dx * herd.Sin
-			local long = species.Length
+			local long = species.Length * species.Size[2]
 			-- Steps down in detail by how large it looks. Those that are there keep theirs a little longer.
 			local nearBy, farOff = math.clamp(long * 14, 6, 45), math.clamp(long * 32, 14, 70)
 			for _, one in herd.Members do
@@ -636,28 +644,51 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		step(clock, 0, eye, 100000)
 	end
 
-	function life.Nearest(_: Life, eye: Vector3, wanted: string?): (Vector3?, Vector3, Vector3, Species?)
-		local best, found, ahead, centre, kind = math.huge, nil :: Vector3?, Vector3.zero, Vector3.zero, nil :: Species?
+	local function nearest(eye: Vector3, wanted: string?): (Herds.Herd?, Herds.Member?)
+		local best, group, animal = math.huge, nil :: Herds.Herd?, nil :: Herds.Member?
 		for _, herd in herds do
 			if wanted ~= nil and wanted ~= biomeOf[herd.Species] and wanted ~= herd.Species.Name then
 				continue
 			end
 			local land = herd.Land
-			local sum = Vector3.zero
-			local hit = false
+			local to = eye - land.Middle
+			local x, y, z = to:Dot(land.Right), to:Dot(land.Up), to:Dot(land.Back)
 			for _, one in herd.Members do
-				local place = land.Middle + land.Right * one.PX + land.Up * one.PY + land.Back * one.PZ
-				sum += place
-				if one.Slot >= 0 and (place - eye).Magnitude < best then
-					best, found, hit, kind = (place - eye).Magnitude, place, true, herd.Species
-					ahead = land.Right * -math.sin(one.Heading) - land.Back * math.cos(one.Heading)
+				local far = (one.PX - x) ^ 2 + (one.PY - y) ^ 2 + (one.PZ - z) ^ 2
+				if one.Slot >= 0 and far < best then
+					best, group, animal = far, herd, one
 				end
 			end
-			if hit then
-				centre = sum / #herd.Members
+		end
+		return group, animal
+	end
+
+	local function placeOf(herd: Herds.Herd, one: Herds.Member): Vector3
+		local land = herd.Land
+		return land.Middle + land.Right * one.PX + land.Up * one.PY + land.Back * one.PZ
+	end
+
+	function life.Group(_: Life, eye: Vector3, wanted: string?): { Vector3 }
+		local herd = nearest(eye, wanted)
+		local places = {}
+		if herd ~= nil then
+			for index, one in herd.Members do
+				places[index] = placeOf(herd, one)
 			end
 		end
-		return found, ahead, centre, kind
+		return places
+	end
+
+	function life.Nearest(_: Life, eye: Vector3, wanted: string?): (Vector3?, Vector3, Vector3, Species?)
+		local herd, one = nearest(eye, wanted)
+		if herd == nil or one == nil then
+			return nil, Vector3.zero, Vector3.zero, nil
+		end
+		local sum, land = Vector3.zero, herd.Land
+		for _, other in herd.Members do
+			sum += placeOf(herd, other)
+		end
+		return placeOf(herd, one), land.Right * -math.sin(one.Heading) - land.Back * math.cos(one.Heading), sum / #herd.Members, herd.Species
 	end
 
 	function life.Destroy(_: Life)

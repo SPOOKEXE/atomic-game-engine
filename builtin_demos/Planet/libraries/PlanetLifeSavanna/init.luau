@@ -10,17 +10,18 @@ local function soft(low: number, high: number, x: number): number
 	return t * t * (3 - 2 * t)
 end
 
--- A red-brown antelope of the open grass. One in a group is the ram, with ringed horns bent like a lyre.
+-- A red-brown antelope as big as an eland, for the grass here is over a metre high and hides what is smaller. One in a
+-- group is the ram, with ringed horns bent like a lyre.
 local Kob: Kinds.Species = {
 	Name = "Savanna Kob",
 	Rig = "Legs",
 	Way = "Herd",
 	PerKm2 = 7,
 	Count = { 7, 18 },
-	Spread = 16,
+	Spread = 20,
 	Roam = 80,
 	Length = 1.5,
-	Size = { 0.86, 1.06 },
+	Size = { 1.25, 1.5 },
 	Speed = { 1.15, 3.2, 12 },
 	Stride = { 1.15, 2.1, 4.2 },
 	Lift = 0.09,

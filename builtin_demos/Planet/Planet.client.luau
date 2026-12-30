@@ -507,7 +507,34 @@ local function showAnimal(name: string, metres: number): boolean
 	local wet = kind.Way == "Swim"
 	aim += up * (if wet then 0 else kind.Length * 0.55)
 	-- Higher from afar, to look over the grass.
-	local low = math.clamp(metres * 0.11, math.min(1.7, kind.Length * 3), 8)
+	local low = math.clamp(metres * 0.11, math.min(2.1, kind.Length * 3), 8)
+	local group = life:Group(place, name)
+	local function plantsNear(where: Vector3, radius: number)
+		return game:GetService("VegetationService"):GetPlantsNear(where, radius, nil, { Ground = false, MaxPlants = 3000 })
+	end
+	local about = plantsNear(aim, math.min(metres + 15, 64))
+	local near = about
+	-- Whether a bush, a trunk or a crown stands between two places.
+	local function hidden(from: Vector3, to: Vector3): boolean
+		local line = to - from
+		local far = line.Magnitude
+		line /= far
+		for index = 1, #about + (if near ~= about then #near else 0) do
+			local plant = about[index] or near[index - #about]
+			local off = plant.Position - from
+			local along = off:Dot(line)
+			if plant.Height > 0.5 and along > -2 and along < far + 1 then
+				local high = (from + line * along - plant.Position):Dot(up) / plant.Height
+				local aside = off - line * along
+				aside -= up * aside:Dot(up)
+				local wide = if plant.Height < 4 or high > 0.45 then 0.25 + plant.Height * 0.42 else 0.3 + plant.Height * 0.03
+				if high < 1.05 and aside.Magnitude < wide then
+					return true
+				end
+			end
+		end
+		return false
+	end
 	local best, spot = -math.huge, eye
 	local side = ahead:Cross(up).Unit
 	for step = 0, 23 do
@@ -527,16 +554,11 @@ local function showAnimal(name: string, metres: number): boolean
 					worth -= 1
 				end
 			end
-			local plants = game:GetService("VegetationService"):GetPlantsNear(at, math.min(metres, 40), nil, { Ground = false, MaxPlants = 300 })
-			for _, plant in plants do
-				if plant.Height > 1 then
-					local to = plant.Position - at
-					local along = to:Dot(line.Unit)
-					local off = to - line.Unit * along
-					if along > -1 and along < line.Magnitude and (off - up * off:Dot(up)).Magnitude < 0.6 + plant.Height * 0.16 then
-						worth -= 1.5
-					end
-				end
+			near = if metres > 45 then plantsNear(at, 25) else about
+			worth -= if hidden(at, aim) then 7 else 0
+			-- The more of the group can be seen the better.
+			for _, other in group do
+				worth += if hidden(at, other + up * kind.Length * 0.6) then 0 else 5 / #group
 			end
 			if worth > best then
 				best, spot = worth, at
