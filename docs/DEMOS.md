@@ -112,6 +112,9 @@ the server or Studio with `--flag demo.attributes=NAME=VALUE,NAME=VALUE`.
 ### Non-Euclidean Tunnels
 <img src="../assets/demos/non-euclidean-tunnels-demo.gif" width="1000px">
 
+### Oasis Wormholes
+<img src="../assets/demos/oasis-wormhole-demo.gif" width="1000px">
+
 ### Particle Flipbook
 <img src="../assets/demos/particle-flipbook-demo.gif" width="1000px">
 
