@@ -942,11 +942,13 @@ TEST_CASE("a property write of the value already there marks nothing", "[scene][
 	store.Observe<Visual>();
 	store.Observe<Bounds>();
 	store.Observe<Collider>();
+	store.Observe<Transform>();
 	const auto writes = [&store] {
 		return std::array{
 			store.ComponentChangeVersion<Visual>(),
 			store.ComponentChangeVersion<Bounds>(),
-			store.ComponentChangeVersion<Collider>()
+			store.ComponentChangeVersion<Collider>(),
+			store.ComponentChangeVersion<Transform>()
 		};
 	};
 	const auto write = [&](std::string_view name, const auto &value) {
@@ -960,6 +962,12 @@ TEST_CASE("a property write of the value already there marks nothing", "[scene][
 	CHECK_FALSE(write("Color", red));
 	CHECK(write("Size", size));
 	CHECK_FALSE(write("Size", size));
+	const CFrame place(Vector3(1.0f, 2.0f, 3.0f));
+	CHECK(write("CFrame", place));
+	CHECK_FALSE(write("CFrame", place));
+	CHECK_FALSE(write("Position", place.Position));
+	CHECK(write("Position", size));
+	CHECK(store.Get<Transform>(part)->Frame.Position == size);
 	CHECK(write("CanCollide", false));
 	CHECK_FALSE(write("CanCollide", false));
 	CHECK(write("CanCollide", true));

@@ -7,6 +7,8 @@
 #include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 
+#include <cstring>
+
 namespace engine::scene::part_detail {
 
 	// Position: the translation of `Transform`, with the rotation kept.
@@ -50,14 +52,16 @@ namespace engine::scene::part_detail {
 	// @param instance The entity.
 	// @param frame    Where it now is.
 	bool PlaceInstance(ecs::Store &store, ecs::Entity instance, const core::CFrame &frame) {
-		if (Transform *transform = store.GetMutable<Transform>(instance)) {
-			transform->Frame = frame;
-			if (PlacingForPicture::Open()) {
-				if (auto *previous = store.GetMutable<PreviousTransform>(instance)) previous->Frame = frame;
-			}
-			return true;
+		const Transform *stands = store.Get<Transform>(instance);
+		if (stands == nullptr) return false;
+		// A script that holds a part where it already is does not have the part's
+		// bounds, contacts, rows and shadows worked out again.
+		if (std::memcmp(&stands->Frame, &frame, sizeof(frame)) != 0)
+			store.GetMutable<Transform>(instance)->Frame = frame;
+		if (PlacingForPicture::Open()) {
+			if (auto *previous = store.GetMutable<PreviousTransform>(instance)) previous->Frame = frame;
 		}
-		return false;
+		return true;
 	}
 
 	// CFrame: the placement itself.
