@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
@@ -438,6 +439,7 @@ namespace engine::script {
 			// by the mirror below.
 			{
 				ENGINE_PROFILE_CAT("read script sources", core::ProfileCategory::Script);
+				ENGINE_DELTA("script.sources.read");
 				MirrorSourcePrograms(Store, Mirrored);
 			}
 			CompileHeldPrograms();
