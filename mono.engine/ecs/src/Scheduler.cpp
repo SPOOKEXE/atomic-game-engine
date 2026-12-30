@@ -41,7 +41,7 @@ namespace engine::ecs {
 			}
 
 		  private:
-			static constexpr uint64_t A_LOOK_NANOSECONDS = 20'000;
+			static constexpr uint64_t A_LOOK_NANOSECONDS = 50'000;
 
 			// Asks for the time without a core only where it decides something, so what
 			// short systems lost before is taken off here as well.

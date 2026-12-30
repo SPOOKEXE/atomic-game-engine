@@ -291,7 +291,7 @@ It counts three kinds of places. The first two need no mark:
 | Name | Rows | New |
 |---|---|---|
 | `ecs.written.NAME` | Writes to an observed component | Entities whose value is not the one it had before |
-| `system.NAME` | Runs of a system that wrote or took over 20 us | Runs that wrote to the world |
+| `system.NAME` | Runs of a system that wrote or took over 50 us | Runs that wrote to the world |
 | `render.*`, `physics.*` and other modules | What the marked place says | What the marked place says |
 
 A system that keeps its result outside the store counts as one that found nothing new. Look at what it does
