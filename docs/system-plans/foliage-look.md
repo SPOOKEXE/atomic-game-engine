@@ -177,7 +177,7 @@ levels have (K14). What comes is whole after the first half, what goes starts th
   Leaf area is twice the density of a crown's ball times the volume swept in it.
 
 One row, 48 bytes: `Position` and `Velocity` (3 floats each), `Leaf` in m² brushed, `Size` of the crown in m, species,
-plant key, mover index, `Kind` (`Enter`, `Brush`, `Leave`, `Land`, `Gust`) and how many rows it stands for. A ring of 2,048,
+plant key, mover index, `Kind` (`Enter`, `Brush`, `Leave`, `Land`, `Gust`) and how many rows it stands for. In a merged row `Leaf` is the sum of them. A ring of 2,048,
 the oldest overwritten and counted. Species is a place in `FoliageContacts.Species`, a list of names
 beside the ring that only grows, so a reader finds its profile by name. At most 256 rows are written a frame.
 It is a resource and no [hook](engine-hooks.md), because sound acts on it.

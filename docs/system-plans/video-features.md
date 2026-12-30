@@ -65,7 +65,7 @@ the plans are targets until a slice measures them, and each plan marks them so.
 | thing | owner | the others |
 |---|---|---|
 | what stands on the ground: rows, keys, hand edits, also a felled tree | the layer that made the row, in [placement](placement-graph.md) or `VegetationLayer` | [plant graph](plant-graph.md) makes only the falling `Model` |
-| "nothing grows under me": `PlantBlockers`, `IsBlocked` | [foliage look](foliage-look.md) | placement keeps the rows and lets them be hidden. What it hands out that decides (trunks, `GetRows`) asks `IsBlocked` |
+| "nothing grows under me": `PlantBlocker`, `IsBlocked` | [foliage look](foliage-look.md) | placement keeps the rows and lets them be hidden. What it hands out that decides (trunks, `GetRows`) asks `IsBlocked` |
 | how a plant leaves, comes back or changes its size step in the picture | foliage look: one way, one time | placement and plant graph use it |
 | land, wear, flow, deposit and the **height of still water** of an endless land, read on the CPU | [layered generation](layered-generation.md) | placement and [water look](water-look.md) read them |
 | roads and pads by square | layered generation, once its paths stand. Until then `TerrainWorks` as it is | placement's `to_road` |
