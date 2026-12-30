@@ -58,8 +58,9 @@ game:GetService("WorldStreamingService").OriginDistance = 1024
 local wood = Wildwood.Grow({ Seed = number("Seed", 7) + 3, Wooded = number("Wooded", 0.7), PatchSize = number("PatchSize", 420), Beach = 5 })
 Wildwood.Sea()
 
--- Under trees the evening is over before the sun is down: here it is the hour when it comes in between the trunks.
-WildSky.Change("Evening", { Hour = 16.88, Sight = 4200, Sun = 2.4, Open = 0.6, Warm = 0.65 })
+-- Under trees the evening is over before the sun is down, and behind the falls it lights nothing. So here it stands where
+-- it shines across them from the right, as low as on an evening: at noon in the far north.
+WildSky.Change("Evening", { Hour = 12.5, Clock = 18.5, Latitude = 76, Sight = 4200, Sun = 2.4, Open = 0.6, Warm = 0.65 })
 local air = script:GetAttribute("Air")
 WildSky.Air(if type(air) == "string" then air else "Noon")
 

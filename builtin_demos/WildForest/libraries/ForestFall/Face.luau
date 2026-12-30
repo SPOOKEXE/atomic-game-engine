@@ -130,8 +130,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	stone *= mix(0.62, 1.75, smoothstep(-0.25, 0.75, i.Normal.y));
 	// Lichen in pale rounds with broken rims, where it is dry.
 	float crust = LookNoise(at * 5.5 + 70.0) * 0.46 + LookNoise(at * 17.0 + 20.0) * 0.32 + LookNoise(at * 61.0) * 0.22;
-	float lichen = smoothstep(0.57, 0.63, crust + 0.30 * (broad - 0.55) + 0.10 * (height - 0.5) + 0.05 * min(i.Normal.y, 0.0));
-	stone = mix(stone, mix(vec3(0.20, 0.215, 0.18), vec3(0.25, 0.225, 0.14), smoothstep(0.6, 0.8, LookNoise(at * 1.3 + 90.0))) * (0.7 + 0.5 * height), 0.5 * lichen);
+	float lichen = smoothstep(0.555, 0.67, crust + 0.30 * (broad - 0.55) + 0.10 * (height - 0.5) + 0.05 * min(i.Normal.y, 0.0));
+	stone = mix(stone, mix(vec3(0.20, 0.215, 0.18), vec3(0.25, 0.225, 0.14), smoothstep(0.6, 0.8, LookNoise(at * 1.3 + 90.0))) * (0.7 + 0.5 * height), 0.42 * lichen);
 
 	// Water fills the pores of rock: it goes dark and its colour deepens, and a film over it shines.
 	float wet = smoothstep(0.05, 0.5, damp + (mid - 0.5) * 0.5 + (0.5 - height) * 0.25);

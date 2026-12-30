@@ -489,7 +489,7 @@ function Senses.ReadLayers()
 	for _, child in world.Terrain:GetChildren() do
 		-- No script is told where the patches of a layer lie, nor which ground is under trees. So one that covers half
 		-- or less of its ground has no say.
-		if child:IsA("TerrainLayer") and child.Cover > 0.5 and child.UnderTrees <= 0 then
+		if child:IsA("TerrainLayer") and (child :: TerrainLayer).Cover > 0.5 and (child :: TerrainLayer).UnderTrees <= 0 then
 			local each = child :: TerrainLayer
 			table.insert(rules, {
 				Index = each.Index,

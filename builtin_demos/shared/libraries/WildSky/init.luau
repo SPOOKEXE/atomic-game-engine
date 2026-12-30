@@ -17,6 +17,8 @@ local WildSky = {}
 export type Sky = {
 	-- 0 to 24.
 	Hour: number?,
+	-- What a clock shows then, for birds and crickets, where the sun was put elsewhere for its light. Else it is `Hour`.
+	Clock: number?,
 	-- Share of the sky under cloud, 0 to 1.
 	Cover: number?,
 	-- Metres after which two thirds of the light is haze.
@@ -300,7 +302,9 @@ local function pass(name: string, source: string, order: number): any
 	return drawn
 end
 
-local now = { Hour = 10, Cover = 0.4, Sight = 12000, Latitude = 40, Seed = 1, Sun = 1, Open = 0, Warm = 0 }
+-- Where the airs are when they do not say.
+local LATITUDE = 40
+local now = { Hour = 10, Clock = 10, Cover = 0.4, Sight = 12000, Latitude = LATITUDE, Seed = 1, Sun = 1, Open = 0, Warm = 0 }
 
 -- What was last set.
 function WildSky.Now(): typeof(now)
@@ -309,6 +313,7 @@ end
 
 -- Sets what is given and keeps the rest. Cheap enough for a slider or a day that passes.
 function WildSky.Set(sky: Sky)
+	now.Clock = sky.Hour or now.Clock
 	for name, value in sky :: any do
 		(now :: any)[name] = value
 	end
@@ -336,8 +341,9 @@ function WildSky.Set(sky: Sky)
 
 	Lighting.GeographicLatitude = now.Latitude
 	Lighting.ClockTime = if night then (now.Hour + 12) % 24 else now.Hour
-	-- What a clock shows, for whoever asks for the time and not for the light.
+	-- The hour of the sun, by night too, and what a clock shows.
 	Lighting:SetAttribute("Hour", now.Hour)
+	Lighting:SetAttribute("Clock", now.Clock)
 	-- The engine's sun fades with its height; this one keeps its strength down to the haze.
 	Lighting.Brightness = power / math.max(toSun.Y, 0.12)
 	Lighting.SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed)
@@ -410,7 +416,7 @@ function WildSky.Air(name: string)
 	local air = AIRS[name]
 	assert(air, `there is no air "{name}"`)
 	-- What an air does not say is as on a clear day, whatever the last one was.
-	local whole = { Sun = 1, Open = 0, Warm = 0 } :: any
+	local whole = { Latitude = LATITUDE, Sun = 1, Open = 0, Warm = 0 } :: any
 	for key, value in air :: any do
 		whole[key] = value
 	end
@@ -453,7 +459,7 @@ end
 function WildSky.SunIn(name: string): Vector3
 	local air = AIRS[name]
 	assert(air, `there is no air "{name}"`)
-	return sunOf(air.Hour or now.Hour, air.Latitude or now.Latitude)
+	return sunOf(air.Hour or now.Hour, air.Latitude or LATITUDE)
 end
 
 -- Opens the exposure where crowns stand over the camera, as an eye does that comes in from a meadow, and in a clearing

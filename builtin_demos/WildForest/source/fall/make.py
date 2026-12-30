@@ -152,7 +152,9 @@ def crown(angle, upper=False):
     edge = top(angle, upper) + 0.55 * rag + 0.1
     for fall in UPPER["falls"] if upper else FALLS:
         across = np.abs(angle - fall["at"]) * math.pi / 180 * radius(angle, upper) / fall["half"]
-        edge = edge + (TOP - 0.62 - fall["low"] + 0.07 * rag - edge) * (1 - smooth(0.9, 1.25, across + 0.15 * rag))
+        # A deep notch has sides that lean back, or thin walls would stand up beside its water.
+        side = 0.95 + 1.1 * fall["low"] / fall["half"] if fall["low"] > 1 else 1.25
+        edge = edge + (TOP - 0.62 - fall["low"] + 0.07 * rag - edge) * (1 - smooth(0.9, side, across + 0.15 * rag))
     return edge
 
 

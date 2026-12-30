@@ -93,6 +93,9 @@ local STONES: { { any } } = {
 	-- Broken off the hill beside the upper rock, one on the other, where the slope is too steep for earth.
 	{ "block_3", 1.3, 11.1, -31.9, 35, 1.7, 10 }, { "block_3", 3.9, 10.6, -31.8, 125, 1.6, -8 }, { "block_2", -0.7, 12.4, -32.7, 70, 1.6, 6 }, { "block_2", 2.6, 13.2, -33.8, 200, 1.7, 5 },
 	{ "block_3", -0.6, 14.3, -33.8, 160, 1.1, -6 }, { "block_1", 4.7, 12.9, -34, 20, 1.7, 0 }, { "block_4", 0.7, 14.5, -34.2, 80, 1.8, 0 }, { "block_1", 0.2, 9.6, -30.3, 110, 1.5, 4 },
+	-- In the lips, so that water parts there and does not go over a straight edge.
+	{ "block_4", -6.35, 6.45, -9.1, 40, 0.8, 0 }, { "block_4", -7.35, 6.5, -8.45, 100, 0.65, 0 }, { "block_4", -0.5, 7.6, -14.75, 15, 1, 0 }, { "block_4", 2.1, 7.62, -14.6, 80, 0.7, 0 }, { "block_4", 3.2, 7.6, -14.3, 140, 0.9, 0 },
+	{ "block_4", -9.5, 15.4, -33, 30, 0.9, 0 },
 	-- They hold the water of the stepped fall in its bed.
 	{ "block_1", 9.15, 4.75, -6, 75, 0.75, 8 }, { "block_1", 7.2, 4.85, -8.3, 190, 0.7, -6 }, { "block_4", 7.75, 2.25, -5, 30, 1.2, 5 }, { "block_3", 6.3, -0.15, -3.6, 65, 0.6, 6 },
 	-- Along the near bank, half sunk, so it has no straight edge.
@@ -296,11 +299,11 @@ local function beside(way: { Vector3 }, x: number, z: number): (number, number)
 	return best, height
 end
 
-local CHANNELS = {} :: { { Way: { Vector3 }, Half: number } }
+local CHANNELS = {} :: { { Way: { Vector3 }, Half: number, Deep: number } }
 for _, fall in FALLS do
 	local way = wayOf(fall)
 	-- Up to the wall only: from there the rock is the bed.
-	table.insert(CHANNELS, { Way = { way[1], way[2], way[3], out(fall.At, -1, LEVEL - fall.Low * smooth(-5, 0, -1)) }, Half = fall.Half })
+	table.insert(CHANNELS, { Way = { way[1], way[2], way[3], out(fall.At, -1, LEVEL - fall.Low * smooth(-5, 0, -1)) }, Half = fall.Half, Deep = if fall.Low > 1 then 1 else 0 })
 end
 
 -- The way of the brook, and the part of it that runs on the hill.
@@ -353,6 +356,8 @@ local function laid(x: number, z: number): number
 		for _, channel in CHANNELS do
 			local off, level = beside(channel.Way, x, z)
 			height = math.min(height, level - 0.5 + 3 * smooth(channel.Half * 0.75, channel.Half + 2.2, off) + 9 * smooth(channel.Half + 2, channel.Half + 3, off))
+			-- Beside a deep notch the mesh leans back, and the ground stays under it as far as it reaches.
+			height -= channel.Deep * smooth(edge - 1.5, edge - 0.5, away) * smooth(edge + 2.4, edge + 1.4, away) * smooth(channel.Half + 4.5, channel.Half + 3, off)
 		end
 	end
 	return height
@@ -541,6 +546,15 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		for x = -12, 12, 6 do
 			bed(SHELF.Middle + Vector3.new(x, LEVEL - 2.4, 0), 6.2 - math.abs(x) * 0.12)
 		end
+		if ground:FindFirstChild("Fall rock") ~= nil then
+			for _, fall in FALLS do
+				for _, side in { -1, 1 } do
+					-- Degrees from the water to where the edge is whole again.
+					local aside = side * math.deg((fall.Half + 1.9) / 13)
+					ground:PaintBall(home:PointToWorldSpace(out(fall.At + aside, -1.6, TOP - 0.4)), 1.9, 15)
+				end
+			end
+		end
 		for index = 1, #RUN - 1 do
 			for step = 0, 3 do
 				bed(RUN[index]:Lerp(RUN[index + 1], step / 4) - Vector3.new(0, 0.3, 0), 1.9)
@@ -717,15 +731,15 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		foot.Transparency = 1
 		foot.CanCollide, foot.CanTouch, foot.CanQuery, foot.CastShadow = false, false, false, false
 		foot.Parent = folder
-		local white = throw(foot, wide, 44, nearer)
-		white.Lifetime = NumberRange.new(0.45, 0.9)
-		white.Speed = NumberRange.new(0.4 * size, 2.2 * size)
-		white.SpreadAngle = Vector2.new(35, 35)
+		local white = throw(foot, wide * 1.25, 60, nearer)
+		white.Lifetime = NumberRange.new(0.35, 0.75)
+		white.Speed = NumberRange.new(0.3 * size, 1.7 * size)
+		white.SpreadAngle = Vector2.new(55, 55)
 		white.Acceleration = Vector3.new(0, -6, 0)
-		white.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4 * size, 0.2 * size), NumberSequenceKeypoint.new(1, 1.7 * size, 0.6 * size) })
-		white.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(0.35, 0.78), NumberSequenceKeypoint.new(1, 1) })
+		white.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4 * size, 0.2 * size), NumberSequenceKeypoint.new(1, 1.35 * size, 0.5 * size) })
+		white.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4), NumberSequenceKeypoint.new(0.4, 0.72), NumberSequenceKeypoint.new(1, 1) })
 		white.DepthFade = 0.7
-		local mist = throw(foot, wide, 7, nearer)
+		local mist = throw(foot, wide, 6, nearer)
 		mist.Lifetime = NumberRange.new(2.5, 5)
 		mist.Speed = NumberRange.new(0.3 * size, 0.9 * size)
 		mist.SpreadAngle = Vector2.new(50, 50)
@@ -733,7 +747,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		mist.Acceleration = home:VectorToWorldSpace(Vector3.new(0.05, 0.02, 0.12))
 		mist.RotSpeed = NumberRange.new(-10, 10)
 		mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.6 * size, 0.4 * size), NumberSequenceKeypoint.new(1, 4.6 * size, 1 * size) })
-		mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.9), NumberSequenceKeypoint.new(0.5, 0.925), NumberSequenceKeypoint.new(1, 1) })
+		mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.94), NumberSequenceKeypoint.new(0.5, 0.955), NumberSequenceKeypoint.new(1, 1) })
 		mist.DepthFade = 1
 	end
 	for number, fall in FALLS do
@@ -787,11 +801,12 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 			VegetationService:Clear(home:PointToWorldSpace(channel.Way[#channel.Way]), channel.Half + 1, wood)
 		end
 	end
-	-- No tree stands on the strip of rock between the shelf's water and the edge.
+	-- No tree stands on the strip of rock between the shelf's water and the edge, and nothing before the upper fall.
 	for _, wood in woods do
 		for _, plant in VegetationService:GetPlantsNear(home:PointToWorldSpace(Vector3.new(0, LEVEL, -21)), 21, wood, { Ground = false }) do
 			local at = home:PointToObjectSpace(plant.Position)
-			if plant.Height > 3 and math.abs(at.X) < 19 and at.Z > -31 then
+			local before = at.X > -11 and at.X < 1 and at.Z < -13
+			if plant.Height > (if before then 0.7 else 3) and math.abs(at.X) < 19 and at.Z > -31 then
 				VegetationService:Clear(plant.Position, 0.05, wood)
 			end
 		end
