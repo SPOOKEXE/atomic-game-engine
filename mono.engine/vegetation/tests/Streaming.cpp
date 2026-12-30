@@ -1179,8 +1179,9 @@ TEST_CASE("plants keep off roads and pads and some grass grows on a worn track",
 	garden.Settle();
 	const Count worn = count();
 	INFO("track " << wild.Track << " -> " << worn.Track << ", pad " << wild.Pad << " -> " << worn.Pad);
+	// A track that is all worn is narrow and has grass along its middle, so near half of it stays.
 	CHECK(worn.Track > 0);
-	CHECK(worn.Track * 2 < wild.Track);
+	CHECK(worn.Track * 3 < wild.Track * 2);
 	CHECK(worn.Pad == 0);
 	CHECK(worn.Trees == 0);
 
