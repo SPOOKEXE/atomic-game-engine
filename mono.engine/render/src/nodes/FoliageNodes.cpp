@@ -266,7 +266,7 @@ namespace engine::render {
 							std::ranges::any_of(source.Terrain->Layers, [](const scene::TerrainLayer &layer) {
 								return layer.UnderTrees > 0.0f;
 							});
-		const scene::PlanetSet &planets = Prepared.CurrentLighting.EnvironmentState.Planets;
+		const scene::PlanetSet &planets = Owner.CurrentLighting().EnvironmentState.Planets;
 		const scene::PlanetSet::Body *const body =
 			planets.Nearest({camera.Eye.X, camera.Eye.Y, camera.Eye.Z});
 		if (State->Foliage->CrownsDue(camera.Eye, body, shaded || covers, shaded)) {

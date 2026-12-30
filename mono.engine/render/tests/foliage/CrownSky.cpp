@@ -6,6 +6,7 @@
 #include "FoliageShapes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "foliage/CrownFrame.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "raytrace/GeometryScene.hpp"
 #include "resources/BuiltInShaders.hpp"
@@ -105,7 +106,11 @@ namespace {
 			scene::PlanetSet &planets = View.Lighting.EnvironmentState.Planets;
 			planets.Count = radius > 0.0f ? 1 : 0;
 			const glm::dvec3 middle = glm::dquat(turn) * glm::dvec3(0.0, -double(radius), 0.0);
-			planets.Bodies[0] = {{middle.x, middle.y, middle.z}, {.Radius = radius, .HasAir = false}};
+			planets.Bodies[0] = {{middle.x, middle.y, middle.z}, {.Radius = radius}};
+			// The sky of a planet is as bright as the sun over it lets it be. No light comes straight from
+			// it.
+			const glm::vec3 down = turn * glm::vec3(0.0f, -1.0f, 0.0f);
+			View.Lighting.Direction = {down.x, down.y, down.z};
 		}
 		void LookFrom(const core::Vector3 &eye, const core::Vector3 &at) {
 			View.CameraFrame = core::CFrame({}, Turn) * core::CFrame::LookAt(eye, at);
@@ -265,31 +270,38 @@ TEST_CASE(
 		core::Vector3 Eye, At;
 	};
 	constexpr std::array PLACES{
-		Place{"in the wood", {-30, 1.7f, 0}, {-32, 0, 0}},
-		Place{"at its edge", {4, 1.7f, 0}, {4, 0, 2}},
-		Place{"in the open", {40, 1.7f, 0}, {42, 0, 0}},
+		Place{"in the wood", {-10, 1.7f, -12}, {-12, 0, -12}},
+		Place{"at its edge", {4, 1.7f, -12}, {4, 0, -10}},
+		Place{"in the open", {40, 1.7f, -12}, {42, 0, -12}},
 		// Drawn by the shader that reads the copy of the map.
-		Place{"on glass in the wood", {-10, 3.0f, 4}, {-10, 1.0f, 4.01f}},
+		Place{"on glass in the wood", {-5, 3.0f, -12}, {-5, 1.0f, -11.99f}},
 	};
+	// Each place is a row of spots.
+	constexpr int SPOTS = 6;
+	constexpr core::Vector3 BESIDE{0.27f, 0.0f, 4.3f};
 	// What is left of the light of each place.
 	const auto shares = [&](const char *name, const glm::quat &turn, float radius) {
-		Wood wood(240, 135, 16, [](const core::Vector3 &at) {
-			return at.X < 0.0f && std::hypot(at.X + 10.0f, at.Z - 4.0f) > 3.0f;
-		});
-		wood.Add({-10, 1, 4}, UPWARDS, {8, 8}, {0.6f, 0.6f, 0.6f}).Transparency = 0.3f;
+		Wood wood(160, 90, 16, [](const core::Vector3 &at) { return at.X < 0.0f; });
+		wood.Add({-5, 1, 0}, UPWARDS, {4, 60}, {0.6f, 0.6f, 0.6f}).Transparency = 0.3f;
 		wood.View.Camera.FieldOfViewRadians = 0.7f;
 		wood.Stand(turn, radius);
+		// The map begins over the middle of the wood and goes on by whole steps from there, or its
+		// coarse texels would fall elsewhere than in the other world.
+		wood.LookFrom({0, 1.7f, 0}, {-2, 0, 0});
+		wood.Settle(0.6f);
 		std::array<double, PLACES.size()> left{};
 		for (size_t place = 0; place < PLACES.size(); ++place) {
-			wood.LookFrom(PLACES[place].Eye, PLACES[place].At);
 			std::array<double, 2> light{};
 			for (const float shade : {0.0f, 0.6f}) {
-				const HdrImage image = wood.Shaded(shade);
-				image.Save(
-					std::string("crowns ") + name + " " + PLACES[place].Name + (shade > 0.0f ? " shaded" : "")
-				);
-				for (const glm::vec4 &pixel : image.Pixels)
-					light[shade > 0.0f] += pixel.g / double(image.Pixels.size());
+				wood.Settle(shade);
+				for (int spot = 0; spot < SPOTS; ++spot) {
+					const core::Vector3 beside = BESIDE * float(spot);
+					wood.LookFrom(PLACES[place].Eye + beside, PLACES[place].At + beside);
+					wood.Draw();
+					const HdrImage image = wood.Capture("image-export");
+					for (const glm::vec4 &pixel : image.Pixels)
+						light[shade > 0.0f] += pixel.g / double(image.Pixels.size() * SPOTS);
+				}
 			}
 			INFO(name << ", " << PLACES[place].Name << ": " << light[0]);
 			CHECK(light[0] > 0.02);
@@ -301,23 +313,31 @@ TEST_CASE(
 		return glm::angleAxis(glm::radians(east), glm::vec3(0, 1, 0)) *
 			   glm::angleAxis(glm::radians(90.0f - north), glm::vec3(1, 0, 0));
 	};
-	const auto flat = shares("flat", {1, 0, 0, 0}, 0.0f);
-	CHECK(flat[0] < 0.4);
-	CHECK(flat[1] < 0.95);
-	CHECK(flat[3] < 0.6);
+	constexpr float RADIUS = 1'000'000.0f;
 	for (const auto &[name, north, east] :
 		 {std::tuple{"near the pole", 87.0f, 20.0f},
 		  {"at 32 north", 32.54f, -61.27f},
 		  {"near the equator", 2.0f, 140.0f},
 		  {"at the other pole", -90.0f, 0.0f}}) {
-		const auto round = shares(name, at(north, east), 1'000'000.0f);
+		const glm::quat turn = at(north, east);
+		// How the wood lies in the map, which is how it has to lie in the flat world: the coarse
+		// texels are wide, and a wood that is turned under them alone changes by a tenth.
+		const glm::dvec3 middle = glm::dquat(turn) * glm::dvec3(0.0, -double(RADIUS), 0.0);
+		const scene::PlanetSet::Body body{{middle.x, middle.y, middle.z}, {.Radius = RADIUS}};
+		const CrownStand stand = CrownStandOf(&body, {}, {});
+		const glm::dvec3 side = turn * glm::vec3(1, 0, 0), along = glm::cross(stand.Across, stand.Up);
+		const double lies = std::atan2(-glm::dot(side, along), glm::dot(side, stand.Across));
+		const auto flat = shares("flat", glm::angleAxis(float(lies), glm::vec3(0, 1, 0)), 0.0f);
+		CHECK(flat[0] < 0.4);
+		CHECK(flat[1] < 0.95);
+		CHECK(flat[3] < 0.6);
+		const auto round = shares(name, turn, RADIUS);
 		for (size_t place = 0; place < PLACES.size(); ++place) {
 			INFO(
 				name << ", " << PLACES[place].Name << ": " << round[place] << ", in a flat world "
 					 << flat[place]
 			);
-			CHECK(round[place] == Catch::Approx(flat[place]).epsilon(0.05));
-			WARN(name << ", " << PLACES[place].Name << ": " << round[place] << ", flat " << flat[place]);
+			CHECK(round[place] == Catch::Approx(flat[place]).epsilon(0.02));
 		}
 	}
 }

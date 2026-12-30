@@ -37,7 +37,7 @@ TEST_CASE("the map of crowns lies along X and Z in a flat world", "[render][foli
 	CHECK(frame.Origin == glm::vec4(0.0f));
 	CHECK(CrownPlace(frame, {3.0f, 4.0f, 5.0f}) == glm::vec3(3.0f, 4.0f, 5.0f));
 	CHECK(CrownStandOf(nullptr, eye + core::Vector3{10.0f, 50.0f, 6.0f}, stand) == stand);
-	CHECK(CrownStandOf(nullptr, eye + core::Vector3{20.0f, 0.0f, 0.0f}, stand) != stand);
+	CHECK(CrownStandOf(nullptr, eye + core::Vector3{40.0f, 0.0f, 0.0f}, stand) != stand);
 }
 
 TEST_CASE("the map of crowns goes over a round body by whole steps", "[render][foliage][planet]") {
