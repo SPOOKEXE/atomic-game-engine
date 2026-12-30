@@ -186,6 +186,19 @@ VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-device
 - [_] Woojer and other audio vests: choice of audio output, and a felt low channel with its own level.
 - [_] OpenXR headsets: stereo picture, controllers with a fallback for unknown ones, then trackers, hands and gaze. First Quest 3 through SteamVR. The 13 headsets with 1 % or more on Steam and the Vive Pro Eye each get a row, tried or "should work". Needs SDL 3.6, as the browser client does.
 
+LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
+- [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
+- [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage-look.md)).
+- [_] Plants give way to what is built and come back, wind keeps their lengths, blasts and bodies push them and leave contact records. A triangle budget for each view.
+- [_] Water: light nets folded by the real surface, waves stirred by bodies and scripts, named waters with physical colour, author's own water looks ([plan](docs/system-plans/water-look.md)).
+- [_] Named looks: colour grade, automatic exposure, zones, cameras and hours ([plan](docs/system-plans/look-and-light.md)).
+- [_] Panorama photos as sky, fill light and sun. Lamps in kelvin and lumens, two-colour haze, rim light.
+- [_] Lenses in millimetres with upright walls, picture layers for an editor, and a check of scale and light in Studio.
+- [_] Sound fields: forests, rivers, shores and rain sound from their places through one bounded mixer node ([plan](docs/system-plans/sound-fields.md)).
+- [_] Sound fields: strikes in batches, script steps, a Studio panel, and `WildSound` moved over.
+- [_] Game feel: springs in batches, a time for each thing, hit stop, feel profiles, comfort settings and a flash limit ([plan](docs/system-plans/game-feel.md)).
+- [_] Game feel: late and early jumps, soft camera follow and shake, painted followers, 10,000 fighters.
+
 PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] improve physics to real-time (look at arxiv papers?)
@@ -201,12 +214,21 @@ DEMOS:
 
 ENGINE:
 - [_] docs/system-plans/prefab-package-system.md
-- [_] docs/system-plans/procedural-generation.md
+- [_] docs/system-plans/procedural-generation.md: what is left of it after the placement graph and layered generation below
 - [_] docs/system-plans/vfx-system.md
 - [_] docs/system-plans/audio-system.md
 - [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
 - [_] prune docs/system-plans/*.md based on what is implemented.
 - [_] create a new docs/engine/*.md based on what is pruned from `docs/system-plans/*.md`. These explain the current implementation. Top of c++/header files point to these relavant document files.
+
+PROCEDURAL WORLDS ([shared rules](docs/system-plans/video-features.md)):
+- [_] Placement graph: rules on paint, meshes and ground that put up to a million things, and run again only where something they read has changed ([plan](docs/system-plans/placement-graph.md)).
+- [_] Placement graph: rocks that keep their dress when moved, tiles round viewers, script and GPU steps, hand edits that last, bake.
+- [_] Layered generation: a kernel for layers that depend on each other, with a map of its running steps in Studio ([plan](docs/system-plans/layered-generation.md)).
+- [_] Layered generation: endless land with wear, rivers and deposit, places and paths over chunk edges, script layers, flight at 300 km/h, live sliders.
+- [_] Plant graph: today's species as graphs with equal plants, steps for shape and dress, a Studio canvas, script steps ([plan](docs/system-plans/plant-graph.md)).
+- [_] Plant graph: branches grown once and drawn many times, cards baked in the engine, forests that age, trees that fall.
+- [_] Shallow braided water over gravel, from the flow of layered generation ([water plan](docs/system-plans/water-look.md), W7).
 
 CHARACTER:
 - [_] gtlf default character (unreal style)
