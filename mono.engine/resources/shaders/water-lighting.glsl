@@ -362,7 +362,7 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 	if (drops > 0.0)
 		strands += (StrandNoise(vec2(channel.y * 33.0, left * 28.0), 28672.0, 203u).w - 0.5) * 0.4 * drops;
 	sheet.Strands = clamp(0.5 + (strands - 0.5) * 1.8, 0.0, 1.0);
-	sheet.White = smoothstep(0.04, 0.4, torn + (strands - 0.5) * 0.5);
+	sheet.White = smoothstep(0.1, 0.42, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
 	// so no strand ends in the air. The thinner it is, the more shows through.
 	float dense = mix(6.0, 2.6, broken) * exp((strands - 0.5) * 11.0 * broken);
