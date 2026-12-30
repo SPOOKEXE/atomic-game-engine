@@ -154,14 +154,14 @@ namespace engine::render {
 		InstanceGroupField(const InstanceGroupField &) = delete;
 		InstanceGroupField &operator=(const InstanceGroupField &) = delete;
 
-		// Brings the points and their rows up to date with what `view` shows of `group`.
-		// False when the device refused.
-		bool Sync(
-			RendererAccess::Impl &state,
-			std::span<SDL_GPUComputePipeline *const> kernels,
-			const View &view,
-			const InstanceGroupView &group
-		);
+		// Notes in `GroupDevice::Next` what has to be sent and written for the points and their
+		// rows to be what `view` shows of `group`. False when the device refused.
+		bool Sync(RendererAccess::Impl &state, const View &view, const InstanceGroupView &group);
+		// Has the next `Sync` send all of it, as what the last one noted never arrived.
+		void Forget();
+		// Writes the rows of `count` points from `first` on, in the pass of every group's.
+		void
+		WriteRows(SDL_GPUCommandBuffer *command, SDL_GPUComputePass *pass, uint32_t first, uint32_t count);
 		void Release(RendererAccess::Impl &state);
 
 		// One mesh as it is drawn, null for one that is not here yet.
@@ -234,21 +234,8 @@ namespace engine::render {
 		bool Reserve(RendererAccess::Impl &state, uint32_t points);
 		bool ResolveMeshes(RendererAccess::Impl &state, const View &view, const InstanceGroupView &group);
 		bool SendTable(RendererAccess::Impl &state);
-		bool SendPoints(
-			RendererAccess::Impl &state,
-			SDL_GPUCommandBuffer *command,
-			const InstanceGroupView &group,
-			std::span<const uint32_t> blocks
-		);
-		void WriteRows(
-			RendererAccess::Impl &state,
-			SDL_GPUCommandBuffer *command,
-			SDL_GPUComputePipeline *kernel,
-			uint32_t first,
-			uint32_t count
-		);
 
-		SDL_GPUBuffer *PointBuffer = nullptr;
+		uint32_t PointsFrom = GroupRoom::NOWHERE;
 		// Where the rows of now are and, once a view asks where they were, those before.
 		std::array<uint32_t, 2> RowsFrom{GroupRoom::NOWHERE, GroupRoom::NOWHERE};
 		// How far each was written, so that no row past the points says anything.
@@ -284,13 +271,30 @@ namespace engine::render {
 		bool Stale = true;
 	};
 
+	// What changed in the groups of a view. It goes to the device in one command buffer, as
+	// each one costs the thread more than all that small groups have to send.
+	struct GroupChanges {
+		// Bytes that stay where they are until they are sent, and where in the room they go.
+		struct Piece {
+			const void *From = nullptr;
+			GroupRoom *To = nullptr;
+			uint32_t At = 0, Bytes = 0;
+		};
+		struct Run {
+			InstanceGroupField *Field = nullptr;
+			uint32_t First = 0, Count = 0;
+		};
+		std::vector<Piece> Pieces;
+		std::vector<Run> Runs;
+	};
+
 	// Every group a renderer holds, and the view being prepared.
 	struct GroupDevice {
 		std::array<SDL_GPUComputePipeline *, size_t(GroupKernel::Count)> Kernels{};
 		bool Tried = false;
 		bool Ready = false;
-		// The instance rows of every group and beside them which mesh each is, and the draws
-		// of every group's meshes.
+		// The instance rows of every group and beside them which mesh each is, the draws of
+		// every group's meshes, and the points as they were handed over.
 		//@{
 		GroupRoom Rows{
 			{uint32_t(sizeof(GpuInstance)), 4},
@@ -298,7 +302,14 @@ namespace engine::render {
 				SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ
 		};
 		GroupRoom Tables{{16}, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ};
+		GroupRoom Points{{uint32_t(scene::INSTANCE_POINT_BYTES)}, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ};
 		//@}
+		GroupChanges Next;
+		// Kept from frame to frame, for changes that are not too big for that.
+		SDL_GPUTransferBuffer *Staging = nullptr;
+		uint32_t StagingBytes = 0;
+		// Command buffers that carried changes, ever.
+		uint64_t Sends = 0;
 		// No point has a skin: a word of ~0 for each row.
 		SDL_GPUBuffer *Skins = nullptr;
 		uint32_t SkinCapacity = 0;
@@ -314,7 +325,7 @@ namespace engine::render {
 		std::array<Shared, size_t(GroupEye::Count)> Lists;
 		Shared Counts, Arguments;
 		// Points and draws of the view's groups.
-		uint32_t Points = 0, Draws = 0;
+		uint32_t Listing = 0, Draws = 0;
 		// A bit for each `GroupEye` that was listed for in this view.
 		uint32_t Listed = 0;
 		bool Has(GroupEye eye) const {

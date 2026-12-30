@@ -2,6 +2,8 @@
 // read. Times say nothing on a busy machine: run it alone with
 // `just bench suite.engine.render.bench.instancegroups`.
 
+#include "groups/InstanceGroups.hpp"
+
 #include "CostDevice.hpp"
 #include "PassCosts.hpp"
 
@@ -169,6 +171,45 @@ BENCH("what a crowd costs as points and as parts", 1) {
 			crowd.Measure(many + "-points" + how, true, moving);
 			// A million parts is more than the draw list is made for.
 			if (count <= 100'000) crowd.Measure(many + "-parts" + how, false, moving);
+		}
+	}
+}
+
+// Herds and flocks are groups of a few points each, all sent anew in every frame.
+BENCH("what many small groups cost that change", 1) {
+	Crowd crowd;
+	crowd.Place(64);
+	const InstanceGroupView one = crowd.Many;
+	const auto &state = RendererAccess::State(crowd.Device.Render);
+	for (const size_t count : {size_t(4), size_t(16), size_t(48)}) {
+		std::vector<InstanceGroupView> groups(count, one);
+		for (size_t at = 0; at < count; ++at)
+			groups[at].Source = ecs::Entity{1000 + at};
+		crowd.Eye.Groups = groups;
+		for (const bool moving : {false, true}) {
+			std::vector<double> calls;
+			for (int frame = 0; frame < 300; ++frame) {
+				if (moving)
+					for (InstanceGroupView &group : groups)
+						group.Blocks[0].Key = ++crowd.Key;
+				bool changed = false;
+				const auto start = std::chrono::steady_clock::now();
+				AddGroups(*state, crowd.Eye, {}, 0, changed);
+				const std::chrono::duration<double, std::micro> took =
+					std::chrono::steady_clock::now() - start;
+				if (frame >= 60) calls.push_back(took.count());
+				bench::Need(
+					crowd.Device.Render.Render({&crowd.Eye, 1}, crowd.Overlay, nullptr, false).Submitted
+				);
+			}
+			std::ranges::sort(calls);
+			std::printf(
+				"%zu groups %s: %.1f us at p50, %.1f at p95\n",
+				count,
+				moving ? "changed" : "still",
+				calls[calls.size() / 2],
+				calls[calls.size() * 95 / 100]
+			);
 		}
 	}
 }

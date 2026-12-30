@@ -444,6 +444,121 @@ TEST_CASE("points that change are drawn anew, and only where they changed", "[re
 	CHECK(DisplayError(stage.Take(Shown::Points, "empty"), nothing) < 0.001f);
 }
 
+// Many groups go to the device together, so what is wrong with one shows in another's rows.
+TEST_CASE("groups that change are sent as one, each to its own place", "[render][groups][gpu]") {
+	GroupStage stage;
+	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	stage.Use(Raster());
+	stage.Sun();
+	std::vector<Group> groups(16);
+	std::vector<InstanceGroupView> views;
+	const auto fill = [&](size_t which, size_t count, float high) {
+		Group &group = groups[which];
+		group.Points.clear();
+		for (size_t at = 0; at < count; ++at)
+			group.Points.push_back(
+				scene::MakeInstancePoint(
+					core::CFrame(
+						{float(which) * 0.8f - 6.0f,
+						 high + float(at % 7) * 0.1f,
+						 float(at % 40) * 0.25f - 5.0f}
+					),
+					{1.0f, 1.0f, 1.0f},
+					{0.05f * float(which + 1), 0.5f, 0.7f}
+				)
+			);
+		group.Finish();
+	};
+	scene::DrawInstance look;
+	look.Texture = core::Name("stage.white");
+	look.HalfExtent = {0.1f, 0.1f, 0.1f};
+	for (size_t which = 0; which < groups.size(); ++which) {
+		look.Mesh = Builtin(which % 2 == 0 ? assets::BuiltinMesh::Cube : assets::BuiltinMesh::Sphere);
+		groups[which].Add(look, 1);
+		groups[which].View.Source = ecs::Entity{900 + which};
+		fill(which, 10 + which * 9, 0.5f);
+	}
+	size_t gone = groups.size();
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	uint64_t sends = 0;
+	// Draws a frame and holds the rows of every group against its points.
+	const auto right = [&](const char *what, uint64_t sent) {
+		views.clear();
+		for (size_t which = 0; which < groups.size(); ++which)
+			if (which != gone) views.push_back(groups[which].View);
+		stage.View.Groups = views;
+		REQUIRE(stage.Draw().Submitted);
+		INFO(what);
+		CHECK(state->Groups->Sends - sends == sent);
+		sends = state->Groups->Sends;
+		size_t wrong = 0;
+		for (size_t which = 0; which < groups.size(); ++which) {
+			if (which == gone) continue;
+			const Group &group = groups[which];
+			const std::vector<uint32_t> words =
+				ReadInstanceGroupRows(stage.Fixture.Render, group.View.Source);
+			REQUIRE(words.size() == group.Points.size() * GPU_INSTANCE_WORDS);
+			for (size_t at = 0; at < group.Points.size(); ++at) {
+				scene::DrawInstance part;
+				REQUIRE(InstancePointRow(group.View, at, part));
+				const core::Vector3 &place = part.Frame.Position;
+				const uint32_t *const row = &words[at * GPU_INSTANCE_WORDS];
+				const core::Vector3 found{
+					std::bit_cast<float>(row[0]), std::bit_cast<float>(row[1]), std::bit_cast<float>(row[2])
+				};
+				wrong += (found - place).Magnitude() > 1e-4f || row[3] != group.Points[at].Colour ? 1 : 0;
+			}
+		}
+		CHECK(wrong == 0);
+	};
+	right("all are new", 1);
+	right("nothing changed", 0);
+	fill(3, 500, 1.0f);
+	fill(9, 4, 0.7f);
+	fill(12, groups[12].Points.size(), 1.2f);
+	right("one grew, one shrank, one moved", 1);
+	right("and nothing after", 0);
+	gone = 5;
+	fill(6, 70, 0.9f);
+	right("one is gone", 1);
+	// Until its room is given back, and somebody else takes it.
+	for (int frame = 0; frame < 250; ++frame)
+		REQUIRE(stage.Draw().Submitted);
+	CHECK(state->Groups->Fields.size() == groups.size() - 1);
+	fill(7, 300, 1.1f);
+	right("another has its room", 1);
+	gone = groups.size();
+	right("it is back", 1);
+	// More than the buffer that stays may hold, and then again little.
+	fill(2, 100'000, 0.4f);
+	right("a crowd", 1);
+	CHECK(state->Groups->StagingBytes < 100'000 * scene::INSTANCE_POINT_BYTES);
+	fill(2, 20, 0.6f);
+	right("and few again", 1);
+	// What never arrived is sent again.
+	for (const auto &field : state->Groups->Fields)
+		field->Forget();
+	right("after the device refused", 1);
+
+	const HdrImage first = stage.Capture("image-export");
+	for (int frame = 0; frame < 3; ++frame)
+		REQUIRE(stage.Draw().Submitted);
+	const HdrImage points = stage.Capture("image-export");
+	points.Save("groups-as-one-points");
+	CHECK(DisplayError(first, points) < 0.001f);
+	stage.View.Groups = {};
+	const size_t own = stage.Rows.size();
+	for (const Group &group : groups)
+		group.AsParts(stage.Rows);
+	for (size_t row = own; row < stage.Rows.size(); ++row)
+		stage.Rows[row].Source = 10'000 + row;
+	for (int frame = 0; frame < 3; ++frame)
+		REQUIRE(stage.Draw().Submitted);
+	const HdrImage parts = stage.Capture("image-export");
+	parts.Save("groups-as-one-parts");
+	CHECK(DisplayError(points, parts) < 0.004f);
+}
+
 TEST_CASE(
 	"points move in the motion image as parts do, by their shader too", "[render][groups][upscale][gpu]"
 ) {

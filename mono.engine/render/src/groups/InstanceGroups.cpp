@@ -4,6 +4,7 @@
 
 #include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -44,6 +45,9 @@ namespace engine::render {
 		constexpr float GROUP_SHADER_REACH = 1.5f;
 		// How far the box of a coarser level may differ from the finest one's.
 		constexpr float LEVEL_BOX_SLACK = 0.25f;
+		// The most that is sent through the buffer that stays, and the least it holds. A crowd
+		// that comes once would leave its size behind.
+		constexpr uint32_t MOST_STAGING_KEPT = 4u << 20, LEAST_STAGING = 64u << 10;
 
 		uint32_t ThreadGroups(uint32_t count) {
 			return (count + GROUP_THREADS - 1) / GROUP_THREADS;
@@ -115,12 +119,14 @@ namespace engine::render {
 			made = MakeBuffer(state, grown[index], capacity * Sizes[index], Usage);
 		if (made && Held > 0) {
 			command = SDL_AcquireGPUCommandBuffer(state.Device);
+			SubmissionRange timing(state.Device, command, "gpu instance group growth");
 			copy = command != nullptr ? SDL_BeginGPUCopyPass(command) : nullptr;
 			for (size_t index = 0; copy != nullptr && index < grown.size(); ++index) {
 				const SDL_GPUBufferLocation from{Buffers[index], 0}, to{grown[index], 0};
 				SDL_CopyGPUBufferToBuffer(copy, &from, &to, Held * Sizes[index], false);
 			}
 			if (copy != nullptr) SDL_EndGPUCopyPass(copy);
+			timing.End();
 			made = command != nullptr && SDL_SubmitGPUCommandBuffer(command) && copy != nullptr;
 		}
 		for (SDL_GPUBuffer *const buffer : made ? Buffers : grown)
@@ -174,7 +180,7 @@ namespace engine::render {
 	// --- One group --------------------------------------------------------------
 
 	void InstanceGroupField::Release(RendererAccess::Impl &state) {
-		if (PointBuffer != nullptr) gpu::ReleaseBuffer(state.Device, std::exchange(PointBuffer, nullptr));
+		state.Groups->Points.Give(state, std::exchange(PointsFrom, GroupRoom::NOWHERE), Capacity);
 		for (uint32_t &from : RowsFrom)
 			state.Groups->Rows.Give(state, std::exchange(from, GroupRoom::NOWHERE), Capacity);
 		state.Groups->Tables.Give(state, std::exchange(TableFrom, GroupRoom::NOWHERE), TableCapacity);
@@ -195,12 +201,8 @@ namespace engine::render {
 			Release(state);
 			Capacity = capacity;
 			RowsFrom[Now] = device.Rows.Take(state, capacity);
-			if (RowsFrom[Now] == GroupRoom::NOWHERE || !MakeBuffer(
-														   state,
-														   PointBuffer,
-														   capacity * uint32_t(scene::INSTANCE_POINT_BYTES),
-														   SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
-													   )) {
+			PointsFrom = device.Points.Take(state, capacity);
+			if (RowsFrom[Now] == GroupRoom::NOWHERE || PointsFrom == GroupRoom::NOWHERE) {
 				Release(state);
 				return false;
 			}
@@ -353,85 +355,32 @@ namespace engine::render {
 				return false;
 			}
 		}
-		if (Table.empty()) return true;
-		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
-		if (command == nullptr) return false;
-		const auto bytes = uint32_t(Table.size() * sizeof(Table[0]));
-		const bool sent = SendBytes(
-			state,
-			command,
-			bytes,
-			[&](std::byte *mapped, SDL_GPUTransferBuffer *staging, SDL_GPUCopyPass *copy) {
-				std::memcpy(mapped, Table.data(), bytes);
-				const SDL_GPUTransferBufferLocation from{staging, 0};
-				const SDL_GPUBufferRegion to{tables[0], TableFrom * uint32_t(sizeof(Table[0])), bytes};
-				gpu::UploadBuffer(copy, &from, &to, false, "instance groups");
-			}
-		);
-		return SDL_SubmitGPUCommandBuffer(command) && sent;
-	}
-
-	bool InstanceGroupField::SendPoints(
-		RendererAccess::Impl &state,
-		SDL_GPUCommandBuffer *command,
-		const InstanceGroupView &group,
-		std::span<const uint32_t> blocks
-	) {
-		size_t bytes = 0;
-		for (const uint32_t block : blocks)
-			bytes += group.Blocks[block].Count() * scene::INSTANCE_POINT_BYTES;
-		if (bytes == 0) return true;
-		return SendBytes(
-			state,
-			command,
-			uint32_t(bytes),
-			[&](std::byte *mapped, SDL_GPUTransferBuffer *staging, SDL_GPUCopyPass *copy) {
-				uint32_t at = 0;
-				for (const uint32_t block : blocks) {
-					const std::vector<scene::InstancePoint> &points = *group.Blocks[block].Points;
-					const auto size = uint32_t(points.size() * scene::INSTANCE_POINT_BYTES);
-					std::memcpy(mapped + at, points.data(), size);
-					const SDL_GPUTransferBufferLocation from{staging, at};
-					const SDL_GPUBufferRegion to{
-						PointBuffer,
-						block * uint32_t(scene::INSTANCE_BLOCK_POINTS * scene::INSTANCE_POINT_BYTES),
-						size
-					};
-					gpu::UploadBuffer(copy, &from, &to, false, "instance groups");
-					at += size;
-				}
-			}
-		);
+		const auto size = uint32_t(sizeof(Table[0]));
+		if (!Table.empty())
+			state.Groups->Next.Pieces.push_back(
+				{Table.data(), &tables, TableFrom * size, uint32_t(Table.size()) * size}
+			);
+		return true;
 	}
 
 	void InstanceGroupField::WriteRows(
-		RendererAccess::Impl &state,
-		SDL_GPUCommandBuffer *command,
-		SDL_GPUComputePipeline *kernel,
-		uint32_t first,
-		uint32_t count
+		SDL_GPUCommandBuffer *command, SDL_GPUComputePass *pass, uint32_t first, uint32_t count
 	) {
-		if (count == 0) return;
-		std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
-		written[0].buffer = state.Groups->Rows[0];
-		written[1].buffer = state.Groups->Rows[1];
-		SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, written.data(), 2);
-		if (pass == nullptr) return;
-		SDL_BindGPUComputePipeline(pass, kernel);
-		SDL_BindGPUComputeStorageBuffers(pass, 0, &PointBuffer, 1);
 		Uniforms.Counts[3] = first;
-		Uniforms.Place[0] = RowsFrom[Now];
+		Uniforms.Place = {RowsFrom[Now], PointsFrom, 0, 0};
 		SDL_PushGPUComputeUniformData(command, 0, &Uniforms, sizeof(Uniforms));
 		SDL_DispatchGPUCompute(pass, ThreadGroups(count), 1, 1);
-		SDL_EndGPUComputePass(pass);
 	}
 
-	bool InstanceGroupField::Sync(
-		RendererAccess::Impl &state,
-		std::span<SDL_GPUComputePipeline *const> kernels,
-		const View &view,
-		const InstanceGroupView &group
-	) {
+	void InstanceGroupField::Forget() {
+		Sent.clear();
+		Table.clear();
+		WrittenAt = WrittenBefore = 0;
+		Written = {Capacity, Capacity};
+	}
+
+	bool
+	InstanceGroupField::Sync(RendererAccess::Impl &state, const View &view, const InstanceGroupView &group) {
 		const auto points = uint32_t(group.Count());
 		if (points == 0 || !Reserve(state, points) || !ResolveMeshes(state, view, group)) return false;
 		const core::Vector3 &place = group.Frame.Position;
@@ -446,15 +395,23 @@ namespace engine::render {
 		const bool fewer = points != Points;
 		if (!moved && !fewer && !Stale && blocks.empty() && WrittenAt != 0) return true;
 
-		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
-		if (command == nullptr) return false;
-		ENGINE_PROFILE_CAT("instance group rows", core::ProfileCategory::Render);
-		const bool sent = SendPoints(state, command, group, blocks);
+		constexpr auto BLOCK = uint32_t(scene::INSTANCE_BLOCK_POINTS);
+		constexpr auto SIZE = uint32_t(scene::INSTANCE_POINT_BYTES);
+		GroupDevice &device = *state.Groups;
+		for (const uint32_t block : blocks) {
+			const std::vector<scene::InstancePoint> &from = *group.Blocks[block].Points;
+			device.Next.Pieces.push_back(
+				{from.data(),
+				 &device.Points,
+				 (PointsFrom + block * BLOCK) * SIZE,
+				 uint32_t(from.size()) * SIZE}
+			);
+		}
 		// What the rows before these held, for whoever asks where a point was. Rows written
 		// twice in a frame are not those of the frame before.
 		bool keep = Asked && WrittenAt != 0 && WrittenAt != state.FrameCounter;
 		if (keep && RowsFrom[1 - Now] == GroupRoom::NOWHERE) {
-			RowsFrom[1 - Now] = state.Groups->Rows.Take(state, Capacity);
+			RowsFrom[1 - Now] = device.Rows.Take(state, Capacity);
 			keep = RowsFrom[1 - Now] != GroupRoom::NOWHERE;
 			Written[1 - Now] = Capacity;
 		}
@@ -464,27 +421,20 @@ namespace engine::render {
 		Uniforms.Turn = turn;
 		Uniforms.Counts[0] = points;
 		Uniforms.Counts[2] = group.Seed;
-		SDL_GPUComputePipeline *const kernel = kernels[size_t(GroupKernel::Rows)];
 		if (whole) {
-			WriteRows(state, command, kernel, 0, std::max(points, Written[Now]));
+			device.Next.Runs.push_back({this, 0, std::max(points, Written[Now])});
 			Written[Now] = points;
 		} else {
-			constexpr auto BLOCK = uint32_t(scene::INSTANCE_BLOCK_POINTS);
 			for (size_t at = 0; at < blocks.size();) {
 				size_t end = at + 1;
 				while (end < blocks.size() && blocks[end] == blocks[end - 1] + 1)
 					++end;
 				const uint32_t first = blocks[at] * BLOCK;
-				WriteRows(
-					state, command, kernel, first, std::min(points, (blocks[end - 1] + 1) * BLOCK) - first
+				device.Next.Runs.push_back(
+					{this, first, std::min(points, (blocks[end - 1] + 1) * BLOCK) - first}
 				);
 				at = end;
 			}
-		}
-		if (!SDL_SubmitGPUCommandBuffer(command) || !sent) {
-			Sent.clear();
-			WrittenAt = WrittenBefore = 0;
-			return false;
 		}
 		Points = points;
 		Sent.resize(group.Blocks.size());
@@ -575,6 +525,102 @@ namespace engine::render {
 			}
 			return device.Ready;
 		}
+
+		// A mapped buffer with all of `pieces` in it, one after the other. The caller gives back
+		// one that is not the device's own.
+		SDL_GPUTransferBuffer *
+		Stage(RendererAccess::Impl &state, GroupDevice &device, std::span<const GroupChanges::Piece> pieces) {
+			// Less than 4 GiB: the rows of as many points would not have found room.
+			uint32_t bytes = 0;
+			for (const GroupChanges::Piece &piece : pieces)
+				bytes += piece.Bytes;
+			SDL_GPUTransferBuffer *staging = device.Staging;
+			if (bytes > device.StagingBytes) {
+				SDL_GPUTransferBufferCreateInfo info{};
+				info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+				const bool kept = bytes <= MOST_STAGING_KEPT;
+				info.size = kept ? std::bit_ceil(std::max(bytes, LEAST_STAGING)) : bytes;
+				staging = gpu::CreateTransferBuffer(state.Device, &info);
+				if (staging == nullptr) return nullptr;
+				if (kept) {
+					if (device.Staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, device.Staging);
+					device.Staging = staging;
+					device.StagingBytes = info.size;
+				}
+			}
+			// Another one behind the same name while the device still reads the last frame's.
+			auto *mapped = static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, staging, true));
+			if (mapped == nullptr) {
+				if (staging != device.Staging) gpu::ReleaseTransferBuffer(state.Device, staging);
+				return nullptr;
+			}
+			for (const GroupChanges::Piece &piece : pieces) {
+				std::memcpy(mapped, piece.From, piece.Bytes);
+				mapped += piece.Bytes;
+			}
+			SDL_UnmapGPUTransferBuffer(state.Device, staging);
+			return staging;
+		}
+
+		void CopyPieces(
+			SDL_GPUCopyPass *copy, SDL_GPUTransferBuffer *staging, std::span<const GroupChanges::Piece> pieces
+		) {
+			uint32_t at = 0;
+			for (const GroupChanges::Piece &piece : pieces) {
+				const SDL_GPUTransferBufferLocation from{staging, at};
+				const SDL_GPUBufferRegion to{(*piece.To)[0], piece.At, piece.Bytes};
+				gpu::UploadBuffer(copy, &from, &to, false, "instance groups");
+				at += piece.Bytes;
+			}
+		}
+
+		// Every group writes rows of its own, so the device waits for none of them.
+		bool WriteRuns(
+			SDL_GPUCommandBuffer *command, GroupDevice &device, std::span<const GroupChanges::Run> runs
+		) {
+			std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
+			written[0].buffer = device.Rows[0];
+			written[1].buffer = device.Rows[1];
+			SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, written.data(), 2);
+			if (pass == nullptr) return false;
+			SDL_BindGPUComputePipeline(pass, device.Kernels[size_t(GroupKernel::Rows)]);
+			SDL_GPUBuffer *const points = device.Points[0];
+			SDL_BindGPUComputeStorageBuffers(pass, 0, &points, 1);
+			for (const GroupChanges::Run &run : runs)
+				run.Field->WriteRows(command, pass, run.First, run.Count);
+			SDL_EndGPUComputePass(pass);
+			return true;
+		}
+
+		// Sends all that `Sync` noted. False when the device refused: then none of it arrived.
+		bool SendChanges(RendererAccess::Impl &state, GroupDevice &device) {
+			const GroupChanges &next = device.Next;
+			if (next.Pieces.empty() && next.Runs.empty()) return true;
+			ENGINE_PROFILE_CAT("instance group rows", core::ProfileCategory::Render);
+			SDL_GPUTransferBuffer *staging = nullptr;
+			if (!next.Pieces.empty()) {
+				staging = Stage(state, device, next.Pieces);
+				if (staging == nullptr) return false;
+			}
+			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
+			bool made = command != nullptr;
+			SubmissionRange timing(state.Device, command, "gpu instance group rows");
+			if (made && staging != nullptr) {
+				SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+				made = copy != nullptr;
+				if (made) {
+					CopyPieces(copy, staging, next.Pieces);
+					SDL_EndGPUCopyPass(copy);
+				}
+			}
+			if (made && !next.Runs.empty()) made = WriteRuns(command, device, next.Runs);
+			timing.End();
+			if (command != nullptr) made = SDL_SubmitGPUCommandBuffer(command) && made;
+			if (staging != nullptr && staging != device.Staging)
+				gpu::ReleaseTransferBuffer(state.Device, staging);
+			++device.Sends;
+			return made;
+		}
 	}
 
 	std::span<const scene::DrawInstance> AddGroups(
@@ -591,7 +637,7 @@ namespace engine::render {
 		GroupDevice &device = *state.Groups;
 		device.Carriers.clear();
 		device.Shown.clear();
-		device.Points = device.Draws = device.Listed = 0;
+		device.Listing = device.Draws = device.Listed = 0;
 		device.FirstRow = uint32_t(rows.size());
 		if (device.Targets.size() <= targetSlot) device.Targets.resize(targetSlot + 1);
 		GroupDevice::Joined &joined = device.Targets[targetSlot];
@@ -600,6 +646,7 @@ namespace engine::render {
 		std::vector<uint32_t> kinds;
 		uint64_t signature = 0;
 		const auto [world, name] = GroupWorldOf(view);
+		std::vector<std::pair<InstanceGroupField *, const InstanceGroupView *>> ready;
 		if (!view.Groups.empty() && LoadGroupKernels(state, device))
 			for (const InstanceGroupView &group : view.Groups) {
 				auto held = std::ranges::find_if(device.Fields, [&](const auto &field) {
@@ -614,21 +661,30 @@ namespace engine::render {
 				}
 				InstanceGroupField &field = **held;
 				field.Shown = state.FrameCounter;
-				if (!field.Sync(state, device.Kernels, view, group)) continue;
-				const size_t first = carriers.size();
-				kinds.clear();
-				field.AppendCarriers(carriers, kinds);
-				if (carriers.size() == first) continue;
-				for (const uint32_t kind : kinds)
-					device.Carriers.push_back({&field, kind});
-				field.Place = {uint32_t(device.Shown.size()), device.Points, device.Draws};
-				device.Points += field.Count();
-				device.Draws += field.Draws();
-				device.Shown.push_back(&field);
-				signature = scene::MixSignature(signature, group.Source.Id);
-				signature = scene::MixSignature(signature, group.Revision);
-				signature = scene::MixSignature(signature, field.Content());
+				if (field.Sync(state, view, group)) ready.push_back({&field, &group});
 			}
+		if (!SendChanges(state, device)) {
+			for (const auto &[field, group] : ready)
+				field->Forget();
+			ready.clear();
+		}
+		device.Next.Pieces.clear();
+		device.Next.Runs.clear();
+		for (const auto &[field, group] : ready) {
+			const size_t first = carriers.size();
+			kinds.clear();
+			field->AppendCarriers(carriers, kinds);
+			if (carriers.size() == first) continue;
+			for (const uint32_t kind : kinds)
+				device.Carriers.push_back({field, kind});
+			field->Place = {uint32_t(device.Shown.size()), device.Listing, device.Draws};
+			device.Listing += field->Count();
+			device.Draws += field->Draws();
+			device.Shown.push_back(field);
+			signature = scene::MixSignature(signature, group->Source.Id);
+			signature = scene::MixSignature(signature, group->Revision);
+			signature = scene::MixSignature(signature, field->Content());
+		}
 		std::erase_if(device.Fields, [&](const auto &field) {
 			if (field->Shown + GROUP_IDLE_FRAMES >= state.FrameCounter) return false;
 			field->Release(state);
@@ -695,6 +751,7 @@ namespace engine::render {
 				return false;
 			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 			if (command == nullptr) return false;
+			SubmissionRange timing(state.Device, command, "gpu instance group skins");
 			const bool sent = SendBytes(
 				state,
 				command,
@@ -706,6 +763,7 @@ namespace engine::render {
 					gpu::UploadBuffer(copy, &from, &to, false, "instance groups");
 				}
 			);
+			timing.End();
 			if (!SDL_SubmitGPUCommandBuffer(command) || !sent) return false;
 			device.SkinCapacity = capacity;
 			return true;
@@ -717,12 +775,12 @@ namespace engine::render {
 			RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, GroupEye eye, const GroupSight &sight
 		) {
 			GroupDevice &device = *state.Groups;
-			if (device.Shown.empty() || device.Points == 0 || device.Draws == 0) return;
+			if (device.Shown.empty() || device.Listing == 0 || device.Draws == 0) return;
 			constexpr SDL_GPUBufferUsageFlags LISTED =
 				SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 			constexpr auto EYES = uint32_t(GroupEye::Count);
 			GroupDevice::Shared &points = device.Lists[size_t(eye)];
-			if (!Hold(state, points, device.Points, 4, LISTED | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
+			if (!Hold(state, points, device.Listing, 4, LISTED | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
 				!Hold(state, device.Counts, uint32_t(device.Shown.size()) * GROUP_LISTS, 4, LISTED) ||
 				!Hold(
 					state,
@@ -832,6 +890,7 @@ namespace engine::render {
 			readback != nullptr ? SDL_AcquireGPUCommandBuffer(State->Device) : nullptr;
 		std::vector<uint32_t> words;
 		if (command != nullptr) {
+			SubmissionRange timing(State->Device, command, "gpu instance group readback");
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUBufferRegion from{
 				State->Groups->Rows[0], (*held)->FirstRow() * uint32_t(sizeof(GpuInstance)), info.size
@@ -839,6 +898,7 @@ namespace engine::render {
 			const SDL_GPUTransferBufferLocation to{readback, 0};
 			SDL_DownloadFromGPUBuffer(copy, &from, &to);
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			SDL_GPUFence *const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			if (fence != nullptr && SDL_WaitForGPUFences(State->Device, true, &fence, 1)) {
 				if (const void *const mapped = SDL_MapGPUTransferBuffer(State->Device, readback, false)) {
@@ -878,6 +938,7 @@ namespace engine::render {
 		for (SDL_GPUBuffer *const buffer :
 			 {state.Groups->Skins, state.Groups->Counts.Buffer, state.Groups->Arguments.Buffer})
 			drop(buffer);
+		if (state.Groups->Staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, state.Groups->Staging);
 		for (SDL_GPUComputePipeline *const pipeline : state.Groups->Kernels)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
 		state.Groups.reset();

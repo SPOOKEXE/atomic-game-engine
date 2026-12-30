@@ -549,6 +549,9 @@ when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
 - Listing for an eye is four compute passes over all groups, whose rows, tables, lists and counts lie in shared
   buffers (`GroupRoom`, `GroupDevice::Lists`). Bind no buffer of one group in those passes: SDL makes the device
   wait wherever a compute pass binds another buffer, which cost 0.7 ms with 23 groups.
+- `InstanceGroupField::Sync` sends nothing. It notes in `GroupDevice::Next` what changed, and `SendChanges` takes that of
+  all groups to the device in one command buffer, one copy pass and one compute pass. A submission costs the thread
+  up to 0.3 ms on a busy machine, more than all the points of small groups.
 - The last word of a point's row is nought where the point is not drawn. `motion-rows.glsl` relies on it.
 
 ## Checking a change
