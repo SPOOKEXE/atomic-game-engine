@@ -127,8 +127,10 @@ local function Files(button: Theme.Button)
 		Theme.Item("New show", nil, function() Desk.Ask({ Op = "New" }) end),
 		Theme.Item("Save", "Ctrl S", function() Desk.Ask({ Op = "Save" }) end),
 		Theme.Item("As text, copy or paste", nil, Sheets.ShowText),
-		Theme.Item("Open the demo's show", nil, function() Desk.Ask({ Op = "Demo" }) end),
 	}
+	for _, entry in Desk.Shows.List do
+		table.insert(items, Theme.Item(`Open {entry.Name}`, "demo", function() Desk.Ask({ Op = "Demo", Name = entry.Id }) end))
+	end
 	for _, name in Desk.Names do
 		table.insert(items, Theme.Item(`Open {name}`, nil, function() Desk.Ask({ Op = "Load", Name = name }) end))
 	end
@@ -457,8 +459,14 @@ function FireworkDesk.Start(options: Options)
 	Stage.Build(options.View, options.Lens)
 	Scale()
 	if options.Still then
-		local size = Theme.Over().AbsoluteSize
-		Stage.Free(0, 0, size.X, size.Y)
+		-- The whole window is the picture, also once it has got its size.
+		local function Whole()
+			local size = Theme.Over().AbsoluteSize
+			Stage.Free(0, 0, size.X, size.Y)
+		end
+		Theme.Over():GetPropertyChangedSignal("AbsoluteSize"):Connect(Whole)
+		Whole()
+		Stage.Named(false)
 		Desk.Hello()
 		RunService.RenderStepped:Connect(Desk.Step)
 		return

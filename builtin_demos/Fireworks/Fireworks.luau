@@ -9,7 +9,7 @@
 --
 -- The show is in `libraries/FireworkShow`: `Document.luau` says what a show is and what an edit
 -- does to it, `Session.luau` has undo and the store, `Playback.luau` fires it to its music and
--- `Starter.luau` is the one the demo opens with. This script owns them. `libraries/FireworkDesk`
+-- `Shows.luau` lists those the demo brings along. This script owns them. `libraries/FireworkDesk`
 -- is the editor, which runs with each player and asks here for every change, so several people
 -- work on one show.
 --
@@ -24,7 +24,8 @@
 --   Preset   1 to 14, or a number of the datasheet such as FW-216: only this one, again and
 --            again, straight up from the middle rack
 --   Every    seconds from one of those to the next, 12 if left out
---   Finale   1: the finale alone
+--   Show     Parade, three minutes and what it opens with, or NightField, half as long
+--   Finale   1: the finale of NightField alone
 --   At       the show stands still at this second
 --   Mode     Walk: begin on the ground
 --   Lights   0: the shells shine and light nothing
@@ -67,6 +68,7 @@ local Shell = require(kit.Shell)
 local Document = require(desk.Document)
 local Playback = require(desk.Playback)
 local Session = require(desk.Session)
+local Shows = require(desk.Shows)
 local Starter = require(desk.Starter)
 local Tracks = require(desk.Tracks)
 
@@ -94,7 +96,10 @@ local function First(): any
 		local entry = Catalogue.Get(tostring(asked)) or Catalogue.Entries[math.clamp(math.floor(tonumber(asked) or 1), 1, #Catalogue.Entries)]
 		return Starter.Only(stock, entry.Id, tonumber(script:GetAttribute("Every")) or 12)
 	end
-	return Starter.Show(stock, Catalogue.Get, tonumber(script:GetAttribute("Finale")) == 1)
+	if tonumber(script:GetAttribute("Finale")) == 1 then
+		return Starter.Show(stock, Catalogue.Get, true)
+	end
+	return (Shows.Get(script:GetAttribute("Show")) or Shows.List[1]).Make(stock, Catalogue.Get)
 end
 
 local playback = Playback.New({ Shell = Shell, Racks = Racks, Work = Catalogue.Get })

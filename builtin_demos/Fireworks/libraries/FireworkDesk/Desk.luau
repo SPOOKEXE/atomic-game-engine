@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Catalogue = require(script.Parent.Parent.FireworkKit.Catalogue)
 local Racks = require(script.Parent.Parent.FireworkKit.Racks)
 local Document = require(script.Parent.Parent.FireworkShow.Document)
+local Shows = require(script.Parent.Parent.FireworkShow.Shows)
 local Tracks = require(script.Parent.Parent.FireworkShow.Tracks)
 
 export type Cue = Document.Cue
@@ -444,6 +445,6 @@ function Desk.Sums(): Sums
 	return sums
 end
 
-Desk.Catalogue, Desk.Racks, Desk.Document, Desk.Tracks = Catalogue, Racks, Document, Tracks
+Desk.Catalogue, Desk.Racks, Desk.Document, Desk.Shows, Desk.Tracks = Catalogue, Racks, Document, Shows, Tracks
 
 return Desk

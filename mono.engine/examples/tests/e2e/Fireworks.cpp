@@ -1,6 +1,7 @@
 // The night field and its shells: one effect each that climbs, bursts into a round of stars
 // with trails along their paths and lamps riding on them, and starts more bursts at its stars.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -76,7 +77,15 @@ namespace {
 		Scheduler Systems;
 		std::shared_ptr<engine::script::Runtime> Runtime;
 
+		// The short show opens with single shells far enough apart to look at each.
 		Field() {
+			engine::core::Flags::Reset();
+			REQUIRE(engine::examples::DeclareFlags());
+			REQUIRE(
+				engine::core::Flags::Set(
+					"demo.attributes", "Show=NightField", engine::core::FlagSource::CommandLine
+				) == engine::core::FlagStatus::Applied
+			);
 			std::string error;
 			const bool loaded = engine::examples::LoadScene(
 				World, Systems, engine::examples::ExamplePath("Fireworks.luau"), error, &Runtime
@@ -85,6 +94,10 @@ namespace {
 			REQUIRE(loaded);
 			REQUIRE(Runtime != nullptr);
 			engine::effects::InstallParticles(World, 1u << 17);
+		}
+
+		~Field() {
+			engine::core::Flags::Reset();
 		}
 
 		// The game's scripts and then the particles, as a client runs them.

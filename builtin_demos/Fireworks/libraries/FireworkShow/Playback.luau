@@ -13,7 +13,7 @@ type Show = Document.Show
 type Cue = Document.Cue
 
 -- More than this many shells at once are too many for the particles: the oldest goes.
-local MOST = 72
+local MOST = 96
 
 export type Work = { Id: string, Preset: any, Lift: number, Burn: number }
 export type Kit = { Shell: any, Racks: any, Work: (id: string) -> Work? }

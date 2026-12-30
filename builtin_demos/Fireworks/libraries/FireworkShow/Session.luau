@@ -5,6 +5,7 @@
 local DataStoreService = game:GetService("DataStoreService")
 
 local Document = require(script.Parent.Document)
+local Shows = require(script.Parent.Shows)
 local Starter = require(script.Parent.Starter)
 type Show = Document.Show
 type Op = Document.Op
@@ -87,8 +88,12 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			Step(Starter.Empty(stock), nil)
 			return true, "a new show", {}
 		elseif kind == "Demo" then
-			Step(Starter.Show(stock, look, false), nil)
-			return true, "the demo's own show", {}
+			local entry = Shows.Get(op.Name)
+			if entry == nil then
+				return false, `there is no show {op.Name}`, {}
+			end
+			Step(entry.Make(stock, look), nil)
+			return true, `opened {entry.Name}`, {}
 		elseif kind == "Save" then
 			local ok, why = Save()
 			return ok, why, {}

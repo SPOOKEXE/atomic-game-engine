@@ -519,7 +519,9 @@ function Shell.Build(preset: Preset): VisualEffect
 				rounds += star.Again[1]
 				event.Repeat, event.Interval = rounds, star.Again[2]
 			end
-			Trails(part, stars, times[burst] * rounds * star.Count, star)
+			-- In a stream most rounds are out before the last ones start.
+			local together = if star.Again ~= nil then math.min(rounds, math.ceil((star.Life[2] + 0.5) / star.Again[2]) + 1) else 1
+			Trails(part, stars, times[burst] * together * star.Count, star)
 			Pops(part, stars, star.Pops)
 			local lamps = star.Lamps
 			if lamps ~= nil then

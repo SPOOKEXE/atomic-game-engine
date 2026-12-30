@@ -1,36 +1,95 @@
 # Fireworks
 
-Fireworks over a night field. Six of the shells are ported from the Godot project FireHazardLabV2,
-and eight are graphs of effects made for this show. How it is made is in
-[the demo's document](../../docs/system-plans/fireworks-demo.md).
+Fireworks over a night field, and an editor to make a show of them. The demo opens with a full
+show of three minutes, plays it, and lets you change all of it while it runs. How the shells are
+made is in [the demo's document](../../docs/system-plans/fireworks-demo.md).
 
-| Key | Does |
+    client --script Fireworks.luau
+
+## The editor
+
+| Part | What it does |
 | --- | --- |
-| Space | sends up the shell that is picked |
-| 1 to 9, 0 | picks one of the first ten |
-| [ and ] | picks the one before or after |
-| F | starts the finale |
-| L | turns the lamps off or on |
-| Arrows | move the mortars |
-| C | clears the sky |
-| Right mouse, W A S D, Q E, Shift | look and fly |
+| Library, on the left | 44 fireworks with a picture of each. Type a name or a number to find one. Drag a card onto the timeline, onto a rack or onto the grass, or press it twice. |
+| Inspector, on the right | Flies the picked firework alone, again and again. Under it are the numbers of what is selected, a tool that puts a sequence of shots over the racks, and the settings of the show. |
+| Timeline | The music, and a lane for each rack. A bar is a firework: the thin line is its way up, the block is from its burst until its last star is out. Drag bars to another time or rack. |
+| Cue list | The same as a table. |
+| Datasheet | Number, name, kind, calibre, height, width, times and approximate cost of each firework and rack, how many the show uses and what they come to. Type into a price to change it for this show. `Copy as CSV` gives it to a spreadsheet. |
+
+`File` opens the two shows the demo brings along, starts an empty one, saves, and shows a show as
+text that can be copied out and pasted back in. A show that is saved lasts as long as the server,
+or longer if the server keeps its data stores on a disk.
+
+Everything goes through the server, so several people can work on one show. Undo is one for all.
+
+## Keys
+
+| Everywhere | |
+| --- | --- |
+| Space | play or pause (P on foot) |
+| Home, End | to the start, to the end |
+| , and . | one beat back or on |
+| Ctrl Z, Ctrl Y | undo, redo |
+| Ctrl S | save |
+| Tab | fly or walk |
+| H | hide the editor and watch |
+| L | lamps of the shells |
+| K | this list |
+
+| Timeline | |
+| --- | --- |
+| Press twice | add the picked firework so that it bursts there |
+| Drag a bar | another time or rack. Alt lets it off the beat. |
+| Drag nothing | select what is inside, with Shift on top of what is |
+| Wheel, Shift wheel, middle mouse | zoom, move |
+| Arrows | half a beat, or a rack up or down |
+| Ctrl C, V, D, A, Delete | copy, paste, duplicate, all, remove |
+
+| Flying | |
+| --- | --- |
+| Right mouse, W A S D, Q E, Shift | look and fly, faster |
 | V, R | next place to watch from, back to the first |
+| Z | go to what is selected |
+| B | a new rack where the pointer is |
+| Press a rack, drag it | select it, move it |
 
-| Number | Shell | What it is |
-| --- | --- | --- |
-| 1 to 6 | gold, silver, gold with a red heart, crossette, star lifetime, comet | the six of the source |
-| 7 | cascade | one star into 5, into 25, into 125, into 625 |
-| 8 | dragon eggs | coals that each go out in a crackle |
-| 9 | brocade willow | gold that hangs in the air and ends in glitter |
-| 10 | saturn | a blue ball in a leaning ring |
-| 11 | palm | thick arms with a flower at each tip |
-| 12 | strobe | white stars that blink |
-| 13 | triple break | bursts three times on its way up |
-| 14 | mine | a fan of stars straight out of the mortar |
+| On foot | |
+| --- | --- |
+| W A S D, Shift, Space | walk, run, jump |
+| 1 to 9, wheel | which firework is in the hand. Pick others in the library while flying. |
+| Click | load it into the rack you look at, at the time of the playhead. While the show plays it is fired and noted down. |
+| F | light one by hand |
+| E | carry the rack, put it down |
+| G, T | a new tube, another kind of rack |
+| [ and ] | lean left or right |
+| X | take the nearest cue out of the rack, or an empty rack away |
+| Q or Escape | free the pointer, click the grass to go on |
 
-The board beside the mortars shows how high each goes and how wide it opens.
+## The shows
 
-`assets/audio` holds synthesized placeholder sounds: `burst.wav` (the burst), `tail.wav` (the late
-fizz) and `split-pop.wav` (a star that breaks up) are files of the source, `thump.wav` (the mortar)
-is made the way the source makes its own in code, and `crackle.wav` is new. Replace them with owned
-recordings when the demo gets real audio; the names stay the same.
+`Midnight Parade` is three minutes in seven acts, about 920 shots with every firework of the
+datasheet in it. `Night Field` is half as long and shows one kind after another before its finale.
+`libraries/FireworkShow/Parade.luau` and `Starter.luau` write them down in beats of the music.
+
+## Costs
+
+The prices are rough guesses in US dollars, from the size of a firework and the work in it. No
+dealer's list is behind them. Put your own into the datasheet, or into `Catalogue.luau`.
+
+## Adding to it
+
+- **A firework:** its numbers go into `libraries/FireworkKit/Assortment.luau`, and one line with
+  its number, name and price into `Catalogue.luau`. Its picture is
+  `assets/image/works/fw-NUMBER.jpg`, 210 by 120.
+- **Music:** put a WAV or MP3 into `assets/audio` and run
+  `uv run --with numpy --with scipy source/music/band.py NAME FILE BPM FIRST_BEAT`. That writes its
+  row and its waveform into `Tracks.luau`, and the inspector lists it.
+
+## Where things are from
+
+- Six shells and the wooden mortar racks are from the Godot project FireHazardLabV2.
+- `burst.wav`, `tail.wav` and `split-pop.wav` are files of that project as well. `thump.wav` and
+  `crackle.wav` are made in code. They are placeholders for recordings.
+- `overture.mp3` and `parade.mp3` are made from sums of sines and noise by the scores in
+  `source/music`.
+- The steps on grass are from Kenney's Impact Sounds, which are in the public domain (CC0).
