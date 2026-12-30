@@ -359,6 +359,22 @@ TEST_CASE(
 					);
 				}
 			}
+			// Four pixels to a metre make this one less than half a pixel wide: too small to
+			// draw, unless it is bright enough to glow.
+			wide.MaxDistance = 0;
+			wide.Origin = {-.05f, .01f, .5f};
+			wide.AxisX = {.1f, 0, 0};
+			wide.AxisY = {0, -.02f, 0};
+			for (const float brightness : {1.0f, 4.0f}) {
+				INFO("brightness " << brightness);
+				wide.LightInfluence = 0;
+				wide.Brightness = brightness;
+				world.Set(picture.Collector, wide);
+				interface.Submit(list, {8, 8}, {8, 8}, world);
+				(void)InterfacePixel(
+					fixture.Render, interface, sampling.Target, true, brightness > 1.0f ? 1 : 0
+				);
+			}
 		}
 	}
 

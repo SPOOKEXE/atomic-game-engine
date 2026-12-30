@@ -111,11 +111,13 @@ TEST_CASE("filled shapes become quads with alpha, rotation and rounded corners",
 		opaque.Transparency = 0.0f;
 		auto invisible = opaque;
 		invisible.Transparency = 1.0f;
-		list.Commands = {opaque, invisible};
+		auto faint = opaque;
+		faint.Transparency = 0.8f;
+		list.Commands = {opaque, invisible, faint};
 		mesh.Build(list, atlas);
 		REQUIRE(mesh.Vertices().size() == 8);
 		CHECK(mesh.Vertices()[0].A == 255);
-		CHECK(mesh.Vertices()[4].A == 0);
+		CHECK(mesh.Vertices()[4].A == 51);
 	}
 	{
 		// A 100 x 20 rectangle centred at (50, 20), turned a quarter turn about its own centre:
@@ -435,6 +437,88 @@ TEST_CASE(
 	CHECK(mesh.Vertices()[0].V == Approx(0.0f));
 	CHECK(mesh.Vertices()[2].U == Approx(0.75f));
 	CHECK(mesh.Vertices()[2].V == Approx(0.5f));
+}
+
+TEST_CASE("what cannot be seen makes no triangles, and all else stays", "[render][interfacemesh]") {
+	GlyphAtlas atlas;
+	InterfaceMesh mesh;
+	using Kind = engine::gui::DrawOperationKind;
+	const auto ranged = [](std::vector<engine::gui::DrawCommand> commands) {
+		engine::gui::DrawList list;
+		list.Commands = std::move(commands);
+		list.CollectorRanges = {{.Collector = {}, .First = 0, .Count = list.Commands.size()}};
+		return list;
+	};
+	const auto quads = [&](const engine::gui::DrawList &list, float density = 1.0f) {
+		mesh.Build(list, atlas, {}, {}, nullptr, nullptr, 0, density);
+		return mesh.Indices().size() / 6;
+	};
+	const auto small = Rectangle(20.0f, 20.0f, 60.0f, 60.0f);
+	const auto wide = Rectangle(10.0f, 10.0f, 100.0f, 100.0f);
+	const auto changed = [&](const auto &change) {
+		auto command = wide;
+		change(command);
+		return command;
+	};
+
+	// One behind a plain rectangle goes, one before it or beside its edge stays.
+	CHECK(quads(ranged({small, wide})) == 1);
+	CHECK(mesh.Vertices()[0].X == Approx(10.0f));
+	CHECK(quads(ranged({wide, small})) == 2);
+	CHECK(quads(ranged({Rectangle(5.0f, 20.0f, 60.0f, 60.0f), wide})) == 2);
+	// The same edge is the same pixel, but only where edges are on whole pixels.
+	CHECK(quads(ranged({wide, wide})) == 1);
+	CHECK(quads(ranged({wide, wide}), 1.5f) == 2);
+	CHECK(quads(ranged({small, wide}), 1.5f) == 1);
+	// What reaches past its own bounds does so when it is hidden too.
+	auto turned = Rectangle(12.0f, 12.0f, 96.0f, 96.0f);
+	turned.Rotation = 45.0f;
+	CHECK(quads(ranged({turned, wide})) == 2);
+
+	// What lets something through, or not the whole of it is drawn, covers nothing.
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Transparency = 0.1f; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Gradient = 0; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Rotation = 10.0f; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Shader = engine::core::Name("toon"); })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Clip.Max.X = 70.0f; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Spatial = true; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.CornerRadius = 20.0f; })})) > 2);
+
+	// Clipped away, or see-through with nothing that could change that.
+	CHECK(quads(ranged({changed([](auto &c) {
+			  c.Clip = Rect{Vector2{200.0f, 0.0f}, Vector2{300.0f, 90.0f}};
+		  })})) == 0);
+	CHECK(quads(ranged({changed([](auto &c) { c.Transparency = 1.0f; })})) == 0);
+	CHECK(mesh.Batches().empty());
+
+	// A range keeps its picture while another changes, so it is not covered from outside.
+	auto split = ranged({small, wide});
+	split.CollectorRanges = {
+		{.Collector = {}, .First = 0, .Count = 1}, {.Collector = {}, .First = 1, .Count = 1}
+	};
+	CHECK(quads(split) == 2);
+
+	// Nor does a cover reach past where a group or a mask opens or closes.
+	const auto within = [&](Kind open, Kind close, float transparency) {
+		auto list = ranged({small, wide, small});
+		list.Operations.resize(2);
+		list.Operations[0].Kind = open;
+		list.Operations[0].Command = 1;
+		list.Operations[0].Bounds = wide.Bounds;
+		list.Operations[0].Clip = wide.Clip;
+		list.Operations[0].Transparency = transparency;
+		list.Operations[1].Kind = close;
+		list.Operations[1].Command = 2;
+		return list;
+	};
+	CHECK(quads(within(Kind::BeginMask, Kind::EndMask, 0.0f)) == 3);
+	CHECK(quads(within(Kind::BeginGroup, Kind::EndGroup, 0.5f)) == 3);
+	REQUIRE(mesh.Batches().size() == 3);
+	// A group that shows nothing takes all in it along, and what is round it still splits there.
+	CHECK(quads(within(Kind::BeginGroup, Kind::EndGroup, 1.0f)) == 2);
+	REQUIRE(mesh.Batches().size() == 2);
+	CHECK(mesh.Batches()[0].FirstCommand == 0);
+	CHECK(mesh.Batches()[1].FirstCommand == 2);
 }
 
 TEST_CASE("text with an atlas lays out glyph quads", "[render][interfacemesh]") {

@@ -9,6 +9,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/graph/Cull.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/presentation/WorldView.hpp>
@@ -1198,8 +1199,19 @@ namespace engine::render {
 		if (!EnsureCompositeGeometry(commandBuffer)) return true;
 
 		std::vector<size_t> stack;
+		// How deep in a group that shows nothing. The mesh has nothing of it, so it needs no image.
+		size_t hidden = 0;
 		for (const gui::DrawOperation &operation : Pending.Operations) {
-			if (operation.Kind == gui::DrawOperationKind::BeginGroup) {
+			const bool begins = operation.Kind == gui::DrawOperationKind::BeginGroup;
+			if (begins && (hidden > 0 || operation.Transparency >= 1.0f)) {
+				++hidden;
+				continue;
+			}
+			if (operation.Kind == gui::DrawOperationKind::EndGroup && hidden > 0) {
+				--hidden;
+				continue;
+			}
+			if (begins) {
 				if (stack.size() >= maximumGroups) {
 					ENGINE_WARN_EVERY(
 						5.0, "interface group nesting exceeds {}; group was refused", maximumGroups
@@ -1585,6 +1597,8 @@ namespace engine::render {
 
 		const auto &batches = Mesh.Batches();
 		if (firstBatch >= batches.size()) return 0;
+		const auto tiny =
+			graph::SmallestSeen::Of(viewProjection, static_cast<float>(height), graph::SMALLEST_PIXELS);
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
 		// Where a sign and its transform are in their lists. That is looked up once and kept, as
 		// a town has thousands of signs and this runs twice for each picture of it.
@@ -1678,13 +1692,19 @@ namespace engine::render {
 				};
 			};
 			const core::Vector2 low = along(batch.Clip.Min), high = along(batch.Clip.Max);
-			if (!MayBeSeen(
-					viewProjection,
-					origin + axisX * low.X + axisY * low.Y,
-					axisX * (high.X - low.X),
-					axisY * (high.Y - low.Y)
-				))
-				continue;
+			const core::Vector3 corner = origin + axisX * low.X + axisY * low.Y;
+			const core::Vector3 across = axisX * (high.X - low.X), down = axisY * (high.Y - low.Y);
+			if (!MayBeSeen(viewProjection, corner, across, down)) continue;
+			// Nor is what looks smaller than a pixel, unless it is bright enough to glow.
+			if (spatial.Brightness * (1.0f - spatial.LightInfluence) <= 1.0f) {
+				const core::Vector3 reach{
+					std::abs(across.X) + std::abs(down.X),
+					std::abs(across.Y) + std::abs(down.Y),
+					std::abs(across.Z) + std::abs(down.Z)
+				};
+				const core::Vector3 middle = corner + across * 0.5f + down * 0.5f;
+				if (tiny.LeavesOut({middle - reach * 0.5f, middle + reach * 0.5f})) continue;
+			}
 
 			const InterfacePipelines *set = particles != nullptr ? &Pipelines(particles->Blend) : &plain;
 			if (batch.Shader.IsValid()) {

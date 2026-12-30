@@ -1,3 +1,4 @@
+#include <engine/core/Profiling.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 
 #include <algorithm>
@@ -490,6 +491,157 @@ namespace engine::render {
 		}
 	}
 
+	namespace {
+		// How far an edge that is not on whole pixels may fade, in target pixels.
+		constexpr float FADE = 1.0f;
+		// The covers looked at for one command, and the least pixels along a side of one.
+		constexpr size_t MOST_COVERS = 8;
+		constexpr float LEAST_COVER = 48.0f;
+
+		Rect Common(const Rect &one, const Rect &other) {
+			return {
+				{std::max(one.Min.X, other.Min.X), std::max(one.Min.Y, other.Min.Y)},
+				{std::min(one.Max.X, other.Max.X), std::min(one.Max.Y, other.Max.Y)},
+			};
+		}
+		bool Empty(const Rect &area) {
+			return !(area.Width() > 0.0f && area.Height() > 0.0f);
+		}
+		Rect Grown(const Rect &area, float by) {
+			return {{area.Min.X - by, area.Min.Y - by}, {area.Max.X + by, area.Max.Y + by}};
+		}
+		bool Holds(const Rect &outer, const Rect &inner) {
+			return outer.Min.X <= inner.Min.X && outer.Min.Y <= inner.Min.Y && outer.Max.X >= inner.Max.X &&
+				   outer.Max.Y >= inner.Max.Y;
+		}
+
+		// Where a command may colour anything, or an empty rectangle.
+		Rect Coloured(const gui::DrawCommand &command, float fade) {
+			// Text that does not fit runs on past its bounds, and particles fly where they like.
+			if (command.Kind == gui::DrawKind::Text || command.Kind == gui::DrawKind::Particles)
+				return command.Clip;
+			if (command.CornerRadius > 0.0f) fade += command.Underlap;
+			Rect area = command.Bounds;
+			if (command.Rotation != 0.0f) {
+				const Vector2 middle{(area.Min.X + area.Max.X) * 0.5f, (area.Min.Y + area.Max.Y) * 0.5f};
+				const float reach = 0.5f * std::hypot(area.Width(), area.Height()) + fade;
+				area = {{middle.X - reach, middle.Y - reach}, {middle.X + reach, middle.Y + reach}};
+			}
+			return Common(Grown(area, fade), command.Clip);
+		}
+
+		// Whether a command adds nothing whatever is behind it. Text may have spans of its own.
+		bool SeeThrough(const gui::DrawCommand &command) {
+			switch (command.Kind) {
+			case gui::DrawKind::Rectangle:
+			case gui::DrawKind::Outline:
+			case gui::DrawKind::Image:
+			case gui::DrawKind::Viewport:
+				return command.Transparency >= 1.0f && !command.Shader.IsValid();
+			case gui::DrawKind::Text:
+			case gui::DrawKind::Particles:
+				return false;
+			}
+			return false;
+		}
+	}
+
+	void FindUnseenCommands(const gui::DrawList &list, float density, std::vector<uint8_t> &unseen) {
+		ENGINE_PROFILE_CAT("interface unseen", core::ProfileCategory::Interface);
+		const size_t count = list.Commands.size();
+		unseen.assign(count, 0);
+		// The target pixels to a canvas unit where a command lies. Those next to it mostly lie there too.
+		ecs::Entity scaled = ecs::NULL_ENTITY;
+		float pixels = density;
+		bool snapped = density == 1.0f;
+		const auto measure = [&](ecs::Entity collector) {
+			if (collector == scaled) return;
+			scaled = collector;
+			Vector2 scale{1.0f, 1.0f};
+			for (const gui::CollectorTransform &transform : list.Transforms) {
+				if (transform.Collector != collector) continue;
+				scale = transform.Scale;
+				break;
+			}
+			pixels = density * std::min(scale.X, scale.Y);
+			snapped = density == 1.0f && scale == Vector2{1.0f, 1.0f};
+		};
+		// A group that is wholly see-through takes all in it along.
+		size_t operation = 0, hidden = 0;
+		for (size_t index = 0; index < count; ++index) {
+			for (; operation < list.Operations.size() && list.Operations[operation].Command <= index;
+				 ++operation) {
+				const gui::DrawOperation &entry = list.Operations[operation];
+				if (entry.Kind == gui::DrawOperationKind::BeginGroup &&
+					(hidden > 0 || entry.Transparency >= 1.0f))
+					++hidden;
+				else if (entry.Kind == gui::DrawOperationKind::EndGroup && hidden > 0)
+					--hidden;
+			}
+			const gui::DrawCommand &command = list.Commands[index];
+			bool nothing = hidden > 0 || SeeThrough(command) || Empty(command.Clip);
+			if (!nothing && !command.Spatial) {
+				measure(command.Collector);
+				nothing = pixels > 0.0f && Empty(Coloured(command, FADE / pixels));
+			}
+			unseen[index] = nothing;
+		}
+
+		// From the front to the back, what lies wholly behind one plain rectangle. A mask fades its
+		// edge and a group what is in it, so a cover hides nothing past where one opens or closes.
+		// Nor past the range of a collector, which keeps its picture while others change.
+		std::array<Rect, MOST_COVERS> covers;
+		size_t covering = 0, masks = 0;
+		operation = list.Operations.size();
+		const gui::CollectorRange *range = nullptr;
+		const auto rangeOf = [&](size_t index) {
+			const auto found =
+				std::ranges::find_if(list.CollectorRanges, [&](const gui::CollectorRange &one) {
+					return index >= one.First && index < one.First + one.Count;
+				});
+			return found == list.CollectorRanges.end() ? nullptr : &*found;
+		};
+		for (size_t index = count; index-- > 0;) {
+			for (; operation > 0 && list.Operations[operation - 1].Command > index; --operation) {
+				const gui::DrawOperationKind kind = list.Operations[operation - 1].Kind;
+				if (kind == gui::DrawOperationKind::EndMask) ++masks;
+				if (kind == gui::DrawOperationKind::BeginMask && masks > 0) --masks;
+				covering = 0;
+			}
+			if (range == nullptr || index < range->First || index >= range->First + range->Count) {
+				covering = 0;
+				range = rangeOf(index);
+			}
+			if (unseen[index] != 0) continue;
+			const gui::DrawCommand &command = list.Commands[index];
+			measure(command.Collector);
+			if (command.Spatial || !(pixels > 0.0f)) continue;
+			// Of two plain rectangles on whole pixels, the same edge falls on the same pixel.
+			const bool plain = command.Kind == gui::DrawKind::Rectangle && command.Rotation == 0.0f &&
+							   command.CornerRadius <= 0.0f;
+			const float fade = snapped && plain ? 0.0f : FADE / pixels;
+			const Rect area = Coloured(command, fade);
+			if (std::any_of(covers.begin(), covers.begin() + covering, [&](const Rect &cover) {
+					return Holds(cover, area);
+				})) {
+				unseen[index] = 1;
+				continue;
+			}
+			if (!plain || command.Transparency > 0.0f || command.Gradient >= 0 || command.Shader.IsValid() ||
+				masks > 0)
+				continue;
+			const Rect cover = Common(Grown(command.Bounds, -fade), command.Clip);
+			if (cover.Width() * pixels < LEAST_COVER || cover.Height() * pixels < LEAST_COVER) continue;
+			if (covering < MOST_COVERS) {
+				covers[covering++] = cover;
+				continue;
+			}
+			const auto size = [](const Rect &one) { return one.Width() * one.Height(); };
+			Rect &least = *std::ranges::min_element(covers, {}, size);
+			if (size(least) < size(cover)) least = cover;
+		}
+	}
+
 	void InterfaceMesh::Build(
 		const gui::DrawList &list,
 		const GlyphAtlas &atlas,
@@ -503,6 +655,7 @@ namespace engine::render {
 		VertexData.clear();
 		IndexData.clear();
 		BatchData.clear();
+		FindUnseenCommands(list, density, Unseen);
 
 		const Vector2 white = atlas.Ready() ? atlas.WhiteTexel() : Vector2{0.0f, 0.0f};
 		const Rect solid{white, white};
@@ -535,7 +688,8 @@ namespace engine::render {
 		// drawn as its own range, so no batch may run across its edge.
 		bool groupEdge = false;
 		const auto applyOperations = [&](size_t command) {
-			groupEdge = false;
+			// Of a command that was left out, the next one drawn has it.
+			if (command == 0 || Unseen[command - 1] == 0) groupEdge = false;
 			while (operation < list.Operations.size() && list.Operations[operation].Command == command) {
 				const gui::DrawOperation &entry = list.Operations[operation++];
 				if (entry.Kind == gui::DrawOperationKind::BeginGroup ||
@@ -562,6 +716,7 @@ namespace engine::render {
 
 		for (size_t commandIndex = 0; commandIndex < list.Commands.size(); commandIndex++) {
 			applyOperations(commandIndex);
+			if (Unseen[commandIndex] != 0) continue;
 			const gui::DrawCommand &command = list.Commands[commandIndex];
 			const bool textured = command.Kind == gui::DrawKind::Image;
 			const bool viewport = command.Kind == gui::DrawKind::Viewport;

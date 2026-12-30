@@ -266,6 +266,15 @@ namespace engine::render {
 		core::Vector2 UVMax{1.0f, 1.0f};
 	};
 
+	// Finds the commands that leave no trace: see-through, clipped away, in a group that shows
+	// nothing, or behind a plain rectangle of the same collector. A list keeps them, since a
+	// pointer still meets them.
+	//
+	// @param density Target pixels to a canvas unit, or less than there are to find fewer.
+	// @param unseen  Filled with one entry for each command, not zero for one that is unseen.
+	// @since v0.28
+	void FindUnseenCommands(const gui::DrawList &list, float density, std::vector<uint8_t> &unseen);
+
 	// Vertices, indices and the batches between them.
 	//
 	// Long-lived: built once per frame into buffers that keep their capacity, so
@@ -324,6 +333,9 @@ namespace engine::render {
 		}
 
 	  private:
+		// What `FindUnseenCommands` found of the list being built.
+		std::vector<uint8_t> Unseen;
+
 		// One element's rotation, resolved once per command.
 		//
 		// **Sine and cosine computed once rather than per corner**, and the

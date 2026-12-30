@@ -210,7 +210,7 @@ TEST_CASE(
 		gui::DrawCommand command;
 		command.Kind = gui::DrawKind::Viewport;
 		command.Source = viewport;
-		command.Bounds = {{0, 0}, {64, 64}};
+		command.Bounds = command.Clip = {{0, 0}, {64, 64}};
 		commands.Commands.push_back(command);
 		return commands;
 	};
@@ -431,5 +431,15 @@ TEST_CASE(
 			render();
 			CHECK(pictures() == settled);
 		}
+		// Behind a panel none is drawn, and each still has its picture once that has gone.
+		gui::DrawList covered = commands;
+		gui::DrawCommand panel;
+		panel.Bounds = panel.Clip = {{-20, -20}, {100, 100}};
+		covered.Commands.push_back(panel);
+		covered.CollectorRanges = {{.Collector = {}, .First = 0, .Count = covered.Commands.size()}};
+		CHECK(frames.Render(fixture.Render, store, covered, 1) == 0);
+		covered.Commands.back().Transparency = 0.5f;
+		CHECK(frames.Render(fixture.Render, store, covered, 1) == 40);
+		CHECK(pictures() == settled);
 	}
 }
