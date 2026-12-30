@@ -314,7 +314,8 @@ namespace engine::scene {
 			desert.MaximumMoisture = 0.08f, desert.MoistureBlend = 0.24f;
 			desert.MinimumTemperature = 10.0f;
 			TerrainLayer &meadow = add({0.17f, 0.21f, 0.07f});
-			from(meadow, 0.45f, 0.25f);
+			from(meadow, 0.32f, 0.2f);
+			meadow.MaximumTemperature = 21.0f;
 			// The floors of a wood in the north, in the middle, and in the hot belt where it is dry for
 			// half of the year and where it never is.
 			TerrainLayer &needles = add({0.07f, 0.08f, 0.04f});

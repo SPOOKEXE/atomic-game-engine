@@ -25,7 +25,7 @@ local ROWS: { Row } = {
 	{ Name = "Desert stones", Material = "pebbles", Tile = 2.2, Color = c(0.95, 0.74, 0.56),
 		Rules = { MaximumMoisture = 0.08, MoistureBlend = 0.2, MinimumTemperature = 10, TemperatureBlend = 6, MinimumRock = 0.35, Cover = 0.45, PatchSize = 64 } },
 	{ Name = "Meadow", Material = "meadow", Tile = 3.4, Color = c(0.85, 0.9, 0.7),
-		Rules = { MinimumMoisture = 0.45, MoistureBlend = 0.25 } },
+		Rules = { MinimumMoisture = 0.32, MoistureBlend = 0.2, MaximumTemperature = 21, TemperatureBlend = 6 } },
 	{ Name = "Wood floor", Material = "woodland", Tile = 3.2, Color = c(0.68, 0.86, 0.55),
 		Rules = { MinimumMoisture = 0.6, MoistureBlend = 0.28 } },
 	{ Name = "Red earth", Material = "track", Tile = 3, Color = c(0.95, 0.66, 0.48),
