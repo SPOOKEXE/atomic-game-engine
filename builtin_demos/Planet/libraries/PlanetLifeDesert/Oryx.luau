@@ -41,14 +41,14 @@ local Oryx: Kinds.Species = {
 				return c(0.012, 0.008, 0.005)
 			end
 			local calf = variant == CALF
-			local white = if calf then c(0.52, 0.38, 0.23) else c(0.54, 0.47, 0.375)
+			local white = if calf then c(0.52, 0.38, 0.23) else c(0.64, 0.585, 0.5)
 			local rust = if calf then c(0.42, 0.25, 0.12) else c(0.33, 0.14, 0.055)
 			local colour = white
 			if part == "Leg" then
 				-- Rust comes down the fore legs and fades on the haunch.
 				colour = white:Lerp(rust, soft(0.95, 0.6, p.Y) * soft(0.3, -0.7, out.Z) * (if p.Z < 0 then 0.65 else 0.25))
 				-- A wash of it over the haunch, as on the flank.
-				colour = colour:Lerp(rust, soft(0.14, 0.04, math.abs(p.Y - 0.74)) * soft(0, 0.2, p.Z) * 0.25)
+				colour = colour:Lerp(rust, soft(0.14, 0.04, math.abs(p.Y - 0.74)) * soft(0, 0.2, p.Z) * 0.18)
 				colour = colour:Lerp(rust, soft(0.05, 0.02, math.abs(p.Y - 0.42)) * soft(0, -0.6, out.Z) * 0.4)
 				colour = colour:Lerp(c(0.02, 0.017, 0.015), soft(0.062, 0.045, p.Y))
 				return Tone.Uneven(colour, p, 0.16, 0.12)
@@ -61,8 +61,8 @@ local Oryx: Kinds.Species = {
 			local ragged = 0.16 * math.noise(p.X * 9, p.Y * 9, p.Z * 9)
 			local neck = soft(-0.12, -0.5, p.Z + 0.45 * (p.Y - 0.93) + ragged) * soft(-0.86, -0.78, p.Z)
 			colour = colour:Lerp(rust, neck * 0.95)
-			colour = colour:Lerp(rust, soft(0.11, 0.02, math.abs(p.Y - 0.79 + ragged * 0.4)) * soft(-0.35, -0.1, p.Z) * soft(0.5, 0.2, p.Z) * 0.4)
-			colour = colour:Lerp(rust, soft(0.1, 0.6, math.noise(p.X * 5, p.Y * 5, p.Z * 5 + 4)) * 0.3)
+			colour = colour:Lerp(rust, soft(0.11, 0.02, math.abs(p.Y - 0.79 + ragged * 0.4)) * soft(-0.35, -0.1, p.Z) * soft(0.5, 0.2, p.Z) * 0.28)
+			colour = colour:Lerp(rust, soft(0.1, 0.6, math.noise(p.X * 5, p.Y * 5, p.Z * 5 + 4)) * 0.12)
 			if p.Z < -0.76 and p.Y > 1.2 then
 				-- A brown blaze from the horns to the nose, and one through each eye.
 				local across = math.abs(p.X)

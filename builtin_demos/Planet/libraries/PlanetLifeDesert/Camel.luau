@@ -49,7 +49,7 @@ local Camel: Kinds.Species = {
 			if part == "Eye" then
 				return c(0.012, 0.008, 0.005)
 			end
-			local coat = if variant == BULL then c(0.16, 0.085, 0.042) elseif variant == CALF then c(0.47, 0.345, 0.215) else c(0.37, 0.225, 0.11)
+			local coat = if variant == BULL then c(0.16, 0.085, 0.042) elseif variant == CALF then c(0.47, 0.345, 0.215) else c(0.43, 0.275, 0.145)
 			local wool = if variant == BULL then c(0.04, 0.022, 0.012) elseif variant == CALF then c(0.32, 0.21, 0.12) else c(0.125, 0.064, 0.03)
 			local pale = coat:Lerp(c(0.6, 0.48, 0.34), 0.6)
 			local colour = coat
@@ -87,7 +87,7 @@ local Camel: Kinds.Species = {
 		end,
 	},
 	Build = function(body: any, level: number, variant: number)
-		local hump = if variant == BULL then 1.08 elseif variant == CALF then 0.35 else 1
+		local hump = if variant == BULL then 1.08 elseif variant == CALF then 0.72 else 1
 		local calf = variant == CALF
 		local rows = {
 			{ -1.865, 2.005, 0.044, 0.038, 0.046 },
