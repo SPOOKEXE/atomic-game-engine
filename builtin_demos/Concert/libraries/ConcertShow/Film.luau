@@ -165,7 +165,8 @@ function Film.Run(libraries: Instance, options: Instance)
 	local sound = Instance.new("Sound")
 	sound.Name = "Song"
 	sound.SoundId = song.Sound
-	sound.Volume = 1
+	-- Room for the largest blasts over it.
+	sound.Volume = 0.86
 	sound.Parent = SoundService
 	local waited = 0
 	while not sound.IsLoaded and waited < 300 and type(frozen) ~= "number" do
