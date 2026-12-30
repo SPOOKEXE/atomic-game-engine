@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -175,6 +176,7 @@ namespace engine::world {
 			return true;
 		}
 		const auto open = endpoints->Open;
+		if (!open.empty()) ENGINE_DELTA("world.exchange.collect");
 		std::vector<TickExchangeRequest> requests;
 		size_t bytes = 0;
 		for (const auto &binding : open) {
@@ -212,6 +214,7 @@ namespace engine::world {
 		if (store.AdoptOnly() || !open || !channel.Serve || !Valid(request.Stamp) ||
 			request.Payload.size() > MAXIMUM_TICK_EXCHANGE_BYTES)
 			return reply;
+		ENGINE_DELTA("world.exchange.serve");
 		reply.DestinationIncarnation = open->Incarnation;
 		reply.DestinationTick = store.Time().Tick;
 		reply.Status = channel.Serve(store, request, reply.Payload);

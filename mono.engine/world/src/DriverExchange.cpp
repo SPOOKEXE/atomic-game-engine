@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/SparseSet.hpp>
@@ -247,6 +248,7 @@ namespace engine::world {
 	void Driver::TakeOffers(std::vector<ShardOffer> &offers, const std::function<bool(core::Name)> &ticks) {
 		if (offers.empty()) return;
 		ENGINE_PROFILE("driver shard transfers");
+		ENGINE_DELTA("world.shards.offers.take");
 		std::sort(offers.begin(), offers.end(), [](const ShardOffer &left, const ShardOffer &right) {
 			return std::tie(left.World, left.Handles) < std::tie(right.World, right.Handles);
 		});
@@ -395,6 +397,7 @@ namespace engine::world {
 			std::vector<std::pair<size_t, size_t>> ReplyTargets;
 			bool Waiting = false;
 		};
+		ENGINE_DELTA("world.hosts.exchange");
 		std::vector<Participant> participants(1);
 		if (!StampShards(nullptr, participants[0].Command)) return false;
 		for (const auto &host : Supervisor_.Hosts()) {

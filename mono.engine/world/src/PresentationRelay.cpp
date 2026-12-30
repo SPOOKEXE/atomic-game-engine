@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/world/PresentationRelay.hpp>
@@ -179,6 +180,7 @@ namespace engine::world {
 		}
 		std::vector<HostFrame> frames;
 		child.Receive(frames);
+		if (!frames.empty()) ENGINE_DELTA("world.presentation.relay");
 		for (auto &frame : frames) {
 			if (frame.Signal == HostSignal::PresentationDirectory) {
 				const auto status = Apply(frame.Directory);

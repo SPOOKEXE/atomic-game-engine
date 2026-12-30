@@ -1,5 +1,6 @@
 #include "BusRouter.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -579,6 +580,7 @@ namespace engine::world {
 			// because a host that answered its own DataStore read would be a
 			// second source of truth for the same key.
 			{
+				if (!traffic.empty()) ENGINE_DELTA("world.bus.collect");
 				ENGINE_PROFILE_CAT("world bus order", engine::core::ProfileCategory::Simulation);
 				std::stable_sort(traffic.begin(), traffic.end(), Earlier);
 			}
@@ -612,6 +614,7 @@ namespace engine::world {
 		}
 
 		{
+			if (!traffic.empty()) ENGINE_DELTA("world.bus.route");
 			ENGINE_PROFILE_CAT("world bus order", engine::core::ProfileCategory::Simulation);
 			std::stable_sort(traffic.begin(), traffic.end(), Earlier);
 		}
@@ -729,6 +732,7 @@ namespace engine::world {
 			}
 		}
 
+		if (delivered != 0) ENGINE_DELTA("world.bus.deliver");
 		return delivered;
 	}
 
