@@ -13,7 +13,9 @@
 #include <engine/render/water/Water.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -1176,7 +1178,7 @@ TEST_CASE("a river clouds evenly from the feet to a flat glance", "[render][gpu]
 
 TEST_CASE("water that knows where only sky is mirrors what it would by looking", "[render][gpu][water][.]") {
 	Scene scene;
-	scene.Add(scene::WaterShape::Rectangle, {900, 3, 900});
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {900, 3, 900});
 	scene.Rows[1].CastShadow = false;
 	WaterResources *water = nullptr;
 	const auto both = [&](const std::string &name, Vector3 board, Vector3 eye, Vector3 to) {
@@ -1204,6 +1206,21 @@ TEST_CASE("water that knows where only sky is mirrors what it would by looking",
 	both("a thin mast far off", {-30, 2, -200}, {0, 2, 6}, {0, 1, -40});
 	both("over the eye", {0, 6, 4}, {0, 2, 6}, {0, 1.5f, -10});
 	both("leaning", {-5, 3, -14}, {0, 5, 6}, {3, 2, -4});
+
+	// The sea of a planet of 20 km, whose water is found behind each pixel from 1.5 km off.
+	scene.Store.DestroyInstance(lake);
+	const ecs::Entity planet =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
+	auto *ball = scene.Store.GetMutable<scene::TerrainPlanet>(planet);
+	ball->Radius = 20'000;
+	ball->Position = {0, -20'000, 0};
+	ball->HasSea = true;
+	REQUIRE(scene.Store.SetParent(planet, scene::TerrainInstanceOf(scene.Store)));
+	both("a board in a sea", {0, 2.5f, -10}, {0, 3, 6}, {0, 1, -10});
+	REQUIRE(!water->Worlds.empty());
+	CHECK(water->Worlds.begin()->second.Round != nullptr);
+	both("a mast in a sea", {-30, 2, -200}, {0, 2, 6}, {0, 1, -40});
+	both("a sea from high up", {4, 2, -20}, {0, 60, 30}, {0, 0, -400});
 }
 
 TEST_CASE("a lake mirrors the fall behind it, and what a stone hides is no sky", "[render][gpu][water][.]") {
