@@ -79,6 +79,9 @@ lie, and each of them is whole. The alpha says in which order things go:
 - For leaves it is one random number for each leaf, with zero between them. Leaves then go one by one.
 - Use all of the range from 0.05 to 1 evenly, or the cover comes and goes at once.
 
+Between 0 and 1 it does both. At 0.3 the cover mostly fades and its edge is only a little uneven, which
+suits a stain, such as earth that rain has thrown up the foot of a trunk.
+
 Above zero the decal does not paint the leaves of plants, so grass stands in the soil and is not
 coloured by it. Trunks and moss are painted. Far off, where many clods share a pixel, it fades.
 
