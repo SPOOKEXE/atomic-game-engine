@@ -939,7 +939,8 @@ namespace engine::effects {
 	// Moves such a particle on.
 	//
 	// @return `false` when it has died, or when its block was cleared, in which case its
-	//         `Lifetime` is zero. A block given back unasked has outlived its particles.
+	//         `Lifetime` is zero. A block given back unasked has outlived its particles, also
+	//         when another emitter has it already.
 	bool FollowStep(const ParticleSystem &system, uint32_t block, float delta, ParticleState &state);
 
 	// Clears every live particle owned by an emitter on the next refresh.

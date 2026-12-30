@@ -376,6 +376,33 @@ TEST_CASE("a particle's birth and death start things where it is", "[effects][ev
 	CHECK(stamps.size() <= marks);
 }
 
+TEST_CASE("a particle dies of age though another emitter takes its block", "[effects][events]") {
+	const bool device = GENERATE(false, true);
+	// Around the thirtieth tick the fuse is out and its block is free to be taken.
+	const int taken = GENERATE(26, 27, 28, 29, 30, 31, 32, 33, 34);
+	CAPTURE(device, taken);
+	World world(device);
+	const Entity fuse = world.Emitter(0.5f), burst = world.Emitter(5.0f);
+	world.Event(fuse, 0.0f).Count = 1;
+	EffectEvent &event = world.Event(burst, 0.0f);
+	event.Trigger = EffectTrigger::ParticleDied;
+	event.Source = fuse;
+	event.Count = 9;
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(taken);
+	for (int more = 0; more < 6; ++more) {
+		const Entity other = world.Emitter(1.0f);
+		auto &settings = *world.Rows.GetMutable<ParticleEmitter>(other);
+		settings.Enabled = true;
+		settings.Rate = 30.0f;
+	}
+	world.Tick(40 - taken);
+	size_t started = 0;
+	for (const auto &births : world.Rows.Resource<ParticleSystem>()->Births)
+		if (births.Emitter == burst) started += births.Count;
+	CHECK(started == 9);
+}
+
 TEST_CASE("stars burst into stars that burst into stars", "[effects][events][graph]") {
 	const bool device = GENERATE(false, true);
 	CAPTURE(device);

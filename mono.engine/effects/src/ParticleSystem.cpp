@@ -2412,15 +2412,15 @@ namespace engine::effects {
 	}
 
 	bool FollowStep(const ParticleSystem &system, uint32_t block, float delta, ParticleState &state) {
+		state.Age += delta;
 		if (block >= system.Blocks.size() || system.Blocks[block].Generation != state.Generation) {
-			state.Lifetime = 0.0f;
+			// A block is given back at the end of the longest life in it, which can be a tick
+			// early, and another emitter may have it by now. Any other time it was cleared.
+			if (state.Age + delta < state.Lifetime) state.Lifetime = 0.0f;
 			return false;
 		}
 		const EmitterBlock &held = system.Blocks[block];
-		// Given back at the end of the longest life in it, which can be a tick early.
-		if (held.Capacity == 0) return false;
-		state.Age += delta;
-		if (state.Age >= state.Lifetime) return false;
+		if (held.Capacity == 0 || state.Age >= state.Lifetime) return false;
 		Integrate(held, std::max(0.0f, 1.0f - held.Drag * delta), held.Acceleration * delta, delta, state);
 		return true;
 	}
