@@ -100,12 +100,11 @@ function GroundCover.Follow(layer: VegetationLayer, reach: number?, most: number
 			return one
 		end
 		local new = { Soil = made("Soil"), Litter = made("Litter") }
-		new.Litter.AngleFadeStart, new.Litter.AngleFadeEnd = 62, 130
-		new.Soil.AngleFadeStart, new.Soil.AngleFadeEnd = 72, 135
-		-- Lighter than earth elsewhere, for a dark band round a pale trunk looks painted on.
-		new.Soil.Color = Color3.new(0.95, 0.92, 0.88)
+		new.Litter.AngleFadeStart, new.Litter.AngleFadeEnd = 48, 84
+		new.Soil.AngleFadeStart, new.Soil.AngleFadeEnd = 95, 150
+		new.Soil.Color = Color3.new(0.78, 0.7, 0.62)
 		-- Rain throws it up the bark as a stain, so it fades more than it breaks into clods.
-		new.Soil.HeightMix = 0.3
+		new.Soil.HeightMix = 0.22
 		new.Soil.NormalWeight = 0.25
 		for _, cover in { new.Soil, new.Litter } do
 			cover.FadeDistance = far
@@ -156,8 +155,8 @@ function GroundCover.Follow(layer: VegetationLayer, reach: number?, most: number
 			-- No two alike, and the same whenever one comes back.
 			local turn = (tree.At.X * 73.1 + tree.At.Z * 41.7) % 360
 			local wide = 1 + 0.12 * tree.Height
-			-- Earth that fades up the bark, and lower down some leaves that lean on it.
-			covers.Soil.Size = Vector3.new(wide * 1.5, wide * 1.5, 0.8 + 0.02 * tree.Height)
+			-- Earth that fades up the bark, and leaves on the flat of the roots.
+			covers.Soil.Size = Vector3.new(wide * 2.2, wide * 2.2, 1.2 + 0.05 * tree.Height)
 			covers.Litter.Size = Vector3.new(wide * 2, wide * 2, 0.5)
 			covers.Soil.CFrame = frameOf(tree.At, Vector3.yAxis, turn)
 			covers.Litter.CFrame = frameOf(tree.At, Vector3.yAxis, turn + 90)

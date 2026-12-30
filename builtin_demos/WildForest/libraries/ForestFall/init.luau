@@ -978,6 +978,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		only.FilterDescendantsInstances = walls :: any
 		local here = now()
 		local glade = CFrame.new(here) * frame
+		local mould = ground:FindFirstChild("Wood floor") :: TerrainLayer?
 		for angle = -128, 128, 5 do
 			local open = math.huge
 			for _, fall in FALLS do
@@ -996,7 +997,11 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 				end
 			end
 			if seam ~= nil then
-				local lies = cover(glade, seam.X, seam.Z, TOP + 3, 3.8, 0.85, 1.3, 1.9)
+				local lies = cover(glade, seam.X, seam.Z, TOP + 3, 3.8, 0.85, 1.3, 1.35)
+				if lies ~= nil and mould ~= nil then
+					-- The ground of the wood instead of the pale rock that comes out of steep ground by itself.
+					ground:PaintBall(lies.Position, 2.2, mould.Index)
+				end
 				-- None on a steep place, where they would slide.
 				if lies ~= nil and lies.UpVector.Y > 0.72 then
 					bedAt(lies.Position, lies.UpVector, lies.RightVector, 1.1, SEAM, 0.6)

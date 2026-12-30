@@ -331,6 +331,12 @@ local earth = Cover("soil", Vector3.new(11, 6, 3), 2.3, CFrame.new(-8, 0, -3.6) 
 -- Earth sticks to the side of a thing. Leaves slide off it.
 earth.AngleFadeStart, earth.AngleFadeEnd = 95, 150
 earth.SortOrder = -3
+-- Below the clods a stain, which mostly fades, so that they do not end on clean paint.
+local dirt = Cover("soil", Vector3.new(11.6, 6.6, 4), 2.3, CFrame.new(-8, 0, -3.6) * UP)
+dirt.AngleFadeStart, dirt.AngleFadeEnd = 95, 150
+dirt.HeightMix, dirt.NormalWeight, dirt.Transparency = 0.15, 0, 0.25
+dirt.EdgeFade, dirt.DepthFade = 1, 1
+dirt.SortOrder = -4
 local leaves = Cover("litter", Vector3.new(10, 6, 2), 1.5, CFrame.new(-7, 0, -2.6) * UP)
 leaves.Color = Color3.fromRGB(190, 180, 185)
 leaves.Transparency = 0.15
