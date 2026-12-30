@@ -286,9 +286,11 @@ find what breaks them. What is there to use:
 - A capture leaves out only the pane it is taken through, and never samples its own
   target.
 - A mirror keeps its picture until what it shows changes. `SurfaceSignature` covers what all of
-  them share, and `ChooseSurfaces` asks each about the particles, ribbons and signs it sees. Do not
-  let the mere presence of something redraw them all. What moves by itself goes in there with its
-  bounds, and a `FrameOverlayHook` that draws in the world tells its `WorldContent`.
+  them share, and `ChooseSurfaces` asks each about the particles, ribbons and signs it sees, and
+  about the changed rows (`RowChangeSight`: where they were, where they are and where their
+  shadows fall). Do not let the mere presence of something redraw them all. What moves by itself
+  goes in there with its bounds, and a `FrameOverlayHook` that draws in the world tells its
+  `WorldContent`. A new way for a row out of sight to change a capture goes into `RowChangeSight`.
 - `Flags.z` selects the surface branch per draw, never per pass. Set for a whole
   pass, it makes the floor sample the reflection.
 - A surface camera parented to the world is not a pane. Another world seen through

@@ -259,6 +259,10 @@ namespace engine::render {
 		// does under a moving camera, the rows are not read and the object
 		// signature is one that never comes again. Null reads them each time.
 		uint64_t *LastBesideRows = nullptr;
+
+		// Whether to leave the draw rows and the poses of their skins out, for a caller that
+		// follows those row by row.
+		bool BesideRows = false;
 	};
 
 	// Signs all inputs that can change the scene layer. Game and host interface

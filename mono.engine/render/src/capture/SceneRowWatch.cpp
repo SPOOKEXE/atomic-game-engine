@@ -30,10 +30,12 @@ namespace engine::render {
 	}
 
 	const SceneRowWatch::Changes &
-	SceneRowWatch::Observe(std::span<const scene::DrawInstance> rows, uint64_t revision) {
+	SceneRowWatch::Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool keepBefore) {
 		ENGINE_PROFILE_CAT("watch scene rows", core::ProfileCategory::Render);
 		Result = {};
+		Result.Sequence = ++Sequence;
 		ChangedRows.clear();
+		RowsBefore.clear();
 		const bool samePromise = revision != 0 && revision == PromisedRevision &&
 								 rows.data() == PromisedRows && rows.size() == PromisedCount;
 		if (rows.size() > MAXIMUM_ROWS) {
@@ -45,6 +47,11 @@ namespace engine::render {
 			Result.Known = samePromise;
 			return Result;
 		}
+		PromisedRows = rows.data();
+		PromisedCount = rows.size();
+		PromisedRevision = revision;
+		// A promise holds whether or not there is anything to compare with.
+		Result.Known = samePromise;
 		if (Resting > 0) {
 			// Nothing is kept meanwhile, so the frame after the rest can only be a new start.
 			--Resting;
@@ -53,13 +60,7 @@ namespace engine::render {
 		}
 
 		const bool comparable = Ready && Last.size() == rows.size();
-		PromisedRows = rows.data();
-		PromisedCount = rows.size();
-		PromisedRevision = revision;
-		if (comparable && samePromise) {
-			Result.Known = true;
-			return Result;
-		}
+		if (comparable && samePromise) return Result;
 
 		Last.resize(rows.size());
 		const size_t ranges = (rows.size() + RANGE_ROWS - 1) / RANGE_ROWS;
@@ -73,6 +74,7 @@ namespace engine::render {
 				for (size_t at = firstRange; at < endRange; at++) {
 					Range &range = Ranges[at];
 					range.Changed.clear();
+					range.Before.clear();
 					range.PlacedOnly = true;
 					const size_t begin = at * RANGE_ROWS;
 					const size_t end = std::min(rows.size(), begin + RANGE_ROWS);
@@ -89,6 +91,7 @@ namespace engine::render {
 																   fresh + PLACE_BYTES,
 																   sizeof(scene::DrawInstance) - PLACE_BYTES
 															   ) == 0;
+						if (keepBefore) range.Before.push_back(before[index]);
 						before[index] = now[index];
 						range.Changed.push_back(static_cast<uint32_t>(index));
 					}
@@ -102,10 +105,12 @@ namespace engine::render {
 		for (size_t at = 0; at < ranges; at++) {
 			const Range &range = Ranges[at];
 			ChangedRows.insert(ChangedRows.end(), range.Changed.begin(), range.Changed.end());
+			RowsBefore.insert(RowsBefore.end(), range.Before.begin(), range.Before.end());
 			Result.PlacedOnly = Result.PlacedOnly && range.PlacedOnly;
 		}
 		Result.Known = true;
 		Result.Rows = ChangedRows;
+		Result.Before = RowsBefore;
 		if (ChangedRows.size() * BUSY_SHARE > rows.size() && rows.size() >= RANGE_ROWS) {
 			Resting = REST_FRAMES;
 			Ready = false;

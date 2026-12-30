@@ -8,6 +8,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -296,4 +298,43 @@ TEST_CASE("the oblique clip drops what is behind its plane at any angle", "[grap
 	// frustum back rather than a matrix with no volume in it.
 	const CFrame onIt{Vector3{0.0f, 0.0f, -5.0f}};
 	CHECK(engine::scene::ObliqueProjection(plain, onIt, normal, distance) == plain);
+}
+
+TEST_CASE(
+	"a box on its way is seen where it passes, and not where only parts of the way do", "[graph][cull]"
+) {
+	const Frustum frustum = Looking();
+	const AABB aside = AABB::FromCentre({60.0f, 0.0f, -20.0f}, {1.0f, 1.0f, 1.0f});
+	REQUIRE_FALSE(frustum.Intersects(aside));
+	CHECK_FALSE(frustum.IntersectsAlong(aside, {}, 1000.0f));
+	CHECK_FALSE(frustum.IntersectsAlong(aside, {1.0f, 0.0f, 0.0f}, 1000.0f));
+	// It has to come far enough.
+	CHECK(frustum.IntersectsAlong(aside, {-1.0f, 0.0f, 0.0f}, 60.0f));
+	CHECK_FALSE(frustum.IntersectsAlong(aside, {-1.0f, 0.0f, 0.0f}, 20.0f));
+	// It is under the picture before it is beside it no more: every plane lets it in
+	// somewhere, and no place does.
+	CHECK_FALSE(frustum.IntersectsAlong(aside, Vector3{-1.0f, -1.0f, 0.0f}.Unit(), 1000.0f));
+
+	// The same as asking at one place after another.
+	uint32_t seen = 0;
+	for (int way = 0; way < 60; ++way) {
+		const float turn = static_cast<float>(way) * 0.41f, lift = static_cast<float>(way % 7) * 0.3f - 0.9f;
+		const Vector3 along = Vector3{std::cos(turn), lift, std::sin(turn)}.Unit();
+		const Vector3 from{
+			static_cast<float>(way % 11) * 12.0f - 60.0f, 8.0f, -5.0f * static_cast<float>(way % 9)
+		};
+		bool passes = false;
+		for (int step = 0; step <= 4000 && !passes; ++step)
+			passes = frustum.Intersects(
+				AABB::FromCentre(from + along * (static_cast<float>(step) * 0.01f), {1.0f, 1.0f, 1.0f})
+			);
+		// A step may be over a corner that the way touches, never the other way round.
+		if (passes)
+			CHECK(frustum.IntersectsAlong(AABB::FromCentre(from, {1.0f, 1.0f, 1.0f}), along, 40.0f));
+		else
+			CHECK_FALSE(frustum.IntersectsAlong(AABB::FromCentre(from, {0.95f, 0.95f, 0.95f}), along, 40.0f));
+		seen += passes ? 1 : 0;
+	}
+	CHECK(seen > 10);
+	CHECK(seen < 50);
 }

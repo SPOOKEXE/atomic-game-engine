@@ -20,6 +20,7 @@
 
 #include "ContentHash.hpp"
 #include "RenderTypes.hpp"
+#include "capture/RowChangeSight.hpp"
 #include "capture/SceneRowWatch.hpp"
 #include "capture/ScratchTrim.hpp"
 #include "capture/SlotTable.hpp"
@@ -3479,6 +3480,7 @@ namespace engine::render {
 			uint64_t InstanceCoverage = 0;
 			// The rows `InstanceSources` was recorded from, and the boxes of the view's.
 			SceneRowWatch Rows;
+			RowChangeSight RowChanges;
 			graph::RowBounds Bounds;
 			// The list `Bounds` holds the boxes of, and `FrameCounter` when they were made.
 			std::span<const scene::DrawInstance> BoundsOf;
@@ -4173,6 +4175,11 @@ namespace engine::render {
 			// What the particles, ribbons and world-space signs in the picture were, as
 			// `AcceptedView::Streams` tells it.
 			uint64_t Streams = 0;
+
+			// Whether a part that shows in the picture, or casts a shadow in it, changed since
+			// it was drawn, and which `SceneRowWatch::Changes::Sequence` was the last one asked.
+			bool RowsStale = true;
+			uint64_t RowsSeen = 0;
 		};
 
 		// The images doorways show, written by the capture node of the view whose

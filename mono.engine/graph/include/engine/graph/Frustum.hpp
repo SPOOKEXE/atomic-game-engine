@@ -126,6 +126,17 @@ namespace engine::graph {
 		// @return `true` when the sphere may be visible.
 		bool Intersects(const core::Vector3 &centre, float radius) const;
 
+		// Reports whether a box meets it anywhere on a way, as the shadow of a thing falls.
+		//
+		// Asks at one place on the way after another what `Intersects` asks of a box, so
+		// it may be wrong in the same direction.
+		//
+		// @param box   The world-space box at the start of the way.
+		// @param way   Which way it goes, in metres for each unit of `reach`.
+		// @param reach How far, from zero.
+		// @return `true` when the box may be visible at some place on the way.
+		bool IntersectsAlong(const core::AABB &box, const core::Vector3 &way, float reach) const;
+
 		// Reports whether a point is inside every plane.
 		//
 		// @param point The world-space point.

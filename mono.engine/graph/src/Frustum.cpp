@@ -1,6 +1,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/graph/Frustum.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::graph {
@@ -81,6 +82,28 @@ namespace engine::graph {
 			const float y = normal.Y >= 0.0f ? box.Maximum.Y : box.Minimum.Y;
 			const float z = normal.Z >= 0.0f ? box.Maximum.Z : box.Minimum.Z;
 			if (normal.X * x + normal.Y * y + normal.Z * z + plane.Distance < 0.0f) return false;
+		}
+		return true;
+	}
+
+	bool Frustum::IntersectsAlong(const core::AABB &box, const core::Vector3 &way, float reach) const {
+		// Each plane lets the box in for one stretch of the way, and they have to have one in common.
+		float from = 0.0f, to = reach;
+		for (const Plane &plane : Planes) {
+			const core::Vector3 furthest{
+				plane.Normal.X >= 0.0f ? box.Maximum.X : box.Minimum.X,
+				plane.Normal.Y >= 0.0f ? box.Maximum.Y : box.Minimum.Y,
+				plane.Normal.Z >= 0.0f ? box.Maximum.Z : box.Minimum.Z,
+			};
+			const float inside = plane.SignedDistance(furthest);
+			const float gain = plane.Normal.Dot(way);
+			if (gain > 0.0f)
+				from = std::max(from, -inside / gain);
+			else if (gain < 0.0f)
+				to = std::min(to, inside / -gain);
+			else if (inside < 0.0f)
+				return false;
+			if (from > to) return false;
 		}
 		return true;
 	}

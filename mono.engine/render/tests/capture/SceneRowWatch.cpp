@@ -175,3 +175,49 @@ TEST_CASE("a list that mostly moves rests and then starts anew", "[render][row-w
 	rows[11].Frame.Position.Y += 1.0f;
 	CHECK(RowsOf(watch.Observe(rows, 0)) == std::vector<uint32_t>{11});
 }
+
+TEST_CASE("the changed rows are told as they were, if asked", "[render][row-watch]") {
+	const RunningJobs jobs;
+	SceneRowWatch watch;
+	std::vector<DrawInstance> rows = Scene(9000);
+	const uint64_t first = watch.Observe(rows, 0, true).Sequence;
+	const std::vector<DrawInstance> before = rows;
+	for (const size_t row : {size_t{4}, size_t{1500}, size_t{8999}})
+		rows[row].Frame.Position.Y += 3.0f;
+
+	const SceneRowWatch::Changes &changes = watch.Observe(rows, 0, true);
+	CHECK(changes.Sequence == first + 1);
+	CHECK(RowsOf(changes) == std::vector<uint32_t>{4, 1500, 8999});
+	REQUIRE(changes.Before.size() == changes.Rows.size());
+	for (size_t at = 0; at < changes.Rows.size(); at++) {
+		CHECK(changes.Before[at].Source == before[changes.Rows[at]].Source);
+		CHECK(changes.Before[at].Frame.Position.Y == before[changes.Rows[at]].Frame.Position.Y);
+	}
+
+	rows[4].Frame.Position.Y += 3.0f;
+	CHECK(watch.Observe(rows, 0).Before.empty());
+	CHECK(watch.Observe(rows, 0).Sequence == first + 3);
+}
+
+TEST_CASE("a promise is believed through a rest and right after it", "[render][row-watch]") {
+	SceneRowWatch watch;
+	std::vector<DrawInstance> rows = Scene(2048);
+	watch.Observe(rows, 1);
+	for (DrawInstance &row : rows)
+		row.Frame.Position.Y += 1.0f;
+	CHECK(watch.Observe(rows, 2).Rows.size() == rows.size());
+	for (uint32_t frame = 0; frame < SceneRowWatch::REST_FRAMES + 3; frame++) {
+		CHECK(watch.Observe(rows, 2).Known);
+		CHECK(watch.Observe(rows, 2).Rows.empty());
+	}
+	rows[7].Frame.Position.Y += 1.0f;
+	CHECK(RowsOf(watch.Observe(rows, 3)) == std::vector<uint32_t>{7});
+
+	// Another list ends it, also in the middle of a rest.
+	for (DrawInstance &row : rows)
+		row.Frame.Position.Y += 1.0f;
+	watch.Observe(rows, 4);
+	CHECK(watch.Observe(rows, 4).Known);
+	CHECK_FALSE(watch.Observe(rows, 5).Known);
+	CHECK(watch.Observe(rows, 5).Known);
+}

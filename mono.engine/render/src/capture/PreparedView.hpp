@@ -189,6 +189,8 @@ namespace engine::render {
 		// still reads the maps, such as glass, keeps the near one whole.
 		bool SunTraced = false;
 		core::AABB DirectionalShadowBounds;
+		// The box round every row, whatever the view sees of them.
+		core::AABB RowsBounds;
 
 		// The draw list after `scene::KeepLoaded`, and what promises that it is the same one
 		// as before, as `View::InstanceRevision` does. Zero promises nothing.

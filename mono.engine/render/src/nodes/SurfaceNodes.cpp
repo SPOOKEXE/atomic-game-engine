@@ -740,6 +740,7 @@ namespace engine::render {
 				root->Ready = true;
 				root->Signature = Prepared.SurfaceSignature;
 				root->Streams = streams[entry.Slot];
+				root->RowsStale = false;
 				root->Sky = State->EnvironmentSignature(Live.Command, environment.Texture);
 				root->Drawn = Prepared.FrameSeconds;
 			}

@@ -54,8 +54,9 @@ A `SurfaceCamera` parented to a pane makes it a mirror. The engine fits its view
 | `DoubleSided` | Both faces. |
 
 - A mirror picture is one frame old by design, and runs no `RenderPass`es.
-- While the eye and the parts of the world stand still, a mirror keeps its picture. Particles, beams and
-  signs draw it again only when it sees them and they change. Rain, a particle mesh that casts a shadow,
+- While the eye stands still, a mirror keeps its picture until something it shows changes: a part, its
+  shadow, a particle, a beam or a sign. What moves out of its sight costs it nothing. A moving eye, a part
+  that comes or goes, and one that makes the world wider draw every mirror again. Rain, a particle mesh that casts a shadow,
   and a sign with a `ViewportFrame` or particles draw every mirror each time, up to its `FPS`.
 - Portals and wormholes are a different thing: see the `Portals-1-world` demo.
 - Recursion depth is a frame setting: see [pipelines](pipelines.md#inner-views).

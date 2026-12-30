@@ -116,6 +116,9 @@ namespace engine::render {
 		// Picks which of them redraw. After the particles, the ribbons and the interface are
 		// prepared, which are looked for only in a picture nothing else changed.
 		void ChooseSurfaces();
+		// Ends the signature of the mirrors with the maps of the sun, and takes up which rows
+		// changed.
+		void FollowSurfaceRows();
 
 		// Copies and orders the rows the shadow and capture passes draw.
 		void OrderWorldRows();

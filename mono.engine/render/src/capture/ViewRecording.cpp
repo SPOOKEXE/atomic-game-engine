@@ -1245,6 +1245,7 @@ namespace engine::render {
 		const View &source = *Input.Source;
 
 		Prepared.DirectionalShadowBounds = worldBounds;
+		Prepared.RowsBounds = worldBounds;
 		const bool shadowed = Recording.GraphEnabled(core::Name("shadow"));
 		if (shadowed && (source.EyeRig != 0 || !source.EyeHiddenRows.empty())) {
 			// The first-person body does not draw or cast in its own view. Keeping
@@ -1531,7 +1532,8 @@ namespace engine::render {
 		// it - so a camera that moves changes how it appears inside every other
 		// one. Every input to any surface is therefore an input to all of them,
 		// and computing several separately would only be several chances for
-		// them to disagree.
+		// them to disagree. What only some of them see is not in here: `ChooseSurfaces`
+		// asks for that.
 		//
 		// It is still stored per slot rather than once, because slots do not
 		// refresh together: one that has never rendered has nothing to compare
@@ -1558,7 +1560,8 @@ namespace engine::render {
 			surfaceSource.EyeRig = 0;
 			surfaceSource.EyePlayer.reset();
 			surfaceSource.EyeHiddenRows = {};
-			// `ChooseSurfaces` asks each mirror which of these it sees.
+			// `ChooseSurfaces` asks each mirror which of these it sees, and which of the rows.
+			mirrorInputs.BesideRows = true;
 			surfaceSource.Particles = {};
 			surfaceSource.RibbonVertices = {};
 			surfaceSource.RibbonRuns = {};
@@ -1610,7 +1613,8 @@ namespace engine::render {
 	}
 
 	namespace {
-		// The particles, ribbons and world-space signs of a view, as its mirrors see them.
+		// The particles, ribbons, world-space signs and changed parts of a view, as its mirrors
+		// see them.
 		class SurfaceStreams {
 		  public:
 			SurfaceStreams(
@@ -1640,14 +1644,11 @@ namespace engine::render {
 			uint64_t In(int16_t slot) {
 				if (Everywhere) return AcceptedView::MOVING;
 				if (!Any()) return 0;
-				if (!Asked) Ask();
+				if (Interface != nullptr && !std::exchange(Asked, true)) Signs = Interface->WorldContent();
 				if (!Signs) return AcceptedView::MOVING;
 				if (!Particles && !Ribbons) return *Signs;
-				const auto roots = std::ranges::equal_range(ByRoot, slot, {}, [&](uint16_t entry) {
-					return Plan.Entries[entry].RootSlot;
-				});
 				Sights.clear();
-				for (const uint16_t entry : roots)
+				for (const uint16_t entry : CapturesOf(slot))
 					Sights.push_back(
 						graph::Frustum::FromViewProjection(Plan.Entries[entry].Matrices.ViewProjection)
 					);
@@ -1658,15 +1659,27 @@ namespace engine::render {
 				return *ribbons == 0 ? *Signs : scene::MixSignature(*Signs, *ribbons);
 			}
 
-		  private:
-			void Ask() {
-				Asked = true;
-				if (Interface != nullptr) Signs = Interface->WorldContent();
-				ByRoot.resize(Plan.Entries.size());
-				std::iota(ByRoot.begin(), ByRoot.end(), uint16_t{0});
-				std::ranges::stable_sort(ByRoot, {}, [&](uint16_t entry) {
-					return Plan.Entries[entry].RootSlot;
+			// Whether one of `changes` may show in the mirror in `slot`, or in a mirror in there.
+			bool ShowsAny(int16_t slot, const RowChangeSight &changes) {
+				if (changes.Empty()) return false;
+				return std::ranges::any_of(CapturesOf(slot), [&](uint16_t entry) {
+					const SurfaceCaptureEntry &capture = Plan.Entries[entry];
+					return changes.ShowsIn(
+						CaptureSight::Of(capture.Matrices.ViewProjection, capture.Width, capture.Height)
+					);
 				});
+			}
+
+		  private:
+			// The captures of the mirror in `slot`, as places in the plan.
+			std::span<const uint16_t> CapturesOf(int16_t slot) {
+				const auto root = [&](uint16_t entry) { return Plan.Entries[entry].RootSlot; };
+				if (ByRoot.size() != Plan.Entries.size()) {
+					ByRoot.resize(Plan.Entries.size());
+					std::iota(ByRoot.begin(), ByRoot.end(), uint16_t{0});
+					std::ranges::stable_sort(ByRoot, {}, root);
+				}
+				return std::ranges::equal_range(ByRoot, slot, {}, root);
 			}
 
 			const RendererAccess::Impl &State;
@@ -1684,10 +1697,65 @@ namespace engine::render {
 		};
 	}
 
+	void ViewPreparation::FollowSurfaceRows() {
+		std::optional<RowChangeSight::SunFall> sun;
+		uint64_t &signature = Prepared.SurfaceSignature;
+		signature = scene::MixSignature(signature, Prepared.HaveShadow);
+		if (Prepared.HaveShadow) {
+			// Every row that casts moves the shadows a little when the maps are fitted anew.
+			signature = MixMatrix(signature, Prepared.LightViewProjection);
+			float texel = SunTexel(Prepared.LightViewProjection, SHADOW_RESOLUTION);
+			float reach = texel * float(SHADOW_RESOLUTION);
+			const auto map = [&](bool live, const glm::mat4 &light) {
+				signature = scene::MixSignature(signature, live);
+				if (!live) return;
+				signature = MixMatrix(signature, light);
+				const float wide = SunTexel(light, SUN_CASCADE_RESOLUTION);
+				texel = std::max(texel, wide);
+				reach = std::max(reach, wide * float(SUN_CASCADE_RESOLUTION));
+			};
+			map(Prepared.SunFine, Prepared.FineLightViewProjection);
+			map(Prepared.SunMiddle, Prepared.MiddleLightViewProjection);
+			map(Prepared.SunOuter, Prepared.OuterLightViewProjection);
+			map(Prepared.SunCascade, Prepared.FarLightViewProjection);
+
+			// What `SunTexelsBlended` and `SunReceiver` look aside at most, and a texel of the caster.
+			constexpr float SHADOW_TEXELS_ASIDE = 5.0f;
+			const View &source = *Input.Source;
+			// The maps are as deep as they are wide, and nothing below them lies in shadow.
+			sun = RowChangeSight::SunFall{
+				core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z}.Unit(),
+				SHADOW_TEXELS_ASIDE * texel,
+				reach,
+				std::nullopt
+			};
+			if (source.Terrain == nullptr && source.Foliage.empty() && source.Groups.empty() &&
+				source.Bodies.empty() && Prepared.RibbonCount == 0 && Recording.WaterOf() == nullptr)
+				sun->Ground = Prepared.RowsBounds;
+		}
+		// Clouds over a capture are lit by lamps whose shadows no box here holds, and a hole in
+		// space shows what is elsewhere.
+		const bool lampClouds =
+			ViewRecording::CaptureWeatherVisible(Prepared.CurrentLighting) &&
+			std::ranges::find(Prepared.SceneLightShadows, true) != Prepared.SceneLightShadows.end();
+		State->SlotAt(Input.TargetSlot)
+			.RowChanges.Follow(
+				{State->SceneInstances,
+				 State->SceneJointFrames,
+				 Prepared.SceneRowChanges,
+				 State->SceneInstances.data() == Prepared.Instances.data() && Prepared.InstanceRevision != 0,
+				 sun,
+				 lampClouds || Prepared.CurrentLighting.WormholeCount > 0}
+			);
+	}
+
 	void ViewPreparation::ChooseSurfaces() {
 		if (Prepared.AcceptedCount == 0) return;
 		ENGINE_PROFILE_CAT("choose surfaces", core::ProfileCategory::Portals);
 		auto &bank = *Prepared.Bank;
+		FollowSurfaceRows();
+		const RowChangeSight &rows = State->SlotAt(Input.TargetSlot).RowChanges;
+		const uint64_t sequence = Prepared.SceneRowChanges.Sequence;
 		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		SurfaceStreams streams(*State, Prepared, Input, bank.CapturePlan);
 
@@ -1716,6 +1784,14 @@ namespace engine::render {
 			// shows its own tint for up to an interval before the picture
 			// appears.
 			bool changed = !state.Ready || state.Signature != Prepared.SurfaceSignature || state.Sky != sky;
+			// Asked in every frame, also of a mirror that is not due or not seen, so that a part
+			// which has left again by then is not forgotten.
+			if (changed || std::exchange(state.RowsSeen, sequence) + 1 != sequence)
+				state.RowsStale = true;
+			else if (!state.RowsStale)
+				state.RowsStale = streams.ShowsAny(int16_t(Prepared.Accepted[index].Index), rows);
+			state.RowsSeen = sequence;
+			changed = changed || state.RowsStale;
 			const bool due =
 				DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
 
@@ -1889,7 +1965,8 @@ namespace engine::render {
 			const std::span<const scene::DrawInstance> rows = State->SceneInstances;
 			const bool own = rows.data() == Prepared.Instances.data();
 			Prepared.SceneRowChanges =
-				State->SlotAt(Input.TargetSlot).Rows.Observe(rows, own ? Prepared.InstanceRevision : 0);
+				State->SlotAt(Input.TargetSlot)
+					.Rows.Observe(rows, own ? Prepared.InstanceRevision : 0, Prepared.AcceptedCount > 0);
 			State->SceneLooks = own ? Facts : nullptr;
 			if (!KeepWorldOrder()) {
 				State->SceneOrderTarget = std::numeric_limits<size_t>::max();

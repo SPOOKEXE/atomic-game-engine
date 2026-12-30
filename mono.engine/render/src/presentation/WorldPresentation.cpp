@@ -964,7 +964,7 @@ namespace engine::render {
 								 !view.Bodies.empty() || !view.Groups.empty() || !view.Foliage.empty() ||
 								 view.Terrain != nullptr || !view.RibbonRuns.empty();
 		if (objectLayer) {
-			objects = FoldPresentationSpan(objects, view.JointFrames);
+			if (!state.BesideRows) objects = FoldPresentationSpan(objects, view.JointFrames);
 			objects = FoldPresentationObject(objects, view.CameraFrame);
 			objects = FoldPresentationObject(objects, view.VisibilityCameraFrame());
 			objects = FoldPresentationObject(objects, view.Camera);
@@ -1063,7 +1063,9 @@ namespace engine::render {
 			// picture is another one whatever the rows say.
 			const bool moved =
 				state.LastBesideRows != nullptr && std::exchange(*state.LastBesideRows, objects) != objects;
-			objects = FoldPresentation(objects, moved ? NextDrawRowsRevision() : InstanceRowsSignature(view));
+			if (!state.BesideRows)
+				objects =
+					FoldPresentation(objects, moved ? NextDrawRowsRevision() : InstanceRowsSignature(view));
 		}
 
 		uint64_t &environmentSignature = signatures.Environment;
