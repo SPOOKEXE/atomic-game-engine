@@ -1,6 +1,7 @@
 --!strict
 -- The caribou: a bull with a white neck and antlers that sweep back and then forward over his head, a cow with small
--- ones, and a calf. A long low head, broad hooves, dark legs under a pale belly.
+-- ones, and a calf. A long low head, broad hooves, dark legs under a pale belly. A third larger than
+-- those of the Earth, for the birches here stand chest high and hide what is smaller.
 
 local Fur = require(script.Parent.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
@@ -11,25 +12,25 @@ local Caribou: Kinds.Species = {
 	Name = "Tundra Caribou",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 6,
+	PerKm2 = 7,
 	Count = { 9, 22 },
-	Spread = 30,
+	Spread = 27,
 	Roam = 120,
 	Length = 1.95,
-	Size = { 1.02, 1.16 },
+	Size = { 1.36, 1.54 },
 	Speed = { 1.2, 3.4, 13 },
 	Stride = { 1.35, 2.5, 4.6 },
 	Lift = 0.13,
 	Feed = { 1.2, -0.3, 0.1 },
 	Lie = 0.5,
 	Stay = 70,
-	Feeding = 0.5,
-	Lying = 0.2,
+	Feeding = 0.32,
+	Lying = 0.07,
 	Shy = 20,
 	Reach = 420,
 	Slope = 26,
 	Wade = 0.3,
-	Variants = { { Share = 0.3 }, { Share = 0.48, Size = 0.87 }, { Share = 0.22, Size = 0.58 } },
+	Variants = { { Share = 0.38 }, { Share = 0.44, Size = 0.9 }, { Share = 0.18, Size = 0.64 } },
 	Coat = {
 		Roughness = 0.92,
 		Shag = 2,

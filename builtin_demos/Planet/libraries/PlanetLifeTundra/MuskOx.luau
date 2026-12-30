@@ -1,6 +1,7 @@
 --!strict
 -- The musk ox: a dark cloak of hair that hangs to the shins, a hump over the shoulders, a head carried low, and horns
--- that lie over the brow like parted hair, go down past the eyes and turn up at their ends. Bull, cow and calf.
+-- that lie over the brow like parted hair, go down past the eyes and turn up at their ends. Bull, cow and calf,
+-- a third larger than those of the Earth, to stand over the birches.
 
 local Fur = require(script.Parent.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
@@ -11,20 +12,20 @@ local MuskOx: Kinds.Species = {
 	Name = "Tundra Musk Ox",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 4,
+	PerKm2 = 6,
 	Count = { 6, 12 },
 	Spread = 17,
 	Roam = 60,
 	Length = 2.2,
-	Size = { 1.02, 1.14 },
+	Size = { 1.34, 1.5 },
 	Speed = { 0.8, 2.6, 8 },
 	Stride = { 1.15, 1.8, 3.0 },
 	Lift = 0.09,
 	Feed = { 0.78, 0.05, 0.03 },
 	Lie = 0.36,
 	Stay = 120,
-	Feeding = 0.55,
-	Lying = 0.28,
+	Feeding = 0.35,
+	Lying = 0.08,
 	Shy = 14,
 	Reach = 420,
 	Slope = 24,
@@ -40,7 +41,7 @@ local MuskOx: Kinds.Species = {
 			elseif part == "Eye" then
 				return c(0.012, 0.008, 0.005)
 			end
-			local dark, warm = c(0.040, 0.026, 0.018), c(0.098, 0.060, 0.036)
+			local dark, warm = c(0.066, 0.044, 0.031), c(0.120, 0.076, 0.047)
 			local straw = c(0.34, 0.255, 0.155)
 			if variant == 3 then
 				dark, warm, straw = c(0.070, 0.045, 0.030), c(0.125, 0.082, 0.052), c(0.22, 0.16, 0.10)
@@ -63,7 +64,7 @@ local MuskOx: Kinds.Species = {
 			if part == "Lock" then
 				return colour:Lerp(straw, 0.10 + 0.14 * math.max(math.noise(p.X * 19, p.Y * 19, p.Z * 19), 0))
 			elseif part == "Root" then
-				return colour:Lerp(c(0.012, 0.009, 0.007), 0.45)
+				return colour:Lerp(c(0.018, 0.013, 0.010), 0.4)
 			end
 			if p.Z < -0.9 then
 				-- White lips and a pale ring over them, a black nose.
