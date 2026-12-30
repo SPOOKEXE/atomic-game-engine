@@ -1,7 +1,9 @@
 // The `ray-trace` and `path-trace` nodes; see raytrace/RayLighting.hpp.
 
 #include "capture/ViewRecording.hpp"
+#include "raytrace/RayDoors.hpp"
 #include "raytrace/RayLighting.hpp"
+#include "raytrace/RayWater.hpp"
 
 #include <engine/core/Log.hpp>
 
@@ -171,6 +173,13 @@ namespace engine::render {
 		if (Prepared.Refuses(scene::RenderFeature::Shadows)) settings.Shadows.Scale = 0;
 		if (Prepared.Refuses(scene::RenderFeature::Reflections)) settings.Reflections.Scale = 0;
 		if (settings.Refraction.Scale == 0 || !GlassInView()) frame.Glass = nullptr;
+		// What is seen through a doorway is one picture, so rays answer for it where they meet all
+		// there is: they end nowhere early, no plant is a box of haze to them and no river is missing.
+		frame.Doorways =
+			settings.Reach == 0.0f && view.Foliage.empty() && RaysMeetAllWater(*State, view) &&
+			DoorwayInView(
+				view.Lighting, graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection)
+			);
 		const std::string own(context.Name.Text());
 		const std::array parts{
 			context.Name,

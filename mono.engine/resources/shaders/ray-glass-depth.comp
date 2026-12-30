@@ -5,7 +5,7 @@
 // which the scene's own depth leaves out. The mouths of wormholes are drawn over the finished
 // picture and by this stay behind a pane that stands before them.
 
-#include "ray-guide.glsl"
+#include "ray-glass-seen.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -20,9 +20,8 @@ layout(set = 2, binding = 0) uniform DepthValues {
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
-	ivec2 traced = (values.Size.xy + values.Size.z - 1) / values.Size.z;
-	ivec2 at = ivec2(floor(TracedPosition(vec2(pixel) + 0.5, float(values.Size.z)) + 0.5));
-	float glass = texelFetch(guideImage, clamp(at, ivec2(0), traced - 1), 0).w;
+	vec4 guide = texelFetch(guideImage, GlassNear(pixel, values.Size.xy, values.Size.z), 0);
+	float glass = IsDoorway(guide) ? 0.0 : guide.w;
 	float depth = texelFetch(depthImage, pixel, 0).r;
 	imageStore(nearestImage, pixel, vec4(glass > 0.0 ? min(glass, depth) : depth));
 }

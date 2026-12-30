@@ -111,6 +111,8 @@ namespace engine::render {
 		SDL_GPUTexture *Lit = nullptr;
 		// What either finds at glass, `rgba16f`, or null for no glass in view.
 		SDL_GPUTexture *Glass = nullptr;
+		// Whether a flat doorway is in view, for `TemporalView::Doorways` to take what is seen in it.
+		bool Doorways = false;
 	};
 
 	// What a node keeps for one view. The pairs hold the frame before in the half

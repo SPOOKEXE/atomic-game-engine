@@ -359,9 +359,10 @@ namespace engine::render {
 		// Scene colour, linear depth and the far mouth's cube strip.
 		SDL_GPUShader *wormholeAmbientFragment =
 			LoadShader("wormhole-ambient.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-		// Linear depth, the world drawn through the doorway and the environment.
+		// Linear depth, the world drawn through the doorway, the environment and four images
+		// of what rays saw there.
 		SDL_GPUShader *wormholeDoorwayFragment =
-			LoadShader("wormhole-doorway.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+			LoadShader("wormhole-doorway.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 1);
 		for (auto *shader :
 			 {opaqueVertex,
 			  packedOpaqueVertex,

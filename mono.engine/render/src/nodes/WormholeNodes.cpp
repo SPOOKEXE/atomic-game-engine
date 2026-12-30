@@ -103,6 +103,7 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <span>
 #include <utility>
@@ -1622,7 +1623,15 @@ namespace engine::render {
 		// eye, over the opening's pixels: everything beyond the partner's
 		// plane, far blended rows first, lit by the mouths. Then, over it, the
 		// limbs of a character on its way out that are still behind the plane.
-		const auto drawFarWorld = [&](size_t planIndex, size_t mouth, const DoorwayView &view) {
+		//
+		// Where rays saw that world `rays` draws what they found, which takes its place. They go
+		// by those limbs and by what floats there, so those are drawn over it. `drawn` is false
+		// when there are none, and the layer holds nothing.
+		const auto drawFarWorld = [&](size_t planIndex,
+									  size_t mouth,
+									  const DoorwayView &view,
+									  const std::function<void(SDL_GPURenderPass *)> &rays,
+									  bool &drawn) {
 			ENGINE_PROFILE_CAT("wormhole.far-world", core::ProfileCategory::Portals);
 			WormholeLayer &layer = resources.FarWorld;
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
@@ -1637,6 +1646,9 @@ namespace engine::render {
 			const bool trails =
 				partnerRows &&
 				KeepTrailingLimbs(State->SceneInstances, State->SceneOrder, view.Plane, trailing) != 0;
+			const bool floating = Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0;
+			drawn = !rays || trails || floating;
+			if (!drawn) return true;
 
 			graph::Frustum frustum = graph::Frustum::FromViewProjection(view.Opening);
 			frustum.Planes[graph::Frustum::Near] = {
@@ -1723,22 +1735,57 @@ namespace engine::render {
 			const auto trailsIn = [&](const CaptureBlendSlot &slot) {
 				return trails && slot.Slot < trailing.size() && trailing[slot.Slot] != 0;
 			};
-			if (!draw(view.Clipped, worldMask, false, [&](const CaptureBlendSlot &slot) {
+			// What floats there needs the depth of what stands there.
+			if ((!rays || floating) &&
+				!draw(view.Clipped, worldMask, false, [&](const CaptureBlendSlot &slot) {
 					const scene::DrawInstance &row = State->SceneInstances[slot.Source];
 					return !trailsIn(slot) &&
 						   frustum.Intersects(row.Frame.Position, row.HalfExtent.Magnitude());
 				}))
 				return false;
-			if (lightCount != 0 && !LightFarWorld(
-									   Live.Command,
-									   State->Graphics,
-									   State->WormholeAmbientPipeline,
-									   resources,
-									   State->SurfaceSampler,
-									   layer,
-									   view,
-									   std::span<const MouthLight>(lights.data(), lightCount)
-								   ))
+			if (rays) {
+				SDL_GPUColorTargetInfo over{};
+				over.texture = layer.Colour;
+				over.load_op = floating ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+				over.store_op = SDL_GPU_STOREOP_STORE;
+				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &over, 1, nullptr);
+				if (!pass) return false;
+				SDL_SetGPUViewport(pass, &whole);
+				rays(pass);
+				SDL_EndGPURenderPass(pass);
+				State->ActivePipeline = {};
+			}
+			if (rays && floating) {
+				SDL_GPURenderPass *pass = OpenScenePass(
+					layer.Colour,
+					layer.Depth,
+					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
+					false,
+					&whole,
+					Prepared.SceneLights,
+					nullptr,
+					WorldColourTarget::Hdr,
+					false,
+					true,
+					true
+				);
+				if (!pass) return false;
+				SDL_SetGPUScissor(pass, &opening);
+				drawFloating(pass, view.Clipped, beyond);
+				SDL_EndGPURenderPass(pass);
+				State->ActivePipeline = {};
+			}
+			if (!rays && lightCount != 0 &&
+				!LightFarWorld(
+					Live.Command,
+					State->Graphics,
+					State->WormholeAmbientPipeline,
+					resources,
+					State->SurfaceSampler,
+					layer,
+					view,
+					std::span<const MouthLight>(lights.data(), lightCount)
+				))
 				return false;
 			return !trails || draw(view.ViewProjection, trailing, true, trailsIn);
 		};
@@ -1765,6 +1812,8 @@ namespace engine::render {
 											? Prepared.Temporal->GlassDepth
 											: depth.Texture;
 		const uint32_t doorsLit = traced ? Prepared.Temporal->DoorsLit : 0;
+		const auto doorways = traced ? Prepared.Temporal->Doorways : TemporalView::TracedDoorways{};
+		const auto seen = [&](SDL_GPUTexture *image) { return image != nullptr ? image : fallback; };
 		std::array bindings{
 			SDL_GPUTextureSamplerBinding{input.Texture, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{nearest, resources.Nearest},
@@ -1976,6 +2025,27 @@ namespace engine::render {
 					output.Height
 				);
 				if (view.Rect.Width <= 0) continue;
+				// Draws the opening into a picture of the view's size.
+				const auto drawOpening = [&](SDL_GPURenderPass *into,
+											 SDL_GPUTextureFormat format,
+											 SDL_GPUTexture *shown,
+											 SDL_GPUSampler *sampler) {
+					const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
+					SDL_SetGPUScissor(into, &opening);
+					State->Graphics.Bind(into, State->WormholeDoorwayPipeline, PackTargetFormats(format));
+					const std::array images{
+						bindings[1],
+						SDL_GPUTextureSamplerBinding{shown, sampler},
+						bindings[5],
+						SDL_GPUTextureSamplerBinding{seen(doorways.Light), resources.Nearest},
+						SDL_GPUTextureSamplerBinding{seen(doorways.Guide), resources.Nearest},
+						SDL_GPUTextureSamplerBinding{seen(doorways.Plain), resources.Nearest},
+						SDL_GPUTextureSamplerBinding{seen(doorways.Moments), resources.Nearest},
+					};
+					SDL_BindGPUFragmentSamplers(into, 0, images.data(), uint32_t(images.size()));
+					SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
+					SDL_DrawGPUPrimitives(into, 3, 1, 0, 0);
+				};
 				// Looking into another world: its picture, or a closed door. The
 				// stand-in looks back into this one, which is here to draw.
 				SDL_GPUTexture *farWorld = nullptr;
@@ -1997,33 +2067,43 @@ namespace engine::render {
 						uniforms.PictureFromWorld = picture->FromWorld;
 					}
 				} else {
+					// Rays that lit the picture went through this doorway too, and what they saw has
+					// all the light there is, not only what falls on things straight.
+					const bool rays = doorways.Scale != 0 && (doorways.Pairs >> draw.Plan->Pair & 1u) != 0;
+					if (rays) {
+						const glm::vec4 &fog = Prepared.Uniforms.Fog;
+						uniforms.Picture.x = 4.0f;
+						uniforms.PictureRect =
+							glm::vec4(float(doorways.Scale), Input.Source->SeenFrom().Back, fog.x, fog.y);
+						uniforms.TracedFog = Prepared.Uniforms.FogColour;
+					}
+					const auto lay = [&](SDL_GPURenderPass *over) {
+						drawOpening(over, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, fallback, farSampler);
+					};
+					bool drawn = false;
 					// The output pass closes around the layer's, as for an exit pass.
 					SDL_EndGPURenderPass(pass);
 					EnterNamedPass(CUBE_PASS);
-					if (!drawFarWorld(planIndex, draw.Mouth, view)) return false;
+					if (!drawFarWorld(
+							planIndex,
+							draw.Mouth,
+							view,
+							rays ? std::function<void(SDL_GPURenderPass *)>(lay) : nullptr,
+							drawn
+						))
+						return false;
 					EnterNamedPass(context.Name);
 					colour.load_op = SDL_GPU_LOADOP_LOAD;
 					colour.cycle = false;
 					pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 					if (!pass) return false;
 					SDL_SetGPUViewport(pass, &viewportRect);
-					farWorld = resources.FarWorld.Colour;
+					farWorld = drawn ? resources.FarWorld.Colour : fallback;
 					farSampler = resources.Nearest;
+					if (drawn) uniforms.Picture.x = 0.0f;
 				}
-				const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
-				SDL_SetGPUScissor(pass, &opening);
-				State->Graphics.Bind(pass, State->WormholeDoorwayPipeline, PackTargetFormats(output.Format));
-				const std::array doorwayBindings{
-					bindings[1],
-					SDL_GPUTextureSamplerBinding{farWorld, farSampler},
-					bindings[5],
-				};
-				SDL_BindGPUFragmentSamplers(
-					pass, 0, doorwayBindings.data(), uint32_t(doorwayBindings.size())
-				);
-				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
-				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-				uniforms.Picture = glm::vec4(0.0f);
+				drawOpening(pass, output.Format, farWorld, farSampler);
+				uniforms.Picture = uniforms.TracedFog = glm::vec4(0.0f);
 				State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 				lensPixels += uint64_t(view.Rect.Width) * uint64_t(view.Rect.Height);
 				continue;

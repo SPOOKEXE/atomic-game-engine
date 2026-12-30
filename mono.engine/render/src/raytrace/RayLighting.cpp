@@ -301,7 +301,7 @@ namespace engine::render {
 					questions[asked++] = {RayJob::Reflect, settings.Reflections, {2.0f, 4.0f, true, 8}, 2};
 			}
 
-			if (settings.Refraction.Scale > 0 && frame.Glass != nullptr)
+			if (settings.Refraction.Scale > 0 && (frame.Glass != nullptr || frame.Doorways))
 				questions[asked++] = {
 					RayJob::Glass, settings.Refraction, {2.0f, 4.0f, true, 8, true, true}, GLASS
 				};
@@ -338,6 +338,7 @@ namespace engine::render {
 			// Light that is bounced comes through a mouth by itself.
 			if (settings.Paths || (settings.Indirect.Scale > 0 && settings.Gathers == RayIndirect::Bounce))
 				temporal.DoorsLit = doors.Counts.y;
+			temporal.Doorways.Pairs = doors.Counts.y;
 
 			const bool goesOn =
 				std::ranges::any_of(std::span(questions).first(asked), [](const Question &one) {
@@ -495,7 +496,7 @@ namespace engine::render {
 					sized.Counts.x = question.Effect.Rays;
 					SDL_PushGPUComputeUniformData(frame.Command, 0, &sized, sizeof(sized));
 					const RayLightingUniforms job{
-						{caches ? 2u : 0u, scale, frame.Width, frame.Height},
+						{(caches ? 2u : 0u) | (frame.Doorways ? 4u : 0u), scale, frame.Width, frame.Height},
 						{temporal.Jitter.x,
 						 temporal.Jitter.y,
 						 frame.Far,
@@ -634,6 +635,7 @@ namespace engine::render {
 		std::array<uint32_t, 4> scales{};
 		temporal.GlassDepth = nullptr;
 		temporal.DoorsLit = 0;
+		temporal.Doorways = {};
 		const bool traced = DescribeTrace(view, frame.Width, frame.Height, trace) &&
 							Trace(state, view, temporal, settings, frame, images, trace, scales, dispatches);
 		if (!traced) scales = {};
@@ -651,6 +653,14 @@ namespace engine::render {
 		const auto guideOf = [&](size_t index) {
 			return scales[index] > 0 ? images.Sizes[SizeOf(scales[index])].Guides[now].Texture : nothing;
 		};
+		if (frame.Doorways && scales[GLASS] > 0) {
+			auto &doorways = temporal.Doorways;
+			doorways.Light = images.Signals[GLASS].Result;
+			doorways.Guide = images.GlassGuides[now].Texture;
+			doorways.Plain = images.GlassPlain.Texture;
+			doorways.Moments = images.Signals[GLASS].Moments[now].Texture;
+			doorways.Scale = scales[GLASS];
+		}
 		if (frame.Glass != nullptr) {
 			SDL_GPUComputePipeline *&pipeline = rays.GlassPipeline;
 			if (pipeline == nullptr)

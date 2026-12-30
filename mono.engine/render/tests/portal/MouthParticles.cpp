@@ -99,9 +99,7 @@ TEST_CASE("particles beyond a doorway or a mouth show through it", "[render][wor
 		stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 2.0f, 5.0f}, {0.0f, 2.0f, 0.0f});
 		stage.Rows.clear();
 		for (const float place : {0.0f, BEYOND})
-			stage.Rows.push_back(
-				Block(stage.Rows.size() + 1, {place, -0.5f, 0.0f}, {20.0f, 0.5f, 20.0f})
-			);
+			stage.Rows.push_back(Block(stage.Rows.size() + 1, {place, -0.5f, 0.0f}, {20.0f, 0.5f, 20.0f}));
 		if (wall) stage.Rows.push_back(Block(3, {BEYOND, 2.0f, -2.0f}, {6.0f, 4.0f, 0.1f}));
 		// A world of its own each time, so none shows the particles of the one before.
 		stage.View.World++;
@@ -128,4 +126,16 @@ TEST_CASE("particles beyond a doorway or a mouth show through it", "[render][wor
 	}
 	// A flat doorway shows only what lies beyond the plane of its other side.
 	CHECK(green(scene::WormholeShape::Box, -4.0f, false, "doorway behind") == 0);
+
+	// Rays go by particles, so over what they see through a doorway these are drawn.
+	const size_t drawn = green(scene::WormholeShape::Box, 4.0f, false, "doorway open");
+	for (const char *frame : {"Ray Traced Quality", "Path Traced"}) {
+		INFO(frame);
+		stage.Use(test::Preset(frame, "set \"scale\" \"1\" \"upscale\"\n"));
+		const size_t traced = green(scene::WormholeShape::Box, 4.0f, false, std::string("open ") + frame);
+		CHECK(traced > drawn * 9 / 10);
+		CHECK(traced < drawn * 11 / 10);
+		CHECK(green(scene::WormholeShape::Box, 4.0f, true, std::string("walled ") + frame) == 0);
+		CHECK(green(scene::WormholeShape::Box, -4.0f, false, std::string("behind ") + frame) == 0);
+	}
 }

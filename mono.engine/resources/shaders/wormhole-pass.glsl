@@ -35,6 +35,8 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	mat4 PictureFromWorld;
 	// xy: `LensMiddle`.
 	vec4 Lens;
+	// The colour of the world's fog, for what rays saw through a doorway.
+	vec4 TracedFog;
 } pass;
 
 const float PI = 3.141592653589793;

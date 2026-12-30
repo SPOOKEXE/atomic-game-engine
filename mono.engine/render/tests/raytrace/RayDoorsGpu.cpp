@@ -605,6 +605,53 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE(
+	"a room past a doorway has the light that comes off its walls", "[render][gpu][raytrace][portal][.]"
+) {
+	// A closed room far off, which one bright panel on its ceiling lights. No more than a part of
+	// what is seen of it has that light straight.
+	DoorStage stage;
+	stage.View.Lighting.Direct = stage.View.Lighting.Ambient = {0, 0, 0};
+	stage.Room({0, 1, 0}, 0.0f, {0.7f, 0.7f, 0.65f}, {0.5f, 0.55f, 0.6f}, 8.0f);
+	stage.Room({100, 1, 0}, 0.0f, {0.85f, 0.25f, 0.1f}, {0.1f, 0.35f, 0.8f}, 5.0f);
+	const float turned = HALF_TURN / 2;
+	for (const float side : {-1.0f, 1.0f})
+		stage.Add(
+			{100 + 3 * side, 1.5f, -2}, glm::angleAxis(-turned * side, UP), {10, 4}, {0.7f, 0.68f, 0.6f}
+		);
+	stage.Add({100, 3.2f, -2}, glm::angleAxis(turned, glm::vec3(1, 0, 0)), {8, 10}, {0.7f, 0.7f, 0.7f});
+	stage.Add({100, 1.5f, 3}, glm::angleAxis(HALF_TURN, UP), {8, 5}, {0.7f, 0.7f, 0.7f});
+	scene::DrawInstance &panel =
+		stage.Add({100, 3.1f, -3}, glm::angleAxis(turned, glm::vec3(1, 0, 0)), {2, 1}, {0.1f, 0.1f, 0.1f});
+	panel.EmissiveTint = {1.0f, 0.9f, 0.75f};
+	panel.EmissiveStrength = 12.0f;
+	stage.Pair(
+		scene::WormholeShape::Box, {1.6f, 1.4f, 0.01f}, Place({0, 1.2f, -3}, 0), Place({100, 1.2f, 0}, 0)
+	);
+	stage.LookFrom({0.3f, 1.3f, 0}, 0);
+	const auto within = [](uint32_t x, uint32_t y) { return x >= 175 && x < 285 && y >= 90 && y < 225; };
+	const HdrImage truth = stage.Truth("room", 256, 6);
+
+	const auto look = [&](const std::string &name, float most) {
+		for (const char *preset : PRESETS) {
+			stage.Use(FullSize(preset));
+			const HdrImage seen = stage.Settled(name + "-" + preset);
+			test_support::RayDoorsOff.Arm();
+			const HdrImage before = stage.Settled(name + "-before-" + preset);
+			test_support::RayDoorsOff.Disarm();
+			const float error = DisplayError(seen, truth, within), was = DisplayError(before, truth, within);
+			UNSCOPED_INFO(name << " " << preset << ": off its light by " << error << ", was " << was);
+			CHECK(Sound(seen));
+			CHECK(error < most);
+			CHECK(was > 3.0f * error);
+		}
+	};
+	look("room", 0.04f);
+	// A pane that is not there to see takes nothing from it, nor does one beside the doorway.
+	AddGlass(stage, {0.4f, 1.2f, -2}, AHEAD, {1, 3, 0.02f}, {1, 1, 1}, 1.0f).IndexOfRefraction = 1.0f;
+	look("room-pane", 0.04f);
+}
+
 TEST_CASE("glass in the world leaves a ball's far side whole", "[render][gpu][wormhole][portal][.]") {
 	DoorStage stage;
 	stage.Room({0, 1, 0}, 0.0f, {0.7f, 0.7f, 0.65f}, {0.5f, 0.55f, 0.6f}, 8.0f);

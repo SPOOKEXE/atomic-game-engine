@@ -6,6 +6,7 @@
 #include "raytrace/RayScene.hpp"
 #include "raytrace/TraceInputs.hpp"
 
+#include <engine/graph/Frustum.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/wormhole/LensTable.hpp>
@@ -201,6 +202,18 @@ namespace engine::render {
 		const DoorwayPicture *picture = PictureOf(view, doors, doors.Counts.z - 1);
 		SDL_GPUTexture *shown = picture != nullptr ? state.DoorwayTexture(picture->Image) : nullptr;
 		return shown != nullptr ? shown : state.FallbackTexture;
+	}
+
+	bool DoorwayInView(const scene::WorldLighting &lighting, const graph::Frustum &shown) {
+		const size_t count = std::min(lighting.WormholeCount, lighting.Wormholes.size());
+		return std::ranges::any_of(
+			std::span(lighting.Wormholes).first(count), [&](const scene::WormholeState &pair) {
+				if (!IsFlatDoorway(pair) || !RaysGoThrough(pair)) return false;
+				const float radius = float(wormhole::BoundingRadius(LibraryShape(pair)));
+				return shown.Intersects(pair.FrameA.Position, radius) ||
+					   shown.Intersects(pair.FrameB.Position, radius);
+			}
+		);
 	}
 
 	uint64_t RayDoorKey(const RayDoors &doors) {

@@ -229,14 +229,19 @@ namespace engine::render {
 		glm::vec4 CoverCount{0.0f};
 		// What a flat doorway's sampler 1 holds, in x: 0 the far world drawn at
 		// this view's size, 1 a doorway picture taken through this view's eye,
-		// 2 one taken through another, 3 nothing, the doorway is closed.
+		// 2 one taken through another, 3 nothing, the doorway is closed, 4 nothing
+		// and samplers 3 to 6 hold what rays saw through it.
 		glm::vec4 Picture{0.0f};
-		// Picture 1: UV scale and offset. Picture 3: the closed door's colour.
+		// Picture 1: UV scale and offset. Picture 3: the closed door's colour. Picture 4: x scene
+		// pixels a traced side, y how far behind a parallel view's middle its rays start, zw the
+		// fog's range.
 		glm::vec4 PictureRect{1.0f, 1.0f, 0.0f, 0.0f};
 		// Picture 2: world to the picture's clip space.
 		glm::mat4 PictureFromWorld{1.0f};
 		// xy `LensMiddle` of the view.
 		glm::vec4 Lens{0.0f};
+		// Picture 4: the fog's colour.
+		glm::vec4 TracedFog{0.0f};
 	};
 
 	// Light the far world lets through a mouth onto nearby geometry: the gain

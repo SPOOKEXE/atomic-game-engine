@@ -22,6 +22,12 @@ bool SeenByReach(float guided) {
 	return guided >= SEEN_IN_MIRROR && guided < SEEN_IN_MIRROR + SEEN_BY_CHANCE;
 }
 
+// Whether what rays found at glass is a flat doorway, which is none. They take it for glass that
+// lets all by, so its guide says how rough what it shows is, as a mirror's does.
+bool IsDoorway(vec4 guide) {
+	return guide.w > 0.0 && guide.z >= SEEN_IN_MIRROR;
+}
+
 // The distance a pixel says that sent no ray this frame.
 const float NO_RAY = -2.0;
 

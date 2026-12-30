@@ -7,7 +7,8 @@
 // out leaves the surface's own colour out, so the denoiser never blurs a texture.
 //
 // Glass is the exception. The rasteriser draws it over the finished picture, so that job
-// sends rays from the eye and answers for all one sees at the first glass they meet.
+// sends rays from the eye and answers for all one sees at the first glass they meet. A flat
+// doorway is to it as glass that lets all light by.
 //
 // Each job is a program of its own, a `ray-lighting-*.comp` that says which with
 // `RAY_JOB`. Five of them in one took over twice as long to follow the same paths.
@@ -53,7 +54,7 @@ layout(set = 1, binding = 7, rgba16f) uniform writeonly image2D glassGuideImage;
 // `trace.Size` is the traced image's, `trace.Counts.x` the rays a pixel, and
 // `trace.Size.z` the frame.
 layout(set = 2, binding = 1) uniform LightingValues {
-	uvec4 Job;	  // x bit 1 to end paths at light kept by place, y the scale, zw the scene's width and height
+	uvec4 Job;	  // x bit 1 to end paths at light kept by place, bit 2 to answer for doorways, y the scale, zw the scene's width and height
 	vec4 Jitter;  // xy the camera's in scene pixels, z the sky's distance, w a pixel's size at distance one
 	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z most nodes a path may read or 0 for all, w where rays end
 	// x roughness past which a reflection is the bounced light, y the depth past which a
@@ -166,8 +167,8 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 }
 
 #ifdef RAY_GLASS
-// What is seen at the first glass in front of a drawn surface. The guide has no distance where
-// there is no glass.
+// What is seen at the first glass or flat doorway in front of a drawn surface. The guide has no
+// distance where there is none.
 void Glass(ivec2 pixel) {
 	ivec2 scene = ivec2(job.Job.zw), at = ScenePixel(pixel, int(job.Job.y), scene);
 	vec2 screen = (vec2(at) + 0.5 - job.Jitter.xy) / vec2(scene) * 2.0 - 1.0;
@@ -180,26 +181,45 @@ void Glass(ivec2 pixel) {
 	imageStore(glassGuideImage, pixel, vec4(0.0));
 	imageStore(glassPlainImage, pixel, vec4(0.0));
 	imageStore(glassImage, pixel, vec4(0.0));
+	int door = -1;
+	float mouth = (job.Job.x & 4u) != 0u ? DoorBorder(origin, direction, 0.0, -1, door) : 1e30;
+	// A ball is drawn with the bend of its own, and another world by its picture.
+	bool doorway = mouth < farthest && !LeavesWorld(door) && int(doors.Mouths[door].Shape.x) != DOOR_SPHERE;
+	if (doorway) farthest = mouth;
 	SceneHit hit;
 	Surface surface;
 	// `began` says that the eye is in the glass, whose far side it looks at from within.
 	bool found = false, began = false;
 	for (int pass = 0; pass < MOST_PASSES && !found; ++pass) {
-		if (!TraceScene(origin, direction, nearest, farthest, RAY_CAMERA_BLENDED, false, hit)) return;
+		if (!TraceScene(origin, direction, nearest, farthest, RAY_CAMERA_BLENDED, false, hit)) break;
 		surface = SurfaceAt(hit, origin, direction);
 		bool within = (surface.Flags & (RAY_SOLID | RAY_LEAVING)) == (RAY_SOLID | RAY_LEAVING);
 		began = within && pass == 0 && InBoxOf(hit.Instance, origin);
 		found = surface.Passing > 0.0 && surface.Opacity > 0.0 && (began || !within);
 		nearest = hit.Distance * 1.00001 + 1e-5;
 	}
-	if (!found) return;
+	doorway = doorway && !found;
+	if (!found && !doorway) return;
+	if (doorway) {
+		// The one way there is starts at the eye and goes through by itself.
+		began = true;
+		surface.Position = origin;
+		surface.Normal = vec3(doors.Mouths[door].Out[0].z, doors.Mouths[door].Out[1].z, doors.Mouths[door].Out[2].z);
+		if (dot(surface.Normal, direction) > 0.0) surface.Normal = -surface.Normal;
+		surface.Facing = surface.Normal;
+		surface.Alpha = surface.Passing = 0.0;
+		surface.Opacity = surface.Index = 1.0;
+		surface.Flags = 0u;
+		hit.Distance = mouth;
+	}
 
 	pixelSeed = Hash(Hash(Hash(trace.Size.w, uint(pixel.x)), uint(pixel.y)), RAY_JOB);
 	uint count = max(trace.Counts.x, 1u);
 	bool solid = (surface.Flags & RAY_SOLID) != 0u;
 	Clears start = NO_CLEARS;
 	float drawn = 0.0;
-	if (began) PutIn(start, surface, hit.Instance);
+	if (doorway) PutInWaters(start, WatersRound(origin));
+	else if (began) PutIn(start, surface, hit.Instance);
 	else if (waters.Counts.x > 0u) {
 		uint round_ = WatersRound(Leave(surface, view));
 		PutInWaters(start, round_);
@@ -220,6 +240,7 @@ void Glass(ivec2 pixel) {
 	vec3 sum = vec3(0.0), plains = vec3(0.0);
 	vec3 shares = vec3(0.0);
 	float distances = 0.0, rough = 0.0;
+	bool chance = false;
 	for (uint ray = 0u; ray < count; ++ray) {
 		sampleIndex = trace.Size.z * count + ray;
 		raySteps = 0u;
@@ -277,6 +298,7 @@ void Glass(ivec2 pixel) {
 			vec3 from = way == 3 ? sideOrigin : began ? origin : Leave(surface, goes);
 			light += Follow(from, goes, GATHERED, carried, surface.Position, -1.0, 1u, gone);
 			plain += plainFound;
+			if (doorway && way == 0) chance = chance || reachedByChance;
 			if (missing && !began) reached = gone;
 			else if (way == (began || reflects >= 0.5 ? 0 : 1)) reached = gone, share = seenShare, seen = seenRoughness;
 		}
@@ -288,9 +310,11 @@ void Glass(ivec2 pixel) {
 	}
 	sum /= float(count);
 	float share = PackShare(shares / float(count));
+	rough = max(sqrt(surface.Alpha), rough / float(count));
+	if (doorway) rough += SEEN_IN_MIRROR + (chance ? SEEN_BY_CHANCE : 0.0);
 	imageStore(
 		glassGuideImage, pixel,
-		vec4(FoldNormal(surface.Normal), max(sqrt(surface.Alpha), rough / float(count)), min(hit.Distance / stretch, 65000.0))
+		vec4(FoldNormal(surface.Normal), rough, min(hit.Distance / stretch, 65000.0))
 	);
 	imageStore(glassPlainImage, pixel, vec4(plains / float(count), share));
 	imageStore(glassImage, pixel, vec4(sum / UnpackShare(share), distances / float(count)));

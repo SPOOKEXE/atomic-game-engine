@@ -64,6 +64,9 @@ namespace engine::render {
 	// The same for the world a view shows, none where it has no water.
 	RayWaters RayWatersOf(const RendererAccess::Impl &state, const View &view);
 
+	// Whether rays meet every body of water in a view's world, or it has none. They go by rivers.
+	bool RaysMeetAllWater(const RendererAccess::Impl &state, const View &view);
+
 	// The level bodies of `set`, or none without it, in which the grains of a surface do not flash
 	// for an eye at `eye`. The sea is not among them, see `SeaHeight`.
 	QuietWater QuietWaterOf(const WaterSet *set, const glm::vec3 &eye);

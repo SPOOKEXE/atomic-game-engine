@@ -107,10 +107,24 @@ namespace engine::render {
 		return waters;
 	}
 
+	namespace {
+		const WaterSet *SetOf(const RendererAccess::Impl &state, const View &view) {
+			if (state.Water == nullptr) return nullptr;
+			return state.Water->Find(
+				view.ParticleWorldName.IsValid() ? view.ParticleWorldName : view.WorldName
+			);
+		}
+	}
+
+	bool RaysMeetAllWater(const RendererAccess::Impl &state, const View &view) {
+		const WaterSet *set = SetOf(state, view);
+		return set == nullptr || (set->Bodies.size() <= MOST_RAY_WATERS &&
+								  std::ranges::all_of(set->Bodies, IsPlane, &WaterDraw::Kind));
+	}
+
 	RayWaters RayWatersOf(const RendererAccess::Impl &state, const View &view) {
-		if (state.Water == nullptr || test_support::RayWaterOff.Armed()) return {};
-		const WaterSet *set =
-			state.Water->Find(view.ParticleWorldName.IsValid() ? view.ParticleWorldName : view.WorldName);
+		if (test_support::RayWaterOff.Armed()) return {};
+		const WaterSet *set = SetOf(state, view);
 		if (set == nullptr) return {};
 		const core::Vector3 eye = view.SeenFrom().Position;
 		RayWaters waters = PackRayWaters(*set, {eye.X, eye.Y, eye.Z});

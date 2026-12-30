@@ -498,8 +498,13 @@ not used. Saved worlds hold them, so the bits stay.
   light on the bed.
 - Water that fills a glass tank is a body with the size of the inside. The raster frame draws only
   its top, so its sides show in traced glass alone.
-- A doorway or a wormhole mouth the camera sees itself is drawn as in the raster frame. What it shows
-  is lit without bounced light, and so is a thin ring round a ball.
+- Rays also answer for a thin doorway the camera sees itself, at the size and with the rays of
+  `refraction`. What stands past it then has the light it has when the camera is there. Smoke and
+  particles past it are drawn over that as in the raster frame. The doorway is drawn as in the raster frame, lit without bounced
+  light, where `refraction` is `off` or `distance` is not 0, past the four pairs that look the
+  largest, and in a world with plants, with a river or with more than six bodies of water.
+- A round mouth the camera sees itself is drawn as in the raster frame. What it shows is lit without
+  bounced light, and so is a thin ring round a ball.
 - Behind traced glass, in a traced mirror and by bounced light, rays go through a `Wormhole` whose
   mouths are thin doorways or balls and come out at the other mouth, in the water there if there is
   any. They know the four pairs that look the largest from the camera. A ball bends them as in the

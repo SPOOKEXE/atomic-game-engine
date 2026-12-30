@@ -29,6 +29,14 @@
 #include <span>
 #include <vector>
 
+namespace engine::graph {
+	struct Frustum;
+}
+
+namespace engine::scene {
+	struct WorldLighting;
+}
+
 namespace engine::render {
 	struct View;
 
@@ -104,6 +112,9 @@ namespace engine::render {
 
 	// Whether rays go through the mouths of a pair at all.
 	bool RaysGoThrough(const scene::WormholeState &pair);
+
+	// Whether a view shows a flat doorway of its own world, which rays may answer for.
+	bool DoorwayInView(const scene::WorldLighting &lighting, const graph::Frustum &shown);
 
 	// The same number for doors that show the same.
 	uint64_t RayDoorKey(const RayDoors &doors);

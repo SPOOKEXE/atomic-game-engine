@@ -313,6 +313,14 @@ namespace engine::render {
 		// The pairs whose light rays have brought to what the eye sees, a bit each in the order of
 		// `WorldLighting::Wormholes`.
 		uint32_t DoorsLit = 0;
+		// What rays saw through the flat doorways of this view, for `wormhole-doorway.frag` to show.
+		struct TracedDoorways {
+			SDL_GPUTexture *Light = nullptr, *Guide = nullptr, *Plain = nullptr, *Moments = nullptr;
+			// Scene pixels a traced side, or 0 for nothing traced.
+			uint32_t Scale = 0;
+			// The pairs they went through, a bit each as in `DoorsLit`.
+			uint32_t Pairs = 0;
+		} Doorways;
 		// What the engine's own network leaves itself for the next frame, as `Colour` is paired.
 		std::array<std::array<TemporalImage, 3>, 2> NeuralState;
 		// NVIDIA's network for this view, once a frame asked for it.
