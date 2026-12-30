@@ -14,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -152,8 +153,11 @@ TEST_CASE(
 	for (int tick = 0; tick < 10; ++tick)
 		systems.Tick(store, 1.0f / 60.0f);
 	const engine::scene::PlanetSet planets = engine::scene::PlanetsOf(store);
-	REQUIRE(planets.Count == 1);
-	CHECK(planets.Bodies[0].Planet.Radius == 1'000'000.0f);
+	// Aurelia, its moon and six asteroids.
+	REQUIRE(planets.Count == 8);
+	const auto largest =
+		std::ranges::max(planets.All(), {}, [](const auto &body) { return body.Planet.Radius; });
+	CHECK(largest.Planet.Radius == 1'000'000.0f);
 
 	const bool ran = runtime->Run(FLIGHT, "flight");
 	INFO(runtime->LastError());

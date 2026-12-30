@@ -8,13 +8,11 @@
 -- false for bare ground, `Invented` (how much of the plants the `Seed` makes up, 0 to 1) and `Strangeness` (how far those are
 -- from Earth's, 0 to 1), and `View`, `Second`, `Held`, `Eye` and `Labels`, which the client reads.
 local Lighting = game:GetService("Lighting")
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local WorldStreamingService = game:GetService("WorldStreamingService")
 
 local PlanetBiomes = require((script :: any).PlanetBiomes)
 local PlanetFlight = require((script :: any).PlanetFlight)
 local PlanetGround = require((script :: any).PlanetGround)
+local PlanetSystem = require((script :: any).PlanetSystem)
 
 local function number(name: string, default: number): number
 	local value = script:GetAttribute(name)
@@ -50,6 +48,8 @@ if script:GetAttribute("Plants") ~= false then
 	PlanetBiomes.Plant(ground, number("Invented", 0.5), number("Strangeness", 0.1))
 end
 
+PlanetSystem.Make(ground)
+
 -- --- light -------------------------------------------------------------------
 
 -- From behind and to the right of the flight, low enough to shape the land.
@@ -72,36 +72,15 @@ clouds.Parent = Lighting
 -- --- on foot -----------------------------------------------------------------
 
 -- Nobody has a body until they ask for one with 0. It then stands under their eye.
-Players.CharacterAutoLoads = false
-local spawn = Instance.new("SpawnLocation")
-spawn.Name = "Landing"
-spawn.Size = Vector3.new(4, 0.2, 4)
-spawn.Transparency = 1
-spawn.CanCollide = false
-spawn.Anchored = true
-spawn.Position = aurelia:PointAt(course.Latitude, course.Longitude, 0)
-spawn.Parent = workspace
-
-local walk = Instance.new("RemoteEvent")
-walk.Name = "PlanetWalk"
-walk.Parent = ReplicatedStorage
-walk.OnServerEvent:Connect(function(player: Player, latitude: any, longitude: any)
-	if type(latitude) ~= "number" or type(longitude) ~= "number" or math.abs(latitude) > 90 or math.abs(longitude) > 180 then
-		return
-	end
-	local above = aurelia:PointAt(latitude, longitude, 14000)
-	local up = workspace:GetUpAt(above)
-	local found = ground:FindGround(above, up * -26000)
-	if found ~= nil then
-		spawn.CFrame = CFrame.lookAt(found + up * 0.5, found + up * 0.5 + aurelia:PointAt(latitude + (if latitude > 0 then -1 else 1), longitude, 0) - aurelia:PointAt(latitude, longitude, 0), up)
-		player:LoadCharacter()
-	end
-end)
+PlanetSystem.LetWalk(ground, aurelia:PointAt(course.Latitude, course.Longitude, 0))
 
 local shot = ((game:GetService("StarterPlayer") :: any).StarterPlayerScripts :: Instance):FindFirstChild("DemoCamera")
 if shot ~= nil then
 	(script :: any).PlanetFlight:Clone().Parent = shot;
-	(script :: any).PlanetBiomes:Clone().Parent = shot
+	(script :: any).PlanetBiomes:Clone().Parent = shot;
+	for _, name in { "PlanetSystem", "PlanetTravel", "PlanetFree", "PlanetMap" } do
+		(script :: any)[name]:Clone().Parent = shot
+	end
 	shot:SetAttribute("Latitude", course.Latitude)
 	shot:SetAttribute("Longitude", course.Longitude)
 	shot:SetAttribute("Heading", course.Heading)

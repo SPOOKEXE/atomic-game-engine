@@ -3,11 +3,15 @@
 --
 -- Keys: F flies from space down to the ground, along it and out again, always the same way in the same time. Space
 -- stops the flight where it is and lets it go on. 1 to 8 look at the ball from its eight sides, N to NW. 0 stands
--- on the ground below the eye. B goes from one biome to the next, a step over its ground.
+-- on the ground below the eye, on whatever body that is, and 0 again flies on from there. B goes from one biome to the
+-- next, a step over its ground.
+-- W A S D E Q fly free from wherever the eye is, the right mouse button turns the look, and the wheel sets the speed. Tab
+-- opens the map of all bodies.
 --
 -- Attributes: `View` is "Flight", a side such as "NE", or a biome such as "Rain Forest". `Second` is where the flight
--- begins, and `Held` true stops it there. `Eye` is how many metres over the ground a biome is seen from. `Labels` set to
--- false hides the lines of text.
+-- begins, and `Held` true stops it there. "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
+-- is how many metres over the ground a biome is seen from. `Labels` set to false hides the lines of text.
+local InputActionService = game:GetService("InputActionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,6 +20,10 @@ local UserInputService = game:GetService("UserInputService")
 
 local PlanetBiomes = require((script :: any).PlanetBiomes)
 local PlanetFlight = require((script :: any).PlanetFlight)
+local PlanetFree = require((script :: any).PlanetFree)
+local PlanetMap = require((script :: any).PlanetMap)
+local PlanetSystem = require((script :: any).PlanetSystem)
+local PlanetTravel = require((script :: any).PlanetTravel)
 
 local ground = workspace.Terrain
 local aurelia = ground:WaitForChild("Aurelia", 30) :: TerrainPlanet
@@ -36,6 +44,14 @@ local published = Instance.new("ObjectValue")
 published.Name = "PublishedCamera"
 published.Value = camera
 published.Parent = script
+
+PlanetSystem.Strew(6000)
+
+local bodies: { TerrainPlanet } = { aurelia }
+for _, row in PlanetSystem.Bodies do
+	table.insert(bodies, ground:WaitForChild(row.Name, 30) :: TerrainPlanet)
+end
+local free = PlanetFree.new(camera, ground, bodies)
 
 -- --- places ------------------------------------------------------------------
 
@@ -61,7 +77,7 @@ end
 
 -- --- the eye -----------------------------------------------------------------
 
-local mode = "" -- "Flight", the name of a side or of a biome, or "On foot"
+local mode = "" -- "Flight", "Free", the name of a side or of a biome, or "On foot"
 local path: any = nil -- a `PlanetFlight.Path`, once there is one
 local seconds, held = 0, false
 local speed = 0
@@ -167,43 +183,153 @@ local function fly(from: number)
 	print("Planet: flight")
 end
 
+-- Where a place lies on a body: the way there from its middle, and that in degrees.
+local function degreesOn(body: TerrainPlanet, eye: Vector3): (number, number, Vector3)
+	local way = (eye - body:PointAt(0, 0, -body.Radius)).Unit
+	return math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z)), way
+end
+
+local function flyFree()
+	mode, held = "Free", false
+	takeCamera(60)
+	free:Begin()
+end
+
 local function stand()
 	local eye = camera.CFrame.Position
-	local way = (eye - aurelia:PointAt(0, 0, -radius)).Unit
+	local body = free:Nearest(eye)
+	local latitude, longitude, way = degreesOn(body, eye)
+	local look = camera.CFrame.LookVector
+	local pole = Vector3.yAxis - way * way.Y
+	local north = if pole.Magnitude > 1e-3 then pole.Unit else (Vector3.zAxis - way * way.Z).Unit
 	mode, speed = "On foot", 0
 	local player = Players.LocalPlayer :: Player
 	local before = player.Character
-	walk:FireServer(math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z)))
+	walk:FireServer(body.Name, latitude, longitude, math.deg(math.atan2(look:Dot(north:Cross(way)), look:Dot(north))))
 	local waited = 0
 	while (player.Character == before or player.Character == nil) and waited < 10 do
 		waited += task.wait()
 	end
 	local character = player.Character
-	local body = if character ~= nil then character:WaitForChild("Humanoid", 10) :: Humanoid? else nil
-	if body ~= nil and mode == "On foot" then
+	local humanoid = if character ~= nil then character:WaitForChild("Humanoid", 10) :: Humanoid? else nil
+	if humanoid ~= nil and mode == "On foot" then
 		camera.FieldOfView = 66
-		camera.CameraSubject = body
+		-- The camera on foot goes on from as far off as the eye is.
+		local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
+		if root ~= nil then
+			local up = root.CFrame.UpVector
+			local head = root.Position + up * 1.5
+			camera.CFrame = CFrame.lookAt(head - root.CFrame.LookVector * 9 + up * 2, head, up)
+		end
+		camera.CameraSubject = humanoid
 		camera.CameraType = Enum.CameraType.Custom
-		print("Planet: on foot")
+		print(`Planet: on foot on {body.Name}`)
 	end
 end
 
+-- Whoever stops walking leaves nothing behind that the keys would still move.
+local function stepOff()
+	if mode == "On foot" then
+		mode = ""
+		walk:FireServer(nil)
+	end
+end
+
+-- As `PlanetTravel` has it.
+type Place = { Name: string, Latitude: number, Longitude: number, Over: number, Heading: number, Pitch: number }
+
+local map: any = nil
+local journey = 0
+
+local function travel(body: TerrainPlanet, place: Place)
+	journey += 1
+	local own = journey
+	-- Every place is seen by day.
+	PlanetFlight.TurnSun(PlanetFlight.Sun({ Latitude = place.Latitude, Longitude = place.Longitude, Heading = place.Heading }, 34, 118))
+	stepOff()
+	mode, speed = "", 0
+	takeCamera(60)
+	local lift = PlanetTravel.Go(camera, ground, body, place, function(scout: RenderCamera, seconds: number): boolean
+		if own ~= journey then
+			return false
+		end
+		if map ~= nil then
+			map.Tell(scout, `{body.Name}, {place.Name}`, seconds)
+		end
+		return true
+	end)
+	if own ~= journey then
+		return
+	end
+	if map ~= nil then
+		map.Tell(nil, "", 0)
+		if lift ~= nil then
+			map.Show(nil)
+		end
+	end
+	flyFree()
+	print(if lift == nil then `Planet: no ground at {body.Name}, {place.Name}` else `Planet: at {body.Name}, {place.Name}, {lift} m higher`)
+end
+
+local function toggleMap()
+	if map ~= nil and map.Open then
+		journey += 1
+		map.Tell(nil, "", 0)
+		map.Show(nil)
+		if mode == "" then
+			flyFree()
+		end
+		return
+	end
+	if map == nil then
+		local rows: { { Body: TerrainPlanet, Places: { Place } } } = {}
+		for _, body in bodies do
+			local places = table.clone(PlanetSystem.Places[body.Name] or {})
+			if body == aurelia then
+				for _, biome in PlanetBiomes.Places do
+					table.insert(places, { Name = biome.Name, Latitude = biome.Latitude, Longitude = biome.Longitude, Over = 2.5, Heading = biome.Heading, Pitch = 0 })
+				end
+			end
+			table.insert(rows, { Body = body, Places = places })
+		end
+		map = PlanetMap.new(ground, rows, function(): Vector3
+			return PlanetFlight.Sunward
+		end, function(body: TerrainPlanet, place: Place)
+			task.spawn(travel, body, place)
+		end)
+	end
+	map.Show((free:Nearest(camera.CFrame.Position)))
+end
+
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed then
+	if input.KeyCode == Enum.KeyCode.Tab then
+		toggleMap()
+	end
+	if processed or (map ~= nil and map.Open) then
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.F then
+		stepOff()
 		held = false
 		fly(0)
 	elseif input.KeyCode == Enum.KeyCode.Space and mode == "Flight" then
 		held = not held
-	elseif input.KeyCode == Enum.KeyCode.Zero and mode ~= "On foot" then
-		stand()
+	elseif input.KeyCode == Enum.KeyCode.Zero then
+		if mode == "On foot" then
+			stepOff()
+			flyFree()
+		else
+			stand()
+		end
 	elseif input.KeyCode == Enum.KeyCode.B then
+		stepOff()
 		showBiome(nextBiome)
+	elseif mode ~= "On foot" and mode ~= "Free" and (PlanetFree.Keys[input.KeyCode] ~= nil or input.UserInputType == Enum.UserInputType.MouseButton2) then
+		flyFree()
 	else
 		for _, side in SIDES do
 			if side.Key == input.KeyCode then
+				stepOff()
 				showSide(side)
 			end
 		end
@@ -233,16 +359,16 @@ local function tell(delta: number)
 		return
 	end
 	local eye = camera.CFrame.Position
-	local altitude = aurelia:GetAltitudeAt(eye)
-	local way = (eye - aurelia:PointAt(0, 0, -radius)).Unit
-	local latitude, longitude = math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z))
-	local over = if altitude < 100000 then altitude - heightAt(latitude, longitude) else altitude
+	local body, altitude = free:Nearest(eye)
+	local over = free:Clearance(eye)
+	local latitude, longitude = degreesOn(body, eye)
 	local where = string.format("%.2f %s  %.2f %s", math.abs(latitude), if latitude < 0 then "S" else "N", math.abs(longitude), if longitude < 0 then "W" else "E")
-	local biome = if altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
-	reading.Text = `{metres(over)} over the ground   {metres(speed)}/s   {where}   {biome}   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
-		.. `F fly from space   Space stop   1 to 8 sides   B biomes   0 on foot   [{mode}{if held then ", stopped" else ""}]`
+	local biome = if body == aurelia and altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
+	local wish = if mode == "Free" then ` of {metres(free.Wish)}/s` else "/s"
+	reading.Text = `{body.Name}   {metres(over)} over the ground   {metres(speed)}{wish}   {where}   {biome}   {camera.GroundChunks} chunks, {camera.GroundChunksWaiting} to come   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
+		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   0 on foot   [{mode}{if held then ", stopped" else ""}]`
 	since, frames, worst = 0, 0, 0
-	used = PlanetBiomes.ShadeAt(aurelia, eye, over)
+	used = if body == aurelia then PlanetBiomes.ShadeAt(aurelia, eye, over) else 0
 end
 
 if script:GetAttribute("Labels") ~= false then
@@ -265,6 +391,14 @@ RunService.Heartbeat:Connect(function(delta: number)
 			end
 		end
 		showFlight()
+	elseif mode == "Free" then
+		if map ~= nil and map.Open then
+			speed = free:Step(delta, Vector3.zero, Vector2.zero)
+		else
+			free:Wheel(InputActionService:GetActionValue("ZoomStep") :: number)
+			local turns = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+			speed = free:Step(delta, PlanetFree.Wanted(), if turns then UserInputService:GetMouseDelta() else Vector2.zero)
+		end
 	end
 	tell(delta)
 	adapt(1 - math.exp(-delta * 1.5))
@@ -278,6 +412,16 @@ for _, side in SIDES do
 	end
 end
 showSide(first)
+if view == "Map" then
+	toggleMap()
+end
+for name, places in PlanetSystem.Places do
+	for _, place in places do
+		if view == `{name} {place.Name}` then
+			task.spawn(travel, ground:FindFirstChild(name) :: TerrainPlanet, place)
+		end
+	end
+end
 if view == "Flight" then
 	held = script:GetAttribute("Held") == true
 	local from = script:GetAttribute("Second")
