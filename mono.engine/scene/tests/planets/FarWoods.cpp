@@ -1,0 +1,101 @@
+// Where the woods of a round body stand and where the land between them is open.
+
+#include <engine/core/math/Noise.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <bit>
+#include <cmath>
+#include <cstdint>
+
+using engine::scene::PlanetPlace;
+using engine::scene::WoodedAt;
+using engine::scene::WoodShift;
+
+namespace {
+	double Part(uint64_t &draw) {
+		return double(engine::core::math::noise::Mix(++draw) >> 11) / 9007199254740992.0;
+	}
+	// Somewhere on a ball of a thousand kilometres.
+	PlanetPlace Foot(uint64_t &draw) {
+		const double up = Part(draw) * 2.0 - 1.0, turn = Part(draw) * 6.283185307179586;
+		const double ring = std::sqrt(1.0 - up * up) * 1.0e6;
+		return {ring * std::cos(turn), up * 1.0e6, ring * std::sin(turn)};
+	}
+}
+
+TEST_CASE("woods cover the part of the land that they were given, in copses with a rim") {
+	const WoodShift shift = engine::scene::WoodShiftOf(7);
+	for (const float part : {0.05f, 0.14f, 0.3f, 0.5f, 0.75f, 0.93f}) {
+		uint64_t draw = 11;
+		double under = 0.0, rim = 0.0;
+		constexpr int PLACES = 200'000;
+		for (int place = 0; place < PLACES; ++place) {
+			const float wood = WoodedAt(part, Foot(draw), shift);
+			CHECK_FALSE((wood < 0.0f || wood > 1.0f));
+			under += double(wood);
+			rim += wood > 0.0f && wood < 1.0f ? 1.0 : 0.0;
+		}
+		INFO("asked for " << part << ", under woods " << under / PLACES << ", rims " << rim / PLACES);
+		CHECK(std::abs(under / PLACES - double(part)) < 0.02);
+		CHECK(rim / PLACES < 0.2);
+	}
+	uint64_t draw = 5;
+	for (int place = 0; place < 1000; ++place) {
+		const PlanetPlace foot = Foot(draw);
+		CHECK(WoodedAt(1.0f, foot, shift) == 1.0f);
+		CHECK(WoodedAt(0.0f, foot, shift) == 0.0f);
+	}
+}
+
+TEST_CASE("the rim of a forest has shapes some kilometres wide, and copses are some dozen metres wide") {
+	const WoodShift shift = engine::scene::WoodShiftOf(3);
+	// Squares of 1 km in a land that is half wood: were they alike, space would show an even grey.
+	double sum = 0.0, squares = 0.0;
+	constexpr int SQUARES = 400, POINTS = 400;
+	uint64_t draw = 21;
+	for (int square = 0; square < SQUARES; ++square) {
+		const PlanetPlace corner = Foot(draw);
+		double here = 0.0;
+		for (int point = 0; point < POINTS; ++point)
+			here += double(WoodedAt(
+				0.5f,
+				{corner[0] + Part(draw) * 1000.0,
+				 corner[1] + Part(draw) * 1000.0,
+				 corner[2] + Part(draw) * 1000.0},
+				shift
+			));
+		here /= POINTS;
+		sum += here;
+		squares += here * here;
+	}
+	const double mean = sum / SQUARES, spread = std::sqrt(squares / SQUARES - mean * mean);
+	INFO("mean " << mean << ", spread " << spread);
+	CHECK(spread > 0.15);
+
+	// Along a line: how often wood begins.
+	int begins = 0;
+	bool before = false;
+	for (int step = 0; step < 100'000; ++step) {
+		const bool wood = WoodedAt(0.5f, {double(step) * 2.0, 1.0e6, 0.0}, shift) > 0.5f;
+		begins += wood && !before ? 1 : 0;
+		before = wood;
+	}
+	INFO("a copse each " << 200'000.0 / begins << " m");
+	CHECK(200'000.0 / begins > 60.0);
+	CHECK(200'000.0 / begins < 300.0);
+}
+
+// Trees are planted by it on every machine, so its bits are kept.
+TEST_CASE("woods stand at the same places on every machine") {
+	uint64_t draw = 1, hash = 1;
+	const WoodShift shift = engine::scene::WoodShiftOf(20261230);
+	for (int place = 0; place < 20'000; ++place) {
+		const PlanetPlace foot = Foot(draw);
+		hash = engine::core::math::noise::Mix(
+			hash ^ std::bit_cast<uint32_t>(WoodedAt(float(Part(draw)), foot, shift))
+		);
+	}
+	CHECK(hash == 0x1342ac2176688d9aull);
+}

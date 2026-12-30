@@ -110,6 +110,7 @@
 #include <engine/scene/meshes/InstanceGroup.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/planets/Planets.hpp>
@@ -3041,6 +3042,10 @@ namespace engine::scene {
 		 "Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its "
 		 "host, never saved or sent.",
 		 true},
+		{"scene.FarWoodsShown",
+		 "Resource: how the woods of round ground go on past the last tree that stands, from the layer of "
+		 "plants that reaches furthest. Never saved or sent.",
+		 true},
 		{"scene.CameraGround",
 		 "On a camera a host has drawn: how much of the smooth ground its last picture shows, and whether "
 		 "that is all of it. Answers `Camera.GroundReady`. Never saved or sent.",
@@ -4877,6 +4882,8 @@ namespace engine::scene {
 		RegisterUnsaved<PlanetMaps>("scene.PlanetMaps");
 		// Appended for the same reason: what is held until such a map is there.
 		RegisterPlanetWaitComponent();
+		// Appended for the same reason: how the woods of a round body look from afar.
+		RegisterUnsaved<FarWoodsShown>("scene.FarWoodsShown");
 		// Appended for the same reason: how much of the ground a camera's picture shows.
 		RegisterUnsaved<CameraGround>("scene.CameraGround");
 	}

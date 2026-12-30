@@ -7,18 +7,16 @@
 // @tier L8 · shared
 
 #include <engine/core/types/Color3.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
 
 namespace engine::vegetation {
-	class SolidMap;
-
 	// How trees stand in a biome.
 	enum class WoodStand : uint8_t {
 		None,
@@ -56,17 +54,10 @@ namespace engine::vegetation {
 		core::Color3 Colour{0.0f, 0.0f, 0.0f};
 	};
 
-	// Metres from one copse to the next, about.
-	inline constexpr double COPSE_WIDTH = 85.0;
-
-	// Keeps what it worked out last, so it is for one thread, and quickest for places close together.
 	class PlanetWoods {
 	  public:
 		// @param seed Of the layer's placement: `PlacementOf(layer).Seed`.
-		explicit PlanetWoods(uint64_t seed);
-		~PlanetWoods();
-		PlanetWoods(PlanetWoods &&) noexcept;
-		PlanetWoods &operator=(PlanetWoods &&) noexcept;
+		explicit PlanetWoods(uint64_t seed) : Shift(scene::WoodShiftOf(seed)) {}
 
 		// The share of land under forests and copses, for a place with these biomes. What stands
 		// thinly is not in it.
@@ -76,10 +67,10 @@ namespace engine::vegetation {
 		static float ClosedIn(const scene::PlanetBiomeShares &shares);
 
 		// How much of the whole wood stands at a very place: 1 in a forest and in a copse, 0 in the
-		// open, and less than one only on some metres of rim.
+		// open, and less than one only on some metres of rim. `scene::WoodedAt` says how they lie.
 		//
 		// @param foot Metres from the middle of the body, at its zero height.
-		float WoodedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot);
+		float WoodedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) const;
 
 		// The wood at a place, as an eye far off sees it.
 		//
@@ -89,9 +80,9 @@ namespace engine::vegetation {
 		At(const scene::PlanetBiomeShares &shares,
 		   const scene::PlanetPlace &foot,
 		   float slope = 0.0f,
-		   float overWater = scene::NO_PLANET_WATER);
+		   float overWater = scene::NO_PLANET_WATER) const;
 
 	  private:
-		std::unique_ptr<SolidMap> Copses;
+		scene::WoodShift Shift;
 	};
 }

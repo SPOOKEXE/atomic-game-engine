@@ -1,5 +1,4 @@
 #include "Seeds.hpp"
-#include "SolidMap.hpp"
 
 #include <engine/vegetation/PlanetWoods.hpp>
 #include <engine/vegetation/Species.hpp>
@@ -8,7 +7,6 @@ namespace engine::vegetation {
 	namespace {
 		using core::Color3;
 
-		constexpr uint64_t COPSES = 0x434f50534553;
 		// The part of a biome of copses that lies under them.
 		constexpr float UNDER_COPSES = 0.14f;
 
@@ -34,11 +32,6 @@ namespace engine::vegetation {
 		return WOODS;
 	}
 
-	PlanetWoods::PlanetWoods(uint64_t seed) : Copses(std::make_unique<SolidMap>(Combine(seed, COPSES), 2)) {}
-	PlanetWoods::~PlanetWoods() = default;
-	PlanetWoods::PlanetWoods(PlanetWoods &&) noexcept = default;
-	PlanetWoods &PlanetWoods::operator=(PlanetWoods &&) noexcept = default;
-
 	float PlanetWoods::PartOf(const scene::PlanetBiomeShares &shares) {
 		float closed = 0.0f, copses = 0.0f;
 		for (size_t biome = 0; biome < WOODS.size(); ++biome) {
@@ -56,28 +49,14 @@ namespace engine::vegetation {
 		return std::min(sum, 1.0f);
 	}
 
-	float PlanetWoods::WoodedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) {
-		// The noise under which a tenth of the land lies, two tenths and so on.
-		constexpr std::array<float, 11> TENTHS{
-			-0.85f, -0.42f, -0.281f, -0.177f, -0.087f, 0.0f, 0.087f, 0.177f, 0.281f, 0.42f, 0.85f
-		};
-		const float part = PartOf(shares);
-		if (part >= 0.999f) return 1.0f;
-		if (part <= 0.001f) return 0.0f;
-		const float tenth = (1.0f - part) * 10.0f;
-		const auto below = static_cast<size_t>(tenth);
-		const float edge =
-			TENTHS[below] + (TENTHS[below + 1] - TENTHS[below]) * (tenth - static_cast<float>(below));
-		return Ramp(
-			edge - 0.05f,
-			edge + 0.05f,
-			Copses->At(foot[0] / COPSE_WIDTH, foot[1] / COPSE_WIDTH, foot[2] / COPSE_WIDTH)
-		);
+	float
+	PlanetWoods::WoodedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) const {
+		return scene::WoodedAt(PartOf(shares), foot, Shift);
 	}
 
 	WoodSample PlanetWoods::At(
 		const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot, float slope, float overWater
-	) {
+	) const {
 		// What nearly every tree wants of slope and water. Those of a wetland stand in its shallows.
 		constexpr NicheBand SLOPE{0.0f, 0.0f, 25.0f, 40.0f}, DRY{0.2f, 1.0f, 1.0e7f, 1.0e7f},
 			WET{-0.8f, -0.3f, 1.0e7f, 1.0e7f};

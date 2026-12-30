@@ -1,0 +1,68 @@
+#pragma once
+
+// The woods of a round body as one mass, for whoever draws them from too far away for trees.
+//
+// How much of a place lies under crowns follows from its climate, by the biomes that plants are
+// placed by, so a small table over the climate says it. Whether a very place is in a wood or in
+// the open is `WoodedAt`. `terrain-woods.glsl` has the same function, so a rim that is seen
+// from space is the rim one walks through.
+//
+// @tier L7 · shared
+
+#include <engine/scene/planets/Planets.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace engine::scene {
+	// Whole metres that a layer's seed moves the pattern of its copses by, along each axis.
+	using WoodShift = std::array<int32_t, 3>;
+	WoodShift WoodShiftOf(uint64_t seed);
+
+	// How much of the whole wood stands at a very place: 1 inside, 0 in the open, and less than one
+	// only on some metres of rim. The same bits on every machine.
+	//
+	// Copses are some 60 to 100 m apart. Whole tracts of 2 to 8 km have more or fewer of them, so
+	// that a forest does not end in the same speckle everywhere.
+	//
+	// @param part What share of the land there lies under forests and copses, on average.
+	// @param foot Metres from the middle of the body, at its zero height.
+	// @threadsafe
+	float WoodedAt(float part, const PlanetPlace &foot, const WoodShift &shift);
+
+	// The wood of each climate.
+	struct FarWoods {
+		// Texels along the degrees, the moisture and the metres over the sea.
+		static constexpr uint32_t WARMTHS = 64, DAMPS = 32, WATERS = 8;
+		static constexpr size_t PAGE = size_t{WARMTHS} * DAMPS * WATERS;
+		// What the ends of the table stand for. Moisture goes from 0 to 1.
+		//@{
+		static constexpr float COLDEST = -20.0f, WARMEST = 44.0f;
+		static constexpr float HIGHEST = 98.0f;
+		//@}
+		// Metres that 255 stands for.
+		//@{
+		static constexpr float TALLEST = 80.0f, WIDEST = 32.0f;
+		//@}
+
+		// Metres from the eye at which the last tree stands.
+		float From = 0.0f;
+		WoodShift Shift{};
+		// Three pages, warmth after warmth:
+		// 1. the shares under crowns in a wood and in the open, the part that is wood, the metres
+		//    of a tree by `TALLEST`;
+		// 2. the square root of the crowns' linear colour, the metres of a crown by `WIDEST`;
+		// 3. how much of the crowns are cones, and how far the trees of a place are from that colour, as
+		//    a share of it.
+		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
+		// Of all of that. Never zero.
+		uint64_t Signature = 0;
+	};
+	// The resource. Empty where no plants reach far, or the ground is flat.
+	struct FarWoodsShown {
+		std::shared_ptr<const FarWoods> Woods;
+	};
+}
