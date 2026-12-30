@@ -1,4 +1,6 @@
 #include <engine/core/Clock.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
@@ -646,11 +648,20 @@ namespace engine::scene {
 
 			// How far from a river's edge a vertex is, as it stores that.
 			int16_t ShoreAt(const std::array<int16_t, 3> &position) const {
-				if (Field.Rivers == nullptr) return INT16_MAX;
+				if (Field.Rivers == nullptr && Field.Round == nullptr) return INT16_MAX;
 				const auto along = [&](size_t axis) {
 					return (double(Origin[axis]) + double(position[axis]) * Step / TERRAIN_VERTEX_STEPS) *
 						   Field.VoxelSize;
 				};
+				if (Field.Round != nullptr) {
+					const PlanetPlace place{along(0), along(1), along(2)};
+					const RoundGround::Body &body = Field.Round->Nearest(place);
+					PlanetRiver river;
+					if (body.Land == nullptr ||
+						!body.Land->RiverAt(Field.Round->UpAt(place), double(RiverNetwork::SHORE), river))
+						return INT16_MAX;
+					return int16_t(std::clamp(float(river.Away) * TERRAIN_SHORE_STEPS, -32767.0f, 32767.0f));
+				}
 				RiverShore shore;
 				if (!Field.Rivers->ShoreAt(along(0), along(2), shore)) return INT16_MAX;
 				return int16_t(std::clamp(shore.Away * TERRAIN_SHORE_STEPS, -32767.0f, 32767.0f));
