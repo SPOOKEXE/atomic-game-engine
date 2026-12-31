@@ -5,12 +5,17 @@
 -- beside it, the green one the back room, and the living room gets darker away from the day. The
 -- ball that rolls in from the garden is lit by the same probes as the walls it passes.
 --
--- The picture `assets/light/house.atex` was baked in Studio from what this script builds. Whoever
--- moves a wall bakes it again: run the script in an edited world, press `Bake light` on `Probes`.
+-- What shines, the lacquered floor and the steel balls, shows the rooms by two baked reflection probes:
+-- the red wall and the window behind the eye are on the balls although the screen does not have them.
+--
+-- The pictures in `assets/light` were baked in Studio from what this script builds. Whoever moves a
+-- wall bakes them again: run the script in an edited world, press `Bake all` on `Probes`.
 -- The client script has the views, the ball and the panel that puts baked and traced light side by side.
 
 -- The view it opens with, by its name in the client script.
 local VIEW = (script:GetAttribute("View") or "Room") :: string
+
+local DemoSet = require((script :: any).DemoSet)
 
 local Lighting = game:GetService("Lighting")
 local StarterPlayer = game:GetService("StarterPlayer")
@@ -75,7 +80,9 @@ local THICK = 0.4
 local TOP = 3
 
 Box("Garden", Vector3.new(-40, -0.5, -40), Vector3.new(40, -0.1, 40), GRASS)
-Box("Floor", Vector3.new(-6.4, -0.4, -4.4), Vector3.new(6.4, 0, 4.4), WOOD)
+local set = DemoSet.New(house)
+local floor = Box("Floor", Vector3.new(-6.4, -0.4, -4.4), Vector3.new(6.4, 0, 4.4), WOOD)
+floor.MaterialInstance = set:Finish("Lacquer", 40, 0)
 Box("Roof", Vector3.new(-6.8, TOP, -4.8), Vector3.new(6.8, TOP + 0.4, 4.8), WHITE)
 Box("Red wall", Vector3.new(-6 - THICK, 0, -4.4), Vector3.new(-6, TOP, 4.4), RED)
 Box("Green wall", Vector3.new(6, 0, -4.4), Vector3.new(6 + THICK, TOP, 4.4), GREEN)
@@ -102,6 +109,12 @@ Box("Shelf", Vector3.new(-1.6, 0, -4), Vector3.new(0.4, 1.8, -3.6), WHITE)
 Box("Bed", Vector3.new(3.4, 0, 1.6), Vector3.new(5.4, 0.5, 3.9), CLOTH)
 Box("Chest", Vector3.new(5.2, 0, -3.6), Vector3.new(5.9, 1, -2.2), WOOD)
 
+local STEEL = Color3.fromRGB(214, 216, 220)
+local steel = set:Finish("Steel", 10, 255)
+set:Ball("Table ball", 0.36, Vector3.new(-2.8, 0.6, -0.8), STEEL, steel)
+set:Ball("Floor ball", 0.8, Vector3.new(-3.9, 0.4, 1.7), STEEL, steel)
+set:Ball("Chest ball", 0.5, Vector3.new(5.5, 1.25, -2.9), STEEL, steel)
+
 -- It glows and is no lamp, so only the baked light and the light off the picture carry it further.
 local glow = Box("Glow", Vector3.new(3.2, TOP - 0.06, -1), Vector3.new(4.8, TOP, 1), Color3.fromRGB(255, 214, 168))
 glow.EmissiveStrength = 5
@@ -114,10 +127,30 @@ probes.Spacing = 1
 probes.Baked = "demoassets/BouncedLight/light/house.atex"
 probes.Parent = workspace
 
--- The volume is the server's, so a player's panel asks here.
+-- One a room: what shines takes the sides of the box for the walls.
+local function Mirror(name: string, low: Vector3, high: Vector3, from: Vector3): ReflectionProbe
+	local probe = Instance.new("ReflectionProbe")
+	probe.Name = `{name} mirror`
+	probe.Position = (low + high) / 2
+	probe.Size = high - low
+	probe.Offset = from - probe.Position
+	probe.Baked = `demoassets/BouncedLight/light/{string.lower(name)}.atex`
+	probe.Parent = workspace
+	return probe
+end
+local mirrors = {
+	Mirror("Living", Vector3.new(-6, 0, -4), Vector3.new(1.6, TOP, 4), Vector3.new(-2.4, 1.5, 0.6)),
+	Mirror("Back", Vector3.new(2, 0, -4), Vector3.new(6, TOP, 4), Vector3.new(4, 1.5, -1.4)),
+}
+
+-- The boxes are the server's, so a player's panel asks here.
 local show = Instance.new("RemoteEvent")
 show.Name = "ShowProbes"
 show.OnServerEvent:Connect(function(_, on: any)
-	if type(on) == "boolean" then probes.Enabled = on end
+	if type(on) ~= "boolean" then return end
+	probes.Enabled = on
+	for _, mirror in mirrors do
+		mirror.Enabled = on
+	end
 end)
 show.Parent = game:GetService("ReplicatedStorage")

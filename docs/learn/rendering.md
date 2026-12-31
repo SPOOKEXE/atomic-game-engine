@@ -79,7 +79,8 @@ Lighting.RaytraceBounces = 4
 The ray profiles of `Lighting` draw every pixel, with no upscaler. The named frames above draw
 fewer pixels and build the picture up.
 
-Without rays, `Lighting.BouncedLight` and baked probe boxes give light from the surroundings.
+Without rays, `Lighting.BouncedLight` and baked `LightProbeVolume`s give light from the surroundings,
+and a baked `ReflectionProbe` gives metal and gloss the room to reflect.
 See [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md).
 
 ## Upscaling

@@ -67,6 +67,7 @@ of the site. The build makes that page from the release tags.
 | Feature | New names | Guide |
 |---|---|---|
 | Light off other surfaces, traced in the picture or baked in Studio | `Lighting.BouncedLight`, `LightProbeVolume` | [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md) |
+| Metal and gloss that show the room they are in, baked in Studio, and balls that show what every probe holds | `ReflectionProbe` | [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md#what-shines-baked-too) |
 | Hybrid and path traced light | `Lighting.RaytraceEnabled`, `RaytraceMode`, `RaytraceProfile` | [rendering skill](../../skills/atomic-rendering/SKILL.md), [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md) |
 | Render graph layers and view modes | `RenderPass.ScreenFixed`, `Camera.Projection`, `Camera.OrthographicSize` | [VIEW_MODES.md](../engine/VIEW_MODES.md) |
 | Camera views that hide or show tags | `Camera.HideTags`, `Camera.ShowTags` | [RENDER_CAMERAS.md](../engine/RENDER_CAMERAS.md) |

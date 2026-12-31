@@ -107,7 +107,7 @@ specific game, follow the genre table later in this document instead.
 | 7 | [P01: solved general constraints](#p01-solve-the-existing-generic-constraints) | Physics games, vehicles, ragdolls | L | Makes existing authored joint data do useful runtime work. |
 | 8 | [R03: material graph](#r03-material-graphs-instances-and-permutation-control) | Artists across genres | L | Makes existing shader support practical without hand-authoring every GLSL program. |
 | 9 | [G04: team vision](#g04-team-vision-fog-of-war-and-gameplay-relevance) | MOBAs, RTS games, tactical shooters | M/L | Connects game visibility to authoritative information disclosure. |
-| 10 | [R01: baked lighting and probes](#r01-baked-lighting-reflection-probes-and-a-deliberate-gi-path) | Indoor shooters, RPGs, low-end clients | L | Bounced light and baked probes are built. Reflection probes are what is left. |
+| 10 | [R01: baked lighting and probes](#r01-baked-lighting-reflection-probes-and-a-deliberate-gi-path) | Indoor shooters, RPGs, low-end clients | L | Bounced light, baked light probes and reflection probes are built. Probes that stream with a world are what is left. |
 | 11 | [W02: world cell streaming](#w02-world-cell-streaming-with-explicit-activation) | Open worlds, MMOs, survival games | XL | Needs lifecycle and content contracts, not just distance culling. |
 | 12 | [W07: multiplayer fault and load scenes](#w07-repeatable-multiplayer-fault-scenes-and-load-profiles) | All multiplayer development | M/L | Proves the features together under latency, churn, and content pressure. |
 
@@ -386,12 +386,12 @@ systems should supply inputs where appropriate.
 ### R01. Baked lighting, reflection probes, and a deliberate GI path
 
 P1/P2. Diffuse light is there: `LightProbeVolume` is baked in Studio and lights
-what stands and what moves, and `Lighting.BouncedLight` traces the picture. See
+what stands and what moves, `ReflectionProbe` gives what shines the room it is in,
+and `Lighting.BouncedLight` traces the picture. See
 [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md). Existing ambient estimates and
 portal radiance should remain explicitly described.
 
-Open: authored reflection probes and how they blend, and probes that belong to a
-streamed cell and come and go with it. Unity's [Adaptive Probe Volumes](https://docs.unity3d.com/Manual/urp/probevolumes-concept.html)
+Open: probes that belong to a streamed cell and come and go with it. Unity's [Adaptive Probe Volumes](https://docs.unity3d.com/Manual/urp/probevolumes-concept.html)
 and Godot's [GI comparison](https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/introduction_to_global_illumination.html)
 show why several lighting tiers can be useful.
 
