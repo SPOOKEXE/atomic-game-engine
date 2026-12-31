@@ -51,6 +51,9 @@ namespace engine::vegetation {
 			});
 		}
 
+		// Further than anything is looked for.
+		constexpr float NOWHERE = 1e9f;
+
 		double MillisecondsSince(std::chrono::steady_clock::time_point start) {
 			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
 				.count();
@@ -187,6 +190,17 @@ namespace engine::vegetation {
 		return out;
 	}
 
+	bool SameViews(
+		std::span<const scene::ViewThrough> now, std::span<const scene::ViewThrough> before, float step
+	) {
+		return std::ranges::equal(
+			now, before, [step](const scene::ViewThrough &a, const scene::ViewThrough &b) {
+				return std::abs(a.Gone - b.Gone) < step &&
+					   (a.Place - b.Place).MagnitudeSquared() < step * step;
+			}
+		);
+	}
+
 	void LayerStream::Step(
 		ecs::Store &store,
 		FieldPool &pool,
@@ -195,6 +209,7 @@ namespace engine::vegetation {
 		std::span<const Vector3> bodies,
 		size_t cameras,
 		std::span<const Vector3> viewers,
+		std::span<const scene::ViewThrough> through,
 		std::span<const Vector3> ahead,
 		std::span<const Vector3> farAhead,
 		bool moved,
@@ -221,6 +236,7 @@ namespace engine::vegetation {
 				Lead = std::max(Lead, std::sqrt(nearest));
 			}
 		}
+		Through.assign(through.begin(), through.end());
 		if (Unsurveyed || (moved && Outgrown(role, bodies, viewers)))
 			Survey(store, role, bodies, viewers, ahead, farAhead);
 		else if (moved)
@@ -361,6 +377,8 @@ namespace engine::vegetation {
 		Paint.Shift(delta);
 		for (Vector3 &viewer : RingSeen)
 			viewer = viewer + delta;
+		for (scene::ViewThrough &view : RingThrough)
+			view.Place = view.Place + delta;
 		// What is in work was asked for in the old coordinates.
 		for (const Batches *batches : {&Timed, &Loose})
 			for (const std::unique_ptr<Batch> &batch : *batches)
@@ -641,6 +659,9 @@ namespace engine::vegetation {
 		);
 		AheadEyes.clear();
 		look(Ahead, AheadEyes);
+		ThroughEyes.clear();
+		for (const scene::ViewThrough &view : Through)
+			ThroughEyes.push_back(Now->Cells->EyeAt(PlaceOf(Now->Settings.Zero, view.Place)));
 	}
 
 	void
@@ -667,6 +688,22 @@ namespace engine::vegetation {
 			nearest = std::min(nearest, away * away + up * up);
 		}
 		return static_cast<float>(std::sqrt(nearest));
+	}
+
+	void LayerStream::AppendThrough(float reach, int shift, std::vector<ChunkKey> &out) const {
+		for (const scene::ViewThrough &view : Through)
+			if (view.Gone < reach) AppendNear(view.Place, reach - view.Gone, shift, out);
+	}
+
+	float
+	LayerStream::AwayThrough(ChunkKey key, int shift, const PlanetPlace &foot, const float *height) const {
+		float nearest = NOWHERE;
+		for (size_t index = 0; index < ThroughEyes.size(); ++index)
+			nearest = std::min(
+				nearest,
+				Through[index].Gone + AwayFrom(std::span(&ThroughEyes[index], 1), key, shift, foot, height)
+			);
+		return nearest;
 	}
 
 	// Marks chunks whose sites a box reaches.
@@ -780,35 +817,52 @@ namespace engine::vegetation {
 		MarkGroves(clearing);
 	}
 
+	// How far a chunk is from who looks: through the air, or by the way through a mouth.
+	float LayerStream::DistanceOf(ChunkKey key, const Chunk &chunk, std::span<const Vector3> viewers) const {
+		const float *const height = chunk.HasHeight ? &chunk.Height : nullptr;
+		if (Now->Cells != nullptr)
+			return std::min(
+				AwayFrom(Eyes, key, 0, *chunk.Foot, height), AwayThrough(key, 0, *chunk.Foot, height)
+			);
+		const core::Vector2 corner = CornerOf(key, CHUNK_EXTENT, Now->Settings.Zero);
+		const auto to = [&](const Vector3 &place) {
+			return DistanceTo(place, corner, CHUNK_EXTENT, height != nullptr ? *height : place.Y);
+		};
+		float nearest = NOWHERE;
+		for (const Vector3 &viewer : viewers)
+			nearest = std::min(nearest, to(viewer));
+		for (const scene::ViewThrough &view : Through)
+			nearest = std::min(nearest, view.Gone + to(view.Place));
+		return nearest;
+	}
+
 	// How far a chunk is from whoever counts.
 	void LayerStream::Measure(
 		ChunkKey key, Chunk &chunk, std::span<const Vector3> bodies, std::span<const Vector3> viewers
 	) const {
-		constexpr float NOWHERE = 1e9f;
 		if (Now->Cells != nullptr) {
 			if (!chunk.Foot) chunk.Foot = Now->Cells->MiddleOf(key, 0);
-			chunk.Across = AwayFrom(Eyes, key, 0, *chunk.Foot);
-			chunk.Distance = AwayFrom(Eyes, key, 0, *chunk.Foot, chunk.HasHeight ? &chunk.Height : nullptr);
+			chunk.Across = std::min(AwayFrom(Eyes, key, 0, *chunk.Foot), AwayThrough(key, 0, *chunk.Foot));
+			chunk.Distance = DistanceOf(key, chunk, viewers);
 			chunk.Body = AwayFrom(BodyEyes, key, 0, *chunk.Foot);
 			chunk.Walker = AwayFrom(Walkers, key, 0, *chunk.Foot);
 			chunk.Soon = AwayFrom(AheadEyes, key, 0, *chunk.Foot);
 			return;
 		}
 		const core::Vector2 corner = CornerOf(key, CHUNK_EXTENT, Now->Settings.Zero);
-		float across = NOWHERE * NOWHERE, distance = across, body = across;
-		for (const Vector3 &viewer : viewers) {
-			const float flat = FlatSquared(viewer, corner, CHUNK_EXTENT);
-			const float up = chunk.HasHeight ? viewer.Y - chunk.Height : 0.0f;
-			across = std::min(across, flat);
-			distance = std::min(distance, flat + up * up);
-		}
+		float across = NOWHERE * NOWHERE, body = across;
+		for (const Vector3 &viewer : viewers)
+			across = std::min(across, FlatSquared(viewer, corner, CHUNK_EXTENT));
 		if (bodies.data() == viewers.data() && bodies.size() == viewers.size())
 			body = across;
 		else
 			for (const Vector3 &one : bodies)
 				body = std::min(body, FlatSquared(one, corner, CHUNK_EXTENT));
 		chunk.Across = std::sqrt(across);
-		chunk.Distance = std::sqrt(distance);
+		for (const scene::ViewThrough &view : Through)
+			chunk.Across =
+				std::min(chunk.Across, view.Gone + std::sqrt(FlatSquared(view.Place, corner, CHUNK_EXTENT)));
+		chunk.Distance = DistanceOf(key, chunk, viewers);
 		chunk.Body = chunk.Walker = std::sqrt(body);
 	}
 
@@ -838,7 +892,8 @@ namespace engine::vegetation {
 	bool LayerStream::Outgrown(
 		VegetationRole role, std::span<const Vector3> bodies, std::span<const Vector3> viewers
 	) const {
-		if (ReachedAs != role || ReachedBodies.size() != bodies.size() || !Within(viewers, Reached, FAR_STEP))
+		if (ReachedAs != role || ReachedBodies.size() != bodies.size() ||
+			!Within(viewers, Reached, FAR_STEP) || !SameViews(Through, ReachedThrough, FAR_STEP))
 			return true;
 		// Where chunks end near the trunks a body needs, each step of it counts.
 		const bool apart = bodies.data() != viewers.data() || bodies.size() != viewers.size();
@@ -872,13 +927,15 @@ namespace engine::vegetation {
 		if (grows) {
 			for (const Vector3 &viewer : viewers)
 				AppendNear(viewer, reach, 0, wanted);
+			AppendThrough(reach, 0, wanted);
 			for (const Vector3 &place : ahead)
 				AppendNear(place, reach, 0, wanted);
 			if (apart)
 				for (const Vector3 &body : bodies)
 					AppendNear(body, trunks, 0, wanted);
 			// One viewer's come in order on flat ground.
-			if (Now->Cells != nullptr || viewers.size() + ahead.size() + (apart ? bodies.size() : 0) > 1) {
+			if (Now->Cells != nullptr ||
+				viewers.size() + Through.size() + ahead.size() + (apart ? bodies.size() : 0) > 1) {
 				std::ranges::sort(wanted);
 				wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
 			}
@@ -938,6 +995,7 @@ namespace engine::vegetation {
 		);
 		Seen.assign(viewers.begin(), viewers.end());
 		Reached = Seen;
+		ReachedThrough = Through;
 		ReachedBodies.assign(bodies.begin(), bodies.end());
 		ReachedAs = role;
 		SurveyRing(role, viewers, farAhead);
@@ -1511,14 +1569,7 @@ namespace engine::vegetation {
 		Settle(chunk, planting, job.From, std::move(placed));
 		if (!grows) return;
 		// Now that its height is known. Nothing else a survey finds goes by that.
-		if (Now->Cells != nullptr) {
-			if (chunk.Foot) chunk.Distance = AwayFrom(Eyes, job.Key, 0, *chunk.Foot, &chunk.Height);
-			return;
-		}
-		chunk.Distance = 1e9f;
-		const core::Vector2 corner = CornerOf(job.Key, CHUNK_EXTENT, Now->Settings.Zero);
-		for (const Vector3 &viewer : Seen)
-			chunk.Distance = std::min(chunk.Distance, DistanceTo(viewer, corner, CHUNK_EXTENT, chunk.Height));
+		if (Now->Cells == nullptr || chunk.Foot) chunk.Distance = DistanceOf(job.Key, chunk, Seen);
 	}
 
 	// Takes over what was placed of a chunk.

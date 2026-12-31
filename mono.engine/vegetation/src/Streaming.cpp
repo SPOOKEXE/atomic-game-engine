@@ -76,12 +76,30 @@ namespace engine::vegetation {
 			// not worth keeping. Trunks stand on until their chunk is placed again.
 			const bool turned = std::exchange(Role, role) != role;
 			if (turned) Refresh(ecs::NULL_ENTITY);
+			std::vector<scene::ViewThrough> through;
+			// `ViewerPositions` has the camera first, and whoever is drawn for sees through mouths.
+			const size_t cameras = CamerasOf(store);
+			if (role == VegetationRole::Presented) {
+				float reach = 0.0f;
+				store.Each<const VegetationLayer>([&](ecs::Entity, const VegetationLayer &layer) {
+					if (layer.Enabled) reach = std::max({reach, layer.ViewDistance, layer.FarDistance});
+				});
+				const std::span<const Vector3> eyes(viewers);
+				for (const Vector3 &eye : watched ? eyes.subspan(bodies) : eyes.first(cameras))
+					std::ranges::copy(
+						scene::ViewsThroughMouths(store, eye, reach), std::back_inserter(through)
+					);
+			}
 			const bool moved = turned || bodies != Bodies || watched != Watched ||
+							   !SameViews(through, Through, VIEWER_STEP) ||
 							   !std::ranges::equal(viewers, Viewers, [](const Vector3 &a, const Vector3 &b) {
 								   return (a - b).MagnitudeSquared() < VIEWER_STEP * VIEWER_STEP;
 							   });
 			FollowMotion(viewers, scene::LocalPlanetsOf(store));
-			if (moved) Viewers = viewers;
+			if (moved) {
+				Viewers = viewers;
+				Through = std::move(through);
+			}
 			Bodies = bodies;
 			Watched = watched;
 			const std::span<const Vector3> all(Viewers), held = all.first(Bodies);
@@ -117,13 +135,6 @@ namespace engine::vegetation {
 				moved ? Ahead(Motion, AHEAD_TICKS, MAXIMUM_AHEAD) : std::vector<Vector3>{};
 			const std::vector<Vector3> farAhead =
 				moved ? Ahead(Flight, FAR_AHEAD_TICKS, MAXIMUM_FAR_AHEAD) : std::vector<Vector3>{};
-			// `ViewerPositions` has the camera first.
-			const auto *const camera = store.Resource<scene::ActiveCamera>();
-			const size_t cameras = camera != nullptr && camera->Entity != ecs::NULL_ENTITY &&
-										   store.Alive(camera->Entity) &&
-										   store.Has<scene::Transform>(camera->Entity)
-									   ? 1
-									   : 0;
 			for (const ecs::Entity entity : layers) {
 				std::unique_ptr<LayerStream> &layer = Layers[entity];
 				const bool fresh = layer == nullptr;
@@ -141,6 +152,7 @@ namespace engine::vegetation {
 					held,
 					cameras,
 					Watched ? all.subspan(Bodies) : held,
+					Through,
 					ahead,
 					farAhead,
 					moved || fresh,
@@ -159,6 +171,8 @@ namespace engine::vegetation {
 			for (std::vector<Vector3> *places : {&Viewers, &Before})
 				for (Vector3 &viewer : *places)
 					viewer = viewer + delta;
+			for (scene::ViewThrough &view : Through)
+				view.Place = view.Place + delta;
 			for (const auto &[entity, layer] : Layers)
 				layer->Shift(delta);
 		}
@@ -197,6 +211,15 @@ namespace engine::vegetation {
 				return a.Id < b.Id;
 			}
 		};
+
+		// How many cameras `ViewerPositions` has, which come first.
+		static size_t CamerasOf(const ecs::Store &store) {
+			const auto *const camera = store.Resource<scene::ActiveCamera>();
+			return camera != nullptr && camera->Entity != ecs::NULL_ENTITY && store.Alive(camera->Entity) &&
+						   store.Has<scene::Transform>(camera->Entity)
+					   ? 1
+					   : 0;
+		}
 
 		// Says how the woods of the layer that reaches furthest go on past its last tree.
 		void TellWoods(ecs::Store &store) const {
@@ -284,6 +307,8 @@ namespace engine::vegetation {
 		VegetationRole Role = VegetationRole::Presented;
 		// Those in the world first, and how many they are.
 		std::vector<Vector3> Viewers;
+		// What those that are drawn for see through mouths.
+		std::vector<scene::ViewThrough> Through;
 		size_t Bodies = 0;
 		// Where each was a tick ago, and how it moves.
 		std::vector<Vector3> Before;

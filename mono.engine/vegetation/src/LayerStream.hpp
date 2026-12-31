@@ -27,6 +27,7 @@
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/planets/FarWoods.hpp>
+#include <engine/scene/streaming/Viewers.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
 #include <array>
@@ -200,6 +201,11 @@ namespace engine::vegetation {
 	// A viewer moves this far before what is wanted near it is worked out again.
 	inline constexpr float VIEWER_STEP = 1.0f;
 
+	// Whether two lists of views are the same but for less than `step` metres in each.
+	bool SameViews(
+		std::span<const scene::ViewThrough> now, std::span<const scene::ViewThrough> before, float step
+	);
+
 	class LayerStream {
 	  public:
 		explicit LayerStream(ecs::Entity layer) : Layer(layer) {}
@@ -211,6 +217,9 @@ namespace engine::vegetation {
 		//                run into a trunk. Round ground alone looks at it.
 		// @param viewers Where anybody looks from. The same, but for a world watched
 		//                from outside.
+		// @param through What those see through mouths of wormholes. Plants there are as far off as the
+		//                way through the mouth is long, and stand before anybody comes out of it.
+		//                Trunks are for bodies alone, which ask for none there.
 		// @param ahead   Where fast ones will soon be, for growing early what they come to.
 		// @param farAhead The same for far trees, some seconds off and up or down as well. Round ground
 		//                 alone looks at it.
@@ -224,6 +233,7 @@ namespace engine::vegetation {
 			std::span<const core::Vector3> bodies,
 			size_t cameras,
 			std::span<const core::Vector3> viewers,
+			std::span<const scene::ViewThrough> through,
 			std::span<const core::Vector3> ahead,
 			std::span<const core::Vector3> farAhead,
 			bool moved,
@@ -350,7 +360,7 @@ namespace engine::vegetation {
 			// Mean height of what stands on it, as `PlacedPlants` has it.
 			float Height = 0.0f;
 			bool HasHeight = false;
-			// To the nearest viewer: over the ground, and through the air. The
+			// To the nearest viewer, or by the way through a mouth: over the ground, and through the air. The
 			// first does not depend on what has been placed, so it decides what is
 			// started first.
 			float Across = 0.0f;
@@ -444,6 +454,11 @@ namespace engine::vegetation {
 			const PlanetPlace &foot,
 			const float *height = nullptr
 		) const;
+		// The same by the ways through mouths, and far more than any reach where there is none.
+		float
+		AwayThrough(ChunkKey key, int shift, const PlanetPlace &foot, const float *height = nullptr) const;
+		// Appends the squares within `reach` of way through mouths.
+		void AppendThrough(float reach, int shift, std::vector<ChunkKey> &out) const;
 		void RecheckIn(const core::AABB &box);
 		void CarryOver(const Generation &before);
 		void WatchPaint(ecs::Store &store);
@@ -475,6 +490,8 @@ namespace engine::vegetation {
 			std::span<const core::Vector3> bodies,
 			std::span<const core::Vector3> viewers
 		) const;
+		// Of `Measure`, which also looks again once the height of a chunk is known.
+		float DistanceOf(ChunkKey key, const Chunk &chunk, std::span<const core::Vector3> viewers) const;
 		static ChunkPlace PlaceOfChunk(ChunkKey key, Chunk &chunk);
 		static bool Sooner(const ChunkPlace &a, const ChunkPlace &b);
 		void Hasten(Chunk &chunk, uint64_t tick) const;
@@ -621,16 +638,20 @@ namespace engine::vegetation {
 		//@{
 		std::vector<RoundEye> Walkers;
 		std::vector<RoundEye> AheadEyes;
+		// The places of `Through`.
+		std::vector<RoundEye> ThroughEyes;
 		//@}
 		// As the last step was told, for the surveys. How far `Ahead` is from who looks.
 		//@{
 		size_t Cameras = 0;
 		std::vector<core::Vector3> Ahead;
 		float Lead = 0.0f;
+		std::vector<scene::ViewThrough> Through;
 		//@}
 		// Who and what the last whole survey was for.
 		std::vector<core::Vector3> Reached;
 		std::vector<core::Vector3> ReachedBodies;
+		std::vector<scene::ViewThrough> ReachedThrough;
 		std::optional<VegetationRole> ReachedAs;
 		uint64_t Serials = 0;
 		// No first trunks stand before this tick.
@@ -674,6 +695,7 @@ namespace engine::vegetation {
 		Batches Ring;
 		// What the tiles were last looked over for.
 		std::vector<core::Vector3> RingSeen;
+		std::vector<scene::ViewThrough> RingThrough;
 		float RingReach = 0.0f;
 		size_t RingWaiting = 0;
 		// Whether some tile may have to be started or stood.

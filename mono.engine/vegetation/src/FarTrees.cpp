@@ -70,23 +70,37 @@ namespace engine::vegetation {
 						   });
 		const float reach = grows ? FarReachOf(Settings) : 0.0f;
 		if (reach == RingReach && viewers.size() == RingSeen.size() &&
-			std::ranges::equal(viewers, RingSeen, [](const Vector3 &a, const Vector3 &b) {
-				return (a - b).MagnitudeSquared() < TILE_STEP * TILE_STEP;
-			}))
+			std::ranges::equal(
+				viewers,
+				RingSeen,
+				[](const Vector3 &a, const Vector3 &b) {
+					return (a - b).MagnitudeSquared() < TILE_STEP * TILE_STEP;
+				}
+			) &&
+			SameViews(Through, RingThrough, TILE_STEP))
 			return;
 		ENGINE_PROFILE("vegetation.survey-far");
 		ENGINE_DELTA("vegetation.far.tiles.survey");
 		RingReach = reach;
 		RingSeen.assign(viewers.begin(), viewers.end());
+		RingThrough = Through;
 		RingDue = true;
 		const world::WorldPoint &zero = Now->Settings.Zero;
 		const auto across = [&](ChunkKey key, int shift) {
-			if (Now->Cells != nullptr) return AwayFrom(Eyes, key, shift, Now->Cells->MiddleOf(key, shift));
+			if (Now->Cells != nullptr) {
+				const PlanetPlace foot = Now->Cells->MiddleOf(key, shift);
+				return std::min(AwayFrom(Eyes, key, shift, foot), AwayThrough(key, shift, foot));
+			}
 			const float extent = CHUNK_EXTENT * static_cast<float>(int64_t{1} << shift);
 			float nearest = 1e9f;
 			for (const Vector3 &viewer : viewers)
 				nearest =
 					std::min(nearest, DistanceTo(viewer, CornerOf(key, extent, zero), extent, viewer.Y));
+			for (const scene::ViewThrough &view : Through)
+				nearest = std::min(
+					nearest,
+					view.Gone + DistanceTo(view.Place, CornerOf(key, extent, zero), extent, view.Place.Y)
+				);
 			return nearest;
 		};
 		TileOrder.clear();
@@ -97,6 +111,7 @@ namespace engine::vegetation {
 			for (const std::span<const Vector3> places : {viewers, ahead})
 				for (const Vector3 &place : places)
 					AppendNear(place, reach, TILE_SHIFT + GROVE_SHIFT, groves);
+			AppendThrough(reach, TILE_SHIFT + GROVE_SHIFT, groves);
 			std::ranges::sort(groves);
 			groves.erase(std::unique(groves.begin(), groves.end()), groves.end());
 			for (const ChunkKey &grove : groves)
@@ -107,6 +122,7 @@ namespace engine::vegetation {
 		} else if (reach > 0.0f) {
 			for (const Vector3 &viewer : viewers)
 				AppendNear(viewer, reach, TILE_SHIFT, wanted);
+			AppendThrough(reach, TILE_SHIFT, wanted);
 		}
 		const auto asked = [&](ChunkKey key) {
 			return Now->Cells != nullptr && std::ranges::binary_search(wanted, key);

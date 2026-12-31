@@ -22,6 +22,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainWorks.hpp>
@@ -38,6 +39,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -2341,4 +2343,78 @@ TEST_CASE("far trees go down with smooth ground that is dug", "[vegetation][stre
 		sunk += footing.Height < -1.0 ? 1 : 0;
 	}
 	CHECK(sunk > 0);
+}
+
+TEST_CASE(
+	"what grows past the other mouth of a wormhole stands before anybody comes out of it",
+	"[vegetation][streaming][wormhole]"
+) {
+	const Vector3 here{0.0f, 2.0f, 0.0f}, there{900.0f, 2.0f, 40.0f};
+	for (const float far : {0.0f, 160.0f}) {
+		INFO("trees to " << far);
+		VegetationLayer layer = Garden::Small();
+		layer.ViewDistance = 40.0f;
+		layer.FarDistance = far;
+		Garden garden("vegetation_streaming.mouths", layer);
+		Store &store = garden.World;
+		RegisterWormholeComponents();
+		garden.Hills();
+		const auto mouth = [&](const Vector3 &at) {
+			const Entity entity = store.Create();
+			store.Set(entity, Transform{CFrame(at)});
+			store.Set(entity, Wormhole{.Size = {2.0f, 2.0f, 2.0f}});
+			return entity;
+		};
+		const Entity near = mouth(here), other = mouth(there);
+		const auto look = [&](const Vector3 &from) {
+			store.Set(garden.Eye, Transform{CFrame(from)});
+			garden.Settle();
+		};
+		// What is drawn within some metres over the ground of a place.
+		const auto round = [&](const Vector3 &place, float reach) {
+			std::set<std::array<int, 3>> out;
+			for (const bool woody : {false, true})
+				for (const Garden::Drawn &plant : garden.Plants(woody))
+					if (std::hypot(plant.At.X - place.X, plant.At.Z - place.Z) <= reach)
+						out.insert(Garden::Place(plant.At));
+			return out;
+		};
+		look(here + Vector3{1.0f, 0.0f, 0.0f});
+		CHECK(round(there, 200.0f).empty());
+		const auto trunks = garden.Rows("Part").size();
+
+		Wormhole open = *store.Get<Wormhole>(near);
+		open.Destination = other;
+		store.Set(near, open);
+		garden.Settle();
+		const auto before = round(there, 40.0f);
+		CHECK(before.size() > 100);
+		// Trunks are for who may run into them.
+		CHECK(garden.Rows("Part").size() == trunks);
+
+		look(there);
+		// Counted, for a list of thousands says nothing.
+		const auto after = round(there, 40.0f);
+		std::vector<std::array<int, 3>> came, went;
+		std::ranges::set_difference(after, before, std::back_inserter(came));
+		std::ranges::set_difference(before, after, std::back_inserter(went));
+		CHECK(came.size() == 0);
+		CHECK(went.size() == 0);
+		// And back again, what was left behind is there as well.
+		CHECK(round(here, 40.0f).size() > 100);
+
+		// The way up to the mouth counts, so from far off nothing is grown past it.
+		look(here + Vector3{0.0f, 0.0f, -300.0f});
+		CHECK(round(there, 200.0f).empty());
+		look(here + Vector3{0.0f, 0.0f, -30.0f});
+		const auto some = round(there, 200.0f);
+		CHECK_FALSE(some.empty());
+		CHECK(std::ranges::includes(before, some) == (far == 0.0f));
+
+		// Shut, it shows nothing.
+		open.Enabled = false;
+		store.Set(near, open);
+		garden.Settle();
+		CHECK(round(there, 200.0f).empty());
+	}
 }
