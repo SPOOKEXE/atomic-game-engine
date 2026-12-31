@@ -65,6 +65,20 @@ namespace engine::deform::detail {
 		float radius
 	);
 
+	// The positions `MoveParticleSpheres` would write over `was`, a mesh drawn
+	// earlier the same way, worked out without a store. `out` already holds the
+	// sheet and is given the spheres behind it. False when the mesh has another
+	// size or `colours`, its colours, have to change, which only
+	// `MoveParticleSpheres` does.
+	bool SpherePositions(
+		std::vector<Vector3> &out,
+		size_t was,
+		std::span<const core::Color3> colours,
+		std::span<const Vector3> centres,
+		std::span<const ParticleLook> looks,
+		float radius
+	);
+
 	// Draws only the spheres as `entity`'s own EditableMesh, placed and
 	// bounded like a cloth lattice, for a body deformed in place that draws
 	// nothing of its own.

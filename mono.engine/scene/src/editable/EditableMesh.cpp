@@ -24,6 +24,7 @@
 #include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/EditableMeshMotion.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
@@ -1553,6 +1554,58 @@ namespace engine::scene {
 		return true;
 	}
 
+	namespace {
+		// Writes into `normals`, which holds the current normals of the vertices
+		// from `first`, what the triangles give them.
+		//
+		// @return Whether any differs.
+		bool TurnNormals(
+			std::span<const core::Vector3> positions,
+			std::span<const uint32_t> indices,
+			std::span<const uint32_t> welds,
+			uint32_t first,
+			std::span<core::Vector3> normals
+		) {
+			const size_t written = normals.size();
+			// Triangles at the end that touch none of the range add nothing to it.
+			size_t used = indices.size();
+			const uint32_t *index = indices.data();
+			const auto outside = [&](uint32_t vertex) { return vertex < first || vertex >= first + written; };
+			while (welds.empty() && used >= 3 && outside(index[used - 1]) && outside(index[used - 2]) &&
+				   outside(index[used - 3]))
+				used -= 3;
+			const std::vector<core::Vector3> sums =
+				core::math::mesh::NormalSums(positions, indices.first(used), welds);
+
+			// Raw pointers and plain floats: a drawn cloth recalculates its sheet
+			// every step, and on `dev` the calls per vertex were most of it.
+			bool changed = false;
+			const core::Vector3 *summed = sums.data();
+			const uint32_t *weld = welds.empty() ? nullptr : welds.data();
+			core::Vector3 *out = normals.data();
+			for (size_t record = 0; record < written; record++) {
+				const uint32_t vertex = static_cast<uint32_t>(first + record);
+				const core::Vector3 &sum = summed[weld != nullptr ? weld[vertex] : vertex];
+				const float length = std::sqrt(sum.X * sum.X + sum.Y * sum.Y + sum.Z * sum.Z);
+				if (!(length > 0.0f) || !std::isfinite(length)) continue;
+				const float x = sum.X / length, y = sum.Y / length, z = sum.Z / length;
+				core::Vector3 &normal = out[record];
+				if (normal.X == x && normal.Y == y && normal.Z == z) continue;
+				normal.X = x;
+				normal.Y = y;
+				normal.Z = z;
+				changed = true;
+			}
+			return changed;
+		}
+
+		// The welds of a mesh that has one for each vertex, else none.
+		std::span<const uint32_t> WholeWelds(const core::SharedArray<uint32_t> &welds, size_t vertices) {
+			return welds.size() == vertices ? std::span<const uint32_t>(welds.Read())
+											: std::span<const uint32_t>();
+		}
+	}
+
 	bool RecalculateEditableMeshNormals(
 		ecs::Store &store, ecs::Entity instance, uint32_t first, std::optional<uint32_t> count
 	) {
@@ -1564,42 +1617,17 @@ namespace engine::scene {
 		if (written > vertices - first) return false;
 		if (written == 0) return true;
 
-		const bool welded = held->Welds.size() == vertices;
-		// Triangles at the end that touch none of the range add nothing to it.
-		size_t used = held->Indices.size();
-		const auto outside = [&](uint32_t vertex) { return vertex < first || vertex >= first + written; };
-		while (!welded && used >= 3 && outside(held->Indices[used - 1]) && outside(held->Indices[used - 2]) &&
-			   outside(held->Indices[used - 3]))
-			used -= 3;
-		const std::vector<core::Vector3> sums = core::math::mesh::NormalSums(
-			held->Positions,
-			std::span(held->Indices).first(used),
-			welded ? std::span<const uint32_t>(held->Welds) : std::span<const uint32_t>{}
-		);
-
 		std::vector<core::Vector3> normals(
 			held->Normals.begin() + first, held->Normals.begin() + first + written
 		);
-		// Raw pointers and plain floats: a drawn cloth recalculates its sheet
-		// every step, and on `dev` the calls per vertex were most of it.
-		bool changed = false;
-		const core::Vector3 *summed = sums.data();
-		const uint32_t *welds = welded ? held->Welds.data() : nullptr;
-		core::Vector3 *out = normals.data();
-		for (size_t record = 0; record < written; record++) {
-			const uint32_t vertex = static_cast<uint32_t>(first + record);
-			const core::Vector3 &sum = summed[welds != nullptr ? welds[vertex] : vertex];
-			const float length = std::sqrt(sum.X * sum.X + sum.Y * sum.Y + sum.Z * sum.Z);
-			if (!(length > 0.0f) || !std::isfinite(length)) continue;
-			const float x = sum.X / length, y = sum.Y / length, z = sum.Z / length;
-			core::Vector3 &normal = out[record];
-			if (normal.X == x && normal.Y == y && normal.Z == z) continue;
-			normal.X = x;
-			normal.Y = y;
-			normal.Z = z;
-			changed = true;
-		}
-		if (!changed) return true;
+		if (!TurnNormals(
+				held->Positions.Read(),
+				held->Indices.Read(),
+				WholeWelds(held->Welds, vertices),
+				first,
+				normals
+			))
+			return true;
 
 		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
 		std::copy(normals.begin(), normals.end(), mesh->Normals.Edit().begin() + first);
@@ -1611,6 +1639,71 @@ namespace engine::scene {
 			first,
 			static_cast<uint32_t>(first + written)
 		);
+		return true;
+	}
+
+	bool BeginEditableMeshMotion(const ecs::Store &store, ecs::Entity instance, EditableMeshMotion &motion) {
+		motion = {};
+		const EditableMesh *held = store.Get<EditableMesh>(instance);
+		if (held == nullptr) return false;
+		motion.OldPositions = held->Positions;
+		motion.OldNormals = held->Normals;
+		motion.Indices = held->Indices;
+		motion.Welds = held->Welds;
+		motion.Revision = held->Revision;
+		return true;
+	}
+
+	bool WorkEditableMeshMotion(
+		EditableMeshMotion &motion, std::vector<core::Vector3> positions, uint32_t turned
+	) {
+		const size_t vertices = motion.OldPositions.size();
+		if (positions.size() != vertices || motion.OldNormals.size() != vertices || turned > vertices)
+			return false;
+		const core::Vector3 *in = positions.data(), *was = motion.OldPositions.data();
+		bool moves = false;
+		for (size_t vertex = 0; vertex < vertices; vertex++) {
+			const core::Vector3 &p = in[vertex];
+			if (!std::isfinite(p.X) || !std::isfinite(p.Y) || !std::isfinite(p.Z)) return false;
+			moves = moves || !(was[vertex].X == p.X && was[vertex].Y == p.Y && was[vertex].Z == p.Z);
+		}
+		motion.Moves = moves;
+		motion.Normals = motion.OldNormals.Read();
+		motion.Turned = turned;
+		motion.Turns = turned != 0 && TurnNormals(
+										  positions,
+										  motion.Indices.Read(),
+										  WholeWelds(motion.Welds, vertices),
+										  0,
+										  std::span(motion.Normals).first(turned)
+									  );
+		motion.Positions = std::move(positions);
+		motion.Worked = true;
+		return true;
+	}
+
+	bool CommitEditableMeshMotion(ecs::Store &store, ecs::Entity instance, EditableMeshMotion &motion) {
+		if (!motion.Worked) return false;
+		const EditableMesh *held = store.Get<EditableMesh>(instance);
+		// The arrays too: another mesh in this one's place may count the same.
+		if (held == nullptr || held->Revision != motion.Revision ||
+			!held->Positions.SharesWith(motion.OldPositions) || !held->Normals.SharesWith(motion.OldNormals))
+			return false;
+		motion.Worked = false;
+		if (!motion.Moves && !motion.Turns) return true;
+		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
+		mesh->Signature = 0;
+		if (motion.Moves) {
+			const uint32_t end = static_cast<uint32_t>(motion.Positions.size());
+			mesh->Positions = std::move(motion.Positions);
+			mesh->Revision++;
+			NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Position), 0, end);
+		}
+		if (motion.Turns) {
+			mesh->Normals = std::move(motion.Normals);
+			mesh->Revision++;
+			NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Normal), 0, motion.Turned);
+		}
 		return true;
 	}
 

@@ -232,6 +232,32 @@ TEST_CASE("a world overlaid between steps keeps its cloth, and one loaded starts
 	CHECK(particles(loaded) != particles(steady));
 }
 
+TEST_CASE("a lattice is drawn where it was solved as writing its particles by hand draws it", "[deform]") {
+	Scene scene;
+	scene.Run(1, true);
+	ecs::Store byHand("cloth.hand");
+	const ecs::Entity copy = byHand.CreateInstance(scene::EditableMeshClass());
+	*byHand.GetMutable<scene::EditableMesh>(copy) = *scene.Store.Get<scene::EditableMesh>(scene.Lattice);
+	for (int tick = 0; tick < 40; ++tick) {
+		scene.Run(1, true);
+		const auto particles = deform::ParticlesOf(scene.Store, scene.Lattice);
+		std::vector<core::Vector3> sheets(particles->Positions.begin(), particles->Positions.end());
+		sheets.insert(sheets.end(), particles->Positions.begin(), particles->Positions.end());
+		REQUIRE(
+			scene::SetEditableVertexStream(
+				byHand, copy, scene::EditableVertexStream::Position, std::as_bytes(std::span(sheets))
+			)
+		);
+		REQUIRE(scene::RecalculateEditableMeshNormals(byHand, copy));
+		const auto &drawn = *scene.Store.Get<scene::EditableMesh>(scene.Lattice);
+		const auto &wrote = *byHand.Get<scene::EditableMesh>(copy);
+		REQUIRE(drawn.Positions == wrote.Positions);
+		REQUIRE(drawn.Normals == wrote.Normals);
+		REQUIRE(drawn.Revision == wrote.Revision);
+		REQUIRE(drawn.StreamChanges.Covers(wrote.Revision - 2, wrote.Revision));
+	}
+}
+
 TEST_CASE("a lattice drawn with its particles moves them as a mesh made afresh would", "[deform]") {
 	Scene scene;
 	scene.Store.GetMutable<scene::ClothGroup>(scene.Group)->ShowParticles = true;

@@ -4,6 +4,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/EditableMeshMotion.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -287,4 +288,73 @@ TEST_CASE("recalculated normals are area weighted and shared across a welded sea
 	CHECK(held->Normals[0] == Vector3{1, 0, 0});
 	CHECK(held->Normals[1].Y > 0.9f);
 	CHECK_FALSE(scene::RecalculateEditableMeshNormals(store, mesh, uint32_t(welds.size()), 1));
+}
+
+TEST_CASE("a motion worked apart leaves a mesh as the two writes in turn do", "[scene][editablemesh]") {
+	Store store("streams.motion");
+	const Entity turn = MakeSplitSphere(store, 8, 12), apart = MakeSplitSphere(store, 8, 12);
+	const auto row = [&](Entity mesh) -> const scene::EditableMesh & {
+		return *store.Get<scene::EditableMesh>(mesh);
+	};
+	const uint32_t vertices = uint32_t(row(turn).Positions.size()), turned = vertices / 2;
+	const auto same = [&] {
+		const scene::EditableMesh &a = row(turn), &b = row(apart);
+		CHECK(a.Positions == b.Positions);
+		CHECK(a.Normals == b.Normals);
+		CHECK(a.Revision == b.Revision);
+		CHECK(a.StreamChanges.Streams == b.StreamChanges.Streams);
+		CHECK(a.StreamChanges.First == b.StreamChanges.First);
+		CHECK(a.StreamChanges.End == b.StreamChanges.End);
+		CHECK(a.StreamChanges.Since == b.StreamChanges.Since);
+		CHECK(a.StreamChanges.Through == b.StreamChanges.Through);
+	};
+	scene::EditableMeshMotion motion;
+	std::vector<Vector3> next;
+	// Moved twice, then given where it already is; welded for the last three.
+	for (const float stretch : {1.5f, 2.0f, 2.0f, 0.5f, 3.0f, 3.0f}) {
+		if (stretch == 0.5f) {
+			std::vector<uint32_t> welds(vertices);
+			for (uint32_t vertex = 0; vertex < vertices; vertex++)
+				welds[vertex] = vertex % 13 == 12 ? vertex - 12 : vertex;
+			for (const Entity mesh : {turn, apart})
+				REQUIRE(
+					scene::SetEditableVertexStream(store, mesh, Stream::Weld, std::as_bytes(std::span(welds)))
+				);
+		}
+		next.clear();
+		for (uint32_t vertex = 0; vertex < vertices; vertex++)
+			next.push_back(
+				{std::cos(float(vertex)) * stretch, float(vertex % 7) * stretch, float(vertex / 13)}
+			);
+		REQUIRE(
+			scene::SetEditableVertexStream(store, turn, Stream::Position, std::as_bytes(std::span(next)))
+		);
+		REQUIRE(scene::RecalculateEditableMeshNormals(store, turn, 0, turned));
+		REQUIRE(scene::BeginEditableMeshMotion(store, apart, motion));
+		REQUIRE(scene::WorkEditableMeshMotion(motion, next, turned));
+		REQUIRE(scene::CommitEditableMeshMotion(store, apart, motion));
+		same();
+		// Spent.
+		CHECK_FALSE(scene::CommitEditableMeshMotion(store, apart, motion));
+	}
+
+	// A mesh written since the start keeps what was written.
+	REQUIRE(scene::BeginEditableMeshMotion(store, apart, motion));
+	for (Vector3 &position : next)
+		position.X += 1.0f;
+	REQUIRE(scene::WorkEditableMeshMotion(motion, next, turned));
+	for (const Entity mesh : {turn, apart})
+		REQUIRE(scene::SetVertexNormal(store, mesh, 3, Vector3{1, 0, 0}));
+	CHECK_FALSE(scene::CommitEditableMeshMotion(store, apart, motion));
+	same();
+
+	// Refused as the writes refuse them.
+	REQUIRE(scene::BeginEditableMeshMotion(store, apart, motion));
+	CHECK_FALSE(scene::WorkEditableMeshMotion(motion, next, vertices + 1));
+	next[4].Y = std::numeric_limits<float>::quiet_NaN();
+	CHECK_FALSE(scene::WorkEditableMeshMotion(motion, next, turned));
+	next.pop_back();
+	CHECK_FALSE(scene::WorkEditableMeshMotion(motion, next, turned));
+	CHECK_FALSE(scene::CommitEditableMeshMotion(store, apart, motion));
+	same();
 }

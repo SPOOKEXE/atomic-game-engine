@@ -35,6 +35,7 @@
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/EditableMeshMotion.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -694,7 +695,23 @@ namespace engine::deform {
 			// With ShowParticles, each particle and how it is drawn.
 			std::vector<Vector3> Centres;
 			std::vector<detail::ParticleLook> Looks;
+			// The box round `Vertices`, and for a drawn copy that was only moved its
+			// mesh's next positions and normals (`BeginPicture`).
+			Vector3 Low, High;
+			scene::EditableMeshMotion Motion;
+			// The colours the mesh wears, which a pin or its release changes.
+			core::SharedArray<core::Color3> Colours;
 		};
+
+		// Shares with the picture of a body's copy what drawing it reads. On the
+		// thread that owns the store.
+		Picture BeginPicture(const ecs::Store &store, const BodyState &state, const Job &job) {
+			Picture picture;
+			if (!job.Row.DeformInPlace && state.MeshBuilt &&
+				scene::BeginEditableMeshMotion(store, job.Body, picture.Motion))
+				picture.Colours = store.Get<scene::EditableMesh>(job.Body)->Colours;
+			return picture;
+		}
 
 		// A body deformed in place: each vertex's world offset from its posed
 		// rest place, taken back through its own local-to-world map (or,
@@ -714,16 +731,30 @@ namespace engine::deform {
 			return local;
 		}
 
-		Picture Paint(const BodyState &state, const Job &job) {
-			Picture picture;
+		void Paint(const BodyState &state, const Job &job, Picture &picture) {
+			if (job.ShowParticles) ParticleLooks(state, picture.Centres, picture.Looks);
 			if (job.Row.DeformInPlace) {
 				picture.Vertices = InPlace(state, job.Row.PreviewMode);
-			} else {
-				picture.Vertices = DrawnPositions(state);
-				picture.Vertices.resize(state.Topology.Positions.size());
+				return;
 			}
-			if (job.ShowParticles) ParticleLooks(state, picture.Centres, picture.Looks);
-			return picture;
+			picture.Vertices = DrawnPositions(state);
+			picture.Vertices.resize(state.Topology.Positions.size());
+			picture.Low = picture.High = picture.Vertices.empty() ? Vector3() : picture.Vertices[0];
+			for (const Vector3 &p : picture.Vertices) {
+				Vector3 &low = picture.Low, &high = picture.High;
+				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+			}
+			const size_t drawn = picture.Motion.OldPositions.size();
+			if (drawn == 0) return;
+			std::vector<Vector3> next = picture.Vertices;
+			if (!job.ShowParticles ||
+				detail::SpherePositions(
+					next, drawn, picture.Colours.Read(), picture.Centres, picture.Looks, job.Row.Thickness
+				))
+				(void)scene::WorkEditableMeshMotion(
+					picture.Motion, std::move(next), uint32_t(picture.Vertices.size())
+				);
 		}
 
 		// Writes the deformed shape into the Mesh.
@@ -776,7 +807,7 @@ namespace engine::deform {
 			ecs::Store &store,
 			ecs::Entity body,
 			BodyState &state,
-			const Picture &picture,
+			Picture &picture,
 			scene::SoftBodyPreview preview,
 			ecs::Entity look,
 			bool particles,
@@ -809,15 +840,20 @@ namespace engine::deform {
 			const size_t torn = TornLinks(state);
 			const std::vector<Vector3> &centres = picture.Centres;
 			const std::vector<detail::ParticleLook> &looks = picture.Looks;
+			const bool same = state.MeshBuilt && torn == state.DrawnTorn && state.DrewParticles == particles;
+			// Worked out where the body was solved, normals and all, unless
+			// something wrote the mesh meanwhile.
+			const bool worked = same && scene::CommitEditableMeshMotion(store, body, picture.Motion);
 			const bool moved =
-				state.MeshBuilt && torn == state.DrawnTorn && state.DrewParticles == particles &&
-				(particles ? detail::MoveParticleSpheres(store, body, positions, centres, looks, thickness)
-						   : scene::SetEditableVertexStream(
-								 store,
-								 body,
-								 scene::EditableVertexStream::Position,
-								 std::as_bytes(std::span(positions))
-							 ));
+				worked ||
+				(same &&
+				 (particles ? detail::MoveParticleSpheres(store, body, positions, centres, looks, thickness)
+							: scene::SetEditableVertexStream(
+								  store,
+								  body,
+								  scene::EditableVertexStream::Position,
+								  std::as_bytes(std::span(positions))
+							  )));
 			if (!moved) {
 				state.DrawnTorn = torn;
 				state.DrewParticles = particles;
@@ -834,13 +870,10 @@ namespace engine::deform {
 								  scene::EditableMeshCommit::Invalid;
 			}
 			// The spheres keep the normals they were made with.
-			(void)scene::RecalculateEditableMeshNormals(store, body, 0, uint32_t(positions.size()));
+			if (!worked)
+				(void)scene::RecalculateEditableMeshNormals(store, body, 0, uint32_t(positions.size()));
 
-			Vector3 low = positions.empty() ? Vector3() : positions[0], high = low;
-			for (const Vector3 &p : positions) {
-				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-			}
+			const Vector3 low = picture.Low, high = picture.High;
 			const Vector3 half = (high - low) * 0.5f;
 			if (auto *transform = store.GetMutable<scene::Transform>(body)) {
 				if (auto *previous = store.GetMutable<scene::PreviousTransform>(body))
@@ -1047,7 +1080,7 @@ namespace engine::deform {
 			}
 		}
 
-		void Draw(ecs::Store &store, const BodyStep &step) {
+		void Draw(ecs::Store &store, BodyStep &step) {
 			const Job &job = *step.Work;
 			const scene::SoftBody &row = job.Row;
 			if (row.DeformInPlace)
@@ -1706,7 +1739,7 @@ namespace engine::deform {
 			// still push it back until then.
 			if (present)
 				for (const size_t k : run)
-					pending[k].Drawn = Paint(*pending[k].State, *pending[k].Work);
+					Paint(*pending[k].State, *pending[k].Work, pending[k].Drawn);
 		};
 		auto finish = [&] {
 			if (finished == pending.size()) return;
@@ -2145,6 +2178,7 @@ namespace engine::deform {
 			BodyStep &step = pending.emplace_back();
 			step.Work = &job;
 			step.State = &state;
+			if (present) step.Drawn = BeginPicture(store, state, job);
 			step.Solve = settings;
 			step.Colliders = std::move(colliders);
 			step.Parts = std::move(colliderParts);

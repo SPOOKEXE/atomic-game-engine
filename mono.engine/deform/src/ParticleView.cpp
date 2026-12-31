@@ -169,6 +169,28 @@ namespace engine::deform::detail {
 		);
 	}
 
+	bool SpherePositions(
+		std::vector<Vector3> &out,
+		size_t was,
+		std::span<const core::Color3> colours,
+		std::span<const Vector3> centres,
+		std::span<const ParticleLook> looks,
+		float radius
+	) {
+		const Octahedron &shape = Shape();
+		const size_t sheet = out.size(), count = sheet + centres.size() * CORNERS * 2;
+		if (was != count || colours.size() != count) return false;
+		const float r = std::max(radius, 1e-3f);
+		out.resize(count);
+		for (size_t p = 0; p < centres.size(); ++p) {
+			const size_t first = sheet + p * CORNERS * 2;
+			const ParticleLook look = p < looks.size() ? looks[p] : ParticleLook::Free;
+			if (look != ParticleLook::Touching && colours[first] != Colour(look)) return false;
+			PlaceSpheres(std::span(out).subspan(first, CORNERS * 2), centres[p], look, r, shape);
+		}
+		return true;
+	}
+
 	void PublishParticleSpheres(
 		ecs::Store &store,
 		ecs::Entity entity,
