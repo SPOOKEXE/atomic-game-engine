@@ -1,5 +1,6 @@
 #include "resources/GpuHeap.hpp"
 
+#include "resources/StagingPool.hpp"
 #include "resources/TargetPool.hpp"
 
 #include <engine/core/HeapProfile.hpp>
@@ -39,6 +40,8 @@ namespace engine::render::gpu {
 			uint32_t Tag = 0;
 			// Of a texture another may be used instead of.
 			TargetShape Shape{};
+			// Of an upload buffer, what it holds. It may be more than was asked for.
+			uint32_t Capacity = 0;
 		};
 
 		struct TagTotals {
@@ -52,6 +55,7 @@ namespace engine::render::gpu {
 			std::unordered_map<SDL_GPUDevice *, GpuMemoryStatistics> Devices;
 			std::unordered_map<SDL_GPUDevice *, std::unordered_map<uint32_t, TagTotals>> Tags;
 			std::unordered_map<SDL_GPUDevice *, TargetPool> Pools;
+			std::unordered_map<SDL_GPUDevice *, StagingPool> Staging;
 		};
 
 		Registry &Resources() {
@@ -116,7 +120,8 @@ namespace engine::render::gpu {
 			const void *handle,
 			ResourceKind kind,
 			uint64_t bytes,
-			const TargetShape &shape = {}) {
+			const TargetShape &shape = {},
+			uint32_t capacity = 0) {
 			if (device == nullptr || handle == nullptr) {
 				return;
 			}
@@ -126,7 +131,7 @@ namespace engine::render::gpu {
 			std::lock_guard lock(resources.Mutex);
 			const bool inserted =
 				resources.Allocations
-					.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag, shape})
+					.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag, shape, capacity})
 					.second;
 			if (!inserted) {
 				return;
@@ -218,16 +223,62 @@ namespace engine::render::gpu {
 			clamped.size = 4;
 			effective = &clamped;
 		}
+		const bool upload = effective != nullptr && effective->usage == SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD &&
+							effective->props == 0;
+		if (upload) {
+			StagingPool::Buffer parked;
+			{
+				Registry &resources = Resources();
+				std::lock_guard lock(resources.Mutex);
+				if (const auto pool = resources.Staging.find(device); pool != resources.Staging.end())
+					parked = pool->second.Take(effective->size);
+			}
+			if (parked.Handle != nullptr) {
+				// The caller maps it as a new one, so if the card reads it yet it is changed for another
+				// here.
+				if (SDL_MapGPUTransferBuffer(device, parked.Handle, true) != nullptr) {
+					SDL_UnmapGPUTransferBuffer(device, parked.Handle);
+					Add(device,
+						parked.Handle,
+						ResourceKind::TransferBuffer,
+						effective->size,
+						{},
+						parked.Capacity);
+					return parked.Handle;
+				}
+				SDL_ReleaseGPUTransferBuffer(device, parked.Handle);
+			}
+		}
 		SDL_GPUTransferBuffer *const buffer = SDL_CreateGPUTransferBuffer(device, effective);
 		if (buffer != nullptr && effective != nullptr) {
-			Add(device, buffer, ResourceKind::TransferBuffer, effective->size);
+			Add(device,
+				buffer,
+				ResourceKind::TransferBuffer,
+				effective->size,
+				{},
+				upload ? effective->size : 0);
 		}
 		return buffer;
 	}
 
 	void ReleaseTransferBuffer(SDL_GPUDevice *device, SDL_GPUTransferBuffer *buffer) {
+		if (buffer == nullptr) return;
+		std::vector<SDL_GPUTransferBuffer *> drop;
+		{
+			ENGINE_HEAP_SCOPE("upload buffers set aside");
+			Registry &resources = Resources();
+			std::lock_guard lock(resources.Mutex);
+			// Only what this device lent for an upload. A readback is not among them.
+			const auto known = resources.Allocations.find({buffer, ResourceKind::TransferBuffer});
+			if (known == resources.Allocations.end() || known->second.Capacity == 0) {
+				drop.push_back(buffer);
+			} else {
+				resources.Staging[device].Park({buffer, known->second.Capacity}, drop);
+			}
+		}
 		Remove(device, buffer, ResourceKind::TransferBuffer);
-		SDL_ReleaseGPUTransferBuffer(device, buffer);
+		for (SDL_GPUTransferBuffer *old : drop)
+			SDL_ReleaseGPUTransferBuffer(device, old);
 	}
 
 	SDL_GPUTexture *CreateTexture(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info) {
@@ -321,12 +372,29 @@ namespace engine::render::gpu {
 		}
 	}
 
+	namespace {
+		template <class Emptying> void ReleaseFromStaging(SDL_GPUDevice *device, Emptying emptying) {
+			std::vector<SDL_GPUTransferBuffer *> drop;
+			{
+				Registry &resources = Resources();
+				std::lock_guard lock(resources.Mutex);
+				const auto pool = resources.Staging.find(device);
+				if (pool == resources.Staging.end()) return;
+				emptying(pool->second, drop);
+			}
+			for (SDL_GPUTransferBuffer *old : drop)
+				SDL_ReleaseGPUTransferBuffer(device, old);
+		}
+	}
+
 	void AgeTargets(SDL_GPUDevice *device) {
 		ReleaseFromPool(device, [](TargetPool &pool, auto &drop) { pool.NextFrame(drop); });
+		ReleaseFromStaging(device, [](StagingPool &pool, auto &drop) { pool.NextFrame(drop); });
 	}
 
 	void ReleaseParkedTargets(SDL_GPUDevice *device) {
 		ReleaseFromPool(device, [](TargetPool &pool, auto &drop) { pool.Clear(drop); });
+		ReleaseFromStaging(device, [](StagingPool &pool, auto &drop) { pool.Clear(drop); });
 	}
 
 	GpuMemoryStatistics MemoryStatistics(SDL_GPUDevice *device) {
@@ -356,6 +424,7 @@ namespace engine::render::gpu {
 		std::lock_guard lock(resources.Mutex);
 		resources.Tags.erase(device);
 		resources.Pools.erase(device);
+		resources.Staging.erase(device);
 		for (auto allocation = resources.Allocations.begin(); allocation != resources.Allocations.end();) {
 			if (allocation->second.Device == device) {
 				allocation = resources.Allocations.erase(allocation);

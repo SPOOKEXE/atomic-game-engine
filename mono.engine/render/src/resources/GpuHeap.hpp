@@ -11,6 +11,10 @@ namespace engine::render::gpu {
 	SDL_GPUBuffer *CreateBuffer(SDL_GPUDevice *device, const SDL_GPUBufferCreateInfo *info);
 	void ReleaseBuffer(SDL_GPUDevice *device, SDL_GPUBuffer *buffer);
 
+	// Upload buffers of a few megabytes at most wait in a `StagingPool` when released, for the
+	// next that asks for about as many bytes, as each new one costs the driver an allocation.
+	// So one may be larger than asked for, and holds anything until it is written. Readback
+	// buffers are always new.
 	SDL_GPUTransferBuffer *
 	CreateTransferBuffer(SDL_GPUDevice *device, const SDL_GPUTransferBufferCreateInfo *info);
 	void ReleaseTransferBuffer(SDL_GPUDevice *device, SDL_GPUTransferBuffer *buffer);
@@ -30,11 +34,11 @@ namespace engine::render::gpu {
 	SDL_GPUTexture *TakeTarget(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info);
 	void ParkTarget(SDL_GPUDevice *device, SDL_GPUTexture *texture);
 	//@}
-	// Tells the device's pool that a frame begins, and releases what has waited too long.
-	// For every batch of commands, presented or not: without it the pool gives nothing out
-	// again and only fills up.
+	// Tells the device's pools, of targets and of upload buffers, that a frame begins, and
+	// releases what has waited too long. For every batch of commands, presented or not:
+	// without it the pools give nothing out again and only fill up.
 	void AgeTargets(SDL_GPUDevice *device);
-	// Releases everything in the device's pool. Before the device goes.
+	// Releases everything in the device's pools. Before the device goes.
 	void ReleaseParkedTargets(SDL_GPUDevice *device);
 
 	GpuMemoryStatistics MemoryStatistics(SDL_GPUDevice *device);
