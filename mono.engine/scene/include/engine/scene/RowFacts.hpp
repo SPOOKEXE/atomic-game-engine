@@ -8,9 +8,12 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::scene {
@@ -31,17 +34,29 @@ namespace engine::scene {
 			SURFACE = 2,
 			// `MayEndInImpostor`.
 			IMPOSTOR = 4,
+			// It has bones.
+			SKINNED = 8,
 		};
 
-		// Reads the rows, unless that was done under the same promise.
+		// Reads the rows, unless that was done under the same promise, and only the written
+		// ones where the caller can say which those are.
 		//
 		// @param rows    The draw list.
 		// @param promise A number that promises the same rows while it and the span stay the
 		//                same, or zero for none.
-		// @return These facts from the second time a promise is given on, and null before
-		//         that: a list that is another in every frame is not worth reading.
+		// @param from    The promise this span had before `written` of its rows were written,
+		//                or zero when nobody knows.
+		// @param written The rows that may be others since then, in any order.
+		// @return These facts from the second time a promise is given on, or from the first
+		//         that goes on from the last one, and null before that: a list that is another
+		//         in every frame is not worth reading.
 		// @threadsafe No.
-		const RowFacts *Read(std::span<const DrawInstance> rows, uint64_t promise);
+		const RowFacts *Read(
+			std::span<const DrawInstance> rows,
+			uint64_t promise,
+			uint64_t from = 0,
+			std::span<const uint32_t> written = {}
+		);
 
 		// How many rows it knows.
 		size_t Count() const {
@@ -52,7 +67,7 @@ namespace engine::scene {
 		}
 		// Whether any row has a fact, so that a pass over all of them can be left out.
 		bool Any(Fact fact) const {
-			return (AnyFact & fact) != 0;
+			return With[std::countr_zero(uint8_t(fact))] != 0;
 		}
 		// The facts and the looks of all rows, for a walk that asks for thousands of them.
 		std::span<const uint8_t> AllFacts() const {
@@ -65,7 +80,8 @@ namespace engine::scene {
 		const core::Vector3 &PlaceOf(uint32_t row) const {
 			return Places[row];
 		}
-		// Rows of one look, as `GroupByLook` means it, have one number under `Looks`.
+		// Rows of one look, as `GroupByLook` means it, have one number under `Looks`. A number
+		// may be left without a row.
 		uint32_t LookOf(uint32_t row) const {
 			return RowLooks[row];
 		}
@@ -74,15 +90,22 @@ namespace engine::scene {
 		}
 
 	  private:
+		// What the row at one place is now, but for the number of its look.
+		void Take(size_t at, const DrawInstance &row);
+		void Tally(uint8_t facts, size_t by);
+
 		const DrawInstance *Of = nullptr;
 		size_t Rows = 0;
 		uint64_t Promise = 0;
 		bool Ready = false;
-		uint8_t AnyFact = 0;
+		// How many rows have each fact.
+		std::array<size_t, 4> With{};
 		std::vector<uint8_t> Facts;
 		std::vector<core::Vector3> Places;
 		std::vector<uint32_t> RowLooks;
 		std::vector<uint64_t> Hashes;
+		// The number of each look that was met since all rows were read.
+		std::unordered_map<uint64_t, uint32_t> Numbers;
 		uint32_t LookCount = 0;
 	};
 

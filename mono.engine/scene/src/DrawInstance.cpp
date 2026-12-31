@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -700,16 +701,56 @@ namespace engine::scene {
 		}
 	}
 
-	const RowFacts *RowFacts::Read(std::span<const DrawInstance> rows, uint64_t promise) {
-		if (promise == 0 || promise != Promise || rows.data() != Of || rows.size() != Rows) {
-			Of = rows.data();
-			Rows = rows.size();
-			Promise = promise;
+	void RowFacts::Take(size_t at, const DrawInstance &row) {
+		Facts[at] = uint8_t(
+			(IsTransparent(row) ? TRANSPARENT : 0) | (row.Surface >= 0 ? SURFACE : 0) |
+			(MayEndInImpostor(row) ? IMPOSTOR : 0) | (row.SkinCount != 0 ? SKINNED : 0)
+		);
+		Places[at] = row.Frame.Position;
+		Hashes[at] = scene::LookOf(row);
+	}
+
+	// Adds a row's facts to how many have each, or takes them away with -1.
+	void RowFacts::Tally(uint8_t facts, size_t by) {
+		for (size_t fact = 0; fact < With.size(); fact++)
+			With[fact] += (facts >> fact & 1) != 0 ? by : 0;
+	}
+
+	const RowFacts *RowFacts::Read(
+		std::span<const DrawInstance> rows, uint64_t promise, uint64_t from, std::span<const uint32_t> written
+	) {
+		const bool sameList = promise != 0 && rows.data() == Of && rows.size() == Rows;
+		const bool same = sameList && promise == Promise;
+		const bool goesOn = sameList && !same && from != 0 && from == Promise;
+		Of = rows.data();
+		Rows = rows.size();
+		Promise = promise;
+		if (!same && !goesOn) {
 			Ready = false;
 			return nullptr;
 		}
-		if (std::exchange(Ready, true)) return this;
+		// Rows whose look goes from value to value leave a number behind each time, and are
+		// all read again before those are many.
+		constexpr size_t LEFT_LOOKS = 4096;
+		if (Ready && Numbers.size() > rows.size() + LEFT_LOOKS) Ready = false;
+		const auto numberOf = [this](uint64_t look) {
+			return Numbers.try_emplace(look, uint32_t(Numbers.size())).first->second;
+		};
+		if (std::exchange(Ready, true)) {
+			if (same) return this;
+			ENGINE_DELTA_ROWS("scene.rows.facts", written.size(), written.size());
+			for (const uint32_t at : written) {
+				if (at >= rows.size()) continue;
+				Tally(Facts[at], size_t(-1));
+				Take(at, rows[at]);
+				Tally(Facts[at], 1);
+				RowLooks[at] = numberOf(Hashes[at]);
+			}
+			LookCount = uint32_t(Numbers.size());
+			return this;
+		}
 		ENGINE_PROFILE_CAT("scene.row-facts", core::ProfileCategory::Render);
+		ENGINE_DELTA_ROWS("scene.rows.facts", rows.size(), rows.size());
 		constexpr size_t GRAIN = 2048;
 		Facts.resize(rows.size());
 		Places.resize(rows.size());
@@ -719,27 +760,18 @@ namespace engine::scene {
 			rows.size(),
 			GRAIN,
 			[&](size_t begin, size_t end) {
-				for (size_t at = begin; at < end; at++) {
-					const DrawInstance &row = rows[at];
-					Facts[at] = uint8_t(
-						(IsTransparent(row) ? TRANSPARENT : 0) | (row.Surface >= 0 ? SURFACE : 0) |
-						(MayEndInImpostor(row) ? IMPOSTOR : 0)
-					);
-					Places[at] = row.Frame.Position;
-					Hashes[at] = scene::LookOf(row);
-				}
+				for (size_t at = begin; at < end; at++)
+					Take(at, rows[at]);
 			},
 			2
 		);
-		AnyFact = 0;
+		With = {};
 		for (const uint8_t has : Facts)
-			AnyFact |= has;
-		std::unordered_map<uint64_t, uint32_t> numbers;
+			Tally(has, 1);
+		Numbers.clear();
 		for (size_t at = 0; at < rows.size(); at++)
-			RowLooks[at] = at > 0 && Hashes[at] == Hashes[at - 1]
-							   ? RowLooks[at - 1]
-							   : numbers.try_emplace(Hashes[at], uint32_t(numbers.size())).first->second;
-		LookCount = uint32_t(numbers.size());
+			RowLooks[at] = at > 0 && Hashes[at] == Hashes[at - 1] ? RowLooks[at - 1] : numberOf(Hashes[at]);
+		LookCount = uint32_t(Numbers.size());
 		return this;
 	}
 

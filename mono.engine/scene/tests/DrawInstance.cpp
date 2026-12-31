@@ -468,6 +468,102 @@ TEST_CASE("kept row facts answer as the rows do", "[scene][drawinstance]") {
 	REQUIRE(known == from);
 }
 
+TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") {
+	using engine::scene::RowFacts;
+	constexpr uint32_t COUNT = 3000;
+	std::vector<DrawInstance> rows(COUNT);
+	const engine::core::Name meshes[] = {
+		engine::core::Name("a"), engine::core::Name("b"), engine::core::Name("c")
+	};
+	uint32_t state = 11;
+	const auto below = [&state](uint32_t count) {
+		state = state * 1664525u + 1013904223u;
+		return (state >> 8) % count;
+	};
+	const auto write = [&](DrawInstance &row) {
+		row.Frame.Position = engine::core::Vector3{float(below(1000)), float(below(9)), float(below(1000))};
+		row.Mesh = meshes[below(3)];
+		row.SpecularFactor = float(below(5)) * 0.2f;
+		row.Transparency = below(11) == 0 ? 0.5f : 0.0f;
+		row.Surface = below(400) == 0 ? int16_t{1} : int16_t{-1};
+		row.LodImpostorDistance = below(13) == 0 ? 50.0f : 0.0f;
+		row.SkinCount = below(50) == 0 ? 4 : 0;
+	};
+	for (DrawInstance &row : rows)
+		write(row);
+	const auto agree = [&rows](const RowFacts *kept) {
+		RowFacts fresh;
+		CHECK(fresh.Read(rows, 1) == nullptr);
+		const RowFacts *const asked = fresh.Read(rows, 1);
+		REQUIRE(kept != nullptr);
+		REQUIRE(kept->Count() == rows.size());
+		REQUIRE(std::ranges::equal(kept->AllFacts(), asked->AllFacts()));
+		for (const auto fact :
+			 {RowFacts::TRANSPARENT, RowFacts::SURFACE, RowFacts::IMPOSTOR, RowFacts::SKINNED})
+			REQUIRE(kept->Any(fact) == asked->Any(fact));
+		// The numbers of the looks may differ, but not which rows share one.
+		std::vector<uint32_t> of(kept->Looks(), UINT32_MAX);
+		for (uint32_t row = 0; row < rows.size(); row++) {
+			REQUIRE(kept->PlaceOf(row) == rows[row].Frame.Position);
+			REQUIRE(kept->LookOf(row) < kept->Looks());
+			uint32_t &same = of[kept->LookOf(row)];
+			if (same == UINT32_MAX) same = asked->LookOf(row);
+			REQUIRE(same == asked->LookOf(row));
+		}
+		std::ranges::sort(of);
+		const auto last = std::ranges::lower_bound(of, UINT32_MAX);
+		REQUIRE(std::adjacent_find(of.begin(), last) == last);
+	};
+
+	RowFacts kept;
+	uint64_t promise = 5;
+	CHECK(kept.Read(rows, promise) == nullptr);
+	std::vector<uint32_t> written;
+	for (int step = 0; step < 40; step++) {
+		written.clear();
+		for (uint32_t count = below(4); count-- > 0;) {
+			const uint32_t row = below(COUNT);
+			write(rows[row]);
+			written.push_back(row);
+			// One may be there twice, and one past the end is no row.
+			if (below(5) == 0) written.push_back(row);
+			if (below(5) == 0) written.push_back(COUNT + 3);
+		}
+		const uint64_t from = promise++;
+		// Even the first of these is answered, as it goes on from what was given.
+		agree(kept.Read(rows, promise, from, written));
+	}
+	// The last row with a fact loses it.
+	written.clear();
+	for (uint32_t row = 0; row < COUNT; row++)
+		if (rows[row].Surface >= 0) {
+			rows[row].Surface = -1;
+			written.push_back(row);
+		}
+	REQUIRE_FALSE(written.empty());
+	CHECK(kept.Any(RowFacts::SURFACE));
+	agree(kept.Read(rows, promise + 1, promise, written));
+	CHECK_FALSE(kept.Any(RowFacts::SURFACE));
+	promise++;
+
+	// Looks that go from value to value do not pile up.
+	const std::vector<uint32_t> one{7};
+	for (int step = 0; step < 9000; step++) {
+		rows[7].SpecularFactor = 2.0f + float(step);
+		REQUIRE(kept.Read(rows, promise + 1, promise, one) != nullptr);
+		promise++;
+	}
+	CHECK(kept.Looks() < 8000);
+	agree(&kept);
+
+	// What does not go on from the last promise is another list.
+	CHECK(kept.Read(rows, promise + 5, promise + 4, one) == nullptr);
+	CHECK(kept.Read(rows, promise + 6, 0, one) == nullptr);
+	std::vector<DrawInstance> other = rows;
+	CHECK(kept.Read(other, promise + 7, promise + 6, one) == nullptr);
+	CHECK(kept.Read(std::span(other).first(9), promise + 8, promise + 7, one) == nullptr);
+}
+
 TEST_CASE("known looks group in long runs and short ones as the rows do", "[scene][drawinstance]") {
 	engine::scene::LookGrouping storage;
 	uint32_t state = 7;
