@@ -48,6 +48,7 @@ namespace engine::scene {
 
 namespace engine::graph {
 	class RowBounds;
+	struct RowsWritten;
 
 	// One named list of instances, as it travels between nodes.
 	//
@@ -357,6 +358,8 @@ namespace engine::graph {
 	//                    draw list. Null works every box out again, to the same answer.
 	// @param revision    What promises `kept` the same rows. See `RowBounds::CullAndBound`.
 	// @param facts       What is known of the rows, or null to ask each of them.
+	// @param written     Which rows are others than under an earlier revision, or null when
+	//                    nobody knows.
 	// @return What was handled and produced.
 	EntityNodeRun RunEntityNode(
 		const RenderGraph &graph,
@@ -368,6 +371,7 @@ namespace engine::graph {
 		Viewpoints &viewpoints,
 		RowBounds *kept = nullptr,
 		uint64_t revision = 0,
-		const scene::RowFacts *facts = nullptr
+		const scene::RowFacts *facts = nullptr,
+		const RowsWritten *written = nullptr
 	);
 }

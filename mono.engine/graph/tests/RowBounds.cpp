@@ -88,12 +88,16 @@ namespace {
 
 	// Asks both, and says how many boxes the keeping one had to make.
 	size_t Agree(
-		RowBounds &kept, const std::vector<DrawInstance> &rows, const Frustum &frustum, uint64_t revision = 0
+		RowBounds &kept,
+		const std::vector<DrawInstance> &rows,
+		const Frustum &frustum,
+		uint64_t revision = 0,
+		const engine::graph::RowsWritten &written = {}
 	) {
 		std::vector<uint32_t> expected, visible{9, 9};
 		AABB expectedBounds, bounds;
 		const size_t expectedCount = CullAndBound(rows, frustum, expected, expectedBounds);
-		const size_t count = kept.CullAndBound(rows, frustum, visible, bounds, revision);
+		const size_t count = kept.CullAndBound(rows, frustum, visible, bounds, revision, {}, written);
 		REQUIRE(count == expectedCount);
 		REQUIRE(visible == expected);
 		REQUIRE(bounds == expectedBounds);
@@ -199,6 +203,46 @@ TEST_CASE("a promised list is not read again until its revision or its span move
 	kept.CullAndBound(rows, view, visible, bounds, revision);
 	CHECK(kept.Made() == 0);
 	CHECK(Agree(kept, rows, view, ++revision) == rows.size());
+}
+
+TEST_CASE("only the written rows of a told list are read again", "[graph][row-bounds]") {
+	for (const size_t count : {size_t{700}, size_t{20'000}}) {
+		const RunningJobs jobs;
+		World world(uint32_t(count) + 77);
+		std::vector<DrawInstance> rows = world.Rows(count);
+		RowBounds kept;
+		uint64_t revision = 1;
+		CHECK(Agree(kept, rows, world.View(), revision) == rows.size());
+		Frustum view = world.View();
+		std::vector<uint32_t> written;
+		for (int step = 0; step < 40; ++step) {
+			if (step % 2 == 0) view = world.View();
+			written.clear();
+			for (size_t moved = world.Below(4); moved-- > 0;) {
+				written.push_back(uint32_t(world.Below(rows.size())));
+				rows[written.back()] = world.Row();
+			}
+			// One that is no row of the list, and one that was not written after all.
+			written.push_back(uint32_t(count) + 100);
+			written.push_back(3);
+			const uint64_t from = revision++;
+			CHECK(Agree(kept, rows, view, revision, {from, written}) <= written.size());
+			CHECK(Agree(kept, rows, view, revision) == 0);
+		}
+
+		// Told wrongly, a row in another block is not looked at.
+		const std::vector<uint32_t> last{uint32_t(count - 1)};
+		const float before = rows[0].HalfExtent.X;
+		rows[0].HalfExtent.X += 1.0f;
+		std::vector<uint32_t> visible;
+		AABB bounds;
+		kept.CullAndBound(rows, view, visible, bounds, revision + 1, {}, {revision, last});
+		CHECK(kept.Made() == 0);
+		rows[0].HalfExtent.X = before;
+		// Told of another revision than the kept one, all of them are.
+		rows[count / 2].Frame = world.Place(200.0f);
+		CHECK(Agree(kept, rows, view, revision + 2, {revision, last}) == 1);
+	}
 }
 
 TEST_CASE("a list cut at a block's end forgets the rows after it", "[graph][row-bounds]") {

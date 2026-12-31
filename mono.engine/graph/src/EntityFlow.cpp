@@ -257,7 +257,8 @@ namespace engine::graph {
 		Viewpoints &viewpoints,
 		RowBounds *kept,
 		uint64_t revision,
-		const scene::RowFacts *facts
+		const scene::RowFacts *facts,
+		const RowsWritten *written
 	) {
 		const auto firstResource = [&](std::span<const ResourceId> ids, ResourceKind kind) {
 			for (const ResourceId id : ids) {
@@ -345,7 +346,15 @@ namespace engine::graph {
 				const Frustum frustum = Frustum::FromViewProjection(sees);
 				const SmallestSeen smallest = smallestFor(viewpoint, sees);
 				if (kept != nullptr) {
-					kept->CullAndBound(instances, frustum, into, result.Bounds, revision, smallest);
+					kept->CullAndBound(
+						instances,
+						frustum,
+						into,
+						result.Bounds,
+						revision,
+						smallest,
+						written != nullptr ? *written : RowsWritten{}
+					);
 				} else {
 					CullAndBound(instances, frustum, into, result.Bounds);
 					leaveOut(smallest);

@@ -9,7 +9,7 @@
 //
 // **The answer is `CullAndBound`'s to the last bit**, visible rows and bound alike, less
 // the rows that look too small when a caller asks for that. The key is the rows' own
-// content, so no caller has to say what changed.
+// content, so no caller has to say what changed, though one that knows spares the reading.
 //
 // @tier L9 · shared
 
@@ -27,6 +27,16 @@
 
 namespace engine::graph {
 
+	// Which rows of a list are others than under an earlier revision of it.
+	//
+	// @since v0.28
+	struct RowsWritten {
+		// The revision the same span had before, or zero when nobody knows what was written.
+		uint64_t From = 0;
+		// The rows that may be others since then, in any order.
+		std::span<const uint32_t> Rows;
+	};
+
 	// One view's kept boxes. Not safe to use from two threads at once.
 	//
 	// @since v0.28
@@ -43,6 +53,8 @@ namespace engine::graph {
 		//                  same, so that they are not read again, or zero for no promise.
 		// @param smallest  What looks smaller than this is not visible, though it counts to
 		//                  the bound. See `ShowsWhenSmall` for the rows it never touches.
+		// @param written   What was written since the revision before, so that only those rows
+		//                  are read again.
 		// @return How many are visible.
 		size_t CullAndBound(
 			std::span<const scene::DrawInstance> instances,
@@ -50,7 +62,8 @@ namespace engine::graph {
 			std::vector<uint32_t> &visible,
 			core::AABB &bounds,
 			uint64_t revision = 0,
-			const SmallestSeen &smallest = {}
+			const SmallestSeen &smallest = {},
+			const RowsWritten &written = {}
 		);
 
 		// The rows of the last call that may touch some place, in their order. A row whose
@@ -165,6 +178,8 @@ namespace engine::graph {
 		// `SKINNED`, `SHOWS_SMALL` and `STRAYS` of each row.
 		std::vector<uint8_t> Traits;
 		std::vector<Block> Blocks;
+		// Which blocks hold a written row, for a call that is told of them.
+		std::vector<uint8_t> Written;
 		std::vector<Chunk> Chunks;
 		// The list the boxes are of, as its caller promised it.
 		const scene::DrawInstance *PromisedRows = nullptr;

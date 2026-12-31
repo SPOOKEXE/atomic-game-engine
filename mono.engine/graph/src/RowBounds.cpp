@@ -216,13 +216,16 @@ namespace engine::graph {
 		std::vector<uint32_t> &visible,
 		core::AABB &bounds,
 		uint64_t revision,
-		const SmallestSeen &smallest
+		const SmallestSeen &smallest,
+		const RowsWritten &written
 	) {
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
 		MadeCount = 0;
 		CallCount++;
-		const bool promised = revision != 0 && revision == PromisedRevision &&
-							  instances.data() == PromisedRows && instances.size() == Placements.size();
+		const bool sameList =
+			revision != 0 && instances.data() == PromisedRows && instances.size() == Placements.size();
+		const bool promised = sameList && revision == PromisedRevision;
+		const bool told = sameList && !promised && written.From != 0 && written.From == PromisedRevision;
 		PromisedRows = instances.data();
 		PromisedRevision = revision;
 		if (instances.empty()) {
@@ -246,6 +249,11 @@ namespace engine::graph {
 		Blocks.resize(blocks);
 		const size_t chunkCount = (blocks + CHUNK_BLOCKS - 1) / CHUNK_BLOCKS;
 		if (Chunks.size() < chunkCount) Chunks.resize(chunkCount);
+		if (told) {
+			Written.assign(blocks, 0);
+			for (const uint32_t row : written.Rows)
+				if (row < rows) Written[row / BLOCK_ROWS] = 1;
+		}
 		{
 			ENGINE_PROFILE_CAT("cull-bound.kept boxes", core::ProfileCategory::Render);
 			parallel::Jobs::For(
@@ -262,7 +270,8 @@ namespace engine::graph {
 						chunk.Made = 0;
 						chunk.Odd = false;
 						for (size_t block = first; block < last; block++) {
-							if (!promised) changed = Refresh(instances, block, known, chunk) || changed;
+							if (!promised && (!told || Written[block] != 0))
+								changed = Refresh(instances, block, known, chunk) || changed;
 							chunk.Odd = chunk.Odd || Blocks[block].Odd;
 						}
 						if (changed) {
@@ -289,7 +298,7 @@ namespace engine::graph {
 			MadeCount += Chunks[index].Made;
 		}
 		// Rows whose boxes were compared again, and those that are other boxes now.
-		if (!promised) ENGINE_DELTA_ROWS("graph.rows.bound", rows, MadeCount);
+		if (!promised) ENGINE_DELTA_ROWS("graph.rows.bound", told ? written.Rows.size() : rows, MadeCount);
 		{
 			ENGINE_PROFILE_CAT("cull-bound.join", core::ProfileCategory::Render);
 			visible.resize(count);
