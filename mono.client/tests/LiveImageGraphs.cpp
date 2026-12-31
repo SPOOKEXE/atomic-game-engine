@@ -288,21 +288,25 @@ TEST_CASE(
 				"outputs":[{"name":"image","node":"source1","space":"srgb"}],"parameters":[],"bindings":[]})";
 		};
 		// Far more work than one submission takes, so it is drawn in slices.
-		std::string heavy = R"({"version":2,"nodes":[)";
-		constexpr int LAYERS = 14;
-		for (int layer = 0; layer < LAYERS; ++layer) {
-			const std::string id = std::to_string(layer);
-			heavy += R"({"id":"noise)" + id +
-					 R"(","kind":"image.noise","inputs":[],"position":[0,0],"properties":{"width":2048,
-					 "height":2048,"type":"gradient","scale":4,"octaves":8,"lacunarity":2,"gain":0.5,"seed":)" +
-					 id + "}},";
-			heavy += R"({"id":"sum)" + id + R"(","kind":"image.blend","inputs":[")" +
-					 (layer == 0 ? "noise0" : "sum" + std::to_string(layer - 1)) + R"(","noise)" + id +
-					 R"("],"position":[0,0],"properties":{"mode":"normal","opacity":0.5}})" +
-					 (layer + 1 < LAYERS ? "," : "");
-		}
-		heavy += R"(],"outputs":[{"name":"image","node":"sum)" + std::to_string(LAYERS - 1) +
-				 R"(","space":"srgb"}],"parameters":[],"bindings":[]})";
+		const auto heavy = [](int layers, const std::string &side) {
+			std::string document = R"({"version":2,"nodes":[)";
+			for (int layer = 0; layer < layers; ++layer) {
+				const std::string id = std::to_string(layer);
+				document += R"({"id":"noise)" + id +
+							R"(","kind":"image.noise","inputs":[],"position":[0,0],"properties":{"width":)" +
+							side + R"(,
+					 "height":)" +
+							side +
+							R"(,"type":"gradient","scale":4,"octaves":8,"lacunarity":2,"gain":0.5,"seed":)" +
+							id + "}},";
+				document += R"({"id":"sum)" + id + R"(","kind":"image.blend","inputs":[")" +
+							(layer == 0 ? "noise0" : "sum" + std::to_string(layer - 1)) + R"(","noise)" + id +
+							R"("],"position":[0,0],"properties":{"mode":"normal","opacity":0.5}})" +
+							(layer + 1 < layers ? "," : "");
+			}
+			return document + R"(],"outputs":[{"name":"image","node":"sum)" + std::to_string(layers - 1) +
+				   R"(","space":"srgb"}],"parameters":[],"bindings":[]})";
+		};
 
 		client::LiveImageGraphs graphs;
 		std::vector<Name> references;
@@ -320,22 +324,33 @@ TEST_CASE(
 			);
 		};
 
-		// The reader of a reader comes first, so it waits for a graph that itself only waits.
-		add("last", reads("middle"));
-		add("middle", reads("slow"));
-		add("slow", heavy);
-		for (const char *key : {"last", "middle", "slow"})
-			references.push_back(Name("imagegraph-instance://" + std::string(key) + "#image"));
+		// The reader of a reader comes first, so it waits for a graph that itself only waits. Only a wait
+		// of so many calls could be called a fault, and how many a drawing takes is up to the machine, so
+		// each round draws several times as much.
+		constexpr std::array LAYERS{14, 28, 112};
+		constexpr std::array SIDES{"2048", "4096", "4096"};
 		uint32_t calls = 0;
-		const auto start = std::chrono::steady_clock::now();
-		while (render::ImageGraphProfile(*renderer).Evaluations < 3 &&
-			   std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
-			refresh();
-			++calls;
+		uint64_t pictures = 0;
+		for (size_t index = 0; index < LAYERS.size() && calls <= 2 * client::GraphRefusals::PATIENCE;
+			 ++index) {
+			const std::string round = std::to_string(index);
+			add(("last" + round).c_str(), reads("middle" + round));
+			add(("middle" + round).c_str(), reads("slow" + round));
+			add(("slow" + round).c_str(), heavy(LAYERS[index], SIDES[index]));
+			for (const char *key : {"last", "middle", "slow"})
+				references.push_back(Name("imagegraph-instance://" + (key + round) + "#image"));
+			calls = 0;
+			pictures += 3;
+			const auto start = std::chrono::steady_clock::now();
+			while (render::ImageGraphProfile(*renderer).Evaluations < pictures &&
+				   std::chrono::steady_clock::now() - start < std::chrono::seconds(180)) {
+				refresh();
+				++calls;
+			}
+			CAPTURE(said, index, calls);
+			REQUIRE(render::ImageGraphProfile(*renderer).Evaluations == pictures);
 		}
 		CAPTURE(said);
-		REQUIRE(render::ImageGraphProfile(*renderer).Evaluations == 3);
-		// Otherwise nothing was waited for long enough to be called a fault.
 		REQUIRE(calls > 2 * client::GraphRefusals::PATIENCE);
 		CHECK(said.empty());
 
