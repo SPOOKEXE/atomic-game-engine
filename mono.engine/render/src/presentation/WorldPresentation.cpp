@@ -1821,8 +1821,10 @@ namespace engine::render {
 		frame.SourceLayoutRevision = sourceLayoutRevision;
 		frame.SourceSelection = selection.Name;
 		frame.SourceSelectionRevision = selection.Revision;
-		const bool refreshResident = rebuildLayout || frame.SourceResidentRevision != sourceResidentRevision;
-		frame.SourceResidentRevision = sourceResidentRevision;
+		const uint64_t seenResident = std::exchange(frame.SourceResidentRevision, sourceResidentRevision);
+		const bool refreshResident = rebuildLayout || seenResident != sourceResidentRevision;
+		static std::atomic<uint64_t> changes{0};
+		const uint64_t change = refreshResident ? ++changes : 0;
 		frame.Revision++;
 		if (refreshResident) {
 			frame.ResidentRevision++;
@@ -1838,9 +1840,14 @@ namespace engine::render {
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
 			ENGINE_DELTA("render.particles.batches.refresh");
+			// Borrowed rows can only have gone elsewhere all together.
+			const bool borrowed = !frame.Detached && !frame.Batches.empty() &&
+								  frame.Batches[0].Block != system->Blocks.data() + frame.Batches[0].Index;
 			for (size_t at = 0; at < frame.Batches.size(); at++) {
 				ParticleBatch &batch = frame.Batches[at];
 				assert(batch.Index < system->Blocks.size());
+				if (!borrowed && !system->RowChangedSince(batch.Index, seenResident)) continue;
+				batch.Changed = change;
 				if (frame.Detached) {
 					frame.Blocks[at] = system->Blocks[batch.Index];
 					frame.SpawnStates[at] = system->SpawnStates[batch.Index];
@@ -1888,6 +1895,7 @@ namespace engine::render {
 				batch.Spawn = &system->SpawnStates[slot.Index];
 				batch.Runtime = &system->RuntimeStates[slot.Index];
 				batch.Index = slot.Index;
+				batch.Changed = change;
 				batch.Texture = emitter.Texture;
 				batch.SourceWorld = sourceWorld;
 				batch.FlipbookSide = static_cast<float>(effects::FlipbookSide(emitter.Flipbook));

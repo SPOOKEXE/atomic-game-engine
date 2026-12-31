@@ -100,6 +100,11 @@ namespace engine::render {
 		// which is what survives a frame.
 		uint32_t Index = 0;
 
+		// A number that is greater each time the three rows above may have become others, unique
+		// in the process, or zero from a caller who does not know. The renderer then looks at
+		// the rows of all.
+		uint64_t Changed = 0;
+
 		// Which texture, by name. Invalid draws an untextured quad, which is a
 		// visible flat square rather than nothing.
 		core::Name Texture;

@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstring>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("client.presentation")
@@ -802,6 +803,70 @@ TEST_CASE("a detached particle frame stops pointing into the world", "[client][p
 		CHECK(frame.ResidentRevision == collectedResident + 1);
 		CHECK_FALSE(frame.Detached);
 		CHECK(frame.Batches[0].Additive == changedEmitter->Additive);
+	});
+}
+
+TEST_CASE(
+	"a detached particle frame copies the rows that changed and tells which",
+	"[client][presentation][particles]"
+) {
+	Universe universe;
+	const WorldId world = AddWorld(universe, "particle-detach-changed");
+
+	universe.Enter(world, [](Store &store) {
+		const Entity workspace = engine::scene::InstallServices(store);
+		std::vector<Entity> parts, emitters;
+		for (int index = 0; index < 3; index++) {
+			engine::scene::PartDesc description;
+			description.Simulated = false;
+			parts.push_back(engine::scene::MakePart(store, description));
+			store.SetParent(parts.back(), workspace);
+			emitters.push_back(store.CreateInstance(engine::ecs::Classes::Find(Name("ParticleEmitter"))));
+			store.SetParent(emitters.back(), parts.back());
+			store.GetMutable<engine::effects::ParticleEmitter>(emitters.back())->Rate = 20.0f;
+		}
+		engine::render::ParticleFrame frame;
+		std::vector<uint64_t> seen(emitters.size(), 0);
+		// One tick and one collection.
+		// @return Which emitters were told of, a bit for each.
+		const auto collect = [&] {
+			engine::scene::ResolveAttachments(store);
+			engine::effects::RefreshEmitters(store);
+			auto *system = store.ResourceMutable<engine::effects::ParticleSystem>();
+			system->DeviceStepped = true;
+			(void)engine::effects::StepParticles(store, 1.0f / 30.0f);
+			store.ClearChanges();
+			REQUIRE(engine::render::CollectParticleBatches(store, frame) == emitters.size());
+			frame.Detach();
+			uint32_t told = 0;
+			for (const engine::render::ParticleBatch &batch : frame.Batches) {
+				const engine::effects::EmitterBlock &block = system->Blocks[batch.Index];
+				CHECK(batch.Block->Revision == block.Revision);
+				CHECK(batch.Block->Frame.Position == block.Frame.Position);
+				CHECK(batch.Runtime->Enabled == system->RuntimeStates[batch.Index].Enabled);
+				const size_t which = size_t(std::ranges::find(emitters, block.Owner) - emitters.begin());
+				REQUIRE(which < emitters.size());
+				CHECK(batch.Changed != 0);
+				if (std::exchange(seen[which], batch.Changed) != batch.Changed) told |= 1u << which;
+			}
+			return told;
+		};
+		CHECK(collect() == 7u);
+		(void)collect();
+		CHECK(collect() == 0u);
+
+		store.GetMutable<engine::scene::Transform>(parts[1])->Frame.Position.X = 5.0f;
+		CHECK(collect() == 2u);
+		store.GetMutable<engine::effects::ParticleEmitter>(emitters[2])->Brightness = 3.0f;
+		CHECK(collect() == 4u);
+		CHECK(collect() == 0u);
+
+		// Two ticks between two pictures lose neither.
+		store.GetMutable<engine::scene::Transform>(parts[0])->Frame.Position.X = 7.0f;
+		engine::effects::RefreshEmitters(store);
+		store.ClearChanges();
+		store.GetMutable<engine::scene::Transform>(parts[2])->Frame.Position.X = 9.0f;
+		CHECK(collect() == 5u);
 	});
 }
 
