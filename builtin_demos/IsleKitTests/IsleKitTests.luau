@@ -30,8 +30,9 @@ local function read(model: Model, frame: CFrame): { Box }
 	local list: { Box } = {}
 	for _, each in model:GetDescendants() do
 		if each:IsA("BasePart") then
-			local at = frame:ToObjectSpace(each.CFrame)
-			table.insert(list, { Name = each.Name, At = at.Position, Look = at.LookVector, Size = each.Size, Color = each.Color, Solid = each.CanCollide })
+			local part = each :: BasePart
+			local at = frame:ToObjectSpace(part.CFrame)
+			table.insert(list, { Name = part.Name, At = at.Position, Look = at.LookVector, Size = part.Size, Color = part.Color, Solid = part.CanCollide })
 		end
 	end
 	return list
@@ -59,7 +60,7 @@ local function marks(model: Model, name: string): { Attachment }
 	local list = {}
 	for _, each in model:GetDescendants() do
 		if each:IsA("Attachment") and each.Name == name then
-			table.insert(list, each)
+			table.insert(list, each :: Attachment)
 		end
 	end
 	return list
@@ -145,7 +146,8 @@ for _, name in { "Pier", "Bridge" } do
 		local low, high = math.huge, -math.huge
 		for _, box in read(model, CFrame.new()) do
 			if box.Solid and box.Name == "Deck" then
-				low, high = math.min(low, box.At.Z - box.Size.Z / 2), math.max(high, box.At.Z + box.Size.Z / 2)
+				low = math.min(low, box.At.Z - box.Size.Z / 2)
+				high = math.max(high, box.At.Z + box.Size.Z / 2)
 			end
 		end
 		-- A bridge lies on both banks.
@@ -156,7 +158,7 @@ for _, name in { "Pier", "Bridge" } do
 end
 
 -- What a foot stands on says so where it is not wood.
-for name, stone in { Lighthouse = true, Lookout = false } do
+for name, stone in { Lighthouse = true, Lookout = false } :: { [string]: boolean } do
 	local model = IsleKit.Build(name, CFrame.new(), 1, workspace)
 	local ramps, stones = 0, 0
 	for _, each in model:GetDescendants() do
@@ -169,7 +171,7 @@ for name, stone in { Lighthouse = true, Lookout = false } do
 	model:Destroy()
 end
 
-for name, stone in { Chapel = false, Farmhouse = false, Croft = true } do
+for name, stone in { Chapel = false, Farmhouse = false, Croft = true } :: { [string]: boolean } do
 	local model = IsleKit.Build(name, CFrame.new(), 1, workspace)
 	local floors = 0
 	for _, each in model:GetDescendants() do
@@ -183,7 +185,7 @@ end
 
 -- A house somebody is in has a lamp in its rooms and one by the door. Others say so and are the same house without them.
 local LAMPS = { room = true, door = true, post = true, table = true, fire = true, tower = true }
-for name, wants in { Cabin = "room", Farmhouse = "door", Pier = "post", Camp = "fire", Lighthouse = "tower" } do
+for name, wants in { Cabin = "room", Farmhouse = "door", Pier = "post", Camp = "fire", Lighthouse = "tower" } :: { [string]: string } do
 	local lit = IsleKit.Build(name, CFrame.new(), 4, workspace, { Lit = true })
 	local found = false
 	for _, mark in marks(lit, "Lamp") do

@@ -106,7 +106,7 @@ for _, corner in { Vector2.new(-3.2, -1.1), Vector2.new(3.2, -1.1), Vector2.new(
 end
 
 -- What stands on the bench and the easel moves, so `WorkshopLive` makes it on each client.
-local wheelCentre = Live.WHEEL
+local wheelCentre: Vector3 = Live.WHEEL
 local wheel = Instance.new("Part")
 wheel.Name = "PottersWheel"
 wheel.Shape = Enum.PartType.Cylinder
