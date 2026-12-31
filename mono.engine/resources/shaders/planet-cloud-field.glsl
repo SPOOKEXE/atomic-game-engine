@@ -102,6 +102,9 @@ float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cov
 	// sky as there is to cover, and what is too fine for the sample says how sure that is.
 	const vec3 MUCH = vec3(0.34, 0.48, 0.18);
 	float over = PlanetCloudOver(share);
+	// The thickest lumps stand over it even where next to nothing is covered. Where the cover runs out they
+	// have to be gone before it ends, or a cloud is cut off along a straight line of the cover's texels.
+	over += 0.25 * (1.0 - smoothstep(0.0, 0.03, cover.Share));
 	vec3 parts = MUCH * MUCH * (1.0 - shown * shown);
 	float lost = sqrt((parts.x + parts.y + parts.z) / dot(MUCH, MUCH));
 	float edge = max(0.41 * lost, 0.07);
