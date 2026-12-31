@@ -162,7 +162,8 @@ struct WaterSection {
 	// from, z foam brought down from there, w metres the middle of the water stands below
 	// `Centre`, and less toward the banks as the depth is.
 	vec4 Way;
-	// x how much earth it carries, 0 to 1, y how much of it is seen over other water.
+	// x how much earth it carries, 0 to 1, y how much of it is seen over other water, z what tells
+	// the fall it is part of or comes from from others, 0 to 1.
 	vec4 Carries;
 };
 

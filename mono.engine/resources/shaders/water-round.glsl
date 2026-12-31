@@ -135,6 +135,7 @@ layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
 layout(location = 6) in float inWidth;
 layout(location = 7) in vec3 inCarries;
+layout(location = 8) in float inLuck;
 #else
 layout(location = 0) in vec3 meshWorld;
 layout(location = 1) in vec2 meshRest;
@@ -148,6 +149,7 @@ vec3 inWater;
 vec3 inNormal = vec3(0.0, 1.0, 0.0);
 vec4 inChannel = vec4(0.0);
 float inWidth = 0.0;
+float inLuck = 0.0;
 //@}
 #endif
 

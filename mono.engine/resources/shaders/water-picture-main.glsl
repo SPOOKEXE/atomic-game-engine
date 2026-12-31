@@ -25,6 +25,7 @@ layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
 layout(location = 6) in float inWidth;
+layout(location = 8) in float inLuck;
 #endif
 
 // Premultiplied: a is the share of the picture behind that it hides.
@@ -126,7 +127,7 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
 	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
-	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, inWater.z, WaterAway(distance_) * view.Row.Images.z, inWidth);
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, inWater.z, WaterAway(distance_) * view.Row.Images.z, inWidth, inLuck);
 	shown *= sheet.Cover;
 	// For the mirror of other water in the same view only what falls is wanted.
 	if (view.Row.Wind.y > 0.0) shown *= smoothstep(0.2, 0.6, sheet.Share);

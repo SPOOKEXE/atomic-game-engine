@@ -70,6 +70,10 @@ namespace engine::water {
 		// Metres below the lip of the fall it is part of. The height of that fall a little
 		// way below it, then 0 again.
 		float Fallen = 0.0f;
+		// What tells that fall from all others, 0 to 1, as far as `Fallen` goes on. Falls with one
+		// pattern would run in step. It goes by the place of the lip, or by its `Way` where the
+		// channels were given `ways`.
+		float Luck = 0.0f;
 		// The white that rapids and falls upstream have left on the water, 0 to 1. It
 		// dies out on the way down.
 		float Foam = 0.0f;
@@ -235,6 +239,8 @@ namespace engine::water {
 		std::vector<uint32_t> Before;
 		std::vector<float> Ways;
 		//@}
+		// Whether those metres were given.
+		bool Told = false;
 		std::vector<RiverPiece> Cut;
 		std::vector<RiverFall> Drops;
 		// One for each piece, null until it is asked for.

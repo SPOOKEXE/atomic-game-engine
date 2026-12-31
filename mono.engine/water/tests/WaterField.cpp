@@ -164,6 +164,45 @@ TEST_CASE("a river follows its points and falls white where it is steep", "[wate
 		}
 }
 
+// Falls whose streaks light up at the same moment in the same places are seen at a glance.
+TEST_CASE("no two falls run in step", "[water][field]") {
+	const scene::WaterPoint shape{4.0f, 0.1f, 1.5f};
+	std::vector<float> lucks;
+	const auto lucksOf = [&](const core::Vector3 &spring, std::span<const float> ways) {
+		// Two steps of one stream, with a ledge between them.
+		const std::array points{
+			water::ChannelPoint{spring, shape},
+			water::ChannelPoint{spring + core::Vector3{4.0f, -0.01f, 0.0f}, shape},
+			water::ChannelPoint{spring + core::Vector3{4.5f, -3.0f, 0.0f}, shape},
+			water::ChannelPoint{spring + core::Vector3{7.0f, -3.1f, 0.0f}, shape},
+			water::ChannelPoint{spring + core::Vector3{7.5f, -6.0f, 0.0f}, shape},
+			water::ChannelPoint{spring + core::Vector3{12.0f, -6.1f, 0.0f}, shape}
+		};
+		const water::RiverStretch whole{0, static_cast<uint32_t>(points.size())};
+		const water::RiverChannels river(points, std::span(&whole, 1), 0.0f, ways);
+		std::vector<float> found;
+		for (const water::ChannelSection &section : river.SectionsOf(0))
+			if (section.Fallen > 0.0f && (found.empty() || found.back() != section.Luck))
+				found.push_back(section.Luck);
+		REQUIRE(found.size() == 2);
+		return found;
+	};
+	// Streams alike in all but where they are.
+	for (int stream = 0; stream < 8; stream++)
+		for (const float luck : lucksOf({0.0f, 10.0f, 5.0f * static_cast<float>(stream)}, {})) {
+			CHECK(luck >= 0.0f);
+			CHECK(luck < 1.0f);
+			lucks.push_back(luck);
+		}
+	std::ranges::sort(lucks);
+	CHECK(std::ranges::adjacent_find(lucks, [](float one, float next) {
+			  return next - one < 1.0e-3f;
+		  }) == lucks.end());
+	// Laid out anew somewhere else, a river that knows its metres has the falls it had.
+	const std::array ways{800.0f, 804.0f, 807.0f, 809.5f, 812.5f, 817.0f};
+	CHECK(lucksOf({0.0f, 10.0f, 0.0f}, ways) == lucksOf({350.0f, 10.0f, -80.0f}, ways));
+}
+
 TEST_CASE("water falls in an arc and carries its foam a little way", "[water][field]") {
 	const scene::WaterPoint shape{4.0f, 1.0f, 1.5f};
 	// Over a lip at X 8, past a point on the way down, to a foot at X 16.
@@ -189,12 +228,18 @@ TEST_CASE("water falls in an arc and carries its foam a little way", "[water][fi
 				CHECK_THAT(section.Centre.Y, WithinAbs(all.back().Centre.Y, 1.0e-3f));
 				CHECK_THAT(section.Way, WithinAbs(all.back().Way, 1.0e-3f));
 				CHECK_THAT(section.Fallen, WithinAbs(all.back().Fallen, 1.0e-3f));
+				CHECK(section.Luck == all.back().Luck);
 				CHECK_THAT(section.Foam, WithinAbs(all.back().Foam, 0.02f));
 				CHECK_THAT(section.Dip, WithinAbs(all.back().Dip, 1.0e-3f));
 				continue;
 			}
 			all.push_back(section);
 		}
+	// From the lip on it is one and the same fall for as long as it is known which one.
+	const float luck = std::ranges::find_if(all, [](const auto &at) { return at.Fallen > 0.0f; })->Luck;
+	CHECK(luck > 0.0f);
+	for (const water::ChannelSection &section : all)
+		CHECK(section.Luck == (section.Fallen > 0.0f || section.Centre.X == 8.0f ? luck : 0.0f));
 	const float bend = std::hypot(4.0f, 10.0f), down = std::hypot(4.0f, 8.0f);
 	float foam = 1.0f, middle = 0.0f, far = 1.0f, dip = 0.0f;
 	for (const water::ChannelSection &section : all) {

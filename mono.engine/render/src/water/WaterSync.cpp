@@ -659,7 +659,7 @@ namespace engine::render {
 							 {section.Right.X, section.Right.Z, section.Depth, section.Speed},
 							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids},
 							 {section.Way, section.Fallen, section.Foam, section.Dip},
-							 {section.Silt, section.Shown, 0.0f, 0.0f}}
+							 {section.Silt, section.Shown, section.Luck, 0.0f}}
 						);
 					}
 				}

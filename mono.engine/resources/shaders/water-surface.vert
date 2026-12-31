@@ -45,6 +45,8 @@ layout(location = 4) out vec3 outNormal;
 layout(location = 5) out vec4 outChannel;
 // `WaterShown`'s width. Below 0 for a river that no ground is painted for.
 layout(location = 6) out float outWidth;
+// What tells one fall of a river from another, 0 to 1.
+layout(location = 8) out float outLuck;
 
 float Stretched(float unit, vec2 stretch) {
 	// Even when the exponent is nothing.
@@ -65,6 +67,7 @@ void main() {
 	vec3 flow = body.Row.Flow.xyz;
 	outNormal = vec3(0.0, 1.0, 0.0);
 	outChannel = vec4(0.0);
+	outLuck = 0.0;
 	outWidth = 2.0 * min(body.Row.Extent.x, body.Row.Extent.y) * body.Row.Wind.w;
 	if (kind == WATER_RIVER) {
 		WaterRibbon ribbon = WaterRibbonAt(gl_VertexIndex);
@@ -77,6 +80,7 @@ void main() {
 		flow += ribbon.Flow;
 		white = ribbon.White;
 		outChannel = ribbon.Channel;
+		outLuck = ribbon.Luck;
 	} else if (kind == WATER_CELLS) {
 		ivec2 size = ivec2(body.Row.Rows.xy);
 		int quad = gl_VertexIndex / 6;

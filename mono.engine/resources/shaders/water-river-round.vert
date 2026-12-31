@@ -41,6 +41,7 @@ layout(location = 4) out vec3 outNormal;
 layout(location = 5) out vec4 outChannel;
 layout(location = 6) out float outWidth;
 layout(location = 7) out vec3 outCarries;
+layout(location = 8) out float outLuck;
 
 void main() {
 	WaterRibbon ribbon = WaterRibbonAt(gl_VertexIndex);
@@ -52,6 +53,7 @@ void main() {
 	outChannel = ribbon.Channel;
 	outWidth = ribbon.Width;
 	outCarries = ribbon.Carries;
+	outLuck = ribbon.Luck;
 
 	mat3 turn;
 	RoundPlace place = WaterWindowAt(

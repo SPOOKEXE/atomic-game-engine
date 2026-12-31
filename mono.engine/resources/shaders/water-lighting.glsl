@@ -406,17 +406,28 @@ struct WaterSheet {
 	float Stirred;
 };
 
+// The pattern of a fall: four smooth random fields, 0 to 1, with a new value every metre across and
+// `rate` of them a second, as near to that as comes out even when the clock wraps.
+vec4 FallNoise(float across, float seconds, float rate, uint salt) {
+	float turns = round(rate * 1024.0);
+	return StrandNoise(vec2(across, seconds * turns / 1024.0), turns, salt);
+}
+
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
 // @param depth Metres of water in the river there.
 // @param bank 0 at the sides of the river, 1 well inside.
 // @param height The height of the surface at rest there.
 // @param pixel Metres a pixel is wide there.
 // @param width Metres across the river, as `water-surface.vert` hands it over.
-WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel, float width) {
+// @param luck What tells this fall from others, 0 to 1.
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel, float width, float luck) {
 	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
+	// Falls that share a place in the pattern, its clock or the length of its streaks light up in the
+	// same places at the same moment, which the eye finds at once.
+	float beside = channel.y + luck * 211.0, now = view.Row.Eye.w + luck * 61.0, pace = mix(0.85, 1.2, fract(luck * 97.0));
 	// Its strands reach the water one by one, in no line.
-	float ragged = 0.5 * (StrandNoise(vec2(channel.y * 6.0, view.Row.Eye.w * 4.0), 4096.0, 204u).x - 0.5);
+	float ragged = 0.5 * (FallNoise(beside * 6.0, now, 4.0, 204u).x - 0.5);
 	sheet.Share = 1.0 - smoothstep(0.35, 0.75, normal.y + ragged * smoothstep(0.5, 1.5, channel.z));
 	// Over the lip it bends down as clear as it came, before it is a sheet.
 	sheet.Bent = channel.z > 0.0 ? 1.0 - smoothstep(0.75, 0.98, normal.y) : 0.0;
@@ -431,22 +442,20 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	float falling = sqrt(speed * speed + 19.62 * fallen);
 	// What goes over the edge in a second, for each metre of it. An edge of rock is no weir:
 	// where it is high little goes over and where it is low much, more so the shallower the river
-	// is. The place of a fall is in the pattern, or all falls of a wall would be one.
+	// is.
 	float over = max(speed * depth, 1e-3);
-	vec2 stands = body.Row.Place.xz - view.Row.Paint.xz;
-	float beside = channel.y + mod(stands.x + 1.7 * stands.y, 64.0);
 	float edge = StrandNoise(vec2(beside * 0.9, 0.5), 4096.0, 205u).x * 0.62 + StrandNoise(vec2(beside * 2.9, 0.5), 4096.0, 206u).y * 0.38;
 	float low = mix(smoothstep(0.32, 0.64, edge), 0.6, smoothstep(0.8, 2.5, over));
 	over *= mix(0.06, 1.6, low);
 	sheet.Thickness = over / max(falling, 0.1);
 	// Every drop leaves the lip at one moment and falls for so many seconds, so the
-	// pattern is drawn out as the water gains speed. The rates come out even when the
-	// clock wraps.
-	float left = view.Row.Eye.w - (falling - speed) / 9.81;
-	// Bodies that hold from the lip to the foot, strands in them, threads in those.
-	float strands = StrandNoise(vec2(beside * 1.3, left * 0.75), 768.0, 200u).x * 0.18 +
-					StrandNoise(vec2(beside * 5.3, left * 2.5), 2560.0, 201u).y * 0.36 +
-					mix(0.5, StrandNoise(vec2(beside * 15.0, left * 9.0), 9216.0, 202u).z,
+	// pattern is drawn out as the water gains speed.
+	float left = now - (falling - speed) / 9.81;
+	// Bodies, strands in them, threads in those. Each is shorter than the way down, or it would not be
+	// seen to fall: it would light up and go out in its place, one after the other from side to side.
+	float strands = FallNoise(beside * 1.3, left, 2.0 * pace, 200u).x * 0.18 +
+					FallNoise(beside * 5.3, left, 3.4 * pace, 201u).y * 0.36 +
+					mix(0.5, FallNoise(beside * 15.0, left, 10.0 * pace, 202u).z,
 						1.0 - smoothstep(0.025, 0.07, pixel)) * 0.46;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
@@ -457,7 +466,7 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	// Near by the threads fall apart into drops.
 	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
 	if (drops > 0.0)
-		strands += (StrandNoise(vec2(beside * 33.0, left * 28.0), 28672.0, 203u).w - 0.5) * 0.4 * drops;
+		strands += (FallNoise(beside * 33.0, left, 28.0, 203u).w - 0.5) * 0.4 * drops;
 	sheet.Strands = clamp(0.5 + (strands - 0.5) * 2.3, 0.0, 1.0);
 	sheet.White = smoothstep(0.1, 0.42, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
@@ -469,16 +478,17 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
 	// Where it strikes, it is thrown up as a mound of froth that hides what is behind it: high where
 	// much comes down, low at the sides, with lumps that heave and a torn crown.
-	float above = 1.0 - smoothstep(0.25, 0.6, normal.y);
+	// A step that leans as it falls has not landed, or froth would stand on all of it and light up in its place.
+	float above = 1.0 - smoothstep(0.45, 0.8, normal.y);
 	for (int end = 0; end < 2; end++) {
 		WaterJoin join = body.Row.Joins[end];
 		if (join.Shape.z > 0.5 && height > join.Shape.y - 0.2) above = min(above, height - join.Shape.y);
 	}
-	float now = view.Row.Eye.w, landed = (1.0 - smoothstep(0.7, 1.05, above)) * smoothstep(0.3, 1.0, fallen);
+	float landed = (1.0 - smoothstep(0.7, 1.05, above)) * smoothstep(0.3, 1.0, fallen);
 	float froth = 0.0, ends = 1.0;
 	if (landed > 0.0) {
-		float heaves = StrandNoise(vec2(beside * 1.7, now * 1.5), 1536.0, 207u).x * 0.6 + StrandNoise(vec2(beside * 4.9, now * 3.0), 3072.0, 208u).y * 0.4;
-		float flecks = StrandNoise(vec2(beside * 9.0, now * 6.0 - above * 7.0), 6144.0, 209u).z - 0.5;
+		float heaves = FallNoise(beside * 1.7, now, 1.5 * pace, 207u).x * 0.6 + FallNoise(beside * 4.9, now, 3.0 * pace, 208u).y * 0.4;
+		float flecks = FallNoise(beside * 9.0, now - above * 7.0 / 6.0, 6.0, 209u).z - 0.5;
 		float inside = smoothstep(0.0, 0.8, bank + (0.9 * (heaves - 0.5) + 0.4 * flecks) * smoothstep(0.0, 0.4, bank));
 		float crown = (0.15 + 1.1 * smoothstep(0.25, 0.75, heaves)) * inside + 0.35 * flecks;
 		// Right at the water there are no holes in it, less high up at its ends.

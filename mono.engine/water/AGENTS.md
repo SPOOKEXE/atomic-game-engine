@@ -98,7 +98,7 @@ guide.
   not at all at the banks. `At` and `water-surface.vert` take it off in the same way.
   `Centre` and `Depth` stay as they came, so what goes over the edge in a second is still
   `Speed` times `Depth`.
-- `Way`, `Fallen`, `Foam` and `Dip` are the same in both pieces that share a cross-section.
+- `Way`, `Fallen`, `Luck`, `Foam` and `Dip` are the same in both pieces that share a cross-section.
   Refuse one that is counted from the start of a piece.
 - A piece makes its sections when it is first asked, on any thread. They depend on
   the points alone, so two threads that make them at once make the same. Refuse

@@ -1,5 +1,6 @@
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Noise.hpp>
 #include <engine/core/types/Spline.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/water/RiverChannels.hpp>
@@ -115,6 +116,19 @@ namespace engine::water {
 			return points[lip].Position.Y - points[foot].Position.Y;
 		}
 
+		// `ChannelSection::Luck` of a fall. In steps of a decimetre, or of a quarter of a metre along `way`,
+		// so that the last digits of a sum do not matter.
+		float LuckOf(const Vector3 &lip, const float *way) {
+			const auto step = [](float metres, float steps) {
+				return static_cast<uint64_t>(std::llround(double(metres) * steps));
+			};
+			const uint64_t mixed =
+				way != nullptr
+					? core::math::noise::Mix(step(*way, 4.0f))
+					: core::math::noise::Mix(core::math::noise::Mix(step(lip.X, 10.0f)) ^ step(lip.Z, 10.0f));
+			return static_cast<float>(mixed >> 48) / 65536.0f;
+		}
+
 		// The four points one segment of the curve depends on, in plan. With their heights
 		// the ten metres of a fall would count as ten metres of way, and the sheet would run
 		// out past its foot and back.
@@ -206,7 +220,7 @@ namespace engine::water {
 		float level,
 		std::span<const float> ways
 	)
-		: Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
+		: Told(!ways.empty()), Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
 		ENGINE_PROFILE_CAT("water.rivers", core::ProfileCategory::Physics);
 		ENGINE_DELTA("water.rivers.lay");
 		// Which of the kept ones each point is.
@@ -419,7 +433,7 @@ namespace engine::water {
 		Sections made;
 		std::vector<uint32_t> segmentOf;
 		// The last fall come past, where it ended and how high it was.
-		float foot = ways.front(), height = 0.0f;
+		float foot = ways.front(), height = 0.0f, luck = 0.0f;
 		for (uint32_t index = from; index <= to; index++) {
 			while (segment + 1 < segments && index >= before[segment + 1])
 				segment++;
@@ -445,11 +459,15 @@ namespace engine::water {
 				section.Fallen = points[lip].Position.Y - piece.Place.Y + Rise - section.Centre.Y;
 				foot = ways[segment + 1];
 				height = points[lip].Position.Y - b.Position.Y;
+				luck = section.Luck = LuckOf(points[lip].Position, Told ? &ways[lip] : nullptr);
 				// Gone by the foot, where it meets the water below at its height.
 				const float whole = HeightOf(points, lip);
 				section.Dip = DipOf(points, lip, whole, Rise) * std::max(1.0f - section.Fallen / whole, 0.0f);
 			} else {
-				if (section.Way - foot < FOAM_REACH) section.Fallen = height;
+				if (section.Way - foot < FOAM_REACH) {
+					section.Fallen = height;
+					section.Luck = luck;
+				}
 				const float reach = std::min(LIP_DEPTHS * section.Depth, LONGEST_LIP);
 				for (uint32_t lip = segment + 1; lip < segments && ways[lip] - section.Way < reach; lip++) {
 					if (!Falls(points, lip)) continue;

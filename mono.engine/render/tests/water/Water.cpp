@@ -1384,6 +1384,38 @@ TEST_CASE("a lake mirrors the fall behind it, and what a stone hides is no sky",
 	CHECK(std::fabs(under - beside) < 25.0);
 }
 
+TEST_CASE("two falls beside each other have streaks of their own", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Rows[0].Frame.Position = {0, -60, 0};
+	// Dark rock behind both.
+	scene.Rows[1].Frame.Position = {0, 4, -17};
+	scene.Rows[1].HalfExtent = {80, 12, 1};
+	scene.Rows[1].Tint = {.05f, .05f, .05f};
+	constexpr float APART = 40.0f;
+	for (const float x : {0.0f, APART}) {
+		const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+		for (const Vector3 &place : {Vector3{x, 8.01f, -30}, Vector3{x, 8, -14}, Vector3{x, 0, -13}}) {
+			const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+			scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = place;
+			auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+			shape->Width = 6;
+			shape->Depth = 0.1f;
+			REQUIRE(scene.Store.SetParent(point, river));
+		}
+	}
+	const auto draw = [&](const char *name, float x) {
+		scene.Seen.CameraFrame = core::CFrame::LookAt({x, 4, -4}, {x, 4, -13});
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	const test::CapturedImage one = draw("one fall", 0.0f), again = draw("the same", 0.0f),
+							  other = draw("its neighbour", APART);
+	const double same = Apart(one, again), apart = Apart(one, other);
+	CAPTURE(same, apart);
+	CHECK(apart > 4.0);
+	CHECK(apart > 8.0 * same);
+}
+
 TEST_CASE(
 	"a fall leaves its lip clear, whitens as it tears and foams at the foot", "[render][gpu][water][.]"
 ) {

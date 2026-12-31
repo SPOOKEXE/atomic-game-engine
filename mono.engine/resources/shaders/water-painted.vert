@@ -30,6 +30,7 @@ layout(location = 3) out vec3 outWater;
 layout(location = 4) out vec3 outNormal;
 layout(location = 5) out vec4 outChannel;
 layout(location = 6) out float outWidth;
+layout(location = 8) out float outLuck;
 
 void main() {
 	TerrainVertex vertex = LoadTerrainVertex();
@@ -44,5 +45,6 @@ void main() {
 	outNormal = vertex.Normal;
 	outChannel = vec4(0.0);
 	outWidth = 0.0;
+	outLuck = 0.0;
 	gl_Position = terrain.ViewProjection * vec4(vertex.Place + offset, 1.0);
 }
