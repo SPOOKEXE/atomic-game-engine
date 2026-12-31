@@ -21,16 +21,32 @@ namespace studio {
 	using engine::ecs::Store;
 
 	namespace {
-		// Whether the probes stand where they stood.
-		bool SamePlaces(
-			const engine::core::CFrame &before,
-			const engine::scene::LightProbes &one,
-			const engine::core::CFrame &after,
-			const engine::scene::LightProbes &other
-		) {
-			return one.Size == other.Size && one.Spacing == other.Spacing &&
-				   before.Position == after.Position && before.LookVector() == after.LookVector() &&
+		using engine::scene::LightProbes;
+		using engine::scene::ReflectionProbe;
+		using Probes = decltype(LightProbeBaking::Probes);
+
+		// What a volume asks to have baked, or nothing for what is no volume.
+		std::optional<Probes> ProbesOn(const Store &store, Entity volume) {
+			if (!store.Alive(volume)) return std::nullopt;
+			if (const auto *light = store.Get<LightProbes>(volume)) return *light;
+			if (const auto *reflection = store.Get<ReflectionProbe>(volume)) return *reflection;
+			return std::nullopt;
+		}
+
+		bool SameFrame(const engine::core::CFrame &before, const engine::core::CFrame &after) {
+			return before.Position == after.Position && before.LookVector() == after.LookVector() &&
 				   before.UpVector() == after.UpVector();
+		}
+
+		// Whether a bake of one is a bake of the other.
+		bool SameBake(const Probes &one, const Probes &other) {
+			const auto *light = std::get_if<LightProbes>(&one), *next = std::get_if<LightProbes>(&other);
+			if (light != nullptr && next != nullptr)
+				return light->Size == next->Size && light->Spacing == next->Spacing;
+			const auto *ball = std::get_if<ReflectionProbe>(&one),
+					   *after = std::get_if<ReflectionProbe>(&other);
+			return ball != nullptr && after != nullptr && ball->Offset == after->Offset &&
+				   ball->Resolution == after->Resolution;
 		}
 
 		bool WriteWhole(const std::filesystem::path &path, const std::vector<std::byte> &bytes) {
@@ -64,6 +80,9 @@ namespace studio {
 		const_cast<Store &>(store).Query<const engine::scene::LightProbes>().Each(
 			[&](Entity entity, const engine::scene::LightProbes &) { volumes.push_back(entity); }
 		);
+		const_cast<Store &>(store).Query<const engine::scene::ReflectionProbe>().Each(
+			[&](Entity entity, const engine::scene::ReflectionProbe &) { volumes.push_back(entity); }
+		);
 		std::ranges::sort(volumes, {}, &Entity::Id);
 		for (const Entity volume : volumes)
 			Ask(world, volume);
@@ -94,16 +113,16 @@ namespace studio {
 	) {
 		if (Queue.empty() || !Bytes.empty()) return;
 		const Entity volume = Queue.front().Volume;
-		const auto *probes = store.Alive(volume) ? store.Get<engine::scene::LightProbes>(volume) : nullptr;
-		const auto *place = probes != nullptr ? store.Get<engine::scene::Transform>(volume) : nullptr;
+		const auto probes = ProbesOn(store, volume);
+		const auto *place = probes ? store.Get<engine::scene::Transform>(volume) : nullptr;
 		if (place == nullptr) {
 			Drop("not baked: the volume is gone");
 			return;
 		}
-		if (!Bake || !SamePlaces(Frame, Probes, place->Frame, *probes)) {
+		if (!Bake || !SameFrame(Frame, place->Frame) || !SameBake(Probes, *probes)) {
 			Probes = *probes;
 			Frame = place->Frame;
-			Bake.emplace(Frame, Probes);
+			std::visit([this](const auto &asked) { Bake.emplace(Frame, asked); }, Probes);
 		}
 		// What moves is lit by the probes and is not in them, and the eye counts for nothing.
 		engine::render::StillRows(store, drawn.WorldName, drawn.Instances, Rows);
@@ -129,7 +148,11 @@ namespace studio {
 			Drop("not baked: the picture could not be written");
 			return;
 		}
-		Content = engine::render::LightProbeContent(world, view, Frame, Probes);
+		const auto *light = std::get_if<LightProbes>(&Probes);
+		Content = light != nullptr ? engine::render::LightProbeContent(world, view, Frame, *light)
+								   : engine::render::ReflectionProbeContent(
+										 world, view, Frame, std::get<ReflectionProbe>(Probes)
+									 );
 		Bytes = writer.TakeBytes();
 	}
 
@@ -139,6 +162,7 @@ namespace studio {
 		if (Queue.empty() || Bytes.empty() || !Bake) return false;
 		const Asked done = Queue.front();
 		const uint32_t probes = Bake->Probes(), buried = Bake->Buried();
+		const bool reflects = std::holds_alternative<ReflectionProbe>(Probes);
 		if (!store.Alive(done.Volume)) {
 			error = "the volume is gone";
 		} else if (!WriteWhole(baked / Content, Bytes)) {
@@ -157,9 +181,17 @@ namespace studio {
 		Bake.reset();
 		Bytes.clear();
 		++Finished;
-		Status = std::format(
-			"{} probes baked, {} of them inside of something, {} KB", probes, buried, (bytes + 1023) / 1024
-		);
+		Status = reflects ? std::format(
+								"reflection probe baked{}, {} KB",
+								buried != 0 ? ", but it stands inside of something: move its Offset" : "",
+								(bytes + 1023) / 1024
+							)
+						  : std::format(
+								"{} probes baked, {} of them inside of something, {} KB",
+								probes,
+								buried,
+								(bytes + 1023) / 1024
+							);
 		return true;
 	}
 }

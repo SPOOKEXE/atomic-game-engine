@@ -1,5 +1,5 @@
-// The parts of the editor that bake `LightProbeVolume`s: the button in Properties, the step in the
-// view of their world, and the edit that puts a picture in.
+// The parts of the editor that bake `LightProbeVolume`s and `ReflectionProbe`s: the button in Properties, the
+// step in the view of their world, and the edit that puts a picture in.
 
 #include "EditorState.hpp"
 #include "LightProbeBaking.hpp"
@@ -54,24 +54,32 @@ namespace studio {
 
 	void Editor::DrawLightProbeBake(const Store &store, engine::ecs::Entity volume) {
 		const auto *probes = store.Get<engine::scene::LightProbes>(volume);
-		if (probes == nullptr) return;
+		const auto *reflection = store.Get<engine::scene::ReflectionProbe>(volume);
+		if (probes == nullptr && reflection == nullptr) return;
 		LightProbeBaking &baking = State->LightProbes;
-		const engine::scene::ProbeGrid grid = engine::scene::ProbeGridOf(probes->Size, probes->Spacing);
-		ImGui::TextDisabled(
-			"%u probes, %u x %u x %u", grid.Total(), grid.Counts[0], grid.Counts[1], grid.Counts[2]
-		);
+		if (probes != nullptr) {
+			const engine::scene::ProbeGrid grid = engine::scene::ProbeGridOf(probes->Size, probes->Spacing);
+			ImGui::TextDisabled(
+				"%u probes, %u x %u x %u", grid.Total(), grid.Counts[0], grid.Counts[1], grid.Counts[2]
+			);
+		}
 		const bool running = IsRunning(SelectionWorld);
 		if (baking.Queue.empty()) {
 			ImGui::BeginDisabled(running);
-			if (ImGui::Button("Bake light")) baking.Ask(SelectionWorld, volume);
+			if (ImGui::Button(reflection != nullptr ? "Bake reflections" : "Bake light"))
+				baking.Ask(SelectionWorld, volume);
 			ImGui::SetItemTooltip(
-				running ? "Stop first: a bake is of the world as it is edited"
-						: "Traces the light of everything that stands still into this box"
+				running					? "Stop first: a bake is of the world as it is edited"
+				: reflection != nullptr ? "Traces a picture of everything that stands still round this probe"
+										: "Traces the light of everything that stands still into this box"
 			);
 			ImGui::SameLine();
 			if (ImGui::Button("Bake all")) (void)baking.AskAll(SelectionWorld, store);
-			ImGui::SetItemTooltip("Every LightProbeVolume of this world");
+			ImGui::SetItemTooltip("Every LightProbeVolume and ReflectionProbe of this world");
 			ImGui::EndDisabled();
+			ImGui::SameLine();
+			ImGui::Checkbox("Show all", &ShowProbes);
+			ImGui::SetItemTooltip("Balls with the light of every probe, and not of the selected one alone");
 		} else {
 			ImGui::ProgressBar(baking.Progress(), ImVec2(engine::ui::Scaled(180.0f), 0.0f));
 			ImGui::SameLine();

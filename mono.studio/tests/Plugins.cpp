@@ -2665,6 +2665,7 @@ TEST_CASE("Luau and JavaScript plugins configure the same viewport grid", "[stud
 		"plugin.SetViewportOption('Grid Offset X', 12)\n"
 		"plugin.SetViewportOption('Grid Colour', '#336699')\n"
 		"plugin.SetViewportOption('Particles', false)\n"
+		"plugin.SetViewportOption('Baked Probes', true)\n"
 		"local bar = plugin.CreateToolbar('Grid Controls')\n"
 		"plugin.CreateDropdown(bar, 'Spacing', '', {'Fine', 'Coarse'}, 1, function() end)\n"
 		"assert(plugin.GetViewportOption('Grid Step') == 2.5)\n"
@@ -2672,6 +2673,7 @@ TEST_CASE("Luau and JavaScript plugins configure the same viewport grid", "[stud
 		"assert(plugin.GetViewportOption('Grid Offset X') == 12)\n"
 		"assert(plugin.GetViewportOption('Grid Colour') == '336699FF')\n"
 		"assert(plugin.GetViewportOption('Particles') == false)\n"
+		"assert(plugin.GetViewportOption('Baked Probes') == true)\n"
 	);
 	folder.AddWithMain(
 		"grid-js",

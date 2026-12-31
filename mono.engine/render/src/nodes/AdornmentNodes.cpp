@@ -1,5 +1,6 @@
 // The `adornments` node: every `SelectionBox`, handle and host line a view
-// names, drawn in world space onto the finished display image.
+// names, and the balls of the probes it shows, drawn in world space onto the
+// finished display image.
 //
 // **After the tone map and any antialiasing, in place.** An adornment's colour
 // is a display colour, so a pass before the tone map would change it and one
@@ -10,6 +11,7 @@
 // image may be an upscaled one and an attachment has to match its target's
 // size. Nothing writes depth here.
 
+#include "ProbeOrbs.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
 #include "interface/AdornmentBatch.hpp"
@@ -61,6 +63,7 @@ namespace engine::render {
 		TargetPipeline Pipeline;
 		bool PipelineTried = false;
 		std::vector<AdornmentRecord> Records;
+		ProbeOrbs Orbs;
 
 		AdornmentResources() = default;
 		AdornmentResources(const AdornmentResources &) = delete;
@@ -132,7 +135,8 @@ namespace engine::render {
 		const Impl::NamedTexture target = GraphTexture(context.Reads.front(), context, false);
 		// The display image passes through, drawn on or not.
 		Live.SnapshotNodeOutput = target.Texture;
-		if (geometry == nullptr || geometry->Empty()) return true;
+		const bool lined = geometry != nullptr && !geometry->Empty();
+		if (!lined && !ProbeOrbs::Any(*Input.Source)) return true;
 		if (!target.IsValid()) return false;
 
 		if (!State->Adornments) {
@@ -142,19 +146,23 @@ namespace engine::render {
 		AdornmentResources &resources = *State->Adornments;
 		SDL_GPUSampler *const sampler =
 			State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler;
-		if (!resources.EnsurePipeline(*State, target.Format) || sampler == nullptr) return true;
+		if (sampler == nullptr) return true;
+		const bool orbs = ProbeOrbs::Any(*Input.Source) && resources.Orbs.Ensure(*State, target.Format);
+		const bool lines = lined && resources.EnsurePipeline(*State, target.Format);
 		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
 		AdornmentResources::Slot &slot = resources.Slots[Input.TargetSlot];
 
 		EnterNamedPass(context.Name);
-		const std::optional<uint32_t> uploaded = resources.Upload(Live.Command, slot, *geometry);
+		const std::optional<uint32_t> uploaded =
+			lines ? resources.Upload(Live.Command, slot, *geometry) : std::optional<uint32_t>(0);
 		if (!uploaded) {
 			ENGINE_ERROR("adornments: upload failed: {}", SDL_GetError());
 			return false;
 		}
 		Result.UploadedBytes += *uploaded;
 		Count(RenderCounter::AdornmentsUploadBytes, *uploaded);
-		if (slot.Count == 0) return true;
+		const bool drawsLines = lines && slot.Count != 0;
+		if (!drawsLines && !orbs) return true;
 
 		const Impl::NamedTexture depth =
 			context.Reads.size() > 1 ? GraphTexture(context.Reads[1], context, false) : Impl::NamedTexture{};
@@ -184,6 +192,21 @@ namespace engine::render {
 		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
 		SDL_SetGPUViewport(opened, &viewport);
 		SDL_SetGPUScissor(opened, &scissor);
+		if (orbs) {
+			ProbeOrbFrame orb;
+			orb.ViewProjection = frame.ViewProjection;
+			orb.Eye = eye;
+			orb.Sky = State->Ambient + State->OutdoorAmbient;
+			orb.Depth = pass.Depth;
+			orb.SceneDepth = depth.IsValid() ? depth.Texture : State->FallbackTexture;
+			orb.DepthSampler = sampler;
+			Result.DrawCalls +=
+				resources.Orbs.Draw(*State, Live.Command, opened, target.Format, *Input.Source, orb);
+		}
+		if (!drawsLines) {
+			SDL_EndGPURenderPass(opened);
+			return true;
+		}
 		State->Graphics.Bind(opened, resources.Pipeline, PackTargetFormats(target.Format));
 		SDL_BindGPUVertexStorageBuffers(opened, 0, &slot.Rows.Buffer, 1);
 		const SDL_GPUTextureSamplerBinding binding{

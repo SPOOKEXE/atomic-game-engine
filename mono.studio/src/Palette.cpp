@@ -400,6 +400,7 @@ namespace studio {
 		view("Lock Camera Direction", "Keep the camera facing one way while it moves", &DirectionLocked);
 		view("Particle Emitters", "Draw particle emitters in edit mode", &ShowParticleEmitters);
 		view("Collider Outlines", "Outline the shapes parts collide as", &ShowColliders);
+		view("Baked Probes", "Show the light every light and reflection probe holds, as balls", &ShowProbes);
 		view("Contact Points", "Show where bodies touch and which way they push", &ShowPhysicsContacts);
 		view(
 			"Contact Impulses",

@@ -4593,6 +4593,16 @@ declare interface InstanceMesh extends Instance {
 	Weight: number;
 }
 
+declare interface ReflectionProbe extends PVInstance {
+	Baked: string;
+	Enabled: boolean;
+	Fade: number;
+	Intensity: number;
+	Offset: Vector3;
+	Resolution: number;
+	Size: Vector3;
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -9147,6 +9157,7 @@ declare const Instance: {
 		(className: "LightProbeVolume", parent?: Instance): LightProbeVolume;
 		(className: "InstanceGroup", parent?: Instance): InstanceGroup;
 		(className: "InstanceMesh", parent?: Instance): InstanceMesh;
+		(className: "ReflectionProbe", parent?: Instance): ReflectionProbe;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

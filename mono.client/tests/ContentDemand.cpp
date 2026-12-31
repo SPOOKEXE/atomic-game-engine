@@ -35,6 +35,7 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -172,6 +173,11 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	baked.Baked = Name("light/hall.atex");
 	store.Set(probes, baked);
 
+	const Entity mirrored = store.Create();
+	engine::scene::ReflectionProbe round;
+	round.Baked = Name("light/hall-round.atex");
+	store.Set(mirrored, round);
+
 	const Entity planet = store.Create();
 	store.Set(planet, engine::scene::TerrainPlanet{.Map = Name("planets/rust.planet")});
 
@@ -207,6 +213,7 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	CHECK(Holds(wanted, "walk.aanim"));
 	CHECK(Holds(wanted, "lines.atex"));
 	CHECK(Holds(wanted, "light/hall.atex"));
+	CHECK(Holds(wanted, "light/hall-round.atex"));
 	CHECK(Holds(wanted, "planets/rust.planet"));
 }
 

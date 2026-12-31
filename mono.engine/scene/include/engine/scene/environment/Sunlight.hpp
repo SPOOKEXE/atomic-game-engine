@@ -21,6 +21,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
@@ -107,6 +108,10 @@ namespace engine::scene {
 		// The baked boxes, in the order `ResolveLightProbes` gives them.
 		std::array<LightProbeState, MAX_SCENE_LIGHT_PROBES> LightProbes{};
 		size_t LightProbeCount = 0;
+
+		// The baked surroundings, in the order `ResolveReflectionProbes` gives them.
+		std::array<ReflectionProbeState, MAX_SCENE_REFLECTION_PROBES> ReflectionProbes{};
+		size_t ReflectionProbeCount = 0;
 
 		// How far and how finely the sun's shade is drawn.
 		SunShadowSettings SunShadows;

@@ -6,12 +6,17 @@
 // The lit image holds `AmbientRadiance` times what the screen's occlusion leaves of it. This adds
 // the difference to what is known better, and the target is blended by adding, so the difference
 // may be below nought.
+//
+// A metal gives back what is round it and nothing else, so where a baked `ReflectionProbe` says what
+// that is, the metal keeps no light of this kind: `screen-space-reflections` adds the reflection after.
 
 #define BOUNCE_SET 2
 #define BOUNCE_VALUES set = 3, binding = 0
 #define BOUNCE_IMAGES 0
 #define BOUNCE_PROBES 7
 #include "bounced-light.glsl"
+#define REFLECTION_VALUES set = 3, binding = 3
+#include "reflection-probes.glsl"
 #include "fog.glsl"
 
 layout(location = 0) in vec2 inUv;
@@ -24,7 +29,8 @@ layout(set = 2, binding = 5) uniform sampler2D crownImage;
 layout(set = 2, binding = 6) uniform sampler2D gatheredImage;
 
 layout(set = 3, binding = 1) uniform StepValues {
-	// x: 0 to put the light of the probes in, 1 to add what the trace found once they are.
+	// x: 0 to put the light of the probes in, 1 to add what the trace found once they are. y: 1 for
+	// the last of them, which leaves the metals without.
 	vec4 Step;
 	// xy the size of what the trace found, zw one texel of it.
 	vec4 Gathered;
@@ -68,6 +74,12 @@ void main() {
 	vec4 material = textureLod(materialImage, geometry, 0.0);
 	vec4 albedo = textureLod(albedoImage, geometry, 0.0);
 	float normalAlpha = textureLod(normalImage, geometry, 0.0).a;
+	float metalness = SurfaceMetalness(normalAlpha, material.g);
+	float mirrors = step_.Step.y * metalness;
+	if (mirrors > 0.0)
+		mirrors *= ReflectionWeight(material.r) * ReflectionsKnown(ReflectionAsked(surface.Place, surface.Normal));
+	// Nothing comes in the place of the flat light here.
+	if (mirrors <= 0.0 && step_.Step.x < 0.5 && bounce.OutdoorAmbient.w < 0.5) return;
 	float occluded = textureLod(occlusionImage, inUv, 0.0).r;
 	float crowns = SurfaceLetsThrough(normalAlpha) ? CrownSkyOnLeaf(surface.Place, material.b) : CrownSky(surface.Place);
 	vec3 sun = bounce.Direct.rgb * SunThroughAir(surface.Place);
@@ -75,16 +87,19 @@ void main() {
 		LightAround(surface.Normal, surface.Place, bounce.OutdoorAmbient.rgb, sun) * crowns;
 	vec4 probes = ProbeLight(surface.Place, surface.Normal, BounceToEye(surface.Place));
 	vec3 known = mix(even, probes.rgb, probes.a);
-	vec3 more;
+	// What the image has of this light, and what it is to have.
+	vec3 held, light;
 	if (step_.Step.x < 0.5) {
-		more = (known - even) * occluded;
+		held = even * occluded;
+		light = known * occluded;
 	} else {
 		vec4 found = GatheredAt(surface);
-		more = found.rgb + known * (found.a - occluded);
+		held = known * occluded;
+		light = found.rgb + known * found.a;
 	}
 	// What `AmbientRadiance` scales its light by.
-	float metalness = SurfaceMetalness(normalAlpha, material.g);
-	vec3 matte = mix(albedo.rgb, mix(vec3(0.04), albedo.rgb, metalness), metalness);
+	vec3 mirrored = mix(vec3(0.04), albedo.rgb, metalness);
+	vec3 matte = mix(albedo.rgb, mirrored, metalness);
 	float fog = FogShare(bounce.Fog.xy, distance(surface.Place, bounce.Eye.xyz));
-	outColour = vec4(more * matte * material.b * (1.0 - fog), 0.0);
+	outColour = vec4(((light - held) * matte - light * mirrored * mirrors) * material.b * (1.0 - fog), 0.0);
 }

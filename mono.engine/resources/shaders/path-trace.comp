@@ -9,7 +9,8 @@
 // With `trace.Probes` set each tile is all that one probe has round it, as an octahedron with
 // its middle up. With `trace.Forward.w` above nought as well a probe measures: r is the distance
 // to the first surface nearer than that, g its square and b `PROBE_HIT`, and `PROBE_BACK` more where
-// it shows its back. A way that meets nothing adds nothing.
+// it shows its back. A way that meets nothing adds nothing. With `trace.Up.w` above nought a way that
+// meets nothing nearer than that brings no light either, so the picture holds what stands round and no sky.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -39,33 +40,44 @@ const uint PROBE_MASK = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_
 // As ProbeBake.cpp. Whole numbers far enough apart that a sum of them says how many there were of each.
 const float PROBE_HIT = 1.0, PROBE_BACK = 1024.0;
 
-vec3 FromProbe(uvec2 pixel) {
-	uvec2 tile = pixel / 8u;
-	uint probe = tile.y * trace.Probes.w + tile.x;
-	uvec3 place = uvec3(probe % trace.Probes.x, probe / trace.Probes.x % trace.Probes.y, probe / (trace.Probes.x * trace.Probes.y));
-	if (place.z >= trace.Probes.z) return vec3(0.0);
-	vec3 origin = trace.Eye.xyz + trace.Right.xyz * float(place.x) + trace.Up.xyz * float(place.y) + trace.Forward.xyz * float(place.z);
-	vec2 at = (vec2(pixel % 8u) + Sample(0u)) / 4.0 - 1.0;
-	vec3 direction = vec3(at.x, 1.0 - abs(at.x) - abs(at.y), at.y);
-	if (direction.y < 0.0)
-		direction.xz = (1.0 - abs(at.yx)) * vec2(at.x >= 0.0 ? 1.0 : -1.0, at.y >= 0.0 ? 1.0 : -1.0);
-	direction = normalize(direction);
-	if (trace.Forward.w <= 0.0) {
-		float reached;
-		PutInWaters(pathClears, WatersRound(origin));
-		return Follow(origin, direction, PROBE_MASK, vec3(1.0), origin, -1.0, 0u, reached);
-	}
+// The first thing along a ray that is more there than not, nearer than `farthest`.
+bool ProbeMeets(vec3 origin, vec3 direction, float farthest, out float distance_, out bool back) {
 	groundSpread = GROUND_LIT;
 	float from = 0.0;
 	for (int passes = 0; passes < MOST_PASSES; ++passes) {
 		SceneHit hit;
-		if (!TraceScene(origin, direction, from, trace.Forward.w, PROBE_MASK & ~(RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE), false, hit)) break;
+		if (!TraceScene(origin, direction, from, farthest, PROBE_MASK & ~(RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE), false, hit)) return false;
 		Surface surface = SurfaceAt(hit, origin, direction);
-		if (surface.Opacity * (1.0 - surface.Passing) >= 0.5)
-			return vec3(hit.Distance, hit.Distance * hit.Distance, (surface.Flags & RAY_LEAVING) != 0u ? PROBE_HIT + PROBE_BACK : PROBE_HIT);
+		distance_ = hit.Distance;
+		back = (surface.Flags & RAY_LEAVING) != 0u;
+		if (surface.Opacity * (1.0 - surface.Passing) >= 0.5) return true;
 		from = hit.Distance * 1.00001 + 1e-5;
 	}
-	return vec3(0.0);
+	return false;
+}
+
+vec3 FromProbe(uvec2 pixel) {
+	uint side = uint(trace.Right.w);
+	uvec2 tile = pixel / side;
+	uint probe = tile.y * trace.Probes.w + tile.x;
+	uvec3 place = uvec3(probe % trace.Probes.x, probe / trace.Probes.x % trace.Probes.y, probe / (trace.Probes.x * trace.Probes.y));
+	if (place.z >= trace.Probes.z) return vec3(0.0);
+	vec3 origin = trace.Eye.xyz + trace.Right.xyz * float(place.x) + trace.Up.xyz * float(place.y) + trace.Forward.xyz * float(place.z);
+	vec2 at = (vec2(pixel % side) + Sample(0u)) / float(side) * 2.0 - 1.0;
+	vec3 direction = vec3(at.x, 1.0 - abs(at.x) - abs(at.y), at.y);
+	if (direction.y < 0.0)
+		direction.xz = (1.0 - abs(at.yx)) * vec2(at.x >= 0.0 ? 1.0 : -1.0, at.y >= 0.0 ? 1.0 : -1.0);
+	direction = normalize(direction);
+	bool measures = trace.Forward.w > 0.0;
+	if (measures || trace.Up.w > 0.0) {
+		float away;
+		bool back;
+		if (!ProbeMeets(origin, direction, measures ? trace.Forward.w : trace.Up.w, away, back)) return vec3(0.0);
+		if (measures) return vec3(away, away * away, back ? PROBE_HIT + PROBE_BACK : PROBE_HIT);
+	}
+	float reached;
+	PutInWaters(pathClears, WatersRound(origin));
+	return Follow(origin, direction, PROBE_MASK, vec3(1.0), origin, -1.0, 0u, reached);
 }
 
 void main() {

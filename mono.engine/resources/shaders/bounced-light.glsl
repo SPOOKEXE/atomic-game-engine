@@ -8,6 +8,7 @@
 #include "projection.glsl"
 #include "surface-planes.glsl"
 #include "crown-frame.glsl"
+#include "probe-square.glsl"
 
 const int PROBE_VOLUMES = 4;
 
@@ -92,15 +93,7 @@ vec4 ProbeTexel(int volume, vec2 uv) {
 	return textureLod(probes3, uv, 0.0);
 }
 
-// A direction on the unit square, and the square's middle is up.
-vec2 ProbeSquare(vec3 direction) {
-	direction /= abs(direction.x) + abs(direction.y) + abs(direction.z);
-	vec2 at = direction.xz;
-	if (direction.y < 0.0)
-		at = (1.0 - abs(at.yx)) * vec2(at.x >= 0.0 ? 1.0 : -1.0, at.y >= 0.0 ? 1.0 : -1.0);
-	return at * 0.5 + 0.5;
-}
-
+// By a direction of the world, however the box is turned.
 vec4 ProbeRead(int volume, float probe, vec3 direction, float down) {
 	vec4 picture = bounce.Volumes[volume].Picture;
 	vec2 tile = vec2(mod(probe, picture.z), floor(probe / picture.z)) * PROBE_TILE;
@@ -147,14 +140,14 @@ vec4 ProbeLightOf(int volume, vec3 world, vec3 normal, vec3 toEye) {
 		float ahead = dot(normalize(toProbe + vec3(1e-5)), facing) * 0.5 + 0.5;
 		weight *= ahead * ahead + 0.05;
 		float away = length(from);
-		vec4 known = ProbeRead(volume, probe, from / max(away, 1e-4), box.Picture.w);
+		vec4 known = ProbeRead(volume, probe, toBox * from / max(away, 1e-4), box.Picture.w);
 		if (away > known.x) {
 			float spread = max(known.y - known.x * known.x, 1e-3 * nearest * nearest);
 			float seen = spread / (spread + (away - known.x) * (away - known.x));
 			weight *= max(seen * seen * seen, 1e-4);
 		}
 		// Its alpha is nought for one that stands inside of something.
-		vec4 kept = ProbeRead(volume, probe, facing, 0.0);
+		vec4 kept = ProbeRead(volume, probe, normal, 0.0);
 		weight *= kept.a;
 		light += kept.rgb * weight;
 		total += weight;

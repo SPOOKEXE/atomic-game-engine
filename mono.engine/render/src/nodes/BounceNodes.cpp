@@ -5,8 +5,11 @@
 // trace gathers what the surfaces in the picture give each other (`bounced-light-trace.comp`), three
 // blurs even it out along surfaces, and it goes over the image with what the probes, or the flat
 // light, give from where nothing was found. Every pass adds a difference, so with neither the image
-// stays as it was.
+// stays as it was. The last one leaves metals without this light where a baked `ReflectionProbe`
+// says what they show.
 
+#include "NearestBoxes.hpp"
+#include "ReflectionBoxes.hpp"
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
@@ -20,7 +23,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <span>
 #include <utility>
 
 namespace engine::render {
@@ -55,6 +58,7 @@ namespace engine::render {
 			std::array<ProbeVolumeRow, MOST_VOLUMES> Volumes{};
 		};
 
+		// As `StepValues` of bounced-light.frag.
 		struct StepUniforms {
 			glm::vec4 Step{0.0f};
 			glm::vec4 Gathered{0.0f};
@@ -102,49 +106,23 @@ namespace engine::render {
 			return row;
 		}
 
-		// How far the eye is from a box, in metres, and nought in it.
-		float Away(const scene::LightProbeState &probes, const core::Vector3 &eye) {
-			const core::Vector3 in = probes.Frame.PointToObjectSpace(eye);
-			const core::Vector3 out{
-				std::max(std::fabs(in.X) - probes.Size.X * 0.5f, 0.0f),
-				std::max(std::fabs(in.Y) - probes.Size.Y * 0.5f, 0.0f),
-				std::max(std::fabs(in.Z) - probes.Size.Z * 0.5f, 0.0f)
-			};
-			return out.Magnitude();
-		}
-
 		// The boxes nearest the eye whose pictures have arrived, in the order they count.
 		SeenProbes ProbesFor(const RendererAccess::Impl &state, const core::Vector3 &eye) {
-			struct Found {
-				size_t Index;
-				float Away;
-				SDL_GPUTexture *Picture;
+			const auto picture = [&state](const scene::LightProbeState &probes) {
+				return state.Textures.Find(probes.Baked, state.ActiveContentOwner);
 			};
-			std::array<Found, scene::MAX_SCENE_LIGHT_PROBES> found{};
-			size_t count = 0;
-			for (size_t index = 0; index < state.LightProbeCount; ++index) {
-				const scene::LightProbeState &probes = state.LightProbes[index];
-				SDL_GPUTexture *const picture = state.Textures.Find(probes.Baked, state.ActiveContentOwner);
-				if (picture != nullptr) found[count++] = {index, Away(probes, eye), picture};
-			}
-			if (count > MOST_VOLUMES) {
-				std::partial_sort(
-					found.begin(),
-					found.begin() + MOST_VOLUMES,
-					found.begin() + std::ptrdiff_t(count),
-					[](const Found &left, const Found &right) { return left.Away < right.Away; }
-				);
-				count = MOST_VOLUMES;
-				std::sort(
-					found.begin(), found.begin() + MOST_VOLUMES, [](const Found &left, const Found &right) {
-						return left.Index < right.Index;
-					}
-				);
-			}
+			std::array<size_t, MOST_VOLUMES> nearest{};
 			SeenProbes seen;
-			for (; seen.Count < count; ++seen.Count) {
-				seen.Rows[seen.Count] = RowsOf(state.LightProbes[found[seen.Count].Index]);
-				seen.Pictures[seen.Count] = found[seen.Count].Picture;
+			seen.Count = NearestBoxes(
+				std::span<const scene::LightProbeState>(state.LightProbes.data(), state.LightProbeCount),
+				eye,
+				picture,
+				nearest
+			);
+			for (size_t index = 0; index < seen.Count; ++index) {
+				const scene::LightProbeState &probes = state.LightProbes[nearest[index]];
+				seen.Rows[index] = RowsOf(probes);
+				seen.Pictures[index] = picture(probes);
 			}
 			return seen;
 		}
@@ -198,7 +176,7 @@ namespace engine::render {
 				Composite,
 				"bounced-light.frag",
 				7 + uint32_t(MOST_VOLUMES),
-				3,
+				4,
 				std::array{image},
 				{
 					.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
@@ -261,6 +239,7 @@ namespace engine::render {
 
 	bool ViewRecording::BouncedLightIdle() const {
 		if (State->BouncedLight != scene::BouncedLightQuality::Off && State->Caps.HasCompute) return false;
+		if (ProbesReflect()) return false;
 		return std::none_of(
 			State->LightProbes.begin(),
 			State->LightProbes.begin() + std::ptrdiff_t(State->LightProbeCount),
@@ -324,6 +303,9 @@ namespace engine::render {
 		uniforms.Volumes = probes.Rows;
 
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
+		const ReflectionBoxUniforms mirrors = ProbesReflect()
+												  ? ReflectionBoxesFor(*State, {eye.x, eye.y, eye.z}).Uniforms
+												  : ReflectionBoxUniforms{};
 		// Draws the difference `step` makes over the lit image.
 		const auto compose = [&](float step, SDL_GPUTexture *gathered) {
 			SDL_GPUColorTargetInfo target{};
@@ -348,9 +330,10 @@ namespace engine::render {
 				};
 			SDL_BindGPUFragmentSamplers(pass, 0, images.data(), uint32_t(images.size()));
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
-			const StepUniforms which{{step, 0, 0, 0}, uniforms.Target};
+			const StepUniforms which{{step, traces == (step > 0.0f) ? 1.0f : 0.0f, 0, 0}, uniforms.Target};
 			SDL_PushGPUFragmentUniformData(Live.Command, 1, &which, sizeof(which));
 			SDL_PushGPUFragmentUniformData(Live.Command, 2, &Prepared.Place, sizeof(Prepared.Place));
+			SDL_PushGPUFragmentUniformData(Live.Command, 3, &mirrors, sizeof(mirrors));
 			const SDL_GPUViewport viewport{0, 0, float(lit.Width), float(lit.Height), 0, 1};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -359,7 +342,7 @@ namespace engine::render {
 			return true;
 		};
 
-		if (probes.Count > 0) {
+		if (probes.Count > 0 || (!traces && mirrors.Count.x > 0.0f)) {
 			if (!compose(0.0f, State->FallbackTexture)) return false;
 			Count(RenderCounter::BouncedLightProbeVolumes, probes.Count);
 		}

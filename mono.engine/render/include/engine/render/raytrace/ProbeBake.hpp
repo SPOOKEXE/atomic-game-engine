@@ -1,7 +1,7 @@
 #pragma once
 
-// Bakes the light of a `LightProbeVolume`: rays from every probe through the world as it stands,
-// and what comes of them as the picture `LightProbes::Baked` names.
+// Bakes the light of a `LightProbeVolume` or what is round a `ReflectionProbe`: rays from every
+// probe through the world as it stands, and what comes of them as the picture `Baked` names.
 //
 //     render::ProbeBake bake(frame, probes);
 //     while (bake.Advance(renderer, view) == render::ProbeBakePhase::Working) DrawAFrame();
@@ -9,7 +9,8 @@
 //
 // The view says which world and which light, and its rows are what is there: hand over only what
 // stands still. It is lit by the sun, the lamps, what shines by itself and the flat light of the
-// world as its sky, so an open place comes out as bright as it is without probes.
+// world as its sky, so an open place comes out as bright as it is without probes. The picture of a
+// reflection probe holds no sky at all: where nothing stands it is empty, and a frame puts its own there.
 //
 // @tier L12 · client
 
@@ -17,6 +18,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 
 #include <cstdint>
 #include <span>
@@ -37,7 +39,8 @@ namespace engine::render {
 
 	// How much light a bake follows, and from which seed.
 	struct ProbeBakeSettings {
-		// Paths through each of the 64 ways round a probe.
+		// Paths through each of the 64 ways round a light probe. A way of a reflection probe is seen by
+		// itself and not in a mean of all, so it gets four times as many.
 		uint32_t Samples = 256;
 		// Surfaces light may scatter at on its way to a probe.
 		uint32_t Bounces = 6;
@@ -51,11 +54,15 @@ namespace engine::render {
 		Failed,
 	};
 
-	// One bake of a field of light probes, a slice a frame until `ProbeBakePhase::Done`.
+	// One bake of a field of light probes, or of one reflection probe, a slice a frame until
+	// `ProbeBakePhase::Done`.
 	class ProbeBake {
 	  public:
 		ProbeBake(
 			const core::CFrame &frame, const scene::LightProbes &probes, ProbeBakeSettings settings = {}
+		);
+		ProbeBake(
+			const core::CFrame &frame, const scene::ReflectionProbe &probe, ProbeBakeSettings settings = {}
 		);
 
 		// Traces some more, waits for it, and returns within a few hundredths of a second once the
@@ -86,6 +93,9 @@ namespace engine::render {
 		ProbeBakePhase State = ProbeBakePhase::Working;
 		// Metres, past which a distance is not told apart.
 		float Farthest = 0.0f;
+		// Ways along a side of a probe's square, and paths that ask only how far off things are.
+		uint32_t Side = 8, DistanceSamples = 64;
+		bool Reflects = false;
 		std::vector<float> Distances;
 		uint32_t Traced = 0, Step = 1, Restarts = 0, BuriedProbes = 0;
 		assets::TextureData Baked;
@@ -105,6 +115,20 @@ namespace engine::render {
 	std::string LightProbeContent(
 		std::string_view world, const View &view, const core::CFrame &frame, const scene::LightProbes &probes
 	);
+
+	// The same for the picture of a reflection probe.
+	std::string ReflectionProbeContent(
+		std::string_view world,
+		const View &view,
+		const core::CFrame &frame,
+		const scene::ReflectionProbe &probe
+	);
+
+	// The picture of a reflection probe from what it saw, a square of `side` by `side` ways: the light
+	// of each in one, and the share of its paths that met something in the other. The blurred copies are
+	// made here.
+	assets::TextureData
+	ReflectionPictureFrom(uint32_t side, const std::vector<float> &light, const std::vector<float> &met);
 
 	// The picture of probes from what they saw: for each a tile of 8 by 8 ways as `TraceProbes`
 	// lays them out, `row` tiles a row, with the light in one and the distances in the other.

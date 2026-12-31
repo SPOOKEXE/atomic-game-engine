@@ -281,6 +281,13 @@ In the box stand probes at even distances, and each knows the light that comes t
 """
 guides = ["docs/engine/BOUNCED_LIGHT.md", "skills/atomic-rendering/SKILL.md"]
 
+[classes.ReflectionProbe]
+summary = "A baked picture of a room, for the shiny things in it."
+details = """
+Metal, gloss and wet floors in the box show that picture where the screen does not show what they reflect. Studio bakes it: insert one a room, set `Size` from wall to wall, and press `Bake reflections` in its properties. Bake again after a change of the room. The sky is not in the picture, so a window shows the sky of the moment.
+"""
+guides = ["docs/engine/BOUNCED_LIGHT.md", "skills/atomic-rendering/SKILL.md"]
+
 [enums.BouncedLightQuality]
 summary = "How `Lighting.BouncedLight` traces the light that surfaces throw on each other."
 [enums.BouncedLightQuality.items]

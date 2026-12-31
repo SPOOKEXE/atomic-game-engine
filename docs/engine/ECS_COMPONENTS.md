@@ -432,6 +432,7 @@ state until v0.19.
 | `scene.RainSettings` | 4 | 4 | yes | yes | . | . | yes | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
 | `scene.RayValue` | 24 | 4 | yes | yes | . | . | . | The ray stored by a `RayValue` instance. |
 | `scene.RaytraceOptions` | 84 | 4 | yes | yes | . | . | . | On `Lighting`, or on an old child of it, which goes first: whether rays light the world, and the size, rays, reach and denoising of each part of the light. A host that draws turns it into a frame of its own. |
+| `scene.ReflectionProbe` | 44 | 4 | yes | . | yes | . | . | On a `ReflectionProbe`: the box whose shining things it is for, where it looks from, and the picture of what is round it. |
 | `scene.RegionGrants` | 64 | 4 | yes | yes | . | . | . | On a `Player`: the `Manual` regions a script loaded for them alone, by number. |
 | `scene.RegionPasses` | 128 | 4 | yes | yes | . | . | . | On a `Player` who plays from another machine: the group regions that machine has all of, by number. Written by the host from what the machine has acknowledged. |
 | `scene.RegionVisits` | 24 | 8 | yes | . | . | . | yes | Resource: which player's character is in which region. Saved and never sent. |
@@ -686,4 +687,4 @@ state until v0.19.
 
 ---
 
-582 components registered by the engine, 0 without a description.
+583 components registered by the engine, 0 without a description.

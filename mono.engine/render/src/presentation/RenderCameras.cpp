@@ -53,6 +53,8 @@ namespace engine::render {
 			view.Highlights = {};
 			view.HighlightSources = {};
 			view.Adornments = nullptr;
+			view.LightProbeOrbs = {};
+			view.ReflectionProbeOrbs = {};
 			view.Grid = {};
 			view.LensPrograms = 0;
 			view.Damage = View{}.Damage;

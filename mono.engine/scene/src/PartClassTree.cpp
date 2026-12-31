@@ -13,6 +13,7 @@
 #include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
@@ -1115,6 +1116,8 @@ namespace engine::scene {
 			RegisterLightProbeVolumeClass(pvInstance);
 			// One look at many places. Appended likewise.
 			RegisterInstanceGroupClasses(instance, pvInstance);
+			// What is reflected indoors. Appended likewise.
+			RegisterReflectionProbeClass(pvInstance);
 
 			return part;
 		}

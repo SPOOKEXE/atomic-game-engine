@@ -1372,9 +1372,8 @@ namespace engine::render {
 				   (stage == scene::PassStage::Lighting && OverEmptyScene(node));
 		}
 		if (node.Kind == REFLECTIONS)
-			return Prepared.Refuses(scene::RenderFeature::Reflections) ||
-				   State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
-				   !State->Caps.HasCompute || OverEmptyScene(node);
+			return Prepared.Refuses(scene::RenderFeature::Reflections) || ReflectionsIdle() ||
+				   OverEmptyScene(node);
 		static const core::Name BOUNCED("bounced-light");
 		if (node.Kind == BOUNCED) return BouncedLightIdle() || OverEmptyScene(node);
 		if (node.Kind == WATER) return !WaterInSight();

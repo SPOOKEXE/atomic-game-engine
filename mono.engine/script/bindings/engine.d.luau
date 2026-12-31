@@ -4971,6 +4971,17 @@ declare extern type InstanceMesh extends Instance with
 	Weight: number
 end
 
+declare extern type ReflectionProbe extends PVInstance with
+	read Baked: string
+	write Baked: string?
+	Enabled: boolean
+	Fade: number
+	Intensity: number
+	Offset: Vector3
+	Resolution: number
+	Size: Vector3
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -9973,6 +9984,7 @@ type CreatableInstances = {
 	LightProbeVolume: LightProbeVolume,
 	InstanceGroup: InstanceGroup,
 	InstanceMesh: InstanceMesh,
+	ReflectionProbe: ReflectionProbe,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

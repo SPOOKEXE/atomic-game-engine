@@ -2567,6 +2567,8 @@ namespace studio {
 				toggle = &Owner.ShowParticleEmitters;
 			} else if (option == "Collider Outlines") {
 				toggle = &Owner.ShowColliders;
+			} else if (option == "Baked Probes") {
+				toggle = &Owner.ShowProbes;
 			} else if (option == "Character Tiers") {
 				toggle = &Owner.ShowCharacterTiers;
 			}

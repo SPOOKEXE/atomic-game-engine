@@ -19,6 +19,8 @@ namespace engine::render {
 		// The directions along one side of a square, and that side with a texel round it, which
 		// keeps a filtered read from meeting the next probe.
 		static constexpr uint32_t SIDE = 8, TILE = SIDE + 2;
+		// Paths through each direction that ask how far off things are.
+		static constexpr uint32_t DISTANCE_SAMPLES = 64;
 
 		// Probes in one row, and rows of them.
 		uint32_t Across = 1, Down = 1;

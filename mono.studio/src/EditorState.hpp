@@ -34,6 +34,7 @@
 #include "PlanetPanel.hpp"
 #include "PlayedSounds.hpp"
 #include "PresentedTime.hpp"
+#include "ProbeView.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineFrames.hpp"
 #include "RenderPipelineWorkspace.hpp"
@@ -272,6 +273,8 @@ namespace studio {
 		std::vector<engine::render::AdornmentGeometry> Adornments;
 		// The lines diagnostics add to the viewport being built. Kept for capacity.
 		std::vector<engine::render::AdornmentLine> DiagnosticLines;
+		// The probes on show, one list per panel as a view points into its own until it is drawn.
+		std::vector<ProbeView> Probes;
 		engine::render::LightPathGeometry LightPathProbes;
 		std::unordered_map<std::string, Editor::PreviewBounds> PreviewMeshBounds;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;

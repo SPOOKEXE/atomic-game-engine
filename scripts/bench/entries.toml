@@ -496,6 +496,10 @@ id = "suite.engine.render.bench.impostorcost"
 args = ["--samples", "1", "--warmup-samples", "0"]
 
 [[entry]]
+id = "suite.engine.render.bench.reflections"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
 id = "suite.engine.render.bench.instancegroups"
 args = ["--samples", "1", "--warmup-samples", "0"]
 

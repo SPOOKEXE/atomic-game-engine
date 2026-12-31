@@ -582,16 +582,17 @@ namespace engine::render {
 		bool DescribeProbes(const View &view, const ProbeRays &probes, TraceUniforms &out) {
 			const auto &counts = probes.Counts;
 			if (probes.Row == 0 || counts[0] == 0 || counts[1] == 0 || counts[2] == 0) return false;
+			if (probes.Side == 0 || probes.Side % 8 != 0 || probes.Side > 4096) return false;
 			const uint64_t all = uint64_t(counts[0]) * counts[1] * counts[2];
 			if (all > (uint64_t(1) << 20) || probes.Row > all) return false;
 			const uint32_t rows = uint32_t((all + probes.Row - 1) / probes.Row);
-			if (!DescribeTrace(view, probes.Row * ProbeRays::SIDE, rows * ProbeRays::SIDE, out)) return false;
+			if (!DescribeTrace(view, probes.Row * probes.Side, rows * probes.Side, out)) return false;
 			const auto row = [](const core::Vector3 &value, float last) {
 				return glm::vec4(value.X, value.Y, value.Z, last);
 			};
 			out.Eye = row(probes.First, 1.0f);
-			out.Right = row(probes.Across, 0.0f);
-			out.Up = row(probes.Up, 0.0f);
+			out.Right = row(probes.Across, float(probes.Side));
+			out.Up = row(probes.Up, std::max(probes.SkyBeyond, 0.0f));
 			out.Forward = row(probes.Along, std::max(probes.Farthest, 0.0f));
 			out.Probes = {counts[0], counts[1], counts[2], probes.Row};
 			for (const glm::vec4 &value : {out.Eye, out.Right, out.Up, out.Forward})

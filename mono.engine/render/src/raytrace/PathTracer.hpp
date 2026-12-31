@@ -69,10 +69,11 @@ namespace engine::render {
 	};
 
 	// Places that each look all round, in the place of a view's camera. The picture then has a
-	// tile of `ProbeRays::SIDE` pixels squared a probe, in the order of their numbers: X first,
-	// then Y. A tile is an octahedron laid flat with its middle up.
+	// tile of `Side` pixels squared a probe, in the order of their numbers: X first, then Y. A tile
+	// is an octahedron laid flat with its middle up.
 	struct ProbeRays {
-		static constexpr uint32_t SIDE = 8;
+		// A whole number of eights.
+		uint32_t Side = 8;
 
 		core::Vector3 First;
 		// From one probe to the next along each way of the grid.
@@ -83,6 +84,9 @@ namespace engine::render {
 		// Above nought the picture holds no light but the distance to the first surface, no more
 		// than this, its square, and one where that surface shows its back.
 		float Farthest = 0.0f;
+		// Above nought a way that meets nothing within that distance brings no light at all, where it
+		// would have brought that of the sky.
+		float SkyBeyond = 0.0f;
 	};
 
 	enum class ReferencePhase : uint8_t {

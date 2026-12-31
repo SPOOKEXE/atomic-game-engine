@@ -5,9 +5,11 @@
 // nearest-depth pyramid (`hzb-reduce.comp` in nearest mode, over linear depth).
 // A cell the ray stays in front of is empty and skipped a level coarser; a
 // cell it reaches is refined until level zero says hit or behind. Rays that
-// leave the screen or meet nothing take the environment along the reflected
-// direction, dimmed where the rain map says something stands overhead, so a
-// puddle under a roof does not show the sky. Rough surfaces widen the read.
+// leave the screen or meet nothing take what a baked `ReflectionProbe` keeps
+// there, and outside of one the environment along the reflected direction,
+// dimmed where the rain map says something stands overhead, so a puddle under
+// a roof does not show the sky. Rough surfaces widen the read. With no steps to
+// take, the probes alone reflect.
 //
 // Out: rgb the reflected radiance, a its weight (zero past the roughness
 // cutoff). `ssr-composite.frag` puts it over the lit image through Fresnel.
@@ -23,6 +25,10 @@ layout(set = 0, binding = 2) uniform sampler2D normalImage;
 layout(set = 0, binding = 3) uniform sampler2D materialImage;
 layout(set = 0, binding = 4) uniform sampler2D environmentImage;
 layout(set = 0, binding = 5) uniform sampler2D rainExposureImage;
+#define REFLECTION_SET 0
+#define REFLECTION_IMAGES 6
+#define REFLECTION_VALUES set = 2, binding = 1
+#include "reflection-probes.glsl"
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D reflection;
 layout(set = 2, binding = 0) uniform Trace {
 	mat4 ViewProjection;
@@ -37,8 +43,8 @@ layout(set = 2, binding = 0) uniform Trace {
 	vec4 Geometry;
 	// xy the pyramid's level-zero size.
 	vec4 Pyramid;
-	// x the roughness past which nothing reflects, y thickness per metre of
-	// depth, z 1 with an environment image, w the near depth.
+	// y thickness per metre of depth, z 1 with an environment image, w the near depth.
+	// The most steps are nought when the screen is not to be asked.
 	vec4 Options;
 	// The rain map, as `engine/rain` reads it.
 	vec4 RainMapX;
@@ -84,8 +90,7 @@ void main() {
 	float depth = textureLod(nearestDepth, uv, 0.0).r;
 	vec4 packed = textureLod(normalImage, uv * trace.Geometry.xy, 0.0);
 	float roughness = textureLod(materialImage, uv * trace.Geometry.xy, 0.0).r;
-	float cutoff = trace.Options.x;
-	if (depth >= trace.Eye.w * 0.999 || packed.a < 0.5 || roughness >= cutoff) {
+	if (depth >= trace.Eye.w * 0.999 || packed.a < 0.5 || roughness >= reflections.Count.y) {
 		imageStore(reflection, pixel, vec4(0.0));
 		return;
 	}
@@ -95,6 +100,13 @@ void main() {
 	);
 	vec3 view = normalize(world - trace.Eye.xyz);
 	vec3 ray = reflect(view, normal);
+	float weight = ReflectionWeight(roughness);
+	vec3 sky = Environment(ray);
+	vec4 baked = ReflectionsRound(ReflectionAsked(world, normal), ray, roughness, sky);
+	if (trace.Geometry.w < 0.5) {
+		imageStore(reflection, pixel, vec4(baked.rgb / max(baked.a, 1e-4), baked.a * weight));
+		return;
+	}
 
 	// The segment in screen space, interpolating what is linear across it. It ends at the near plane
 	// or just short of the far one, where the sky is stored: the sky is the environment's to give.
@@ -171,8 +183,8 @@ void main() {
 		}
 	}
 
-	float weight = 1.0 - smoothstep(cutoff * 0.5, cutoff, roughness);
-	vec3 environment = Environment(ray) * SkyOpen(world + normal * 0.05);
+	vec3 environment = baked.rgb;
+	if (baked.a < 0.999) environment += (1.0 - baked.a) * sky * SkyOpen(world + normal * 0.05);
 	vec3 colour = environment;
 	if (hit) {
 		vec2 at = start + span * hitT;

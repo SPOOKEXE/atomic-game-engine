@@ -2117,14 +2117,15 @@ namespace engine::graph {
 			 {{"colour", K::Colour, RGBA16, true, "The lit frame, whose surfaces give the light."},
 			  {"depth", K::Texture, R32, true, "Linear depth."},
 			  {"normal", K::Texture, LDR, true, "World normals."},
-			  {"material", K::Texture, RGBA8, true, "Metalness and baked occlusion."},
+			  {"material", K::Texture, RGBA8, true, "Roughness, metalness and baked occlusion."},
 			  {"albedo", K::Texture, RGBA8, true, "Base colour, which the light takes on."},
 			  {"occlusion", K::Texture, F::R8, false, "The share of the flat light the frame was lit with."}},
 			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
 			 "Puts light that has come off other surfaces in the place of the flat ambient light: that of "
 			 "the baked `LightProbeVolume`s round a place, and what the surfaces in the picture give each "
-			 "other. Wire the output to the resource it reads. Free while `Lighting.BouncedLight` is off "
-			 "and no box of probes is in view.",
+			 "other. A metal that a baked `ReflectionProbe` reflects for keeps none of it. Wire the output "
+			 "to the resource it reads. Free while `Lighting.BouncedLight` is off and no box of probes "
+			 "is in view.",
 			 false,
 			 "bounced-light.frag"},
 
@@ -2140,8 +2141,9 @@ namespace engine::graph {
 			  {"environment", K::Texture, RGBA16, false, "The sky a ray that hits nothing sees."},
 			  {"rain", K::Buffer, F::R8, false, "Where rain reaches, so a puddle ripples."}},
 			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
-			 "Marches a depth pyramid from every smooth pixel and adds what it hits. Wire the output to "
-			 "the resource it reads. Free while `Lighting` asks for no reflections.",
+			 "Marches a depth pyramid from every smooth pixel and adds what it hits, or else what a baked "
+			 "`ReflectionProbe` holds there. Wire the output to the resource it reads. Free while "
+			 "`Lighting` asks for no reflections and no probe has a picture.",
 			 false,
 			 "ssr-composite.frag"},
 

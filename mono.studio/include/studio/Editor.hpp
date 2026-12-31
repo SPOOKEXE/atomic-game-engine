@@ -6423,6 +6423,10 @@ namespace studio {
 		// @since v0.17
 		bool ShowColliders = false;
 
+		// Whether every `LightProbeVolume` and `ReflectionProbe` shows its box and what its probes hold.
+		// Without it only a selected one does.
+		bool ShowProbes = false;
+
 		// The viewport physics overlay, each part off by default: contact points
 		// and normals, joints with their axes and limits, centres of mass, bodies
 		// awake or asleep by sleeping set, wheels on the ground, and the limbs and

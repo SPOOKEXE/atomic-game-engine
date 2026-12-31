@@ -73,7 +73,7 @@ namespace studio {
 			// `WaterBody.CausticsMap`.
 			{"CausticsMap", AssetKind::Texture},
 
-			// `LightProbeVolume.Baked`.
+			// `LightProbeVolume.Baked` and `ReflectionProbe.Baked`.
 			{"Baked", AssetKind::Texture},
 
 			// The extra textures a custom shader reads, on a part or its `Material`.

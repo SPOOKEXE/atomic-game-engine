@@ -1,5 +1,5 @@
-// The bake of light probes as Studio runs it: a room and a simulated crate in a world with a history,
-// a picture on disk and in the volume, and undo.
+// The bake of light and reflection probes as Studio runs it: a room and a simulated crate in a world with a
+// history, a picture on disk and in the volume, and undo.
 
 #include "LightProbeBaking.hpp"
 
@@ -9,6 +9,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/raytrace/ProbePicture.hpp>
+#include <engine/render/raytrace/ReflectionPicture.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_init.h>
@@ -166,6 +167,37 @@ TEST_CASE("Studio bakes the volumes of a world one after another as undo steps",
 	CHECK(baking.Queue.empty());
 	CHECK(baking.Failed == 1);
 	CHECK_FALSE(baking.Status.empty());
+
+	// A reflection probe waits in the same line and has a picture of its own kind.
+	Entity round;
+	editor.Worlds.Enter(editor.Scene, [&](Store &store) {
+		round = store.CreateInstance(scene::ReflectionProbeClass(), "Round");
+		store.SetParent(round, scene::WorkspaceOf(store));
+		scene::ReflectionProbe probe;
+		probe.Resolution = 64;
+		store.Set(round, probe);
+		store.Set(round, scene::Transform{core::CFrame(Vector3{0, 2.5f, 0})});
+		volumes = baking.AskAll(editor.Scene, store);
+	});
+	CHECK(volumes == 2);
+	bake();
+	land();
+	bake();
+	CHECK(baking.Bake->Probes() == 1);
+	CHECK(baking.Bake->Buried() == 0);
+	const std::string mirror = baking.Content;
+	CHECK(mirror != name);
+	land();
+	CHECK(baking.Status.starts_with("reflection probe baked, "));
+	editor.Worlds.Enter(editor.Scene, [&](Store &store) {
+		CHECK(store.Get<scene::ReflectionProbe>(round)->Baked.Text() == mirror);
+	});
+	std::ifstream mirrored(baked / mirror, std::ios::binary);
+	const std::vector<char> kept{std::istreambuf_iterator<char>(mirrored), {}};
+	core::ByteReader again(std::as_bytes(std::span(kept)));
+	REQUIRE(assets::Texture::Read(again, picture));
+	CHECK(picture.Width == render::ReflectionPictureOf(64).Width);
+	CHECK(picture.Height == render::ReflectionPictureOf(64).Height);
 
 	std::filesystem::remove_all(baked);
 	renderer.Shutdown();

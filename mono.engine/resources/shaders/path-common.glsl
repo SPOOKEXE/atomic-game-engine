@@ -48,7 +48,8 @@ layout(set = 2, binding = 0) uniform TraceValues {
 	vec4 Values;
 	// Probes in the place of a camera, each with one tile of the picture for the ways round it:
 	// how many along each way of their grid, and how many tiles in a row, or 0 for a camera.
-	// The first of them then stands at `Eye` with the next ones at `Right`, `Up` and `Forward`.
+	// The first of them then stands at `Eye` with the next ones at `Right`, `Up` and `Forward`, and
+	// `Right.w` is a tile's side.
 	uvec4 Probes;
 	// `PlaceRows`.
 	vec4 PlaceHead[12];

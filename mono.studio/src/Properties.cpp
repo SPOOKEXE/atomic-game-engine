@@ -1361,7 +1361,8 @@ namespace studio {
 			if (Selection.size() == 1 && primaryClass == engine::scene::MaterialClass() &&
 				engine::scene::ScatterOf(store, *primary) && ImGui::Button("Edit biomes"))
 				OpenBiomeEditor();
-			if (Selection.size() == 1 && primaryClass == engine::scene::LightProbeVolumeClass())
+			if (Selection.size() == 1 && (primaryClass == engine::scene::LightProbeVolumeClass() ||
+										  primaryClass == engine::scene::ReflectionProbeClass()))
 				DrawLightProbeBake(store, *primary);
 			if (Selection.size() == 1 && store.Has<engine::scene::TerrainPlanet>(*primary) &&
 				ImGui::Button("Bake planet"))

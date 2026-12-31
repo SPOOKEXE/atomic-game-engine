@@ -626,9 +626,10 @@ namespace studio {
 		registration.Add(
 			Tool{
 				"bake_light_probes",
-				"Bakes the light of the LightProbeVolumes of an edited world, a little each frame while a "
+				"Bakes the LightProbeVolumes and ReflectionProbes of an edited world, a little each frame "
+				"while a "
 				"viewport shows that world. `start` asks for all of them, `status` tells how far they are "
-				"and `cancel` stops. A finished volume names its picture in Baked, as one undo step.",
+				"and `cancel` stops. A finished one names its picture in Baked, as one undo step.",
 				[] {
 					return json{
 						{"type", "object"},
@@ -669,7 +670,7 @@ namespace studio {
 							volumes = baking.AskAll(world, store);
 						});
 						if (volumes == 0) {
-							failure = "the world has no LightProbeVolume";
+							failure = "the world has no LightProbeVolume and no ReflectionProbe";
 							return nullptr;
 						}
 					}

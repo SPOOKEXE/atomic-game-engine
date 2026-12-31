@@ -5536,6 +5536,37 @@
 				}
 			}
 		},
+		"ReflectionProbe": {
+			"properties": {
+				"Baked": {
+					"description": "The picture of what is round the probe. The bake sets it. A script may name another one, with the lamps on for one with them off."
+				},
+				"Enabled": {
+					"description": "Whether anything reflects its picture.",
+					"default": "true"
+				},
+				"Fade": {
+					"description": "Metres inside the sides of the box over which its reflections fade in. 0 for a room, whose walls are the sides.",
+					"default": "0"
+				},
+				"Intensity": {
+					"description": "Multiplies the baked light, 0 to 16.",
+					"default": "1"
+				},
+				"Offset": {
+					"description": "Metres from the middle of the box to where the picture is taken from. Move it when something stands in the middle. Bake again after a change.",
+					"default": "0, 0, 0"
+				},
+				"Resolution": {
+					"description": "Texels along a side of the picture: 64, 128, 256 or 512. Bake again after a change.",
+					"default": "256"
+				},
+				"Size": {
+					"description": "Metres of the box whose shining things it is for, round its Position. Make it the room, from wall to wall: what is reflected is taken to lie on its sides.",
+					"default": "16, 8, 16"
+				}
+			}
+		},
 		"RemoteEvent": {
 			"properties": {}
 		},

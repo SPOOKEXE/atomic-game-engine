@@ -277,6 +277,8 @@ namespace studio {
 		}
 		// Off by default, see `ShowColliders`.
 		toggle("View", "Viewport Diagnostics", "Collider Outlines", &ShowColliders);
+		// Off by default, see `ShowProbes`.
+		toggle("View", "Viewport Diagnostics", "Baked Probes", &ShowProbes);
 		// Off by default, see `ShowPhysicsContacts`.
 		toggle("View", "Viewport Diagnostics", "Contact Points", &ShowPhysicsContacts);
 		toggle("View", "Viewport Diagnostics", "Contact Impulses", &ShowPhysicsImpulses);

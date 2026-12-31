@@ -1,9 +1,11 @@
 #pragma once
 
-// Studio's bake of the light of `LightProbeVolume`s, one after another and a little each frame.
+// Studio's bake of `LightProbeVolume`s and `ReflectionProbe`s, one after another and a little each
+// frame.
 //
 // It traces in the view a panel draws of the volume's world, so a world nobody looks at waits. An
 // edit starts the volume under way again by itself, since the picture is of the world as it is.
+// A volume here is either of the two.
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -11,6 +13,7 @@
 #include <engine/render/raytrace/ProbeBake.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstddef>
@@ -18,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace engine::ecs {
@@ -43,7 +47,7 @@ namespace studio {
 		// What the first was when its bake began.
 		engine::core::CFrame Frame;
 		// arch-waiver ecs-copy: what the bake was asked for, to see an edit of the volume and begin again.
-		engine::scene::LightProbes Probes;
+		std::variant<engine::scene::LightProbes, engine::scene::ReflectionProbe> Probes;
 
 		// The picture that is done and has still to be put in the world.
 		std::string Content;

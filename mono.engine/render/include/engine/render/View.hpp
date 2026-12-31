@@ -691,6 +691,12 @@ namespace engine::render {
 		// built, or null for none. Read during the `Render` call; its revision
 		// decides whether they upload again.
 		const AdornmentGeometry *Adornments = nullptr;
+
+		// Boxes of probes to show with the adornments: a ball where each probe stands, lit by what is
+		// baked for it, and a mirror ball for a reflection probe. One whose picture is not there is
+		// grey, so a box without one belongs here too. Read during the `Render` call.
+		std::span<const scene::LightProbeState> LightProbeOrbs;
+		std::span<const scene::ReflectionProbeState> ReflectionProbeOrbs;
 	};
 
 }

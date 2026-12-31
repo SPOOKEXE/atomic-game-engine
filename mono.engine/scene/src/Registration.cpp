@@ -90,6 +90,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -3821,6 +3822,9 @@ namespace engine::scene {
 		{"scene.LightProbes",
 		 "On a `LightProbeVolume`: the box its probes stand in, how far apart, and the picture their baked "
 		 "light is in."},
+		{"scene.ReflectionProbe",
+		 "On a `ReflectionProbe`: the box whose shining things it is for, where it looks from, and the "
+		 "picture of what is round it."},
 		{"scene.RenderingProfileSettings",
 		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
 		 "without one leaves the world its own setting. Presentation only."},
@@ -4902,6 +4906,8 @@ namespace engine::scene {
 		RegisterUnsaved<CameraGround>("scene.CameraGround");
 		// Appended for the same reason: the wind an author sets for the world.
 		RegisterGlobalWindComponent();
+		// Appended for the same reason: what is reflected indoors.
+		RegisterReflectionProbeComponent();
 	}
 
 	void RegisterSceneClasses() {

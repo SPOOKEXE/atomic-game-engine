@@ -19,6 +19,7 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -111,6 +112,11 @@ namespace client {
 		};
 		template <> struct Naming<engine::scene::LightProbes> {
 			static auto Of(const engine::scene::LightProbes &row) {
+				return std::array{row.Baked};
+			}
+		};
+		template <> struct Naming<engine::scene::ReflectionProbe> {
+			static auto Of(const engine::scene::ReflectionProbe &row) {
 				return std::array{row.Baked};
 			}
 		};
@@ -347,6 +353,7 @@ namespace client {
 			engine::effects::Texture,
 			engine::scene::WaterCaustics,
 			engine::scene::LightProbes,
+			engine::scene::ReflectionProbe,
 			engine::scene::TerrainPlanet>;
 
 		// The names of one world. A resource of it, and never saved: a loaded world

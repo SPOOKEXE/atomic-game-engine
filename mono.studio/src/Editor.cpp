@@ -702,6 +702,7 @@ namespace studio {
 		Viewers.resize(1 + extras);
 		Overlays.resize(1 + extras);
 		State->Adornments.resize(1 + extras);
+		State->Probes.resize(1 + extras);
 		GuiLists.resize(1 + extras);
 		GuiParticles.resize(1 + extras);
 		GuiRouterStoreIdentities.resize(1 + extras);

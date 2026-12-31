@@ -209,6 +209,7 @@ namespace engine::scene {
 		lighting.EnvironmentState = EnvironmentOf(store);
 		lighting.VolumeCount = ResolveVolumes(store, lighting.Volumes);
 		lighting.LightProbeCount = ResolveLightProbes(store, lighting.LightProbes);
+		lighting.ReflectionProbeCount = ResolveReflectionProbes(store, lighting.ReflectionProbes);
 		lighting.ShaderLensCount = ResolveShaderLenses(store, lighting.ShaderLenses);
 		lighting.WormholeCount = ResolveWormholes(store, lighting.Wormholes);
 		lighting.WormholeRiderCount = ResolveWormholeRiders(

@@ -1,6 +1,6 @@
 // What a viewport's `adornments` pass draws: every adornment instance of the
-// world on show, the diagnostic lines the editor adds to it, and the paint of
-// surface masks.
+// world on show, the diagnostic lines the editor adds to it, what baked probes
+// hold, and the paint of surface masks.
 //
 // Resolving is all that happens here. `render::AdornmentGeometry` keeps its rows
 // while nothing moved, and the pass uploads them only when they change.
@@ -14,6 +14,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
+#include <span>
 #include <studio/Editor.hpp>
 #include <studio/Viewports.hpp>
 #include <utility>
@@ -45,6 +46,7 @@ namespace studio {
 		}
 
 		engine::render::AdornmentGeometry &geometry = State->Adornments[viewport];
+		ProbeView &probes = State->Probes[viewport];
 		Universe->Enter(world, [&](engine::ecs::Store &store) {
 			const auto *drawList =
 				diagnostics.ShowLightInfluence ? store.Resource<engine::render::DrawList>() : nullptr;
@@ -63,8 +65,19 @@ namespace studio {
 			}
 			std::shared_ptr<const std::vector<engine::render::AdornmentFace>> faces;
 			ShowMaskPaint(viewport, store, view.CameraFrame.Position, lines, faces);
+			// What is selected is so in one world.
+			const bool here = world == SelectionWorld;
+			probes.Build(
+				store,
+				ShowProbes,
+				here ? std::span<const engine::ecs::Entity>(Selection)
+					 : std::span<const engine::ecs::Entity>{},
+				lines
+			);
 			geometry.Build(store, lines, std::move(faces));
 		});
+		view.LightProbeOrbs = probes.Lights;
+		view.ReflectionProbeOrbs = probes.Reflections;
 		view.Adornments = &geometry;
 	}
 }

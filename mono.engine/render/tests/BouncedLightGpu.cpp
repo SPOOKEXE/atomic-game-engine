@@ -226,6 +226,20 @@ TEST_CASE("probes light a room by what is behind the eye", "[render][gpu][bounce
 	CHECK(with < without * 0.4f);
 	CHECK(traced < without * 0.4f);
 
+	// The same box and the same probes said a quarter turn round keep the same light.
+	const core::CFrame straight = room.Middle;
+	const core::Vector3 size = room.Probes.Size;
+	room.Middle = core::CFrame(straight.Position, glm::angleAxis(RIGHT, glm::vec3(0, 1, 0)));
+	room.Probes.Size = {size.Z, size.Y, size.X};
+	(void)room.Bake("room-light-turned");
+	room.Place("room-light-turned");
+	const float turned = DisplayError(room.Shot("room-probes-turned"), baked);
+	INFO("apart by " << turned << " from the turned box");
+	CHECK(turned < without * 0.05f);
+	room.Middle = straight;
+	room.Probes.Size = size;
+	room.Place("room-light");
+
 	// A pale post goes from the open into the room, and is as bright all the way as rays say.
 	scene::DrawInstance &post = room.Add({0, 0, 0}, glm::quat(1, 0, 0, 0), {0.6f, 1.2f}, {0.8f, 0.8f, 0.8f});
 	room.View.Lighting.Direct = {0, 0, 0};

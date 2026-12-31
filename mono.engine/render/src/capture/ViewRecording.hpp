@@ -464,9 +464,13 @@ namespace engine::render {
 		// them. See `nodes/ReflectionNodes.cpp`.
 		bool RecordNodeScreenSpaceReflections(const graph::RunContext &context);
 		bool RecordNodeBouncedLight(const graph::RunContext &context);
-		// Whether nothing asks for bounced light in this view: neither the picture's own nor that
-		// of a baked box whose picture is there.
+		// Whether nothing asks for bounced light in this view: neither the picture's own, nor that
+		// of a baked box whose picture is there, nor a reflection that takes flat light's place.
 		bool BouncedLightIdle() const;
+		// Whether neither the screen nor a baked probe has a reflection to give.
+		bool ReflectionsIdle() const;
+		// Whether a baked `ReflectionProbe` of the world has its picture and this view may reflect.
+		bool ProbesReflect() const;
 		// The water of the view's world over the lit scene, and what an eye under
 		// it sees through. See `nodes/WaterNodes.cpp`.
 		bool RecordNodeWaterSimulate(const graph::RunContext &context);

@@ -141,6 +141,17 @@ namespace engine::scene {
 		return grid;
 	}
 
+	LightProbeState LightProbeStateOf(const core::CFrame &frame, const LightProbes &probes) {
+		return {
+			frame,
+			probes.Size,
+			ProbeGridOf(probes.Size, probes.Spacing).Counts,
+			probes.Intensity,
+			probes.Fade,
+			probes.Baked
+		};
+	}
+
 	size_t ResolveLightProbes(const ecs::Store &store, std::span<LightProbeState> out) {
 		struct Found {
 			LightProbeState State;
@@ -154,10 +165,10 @@ namespace engine::scene {
 			.Without<OutsideWorld>()
 			.Each([&](ecs::Entity entity, const LightProbes &probes, const Transform &place) {
 				if (!probes.Enabled || !probes.Baked.IsValid() || probes.Intensity <= 0.0f) return;
-				const ProbeGrid grid = ProbeGridOf(probes.Size, probes.Spacing);
+				const core::Vector3 apart = ProbeGridOf(probes.Size, probes.Spacing).Spacing;
 				found.push_back({
-					{place.Frame, probes.Size, grid.Counts, probes.Intensity, probes.Fade, probes.Baked},
-					std::max({grid.Spacing.X, grid.Spacing.Y, grid.Spacing.Z}),
+					LightProbeStateOf(place.Frame, probes),
+					std::max({apart.X, apart.Y, apart.Z}),
 					entity,
 				});
 			});

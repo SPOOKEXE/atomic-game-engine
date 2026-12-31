@@ -101,6 +101,9 @@ namespace engine::scene {
 		core::Name Baked;
 	};
 
+	// A box as it stands, baked or not.
+	LightProbeState LightProbeStateOf(const core::CFrame &frame, const LightProbes &probes);
+
 	inline constexpr size_t MAX_SCENE_LIGHT_PROBES = 16;
 
 	// The enabled boxes that have been baked, those with the closest probes first, so that a room

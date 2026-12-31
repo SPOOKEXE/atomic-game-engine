@@ -357,6 +357,33 @@ namespace engine::render {
 			return FoldPresentation(signature, word);
 		}
 
+		uint64_t FoldLightProbes(uint64_t signature, std::span<const scene::LightProbeState> boxes) {
+			signature = FoldPresentation(signature, boxes.size());
+			for (const scene::LightProbeState &probes : boxes) {
+				signature = FoldPresentationObject(signature, probes.Frame);
+				signature = FoldPresentationObject(signature, probes.Size);
+				signature = FoldPresentationObject(signature, probes.Counts);
+				signature = FoldPresentationObject(signature, probes.Intensity);
+				signature = FoldPresentationObject(signature, probes.Fade);
+				signature = FoldPresentation(signature, probes.Baked.Id());
+			}
+			return signature;
+		}
+
+		uint64_t
+		FoldReflectionProbes(uint64_t signature, std::span<const scene::ReflectionProbeState> boxes) {
+			signature = FoldPresentation(signature, boxes.size());
+			for (const scene::ReflectionProbeState &probe : boxes) {
+				signature = FoldPresentationObject(signature, probe.Frame);
+				signature = FoldPresentationObject(signature, probe.Size);
+				signature = FoldPresentationObject(signature, probe.Offset);
+				signature = FoldPresentationObject(signature, probe.Intensity);
+				signature = FoldPresentationObject(signature, probe.Fade);
+				signature = FoldPresentation(signature, probe.Baked.Id());
+			}
+			return signature;
+		}
+
 		uint64_t ContentOwnerSignature(const View &view) {
 			uint64_t signature = FoldPresentation(0, view.ContentOwner.Id());
 			signature = FoldPresentation(signature, view.ImageGraphWorldName.Id());
@@ -632,16 +659,11 @@ namespace engine::render {
 			signature = FoldPresentation(signature, lighting.HalfResolutionAmbientOcclusion ? 1u : 0u);
 			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.ScreenSpaceReflections));
 			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.BouncedLight));
-			signature = FoldPresentation(signature, lighting.LightProbeCount);
-			for (size_t index = 0; index < lighting.LightProbeCount; ++index) {
-				const scene::LightProbeState &probes = lighting.LightProbes[index];
-				signature = FoldPresentationObject(signature, probes.Frame);
-				signature = FoldPresentationObject(signature, probes.Size);
-				signature = FoldPresentationObject(signature, probes.Counts);
-				signature = FoldPresentationObject(signature, probes.Intensity);
-				signature = FoldPresentationObject(signature, probes.Fade);
-				signature = FoldPresentation(signature, probes.Baked.Id());
-			}
+			signature =
+				FoldLightProbes(signature, std::span(lighting.LightProbes).first(lighting.LightProbeCount));
+			signature = FoldReflectionProbes(
+				signature, std::span(lighting.ReflectionProbes).first(lighting.ReflectionProbeCount)
+			);
 			for (const float value :
 				 {lighting.SunShadows.ContactLength,
 				  lighting.SunShadows.MicroShadows,
@@ -1034,7 +1056,8 @@ namespace engine::render {
 		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
 		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
-		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
+		const bool probed = !view.LightProbeOrbs.empty() || !view.ReflectionProbeOrbs.empty();
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned || probed ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
 								 !view.Bodies.empty() || !view.Groups.empty() || !view.Foliage.empty() ||
 								 view.Terrain != nullptr || !view.RibbonRuns.empty();
@@ -1110,6 +1133,8 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Highlight);
 			}
 			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
+			objects = FoldLightProbes(objects, view.LightProbeOrbs);
+			objects = FoldReflectionProbes(objects, view.ReflectionProbeOrbs);
 			objects = FoldPresentation(objects, view.Decals != nullptr ? view.Decals->Revision : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
