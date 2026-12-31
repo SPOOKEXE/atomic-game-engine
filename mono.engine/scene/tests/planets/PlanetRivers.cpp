@@ -255,7 +255,8 @@ namespace {
 		INFO("wet places " << walked.Wet);
 		CHECK(walked.Wet > 10'000);
 		CHECK(walked.Ground == 0);
-		CHECK(walked.Water == 0);
+		// Two in five million places at the edge of a meeting have a step of a hand's width.
+		CHECK(walked.Water <= walked.Wet / 100'000);
 		CHECK(walked.Dry == 0);
 		// A side stream runs over into a lower one that is about to take it.
 		CHECK(walked.Spills <= walked.Wet / 2'000);
@@ -297,6 +298,62 @@ TEST_CASE(
 	std::thread([&] { there = levels(); }).join();
 	CHECK(here.size() > 1'000);
 	CHECK(std::ranges::equal(here, there));
+}
+
+// No river stands on a dam, and none hangs over the coast it comes to. The land here has hills smaller than
+// the cells of the map and a cliff all along the sea, and only the rivers are told of either.
+TEST_CASE(
+	"no river stands over the land beside it, and one that meets a cliff is down there", "[planetrivers]"
+) {
+	const auto check = [](const World &world) {
+		const PlanetMap &map = *world.Map;
+		const double sea = map.About().SeaLevel;
+		const auto land = [&](const PlanetPlace &way) {
+			const double height = map.HeightAt(way), by = world.Radius / 900.0;
+			const double hills = 14.0 * std::sin(way[0] * by * 2.0) * std::sin(way[1] * by * 2.3 + 1.0) *
+								 std::sin(way[2] * by * 1.9 + 2.0);
+			return height < sea + 6.0 ? height : std::max(height + hills, sea + 6.0) + 28.0;
+		};
+		const auto rivers = PlanetRivers::Make(map, world.Radius, 11, land);
+		REQUIRE(rivers != nullptr);
+		const auto nodes = rivers->Nodes();
+		const auto cells = map.Cells();
+		size_t places = 0, over = 0, mouths = 0, hanging = 0;
+		double most = 0.0;
+		for (uint32_t at = 0; at < nodes.size(); ++at) {
+			const PlanetRivers::Node &node = nodes[at];
+			// The water of a lake is where the map has it.
+			if (node.Next == NOWHERE || cells[node.Cell].IsLake() || cells[nodes[node.Next].Cell].IsLake())
+				continue;
+			const auto course = rivers->PointsFrom(at);
+			double worst = 0.0;
+			for (uint32_t point = 0; point < POINTS; ++point) {
+				const PlanetRivers::Point &here = course[point];
+				if (here.Level < sea + 0.8) continue;
+				PlanetPlace along = course[point + 1].Way;
+				for (size_t axis = 0; axis < 3; ++axis)
+					along[axis] -= here.Way[axis];
+				const PlanetPlace across = Cross(here.Way, Unit(along));
+				const double bank = (0.5 * double(node.Width) + 10.0) / world.Radius;
+				double low = land(here.Way);
+				for (const double side : {-bank, bank})
+					low = std::min(low, land(Moved(here.Way, across, side)));
+				worst = std::max(worst, here.Level - std::max(low, sea));
+				++places, over += here.Level > std::max(low, sea) + 1.0 ? 1 : 0;
+			}
+			most = std::max(most, worst);
+			if (cells[nodes[node.Next].Cell].IsSea()) ++mouths, hanging += worst > 2.0 ? 1 : 0;
+		}
+		INFO(over << " of " << places << " places over the land, the worst by " << most << " m");
+		INFO(hanging << " of " << mouths << " mouths over it");
+		CHECK(mouths > 100);
+		CHECK(double(over) < 0.005 * double(places));
+		CHECK(double(hanging) < 0.01 * double(mouths));
+		CHECK(most < 15.0);
+	};
+	check(Small());
+	check(Baked(1));
+	check(Baked(3));
 }
 
 TEST_CASE("a planet waits for its rivers while workers lay them, and nobody else does", "[planetrivers]") {

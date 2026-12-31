@@ -56,8 +56,8 @@ namespace engine::scene {
 		// Points of a river for each cell of the map it goes through.
 		static constexpr uint32_t POINTS = 16;
 		static constexpr uint32_t NOWHERE = ~uint32_t(0);
-		// Parts of a course that each fall as the land does.
-		static constexpr uint32_t LEVELS = 8;
+		// Parts of a course that each fall as the land does: one for each of its points.
+		static constexpr uint32_t LEVELS = POINTS;
 
 		// Where a river goes through a cell, or ends in one of the sea or of a lake.
 		struct Node {

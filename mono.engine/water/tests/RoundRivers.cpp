@@ -73,7 +73,12 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 				const double aside = river.Away + river.Half;
 				off = std::max(off, aside);
 				beside += aside > 0.3 * river.Half + 1.5 ? 1 : 0;
-				high += std::abs(double(at.Y) - river.Surface) > 0.1 ? 1 : 0;
+				// Its points are 300 m apart here, and two metres further down the river between them is no
+				// fault. Where it falls that is one of height.
+				const double steep =
+					std::abs(double(section.Along.Y)) /
+					std::max(std::hypot(double(section.Along.X), double(section.Along.Z)), 0.01);
+				high += std::abs(double(at.Y) - river.Surface) > 0.1 + 2.0 * steep ? 1 : 0;
 				wrong += double(section.HalfWidth) < river.Half - 0.05 ? 1 : 0;
 			}
 		for (const RiverStretch &stretch : channels.Stretches())

@@ -14,6 +14,7 @@
 #include <bit>
 #include <cmath>
 #include <numbers>
+#include <ranges>
 #include <utility>
 
 namespace engine::scene {
@@ -42,6 +43,16 @@ namespace engine::scene {
 			return Plus(Plus(middle, middle, 1.0), from, -1.0);
 		}
 
+		// Metres that the land beside a course may be lower than in the middle of it where nobody looks, and
+		// that land with a cliff in it may lie over the sea.
+		constexpr float UNSEEN_LAND = 12.0f;
+		constexpr double COAST = 90.0;
+		// Where to look: the share of the way to the next point, and how many banks aside. All of them by the
+		// sea. Elsewhere the first, and at every other point the two after it, does for land without a cliff.
+		constexpr std::array<std::array<double, 2>, 7> BESIDE_COURSE{
+			{{0.5, -1.0}, {0.5, 1.0}, {0.0, 0.0}, {0.0, -1.0}, {0.0, 1.0}, {0.33, 0.0}, {0.67, 0.0}}
+		};
+
 		// As wide and deep as rivers of this flow are where they run full: Moody and Troutman 2002,
 		// "Characterization of the spatial variability of channel morphology".
 		double WidthOf(double flow) {
@@ -59,6 +70,8 @@ namespace engine::scene {
 		uint64_t Of = 0;
 		uint32_t Node = NOWHERE;
 		// Of `POINTS + 1`, with one before and one after.
+		// Metres its water rises in one behind its first point, where another comes down to it.
+		double Climbs = 0.0;
 		std::array<PlanetPlace, POINTS + 3> At{};
 		std::array<double, POINTS + 1> Level{}, Width{}, Depth{}, Speed{};
 		PlanetPlace Middle{};
@@ -283,21 +296,31 @@ namespace engine::scene {
 			}
 		}
 
-		// What the land is where they go. The map does not know how it falls inside its cells, nor where
-		// it is low, and a river over either would run on a dam.
+		// What the land is where they go, half a metre less, by the part of a course that begins there. The
+		// map does not know how it falls inside its cells, nor where it is low, and a river over either would
+		// run on a dam. Every other one is asked, and those between where it matters, further down.
 		std::vector<std::array<float, LEVELS>> lies(nodes.size());
 		parallel::Jobs::For(nodes.size(), 128, [&](size_t begin, size_t end) {
 			Course course;
 			for (size_t at = begin; at < end; ++at) {
-				lies[at][0] = float(land(nodes[at].Way) - 0.5);
+				std::array<float, LEVELS> &here = lies[at];
+				here[0] = float(land(nodes[at].Way) - 0.5);
 				if (nodes[at].Next == NOWHERE) continue;
 				made->Trace(uint32_t(at), course);
-				for (uint32_t level = 1; level < LEVELS; ++level)
-					lies[at][level] = float(
-						land(Unit(Plus(course.At[level * POINTS / LEVELS + 1], nodes[at].Way, radius))) - 0.5
-					);
+				for (uint32_t part = 2; part < LEVELS; part += 2)
+					here[part] = float(land(Unit(Plus(course.At[part + 1], nodes[at].Way, radius))) - 0.5);
 			}
 		});
+		// How the land goes on after each course.
+		std::vector<float> starts(nodes.size());
+		for (size_t at = 0; at < nodes.size(); ++at)
+			starts[at] = lies[at][0];
+		for (size_t at = 0; at < nodes.size(); ++at)
+			if (nodes[at].Next != NOWHERE)
+				for (uint32_t part = 1; part < LEVELS; part += 2)
+					lies[at][part] =
+						0.5f * (lies[at][part - 1] +
+								(part + 1 < LEVELS ? lies[at][part + 1] : starts[nodes[at].Next]));
 
 		// No river reaches further than a cell, so whoever is near one is in or beside a cell it runs
 		// through.
@@ -358,7 +381,9 @@ namespace engine::scene {
 			return float(std::min(0.4 + 5.0 * std::sqrt(steep), std::sqrt(9.81 * double(here.Depth))));
 		};
 		// From where they end upwards.
+		std::vector<uint32_t> upwards;
 		const auto fall = [&] {
+			upwards.clear();
 			std::vector<uint32_t> open;
 			std::vector<uint8_t> known(nodes.size());
 			for (uint32_t from = 0; from < nodes.size(); ++from) {
@@ -376,6 +401,7 @@ namespace engine::scene {
 					open.pop_back();
 					if (known[at] == 2) continue;
 					known[at] = 2;
+					upwards.push_back(at);
 					const PlanetCell &cell = cells[here.Cell];
 					const double level = surface(cell);
 					if (here.Next == NOWHERE || still(cell)) {
@@ -397,8 +423,15 @@ namespace engine::scene {
 					here.Level = std::max(low, end);
 					here.Ends = end;
 					float on = here.Level;
+					// The sea begins where the land ends and not where the course does. A river is down
+					// there, or what is left of its way would hang over the coast.
+					uint32_t parts = LEVELS;
+					if (cells[next.Cell].IsSea())
+						for (parts = 1; parts < LEVELS && lies[at][parts] > end;)
+							++parts;
 					for (uint32_t part = 1; part < LEVELS; ++part) {
-						const float evenly = here.Level + (end - here.Level) * float(part) / float(LEVELS);
+						const float evenly =
+							here.Level + (end - here.Level) * float(std::min(part, parts)) / float(parts);
 						on = std::max(std::min({on, evenly, lies[at][part]}), end);
 						const float share = (on - end) / std::max(here.Level - end, 1.0e-3f);
 						here.Down[part - 1] = uint8_t(std::clamp(share, 0.0f, 1.0f) * 255.0f);
@@ -422,21 +455,67 @@ namespace engine::scene {
 		parallel::Jobs::For(nodes.size(), 128, [&](size_t begin, size_t end) {
 			Course course;
 			for (size_t at = begin; at < end; ++at) {
-				if (comes[at] == 0) continue;
-				made->Trace(uint32_t(at), course);
+				const Node &here = nodes[at];
+				if (here.Next == NOWHERE) continue;
+				bool traced = false;
+				const auto trace = [&] {
+					if (!std::exchange(traced, true)) made->Trace(uint32_t(at), course);
+				};
+				const auto wayAt = [&](const PlanetPlace &place) {
+					return Unit(Plus(place, here.Way, radius));
+				};
+				std::array<float, LEVELS> &lie = lies[at];
+				if (comes[at] != 0)
+					for (uint32_t part = 0; part < LEVELS; ++part) {
+						trace();
+						const PlanetPlace way = wayAt(course.At[part + 1]);
+						double low = double(lie[part]) + 0.5;
+						made->EachNear(way, map.CellAt(way), made->Widest, [&](const Near &near) {
+							if (near.Node == at) return;
+							const double out = detail::Step(0.0, 1.0, std::max(near.Away, 0.0) / near.Reach);
+							low = std::min(low, near.Surface + 0.1 + std::max(low - near.Surface, 0.0) * out);
+						});
+						lie[part] = float(low - 0.5);
+					}
+				// Each part goes no higher than the lowest land on its way, that beside its water too. Most
+				// rivers lie so deep in their valley that nobody has to look.
+				float steps = 0.0f;
+				for (uint32_t part = 1; part < LEVELS; ++part)
+					steps = std::max(steps, std::abs(lie[part] - lie[part - 1]));
+				const float beside = std::min(1.0f + 1.5f * steps, UNSEEN_LAND);
 				for (uint32_t part = 0; part < LEVELS; ++part) {
-					const PlanetPlace way =
-						Unit(Plus(course.At[part * POINTS / LEVELS + 1], nodes[at].Way, radius));
-					double low = double(lies[at][part]) + 0.5;
-					made->EachNear(way, map.CellAt(way), made->Widest, [&](const Near &near) {
-						if (near.Node == at) return;
-						const double out = detail::Step(0.0, 1.0, std::max(near.Away, 0.0) / near.Reach);
-						low = std::min(low, near.Surface + 0.1 + std::max(low - near.Surface, 0.0) * out);
-					});
-					lies[at][part] = float(low - 0.5);
+					const float ahead = part + 1 < LEVELS ? lie[part + 1] : starts[here.Next];
+					// A cliff may lie anywhere between two places. There are none but by the sea.
+					const bool coast = double(std::min(lie[part], ahead)) < made->Sea + COAST;
+					const float unseen = coast ? std::abs(ahead - lie[part]) : 0.0f;
+					float &low = lie[part];
+					low = std::min(low, ahead);
+					const auto level = float(made->LevelAt(uint32_t(at), double(part) / LEVELS));
+					// Nor does one that is down already go any lower.
+					if (level < low - unseen - beside || level < here.Floor + 0.01f) continue;
+					trace();
+					const PlanetPlace &from = course.At[part + 1], &to = course.At[part + 2];
+					const PlanetPlace aside = Unit(Cross(here.Way, Off(to, from)));
+					const double bank = 0.5 * course.Width[part] + 10.0;
+					const auto places = std::span(BESIDE_COURSE);
+					for (const auto &[share, side] :
+						 coast ? places : places.subspan(part % 2, 1 + part % 2)) {
+						const PlanetPlace on = Plus(from, Off(to, from), share);
+						low = std::min(low, float(land(wayAt(Plus(on, aside, side * bank))) - 0.5));
+					}
 				}
 			}
 		});
+		// Where the land is lower than what comes after it, water cuts through that and does not stand on a
+		// dam.
+		for (const uint32_t at : upwards | std::views::reverse) {
+			const Node &here = nodes[at];
+			if (here.Next == NOWHERE || still(cells[here.Cell])) continue;
+			const float low = *std::ranges::min_element(lies[at]) + 0.6f;
+			const auto part = std::min(uint32_t(double(here.There) * LEVELS), LEVELS - 1);
+			float &on = here.Into != NOWHERE ? lies[here.Into][part] : lies[here.Next][0];
+			on = std::min(on, low);
+		}
 		fall();
 
 		// As far as the land round a lake knows of it.
@@ -634,18 +713,27 @@ namespace engine::scene {
 		// One that runs into a larger one is as high as that from its edge on.
 		const Node &larger = Held[here.Into != NOWHERE ? here.Into : here.Next];
 		const double wide = 2.0 * double(larger.Width + here.Width) / (double(here.End) * Cell);
-		return 1.0 - std::min(wide, 0.5);
+		// At one of its points, or it would be down only at the next.
+		return std::floor((1.0 - std::min(wide, 0.5)) * POINTS) / POINTS;
 	}
 
 	double PlanetRivers::LevelAt(uint32_t node, double share) const {
 		const Node &here = Held[node];
-		const double at = std::min(share / FallsOf(node), 1.0) * LEVELS;
-		const auto part = std::min(uint32_t(at), LEVELS - 1);
+		const double falls = FallsOf(node);
 		const auto left = [&](uint32_t point) {
-			return point == 0 ? 1.0 : point == LEVELS ? 0.0 : here.Down[point - 1] * (1.0 / 255.0);
+			const double at = std::min(double(point) / (falls * POINTS), 1.0) * LEVELS;
+			const auto part = std::min(uint32_t(at), LEVELS - 1);
+			const auto down = [&](uint32_t level) {
+				return level == 0 ? 1.0 : level == LEVELS ? 0.0 : here.Down[level - 1] * (1.0 / 255.0);
+			};
+			return detail::Mix(down(part), down(part + 1), at - part);
 		};
+		// Straight from point to point, as its water is drawn. Where it falls steeply the bed would come
+		// through that otherwise.
+		const double at = std::clamp(share, 0.0, 1.0) * POINTS;
+		const auto point = std::min(uint32_t(at), POINTS - 1);
 		return detail::Mix(
-			double(here.Ends), double(here.Level), detail::Mix(left(part), left(part + 1), at - part)
+			double(here.Ends), double(here.Level), detail::Mix(left(point), left(point + 1), at - point)
 		);
 	}
 
@@ -727,6 +815,10 @@ namespace engine::scene {
 		out.At[POINTS + 2] = next.Main == from && here.Into == NOWHERE && next.Next != NOWHERE
 								 ? lay(here.Next, double(next.End) / POINTS)
 								 : Past(out.At[POINTS + 1], out.At[POINTS]);
+		out.Climbs =
+			here.Main == NOWHERE
+				? 0.0
+				: std::max(LevelAt(here.Main, 1.0 - 1.0 / POINTS) - double(here.Level), 0.0) * POINTS / Cell;
 		out.Bulge = 0.0;
 		out.Middle = out.At[POINTS / 2 + 1];
 		out.Round = 0.0;
@@ -800,6 +892,18 @@ namespace engine::scene {
 			}
 			if (least > 0.5 * std::max(course.Width.front(), course.Width.back()) + within + course.Bulge)
 				continue;
+			// Behind its first point the land is as high as the river that comes down to it there. The valley
+			// of a steep one would dig away what holds that otherwise.
+			double behind = 0.0;
+			if (course.Climbs > 0.0 && share[0] <= 0.0) {
+				const PlanetPlace along = Off(course.At[2], course.At[1]);
+				behind = -Dot(Off(at, course.At[1]), along) / std::sqrt(std::max(Dot(along, along), 1.0e-9)) *
+						 course.Climbs;
+			}
+			const auto levelOn = [&](uint32_t piece, double t) {
+				return detail::Mix(course.Level[piece], course.Level[piece + 1], t) +
+					   (piece == 0 ? behind : 0.0);
+			};
 			Near best{};
 			double nearest = 1.0e300, nearReach = 0.0;
 			// How far the place counts as off the river as a whole, and not beside its water.
@@ -859,7 +963,7 @@ namespace engine::scene {
 					best.Away = far - best.Half;
 					best.Spare = best.Half * (1.0 / narrow - 1.0);
 					best.Narrow = narrow;
-					best.Surface = detail::Mix(course.Level[piece], course.Level[piece + 1], t);
+					best.Surface = levelOn(piece, t);
 					best.Depth = detail::Mix(course.Depth[piece], course.Depth[piece + 1], t);
 					best.Speed = detail::Mix(course.Speed[piece], course.Speed[piece + 1], t);
 					nearReach = detail::Mix(course.Reaches[0], course.Reaches[1], (piece + t) / POINTS);
@@ -882,7 +986,7 @@ namespace engine::scene {
 					if (away[piece] < away[closest]) closest = piece;
 					const double much = weight * weight, t = share[piece];
 					sum += much, off += much * away[piece];
-					level += much * detail::Mix(course.Level[piece], course.Level[piece + 1], t);
+					level += much * levelOn(piece, t);
 					half += much * detail::Mix(course.Width[piece], course.Width[piece + 1], t);
 					reach += much * (piece + t);
 				}
