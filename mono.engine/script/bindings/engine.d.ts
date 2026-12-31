@@ -2960,8 +2960,6 @@ declare interface Instance {
 	readonly DidLoop: AnimationTrackSignal;
 	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
-	SetPoints(points: Vector3[]): void;
-	GetPoints(): Vector3[];
 	GetParticleUVs(): Vector3[];
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
@@ -3404,6 +3402,7 @@ declare interface Material extends Instance {
 
 declare interface Humanoid extends Instance {
 	AutoRotate: boolean;
+	CanSwim: boolean;
 	Enabled: boolean;
 	readonly ExternalVelocity: Vector3;
 	readonly GroundNormal: Vector3;
@@ -3420,6 +3419,7 @@ declare interface Humanoid extends Instance {
 	RootPart: Instance;
 	readonly SimulationTier: string;
 	StepHeight: number;
+	SwimSpeed: number;
 	WalkSpeed: number;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
 	GetState(): string;
@@ -4258,6 +4258,8 @@ declare interface ClothStrand extends Instance {
 	WorldInertia: number;
 	WorldRotationLimit: number;
 	WorldSpeedLimit: number;
+	SetPoints(points: Vector3[]): void;
+	GetPoints(): Vector3[];
 }
 
 declare interface Tension extends Instance {

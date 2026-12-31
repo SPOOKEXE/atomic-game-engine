@@ -1027,6 +1027,7 @@
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Humanoid"],
 			"properties": [
 				{"name": "AutoRotate", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "CanSwim", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "ExternalVelocity", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
@@ -1048,6 +1049,7 @@
 				{"name": "RootPart", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "SimulationTier", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.CharacterFidelity"], "writes": []},
 				{"name": "StepHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "SwimSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "WalkSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]}
 			]
 		},

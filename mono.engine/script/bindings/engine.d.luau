@@ -3255,8 +3255,6 @@ declare extern type Instance with
 	DidLoop: AnimationTrackSignal
 	Stopped: AnimationTrackSignal
 	function GetParticles(self): { Vector3 }
-	function SetPoints(self, points: { Vector3 }): ()
-	function GetPoints(self): { Vector3 }
 	function GetParticleUVs(self): { Vector3 }
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
@@ -3741,6 +3739,7 @@ end
 
 declare extern type Humanoid extends Instance with
 	AutoRotate: boolean
+	CanSwim: boolean
 	Enabled: boolean
 	read ExternalVelocity: Vector3
 	read GroundNormal: Vector3
@@ -3757,6 +3756,7 @@ declare extern type Humanoid extends Instance with
 	RootPart: Instance
 	read SimulationTier: string
 	StepHeight: number
+	SwimSpeed: number
 	WalkSpeed: number
 	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
 	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
@@ -4617,6 +4617,8 @@ declare extern type ClothStrand extends Instance with
 	WorldInertia: number
 	WorldRotationLimit: number
 	WorldSpeedLimit: number
+	function SetPoints(self, points: { Vector3 }): ()
+	function GetPoints(self): { Vector3 }
 end
 
 declare extern type Tension extends Instance with

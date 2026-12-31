@@ -2837,6 +2837,10 @@
 					"description": "Turns the body to face where it walks.",
 					"default": "true"
 				},
+				"CanSwim": {
+					"description": "Whether the character swims where water reaches its chest; false walks on the ground under it.",
+					"default": "true"
+				},
 				"Enabled": {
 					"description": "Whether the controller may move the character.",
 					"default": "true"
@@ -2899,6 +2903,10 @@
 				"StepHeight": {
 					"description": "Tallest ledge walked up without jumping, in metres.",
 					"default": "1"
+				},
+				"SwimSpeed": {
+					"description": "Swimming speed in metres per second; 0 swims at half of WalkSpeed.",
+					"default": "0"
 				},
 				"WalkSpeed": {
 					"description": "Walking speed in metres per second.",

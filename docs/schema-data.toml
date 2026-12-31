@@ -9,14 +9,14 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 567
-classes = 275
-properties = 5937
-enums = 157
-functions = 356
+components = 573
+classes = 276
+properties = 5974
+enums = 158
+functions = 360
 
 services = 30
-service_methods = 349
+service_methods = 350
 service_properties = 14
 service_signals = 49
 
@@ -311,7 +311,7 @@ described = false
 ["components"."effects.InterfaceParticles"]
 name = "effects.InterfaceParticles"
 kind = "Data"
-size = 680
+size = 736
 alignment = 8
 trivial = false
 serialisable = true
@@ -347,7 +347,7 @@ described = false
 ["components"."effects.ParticleSystem"]
 name = "effects.ParticleSystem"
 kind = "Data"
-size = 584
+size = 640
 alignment = 8
 trivial = false
 serialisable = true
@@ -1655,7 +1655,7 @@ described = false
 ["components"."physics.PhysicsWorld"]
 name = "physics.PhysicsWorld"
 kind = "Data"
-size = 6504
+size = 6512
 alignment = 8
 trivial = false
 serialisable = true
@@ -1964,6 +1964,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.AwaitsGround"]
+name = "scene.AwaitsGround"
+kind = "Tag"
+size = 0
+alignment = 1
+trivial = true
+serialisable = false
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.AwakeWorld"]
 name = "scene.AwakeWorld"
 kind = "Data"
@@ -2164,6 +2176,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.CameraGround"]
+name = "scene.CameraGround"
+kind = "Data"
+size = 16
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -2828,6 +2852,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.EditsAround"]
+name = "scene.EditsAround"
+kind = "Data"
+size = 20
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.EyeWorld"]
 name = "scene.EyeWorld"
 kind = "Data"
@@ -2908,6 +2944,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.FarWoodsShown"]
+name = "scene.FarWoodsShown"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -3119,7 +3167,7 @@ described = false
 ["components"."scene.Humanoid"]
 name = "scene.Humanoid"
 kind = "Data"
-size = 96
+size = 104
 alignment = 8
 trivial = true
 serialisable = true
@@ -3971,7 +4019,7 @@ described = false
 ["components"."scene.PlanetMaps"]
 name = "scene.PlanetMaps"
 kind = "Data"
-size = 24
+size = 80
 alignment = 8
 trivial = false
 serialisable = true
@@ -5279,7 +5327,7 @@ described = false
 ["components"."scene.TerrainGathered"]
 name = "scene.TerrainGathered"
 kind = "Data"
-size = 112
+size = 16
 alignment = 8
 trivial = false
 serialisable = true
@@ -5291,7 +5339,7 @@ described = false
 ["components"."scene.TerrainHeights"]
 name = "scene.TerrainHeights"
 kind = "Data"
-size = 136
+size = 160
 alignment = 8
 trivial = false
 serialisable = true
@@ -5312,12 +5360,36 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.TerrainLateEdits"]
+name = "scene.TerrainLateEdits"
+kind = "Data"
+size = 232
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.TerrainLayer"]
 name = "scene.TerrainLayer"
 kind = "Data"
-size = 100
+size = 132
 alignment = 4
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TerrainPack"]
+name = "scene.TerrainPack"
+kind = "Data"
+size = 64
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -5339,7 +5411,7 @@ described = false
 ["components"."scene.TerrainPlanet"]
 name = "scene.TerrainPlanet"
 kind = "Data"
-size = 56
+size = 60
 alignment = 4
 trivial = true
 serialisable = true
@@ -5351,7 +5423,7 @@ described = false
 ["components"."scene.TerrainRegion"]
 name = "scene.TerrainRegion"
 kind = "Data"
-size = 224
+size = 240
 alignment = 8
 trivial = false
 serialisable = true
@@ -5363,7 +5435,7 @@ described = false
 ["components"."scene.TerrainRivers"]
 name = "scene.TerrainRivers"
 kind = "Data"
-size = 96
+size = 192
 alignment = 8
 trivial = false
 serialisable = true
@@ -6599,7 +6671,7 @@ described = false
 ["components"."vegetation.VegetationLayer"]
 name = "vegetation.VegetationLayer"
 kind = "Data"
-size = 176
+size = 184
 alignment = 8
 trivial = false
 serialisable = true
@@ -6695,7 +6767,7 @@ described = false
 ["components"."water.State"]
 name = "water.State"
 kind = "Data"
-size = 224
+size = 240
 alignment = 8
 trivial = false
 serialisable = true
@@ -11529,7 +11601,7 @@ name = "Camera"
 creatable = true
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 31
+property_count = 35
 
 ["classes"."Camera"."properties"."Parent"]
 name = "Parent"
@@ -11796,6 +11868,54 @@ predicted_writable = false
 scriptable = true
 nullable = false
 reads = ["scene.Camera"]
+writes = []
+
+["classes"."Camera"."properties"."GroundReady"]
+name = "GroundReady"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."Camera"."properties"."GroundFineWithin"]
+name = "GroundFineWithin"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."Camera"."properties"."GroundChunks"]
+name = "GroundChunks"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."Camera"."properties"."GroundChunksWaiting"]
+name = "GroundChunksWaiting"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
 writes = []
 
 ["classes"."Camera"."properties"."NearPlaneZ"]
@@ -26259,7 +26379,7 @@ name = "Humanoid"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Humanoid"]
-property_count = 23
+property_count = 25
 
 ["classes"."Humanoid"."properties"."Parent"]
 name = "Parent"
@@ -26373,6 +26493,30 @@ writes = []
 name = "WalkSpeed"
 type = "Float"
 value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Humanoid"]
+writes = ["scene.Humanoid"]
+
+["classes"."Humanoid"."properties"."SwimSpeed"]
+name = "SwimSpeed"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Humanoid"]
+writes = ["scene.Humanoid"]
+
+["classes"."Humanoid"."properties"."CanSwim"]
+name = "CanSwim"
+type = "Bool"
+value_size = 1
 kind = "Field"
 writable = true
 predicted_writable = false
@@ -30705,7 +30849,7 @@ writes = ["scene.PostProcessing"]
 
 ["classes"."Lighting"."properties"."RenderingProfile"]
 name = "RenderingProfile"
-type = "Name"
+type = "Enum"
 value_size = 4
 kind = "Computed"
 writable = true
@@ -30714,6 +30858,7 @@ scriptable = true
 nullable = false
 reads = ["scene.RenderingProfileSettings"]
 writes = ["scene.RenderingProfileSettings"]
+enum = "RenderingProfile"
 
 ["classes"."Lighting"."properties"."AmbientOcclusionQuality"]
 name = "AmbientOcclusionQuality"
@@ -47137,7 +47282,7 @@ name = "RenderCamera"
 creatable = true
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.RenderCamera", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 36
+property_count = 40
 
 ["classes"."RenderCamera"."properties"."Parent"]
 name = "Parent"
@@ -47404,6 +47549,54 @@ predicted_writable = false
 scriptable = true
 nullable = false
 reads = ["scene.Camera"]
+writes = []
+
+["classes"."RenderCamera"."properties"."GroundReady"]
+name = "GroundReady"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."RenderCamera"."properties"."GroundFineWithin"]
+name = "GroundFineWithin"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."RenderCamera"."properties"."GroundChunks"]
+name = "GroundChunks"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."RenderCamera"."properties"."GroundChunksWaiting"]
+name = "GroundChunksWaiting"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
 writes = []
 
 ["classes"."RenderCamera"."properties"."NearPlaneZ"]
@@ -57427,7 +57620,7 @@ name = "SurfaceCamera"
 creatable = true
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.SurfaceCamera", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 37
+property_count = 41
 
 ["classes"."SurfaceCamera"."properties"."Parent"]
 name = "Parent"
@@ -57694,6 +57887,54 @@ predicted_writable = false
 scriptable = true
 nullable = false
 reads = ["scene.Camera"]
+writes = []
+
+["classes"."SurfaceCamera"."properties"."GroundReady"]
+name = "GroundReady"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."SurfaceCamera"."properties"."GroundFineWithin"]
+name = "GroundFineWithin"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."SurfaceCamera"."properties"."GroundChunks"]
+name = "GroundChunks"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."SurfaceCamera"."properties"."GroundChunksWaiting"]
+name = "GroundChunksWaiting"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
 writes = []
 
 ["classes"."SurfaceCamera"."properties"."NearPlaneZ"]
@@ -60668,7 +60909,7 @@ name = "TerrainLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainLayer"]
-property_count = 27
+property_count = 35
 
 ["classes"."TerrainLayer"."properties"."Parent"]
 name = "Parent"
@@ -60982,6 +61223,102 @@ nullable = false
 reads = ["scene.TerrainLayer"]
 writes = ["scene.TerrainLayer"]
 
+["classes"."TerrainLayer"."properties"."MinimumTemperature"]
+name = "MinimumTemperature"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaximumTemperature"]
+name = "MaximumTemperature"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."TemperatureBlend"]
+name = "TemperatureBlend"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MinimumMoisture"]
+name = "MinimumMoisture"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaximumMoisture"]
+name = "MaximumMoisture"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MoistureBlend"]
+name = "MoistureBlend"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MinimumRock"]
+name = "MinimumRock"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainLayer"."properties"."MaximumRock"]
+name = "MaximumRock"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainLayer"]
+writes = ["scene.TerrainLayer"]
+
 ["classes"."TerrainLayer"."properties"."Grows"]
 name = "Grows"
 type = "Bool"
@@ -60993,6 +61330,85 @@ scriptable = true
 nullable = false
 reads = ["scene.TerrainLayer"]
 writes = ["scene.TerrainLayer"]
+
+["classes"."TerrainPack"]
+name = "TerrainPack"
+creatable = false
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainPack"]
+property_count = 6
+
+["classes"."TerrainPack"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."TerrainPack"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."TerrainPack"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."TerrainPack"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."TerrainPack"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."TerrainPack"."properties"."Regions"]
+name = "Regions"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.TerrainPack"]
+writes = ["scene.TerrainPack"]
 
 ["classes"."TerrainPad"]
 name = "TerrainPad"
@@ -61162,7 +61578,7 @@ name = "TerrainPlanet"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainPlanet"]
-property_count = 18
+property_count = 19
 
 ["classes"."TerrainPlanet"."properties"."Parent"]
 name = "Parent"
@@ -61298,6 +61714,18 @@ writes = ["scene.TerrainPlanet"]
 
 ["classes"."TerrainPlanet"."properties"."Relief"]
 name = "Relief"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Craters"]
+name = "Craters"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -70253,7 +70681,7 @@ name = "VegetationLayer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "vegetation.VegetationLayer", "vegetation.VegetationClearings"]
-property_count = 36
+property_count = 38
 
 ["classes"."VegetationLayer"."properties"."Parent"]
 name = "Parent"
@@ -70343,6 +70771,30 @@ writes = ["vegetation.VegetationLayer"]
 name = "Species"
 type = "String"
 value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Invented"]
+name = "Invented"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."Strangeness"]
+name = "Strangeness"
+type = "Float"
+value_size = 4
 kind = "Field"
 writable = true
 predicted_writable = false
@@ -78657,7 +79109,7 @@ name = "Workspace"
 creatable = false
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Service"]
-property_count = 30
+property_count = 32
 
 ["classes"."Workspace"."properties"."Parent"]
 name = "Parent"
@@ -79050,7 +79502,7 @@ name = "WorldCamera"
 creatable = false
 inherits = "Camera"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
-property_count = 31
+property_count = 35
 
 ["classes"."WorldCamera"."properties"."Parent"]
 name = "Parent"
@@ -79317,6 +79769,54 @@ predicted_writable = false
 scriptable = true
 nullable = false
 reads = ["scene.Camera"]
+writes = []
+
+["classes"."WorldCamera"."properties"."GroundReady"]
+name = "GroundReady"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."WorldCamera"."properties"."GroundFineWithin"]
+name = "GroundFineWithin"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."WorldCamera"."properties"."GroundChunks"]
+name = "GroundChunks"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
+writes = []
+
+["classes"."WorldCamera"."properties"."GroundChunksWaiting"]
+name = "GroundChunksWaiting"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CameraGround"]
 writes = []
 
 ["classes"."WorldCamera"."properties"."NearPlaneZ"]
@@ -81362,6 +81862,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetBiomeAt"]
+name = "GetBiomeAt"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetBoneInterpolations"]
 name = "GetBoneInterpolations"
 owner = "Instance"
@@ -81532,6 +82039,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetDriver"]
 name = "GetDriver"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetEditedRegions"]
+name = "GetEditedRegions"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -82330,6 +82844,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."ReadImage"]
 name = "ReadImage"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."ReadRegion"]
+name = "ReadRegion"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -83205,6 +83726,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."WritePoints"]
 name = "WritePoints"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."WriteRegion"]
+name = "WriteRegion"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -85453,7 +85981,7 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["world"]
 surface = true
-method_count = 16
+method_count = 17
 property_count = 0
 signal_count = 3
 
@@ -85469,6 +85997,11 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."VegetationService"."methods"."GetRecipe"]
 name = "GetRecipe"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."InventRecipe"]
+name = "InventRecipe"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
@@ -85991,6 +86524,10 @@ items = ["None", "Temporal", "FSR1", "FSR2"]
 ["enums"."RenderPriority"]
 name = "RenderPriority"
 items = ["First", "Input", "Camera", "Character", "Last"]
+
+["enums"."RenderingProfile"]
+name = "RenderingProfile"
+items = ["WorldSetting", "Default2D", "DefaultOrthographic", "DefaultPBR", "DefaultPseudo3D", "PathTraced", "RasterUpscaled", "RayTracedPerformance", "RayTracedQuality"]
 
 ["enums"."ResamplerMode"]
 name = "ResamplerMode"

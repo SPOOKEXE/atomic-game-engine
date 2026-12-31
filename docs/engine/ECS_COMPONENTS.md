@@ -192,7 +192,7 @@ state until v0.19.
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | yes | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsRootWorlds` | 72 | 8 | yes | . | . | . | yes | Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, contacts, solver arrays, joint anchors and work budget, apart from Workspace's. |
 | `physics.PhysicsWorkBudget` | 208 | 8 | yes | . | . | . | yes | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
-| `physics.PhysicsWorld` | 6504 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
+| `physics.PhysicsWorld` | 6512 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
 | `physics.ReportedPose` | 32 | 8 | yes | . | . | . | yes | On a `RagdollController`: where the machine of the player whose character it is last had each limb's bone in the rig, so the character goes limp from that pose and not from rest. Server only, never saved and never sent. |
 | `physics.observation-log` | 88 | 8 | yes | . | . | . | yes | Per-world bounded log of what each physics stage did, one record per stage, root and step. Empty until a host turns the physics hook family on. |
 
@@ -238,7 +238,7 @@ state until v0.19.
 | `scene.AuroraEffect` | 44 | 4 | yes | yes | . | . | . | On a child of `Lighting`: the curtains of aurora the sky pass draws behind the clouds, with brightness, cover, speed, seed and the colours of foot and top. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
 | `scene.AutomationState` | 200 | 8 | yes | . | . | . | yes | Resource: the emulated input a world's scripts asked for and have not been fed yet, and what it holds down. The host feeds it to its input adapter. Never saved or sent. |
-| `scene.AwaitsGround` | 0 | 1 | . | . | . | . | . | Tag on a body or character that is held, with `scene.Suspended`, because a planet beside it still waits for its map. Never sent. |
+| `scene.AwaitsGround` | 0 | 1 | . | . | . | . | . | Tag on a body or character that is held, with `scene.Suspended`, because a planet beside it still waits for its map, or the ground beside it for its edits. Never sent. |
 | `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
 | `scene.BakedShader` | 4 | 4 | yes | . | . | . | . | Optional row on a `MaterialGraph`: the `.ashader` asset its used shaders were baked into. A client asks for the asset and installs its words where the text still matches, and compiles where it does not. |
 | `scene.BloomEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold and spread radius. |
@@ -312,6 +312,7 @@ state until v0.19.
 | `scene.EditableMesh` | 272 | 8 | yes | . | . | . | . | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision. |
 | `scene.EditableMeshCollision` | 24 | 8 | yes | . | . | . | yes | Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so a mesh a script is still editing is baked once per change and not once per tick. |
 | `scene.EditableMeshFit` | 24 | 4 | yes | . | . | . | . | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine. |
+| `scene.EditsAround` | 20 | 4 | yes | yes | . | . | . | On the root of a character whose player looks on from another machine: how many edited regions of a planet's ground that machine must have round it before it moves the character by itself. Written by the host, sent with the pose. |
 | `scene.EyeWorld` | 16 | 8 | . | . | yes | . | yes | The far world the active camera's eye is in after it left through a cross-world mouth, there only while it is away. |
 | `scene.FaceBlends` | 56 | 8 | yes | . | . | . | yes | How far each shape of each face has come in, between frames; never saved. |
 | `scene.FaceController` | 36 | 4 | yes | . | yes | . | . | On a `FaceController` under a part: its expression, mouth shape and blinking. |
@@ -337,7 +338,7 @@ state until v0.19.
 | `scene.GravityReach` | 8 | 8 | yes | . | . | . | yes | Resource: what the marks of `scene.OwnGravity` were worked out from. Never sent. |
 | `scene.HeadsetState` | 232 | 4 | yes | yes | . | . | yes | Resource: a headset's tracked head, hands and floor in tracking space with the previous frame's poses, tracked flags and recenter requests, read by `VRService`. |
 | `scene.HostDerived` | 0 | 1 | . | . | . | . | yes | Tag on a part every host makes for itself from a replicated recipe, such as a chunk of generated ground or a plant's trunk. An authority's physics takes it in although it is local. |
-| `scene.Humanoid` | 96 | 8 | yes | yes | . | . | . | On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground facts, move direction and external velocity the character step commits. |
+| `scene.Humanoid` | 104 | 8 | yes | yes | . | . | . | On a `Humanoid`: the tuning the bound controller reads (walk, swim and jump speed, step height, slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground facts, move direction and external velocity the character step commits. |
 | `scene.IKBoneController` | 32 | 8 | yes | yes | . | . | . | The settings every IK bone controller solves with: its target and pole instances, solver, iterations, tolerance, blend weight, and whether it solves itself each presented frame. |
 | `scene.IKCustomChain` | 264 | 8 | yes | yes | . | . | . | An IK chain listed bone by bone, up to 32, in the order a script set it. |
 | `scene.IKHierarchyChain` | 16 | 8 | yes | yes | . | . | . | An IK chain read off the bone tree: a root bone and how many first-child bones below it to follow. |
@@ -520,11 +521,12 @@ state until v0.19.
 | `scene.TerrainGathered` | 16 | 8 | yes | . | . | . | yes | Resource: what of the ground was edited, as one sorted volume and by place, kept in step with the regions and packs. Never saved or sent. |
 | `scene.TerrainHeights` | 160 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
 | `scene.TerrainIsland` | 52 | 4 | yes | yes | . | . | . | On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind of land and shore it has. |
+| `scene.TerrainLateEdits` | 232 | 8 | yes | yes | . | . | . | On the Terrain: large edits of a planet's ground that a script made and that are still worked out behind the ticks, with the ticks until each lands. Never sent. |
 | `scene.TerrainLayer` | 132 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainPack` | 64 | 8 | yes | . | . | . | . | On a `TerrainPack`: the edited ground of one patch of a planet that nobody is near, 128 voxels a side, packed. Saved with the world and never sent. |
 | `scene.TerrainPad` | 44 | 4 | yes | . | yes | . | . | On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it. |
 | `scene.TerrainPlanet` | 60 | 4 | yes | . | . | . | . | On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map is made from. |
-| `scene.TerrainRegion` | 224 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the water painted in it. Everywhere else the ground is what the recipe makes. |
+| `scene.TerrainRegion` | 240 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the water painted in it. Everywhere else the ground is what the recipe makes. |
 | `scene.TerrainRivers` | 192 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TerrainRoad` | 48 | 8 | yes | . | . | . | . | On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
@@ -684,4 +686,4 @@ state until v0.19.
 
 ---
 
-580 components registered by the engine, 0 without a description.
+582 components registered by the engine, 0 without a description.
