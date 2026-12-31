@@ -37,7 +37,7 @@ guide for someone using it.
   stem, 1 m for cover, 32 m for climate and water). Edits only take plants away afterwards. A
   choice made on edited ground would move the neighbours of every hole.
 - `PlanetWoods` says how trees stand in each biome and where its copses are, for placement and for
-  whoever draws woods from afar. Its numbers of cover, crown and colour are measured: a test that
+  whoever draws woods from afar. Its numbers of cover and crown are measured: a test that
   fails on them after a change of species says the new ones.
 - Trees and shrubs go by `PlanetWoods::WoodySharesOf`, grass by the plain shares. A small sum of
   weights alone thins nothing, for the same reason as below.
@@ -45,6 +45,9 @@ guide for someone using it.
   sites, and with half of them gone the ground fills up as before. What gaps take, `SpacingFor`
   gives back inside a group. The thickets are `scene::ThicketAt`, which a shader repeats.
 - The colour of leaves is `LeavesOnGround`, for plants and for whoever draws them from afar.
+- Trees of one kind stand in groves on a planet. `scene::GroveAt` and `scene::GroveShare` say which kinds a place
+  has, by the order of `GrovePlaceOf`. The table of `MakeFarWoods` and `terrain-woods.glsl` go by the same three, so a
+  grove keeps its colour where the last tree ends. Change them together.
 - `MakeFarWoods` takes some 50 ms for each planet. A worker makes the tables of all of them at once and no
   tick may make one. Each body is drawn by its own table, or without woods until that is there.
 - A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much

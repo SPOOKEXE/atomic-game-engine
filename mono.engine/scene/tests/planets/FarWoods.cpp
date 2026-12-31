@@ -5,11 +5,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 
 using engine::scene::GroupedAt;
+using engine::scene::GroveAt;
+using engine::scene::GroveShare;
 using engine::scene::PlanetPlace;
 using engine::scene::ThicketAt;
 using engine::scene::WoodedAt;
@@ -134,9 +138,50 @@ TEST_CASE("shrubs stand in thickets with bare land between them") {
 	CHECK(PLACES / changes < 60.0);
 }
 
+TEST_CASE("each kind of tree has groves of its own and as much land as it was given") {
+	const WoodShift shift = engine::scene::WoodShiftOf(17);
+	// Four kinds, of which some are rare.
+	const std::array<float, 5> row{0.0f, 0.06f, 0.3f, 0.85f, 1.0f};
+	std::array<double, 4> kinds{};
+	std::array<double, 10> tenths{};
+	uint64_t draw = 5;
+	constexpr int PLACES = 200'000;
+	for (int place = 0; place < PLACES; ++place) {
+		const float grove = GroveAt(Foot(draw), shift);
+		++tenths[std::min(size_t(grove * 10.0f), size_t(9))];
+		float all = 0.0f;
+		for (size_t kind = 0; kind < kinds.size(); ++kind) {
+			const float share = GroveShare(grove, row[kind], row[kind + 1]);
+			all += share;
+			kinds[kind] += double(share);
+		}
+		CHECK_FALSE(std::abs(all - 1.0f) > 1e-4f);
+	}
+	for (const double tenth : tenths) {
+		INFO(tenth / PLACES << " of the land in a tenth");
+		CHECK(std::abs(tenth / PLACES - 0.1) < 0.015);
+	}
+	for (size_t kind = 0; kind < kinds.size(); ++kind) {
+		const double given = double(row[kind + 1]) - double(row[kind]);
+		INFO("kind " << kind << " has " << kinds[kind] / PLACES << " of the land, given " << given);
+		CHECK(std::abs(kinds[kind] / PLACES - given) < 0.02);
+	}
+	// Along a line: how far it is from one grove to the next.
+	PlanetPlace foot = Foot(draw);
+	double changes = 0.0;
+	for (int place = 0; place < PLACES; ++place) {
+		const float here = GroveAt(foot, shift);
+		foot[0] += 1.0;
+		changes += (here < 0.5f) != (GroveAt(foot, shift) < 0.5f) ? 1.0 : 0.0;
+	}
+	INFO("a new grove each " << PLACES / changes << " m");
+	CHECK(PLACES / changes > 100.0);
+	CHECK(PLACES / changes < 300.0);
+}
+
 // Trees are planted by it on every machine, so its bits are kept.
 TEST_CASE("woods stand at the same places on every machine") {
-	uint64_t draw = 1, hash = 1;
+	uint64_t draw = 1, hash = 1, groves = 1;
 	const WoodShift shift = engine::scene::WoodShiftOf(20261230);
 	for (int place = 0; place < 20'000; ++place) {
 		const PlanetPlace foot = Foot(draw);
@@ -145,6 +190,8 @@ TEST_CASE("woods stand at the same places on every machine") {
 		);
 		hash = engine::core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(GroupedAt(0.2f, foot, shift)));
 		hash = engine::core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(ThicketAt(foot, shift)));
+		groves = engine::core::math::noise::Mix(groves ^ std::bit_cast<uint32_t>(GroveAt(foot, shift)));
 	}
 	CHECK(hash == 0xcaa671c0c10ec85dull);
+	CHECK(groves == 0x8ed473136252850bull);
 }

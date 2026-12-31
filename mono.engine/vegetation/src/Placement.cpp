@@ -33,7 +33,6 @@ namespace engine::vegetation {
 		// The same of one clump in it.
 		constexpr double CLUMP_WIDTH = 1.7;
 		constexpr uint64_t HEIGHTS = 0x5357415244;
-		constexpr uint64_t GROVES = 0x47524f564553;
 		constexpr uint64_t LEAVES = 0x4c4541564553;
 		constexpr uint64_t CLUMPS = 0x434c554d50;
 
@@ -617,7 +616,7 @@ namespace engine::vegetation {
 				  Fertile(Combine(settings.Seed, SOILS), 3), Heights(Combine(settings.Seed, HEIGHTS), 3),
 				  Clumps(Combine(settings.Seed, CLUMPS), 2), Drifts(Combine(settings.Seed, DRIFTS), 3),
 				  Mottles(Combine(settings.Seed, MOTTLES), 2), Shift(scene::WoodShiftOf(settings.Seed)),
-				  Woods(settings.Seed), Patches(species.size()), Groves(species.size()), Names(species) {
+				  Woods(settings.Seed), Patches(species.size()), Names(species) {
 				// Whoever asks for a chunk of a face looks at its plants along the same two axes.
 				const scene::PlanetFaceAxes axes =
 					scene::PlanetFaceAxesOf(static_cast<uint32_t>(key.Face) % scene::PLANET_FACES);
@@ -771,34 +770,34 @@ namespace engine::vegetation {
 			}
 			// Trees of one kind stand together in groves some hundred metres wide. Mixed tree by tree, a wood
 			// seen from above is speckle. Giants stand one by one over all of them. How many trees there are
-			// in all stays as it was.
+			// in all stays as it was. `terrain-woods.glsl` has the same groves from afar.
 			//
 			// @param weights Each species with the sum of the weights up to and with its own.
 			void Gather(std::span<std::pair<uint16_t, float>> weights) {
-				constexpr double GROVE = 190.0;
-				constexpr float FEWEST = 0.05f;
-				// What giants get of their weight everywhere, about what a grove has on average.
-				constexpr float ALONE = 0.4f;
 				if (weights.size() < 2) return;
-				float before = 0.0f, sum = 0.0f;
-				for (auto &[index, upTo] : weights) {
-					const float own = upTo - before;
-					before = upTo;
-					float here = ALONE;
-					if (Names[index].Spacing < GIANT_SPACING) {
-						std::optional<SolidMap> &groves = Groves[index];
-						if (!groves)
-							groves.emplace(
-								Combine(Combine(Settings.Seed, GROVES), HashText(Names[index].Name)), 2
-							);
-						here = Ramp(-0.1f, 0.35f, NoiseAt(*groves, *Here, GROVE));
-					}
-					sum += own * (FEWEST + (1.0f - FEWEST) * here);
-					upTo = sum;
+				Row.clear();
+				float all = 0.0f, before = 0.0f;
+				for (const auto &[index, upTo] : weights) {
+					const float own = upTo - std::exchange(before, upTo);
+					const SpeciesRecipe &recipe = Names[index];
+					const bool alone = recipe.Spacing >= GIANT_SPACING;
+					if (!alone) all += own;
+					Row.push_back({alone ? 0 : GrovePlaceOf(recipe), own, alone});
 				}
-				if (sum <= 0.0f) return;
-				for (auto &[index, upTo] : weights)
-					upTo *= before / sum;
+				if (all <= 0.0f) return;
+				const float grove = scene::GroveAt(Here->Foot, Shift);
+				float sum = 0.0f;
+				for (size_t at = 0; at < Row.size(); ++at) {
+					const InRow &tree = Row[at];
+					if (!tree.Alone) {
+						float from = 0.0f;
+						for (const InRow &other : Row)
+							if (!other.Alone && other.Place < tree.Place) from += other.Weight;
+						sum += all * scene::GroveShare(grove, from / all, (from + tree.Weight) / all);
+					} else
+						sum += tree.Weight;
+					weights[at].second = sum;
+				}
 			}
 			float ClumpHere() {
 				return NoiseAt(Clumps, *Here, CLUMP_WIDTH);
@@ -900,7 +899,14 @@ namespace engine::vegetation {
 			scene::WoodShift Shift;
 			PlanetWoods Woods;
 			// One for each species that somebody asked for.
-			std::vector<std::optional<SolidMap>> Patches, Groves;
+			std::vector<std::optional<SolidMap>> Patches;
+			// The trees that may grow at a site, for `Gather`.
+			struct InRow {
+				uint64_t Place;
+				float Weight;
+				bool Alone;
+			};
+			std::vector<InRow> Row;
 			std::span<const SpeciesRecipe> Names;
 			std::vector<uint8_t> Individuals;
 		};
@@ -1066,6 +1072,16 @@ namespace engine::vegetation {
 		species = species.first(std::min(species.size(), MAXIMUM_LAYER_SPECIES));
 		FlatSpace space(species, settings, sites, area);
 		PlaceOn(space, species, settings, out, ground, cancelled);
+	}
+
+	uint64_t GrovePlaceOf(const SpeciesRecipe &recipe) {
+		// Not by its name, to which a number is added where another planet has made up the same one.
+		uint64_t place = 0;
+		for (const float own :
+			 {recipe.Height, recipe.Spread, recipe.StemRadius, recipe.LeafLength, recipe.Abundance})
+			place = Combine(place, std::bit_cast<uint32_t>(own));
+		// Needles beside needles, as those are the darkest.
+		return place >> 1 | (recipe.Evergreen > 0.5f ? 0 : uint64_t{1} << 63);
 	}
 
 	std::vector<uint8_t>

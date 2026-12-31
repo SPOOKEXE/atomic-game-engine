@@ -6,7 +6,6 @@
 //
 // @tier L8 · shared
 
-#include <engine/core/types/Color3.hpp>
 #include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
@@ -39,8 +38,6 @@ namespace engine::vegetation {
 		float CrownWidth = 0.0f;
 		float Height = 0.0f;
 		//@}
-		// Of the leaves, in linear light and without any shade.
-		core::Color3 Colour{0.0f, 0.0f, 0.0f};
 	};
 	// By `scene::PlanetBiome`.
 	std::span<const BiomeWood, scene::PLANET_BIOMES> BiomeWoods();
@@ -51,7 +48,6 @@ namespace engine::vegetation {
 		float Cover = 0.0f;
 		float CrownWidth = 0.0f;
 		float Height = 0.0f;
-		core::Color3 Colour{0.0f, 0.0f, 0.0f};
 	};
 
 	class PlanetWoods {

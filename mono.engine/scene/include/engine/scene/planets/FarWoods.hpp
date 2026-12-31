@@ -50,12 +50,29 @@ namespace engine::scene {
 	float ThicketAt(const PlanetPlace &foot, const WoodShift &shift);
 	inline constexpr float THICKETS = 0.5f;
 
+	// Where a very place is among the groves of a wood, from 0 to 1, each stretch of that on as much land as
+	// any other as long. Trees of a kind stand together by it, in groves 100 to 200 m wide.
+	//
+	// @param foot As `WoodedAt` has it.
+	// @threadsafe
+	float GroveAt(const PlanetPlace &foot, const WoodShift &shift);
+	// Think of the trees of a place in a row, kind after kind, that runs from 0 to 1. This is how much of a
+	// grove are those from one point of the row to another. Over a wide land it is what lies between.
+	//
+	// @param grove As `GroveAt` gives it.
+	// @threadsafe
+	float GroveShare(float grove, float from, float to);
+	// How much of that row one grove holds, and how much of the grove are trees from anywhere in the row.
+	inline constexpr float GROVE_WIDE = 0.25f, GROVE_STRAYS = 0.08f;
+
 	// The wood of each climate, on each planet.
 	struct FarWoods {
 		// Texels along the degrees, the moisture and the metres over the sea.
 		static constexpr uint32_t WARMTHS = 64, DAMPS = 32, WATERS = 8;
 		static constexpr size_t PAGE = size_t{WARMTHS} * DAMPS * WATERS;
-		static constexpr uint32_t PAGES = 9;
+		// How many stretches of the row of its trees, as `GroveShare` has it, have a colour of their own.
+		static constexpr uint32_t KINDS = 6;
+		static constexpr uint32_t PAGES = 7 + KINDS;
 		// What the ends of the table stand for. Moisture goes from 0 to 1.
 		//@{
 		static constexpr float COLDEST = -20.0f, WARMEST = 44.0f;
@@ -81,17 +98,15 @@ namespace engine::scene {
 		// 1. the shares under crowns in a wood and in the open, the part that is wood, the metres
 		//    of a tree by `TALLEST`;
 		// 2. the square root of the crowns' linear colour, the metres of a crown by `WIDEST`;
-		// 3. how much of the crowns of its darker trees are cones and how much of its lighter ones', and how
-		//    far the red and the green of trees are from the colour of those they are among, as a share;
-		// 4. the square root of the linear colour of the darker ones, and how much of the crowns are theirs;
-		// 5. of shrubs in the open the share of the ground inside their outlines, the metres of one by
+		// 3. to 8. the same colour of each of the `KINDS`, and how much of their crowns are cones;
+		// 9. of shrubs in the open the share of the ground inside their outlines, the metres of one by
 		//    `SHRUB_TALLEST` and across by `SHRUB_WIDEST`, and how much of an outline leaves fill;
-		// 6. the square root of their linear colour, and the share of the ground that the leaves of
+		// 10. the square root of their linear colour, and the share of the ground that the leaves of
 		//    ground cover hide;
-		// 7. the square root of that of the darker shrubs, and how much of the outlines are theirs;
-		// 8. the square root of that of ground cover, and its metres by `GRASS_TALLEST`;
-		// 9. how much of it is desert, how much is hot coast, whose beaches are bare in stretches, and
-		//    how much of the outlines of its shrubs gather in bushes.
+		// 11. the square root of that of the darker shrubs, and how much of the outlines are theirs;
+		// 12. the square root of that of ground cover, and its metres by `GRASS_TALLEST`;
+		// 13. how much of it is desert, how much is hot coast, whose beaches are bare in stretches, how much
+		//    of the outlines of its shrubs gather in bushes, and how much of all its crowns are cones.
 		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
 		// Of all of that. Never zero.
 		uint64_t Signature = 0;

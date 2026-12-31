@@ -51,6 +51,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.vegetation.roundworld")
@@ -835,6 +836,34 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		int Places = 0;
 		double Points = 0.0, Under = 0.0, Told = 0.0;
 		WoodSample Is, Said;
+		// The linear colour of the crowns, and what whoever draws them from afar is told of it. How far one
+		// is from the other, squared, by the groves of the place and by the mean of the climate.
+		core::Color3 Leaves{0.0f, 0.0f, 0.0f}, Far{0.0f, 0.0f, 0.0f};
+		double ByGrove = 0.0, ByMean = 0.0;
+	};
+	const std::atomic<bool> cancelled{false};
+	const std::shared_ptr<const scene::FarWoods> far =
+		MakeFarWoods(species.Recipes, species.Biomes, settings, {56.0f, 160.0f, 1600.0f}, cancelled);
+	REQUIRE(far->Planets == 1);
+	// The linear colour in one page of the table.
+	const auto tableAt = [&](const PlanetPlace &here, double height, size_t page) {
+		using scene::FarWoods;
+		const scene::PlanetClimate climate = land.ClimateAt(here, height);
+		const auto texel = [](float at, uint32_t count) {
+			return size_t(std::clamp(at, 0.0f, 1.0f) * float(count - 1) + 0.5f);
+		};
+		const size_t warmth = texel(
+						 (climate.Temperature - FarWoods::COLDEST) / (FarWoods::WARMEST - FarWoods::COLDEST),
+						 FarWoods::WARMTHS
+					 ),
+					 damp = texel(climate.Moisture, FarWoods::DAMPS),
+					 water = texel(
+						 scene::PlanetOverWaterAt(land, here, height) / FarWoods::HIGHEST, FarWoods::WATERS
+					 );
+		const std::array<uint8_t, 4> &kept = (*far->Pages)
+			[FarWoods::PAGE * page + (water * FarWoods::DAMPS + damp) * FarWoods::WARMTHS + warmth];
+		const auto lit = [](uint8_t part) { return float(part) * float(part) / 65025.0f; };
+		return core::Color3{lit(kept[0]), lit(kept[1]), lit(kept[2])};
 	};
 	// The last is for places where several biomes meet and none has much.
 	std::array<Seen, scene::PLANET_BIOMES + 1> biomes{};
@@ -843,7 +872,6 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		const auto weight = static_cast<float>(by);
 		sum.CrownWidth += one.CrownWidth * weight;
 		sum.Height += one.Height * weight;
-		sum.Colour = sum.Colour + one.Colour * weight;
 	};
 	constexpr int SHIFT = 3, POINTS = 14, PLACES = 14;
 	// Where trees stand in groups with much room between, those places have a group or two.
@@ -931,15 +959,31 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 				if (top == nullptr) continue;
 				const SpeciesRecipe &recipe = species.Recipes[top->Species];
 				++seen.Under;
-				add(seen.Is,
-					{1.0f,
-					 2.0f * CrownRadius(recipe, top->Variant, top->Scale),
-					 topmost,
-					 SeenLeaves(recipe) * top->Tint},
-					1.0);
+				const core::Color3 is = SeenLeaves(recipe) * top->Tint;
+				if (const core::Color3 mean = tableAt(here, height, 1); mean.G > 0.0f) {
+					core::Color3 grove{0.0f, 0.0f, 0.0f};
+					const float at = scene::GroveAt(foot, far->Shift);
+					for (uint32_t kind = 0; kind < scene::FarWoods::KINDS; ++kind)
+						grove = grove + tableAt(here, height, 2 + kind) *
+											scene::GroveShare(
+												at,
+												float(kind) / float(scene::FarWoods::KINDS),
+												float(kind + 1) / float(scene::FarWoods::KINDS)
+											);
+					const auto apart = [&](const core::Color3 &told) {
+						const core::Color3 off = is + told * -1.0f;
+						return double(off.R * off.R + off.G * off.G + off.B * off.B);
+					};
+					seen.ByGrove += apart(grove);
+					seen.ByMean += apart(mean);
+					seen.Far = seen.Far + mean;
+					seen.Leaves = seen.Leaves + is;
+				}
+				add(seen.Is, {1.0f, 2.0f * CrownRadius(recipe, top->Variant, top->Scale), topmost}, 1.0);
 			}
 	}
 	CHECK(strangers == 0);
+	double byGrove = 0.0, byMean = 0.0;
 	for (size_t biome = 0; biome < biomes.size(); ++biome) {
 		const Seen &seen = biomes[biome];
 		const bool border = biome == scene::PLANET_BIOMES;
@@ -952,9 +996,10 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 			<< ": " << seen.Places << " places, under crowns " << cover << ", told " << told << ". Crowns "
 			<< seen.Is.CrownWidth * is << " m wide, told " << seen.Said.CrownWidth * said << ", "
 			<< seen.Is.Height * is << " m high, told " << seen.Said.Height * said << ", colour "
-			<< seen.Is.Colour.R * is << " " << seen.Is.Colour.G * is << " " << seen.Is.Colour.B * is
-			<< ", told " << seen.Said.Colour.R * said << " " << seen.Said.Colour.G * said << " "
-			<< seen.Said.Colour.B * said
+			<< seen.Leaves.R * is << " " << seen.Leaves.G * is << " " << seen.Leaves.B * is << ", from afar "
+			<< seen.Far.R * is << " " << seen.Far.G * is << " " << seen.Far.B * is << ", apart "
+			<< std::sqrt(seen.ByGrove * double(is)) << " by grove, " << std::sqrt(seen.ByMean * double(is))
+			<< " by the mean"
 		);
 		CHECK(seen.Places > 4);
 		CHECK(std::abs(cover - told) < 0.08);
@@ -968,8 +1013,16 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		CHECK(seen.Under >= CROWNS);
 		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
-		CHECK(std::abs(seen.Is.Colour.G * is / (seen.Said.Colour.G * said) - 1.0f) < 0.3f);
+		const core::Color3 leaves = EncodedColour(seen.Leaves * is), afar = EncodedColour(seen.Far * is);
+		CHECK(std::abs(leaves.R - afar.R) < 0.06f);
+		CHECK(std::abs(leaves.G - afar.G) < 0.06f);
+		CHECK(std::abs(leaves.B - afar.B) < 0.06f);
+		byGrove += seen.ByGrove;
+		byMean += seen.ByMean;
 	}
+	// A grove from afar is one of the same trees.
+	CAPTURE(byGrove, byMean);
+	CHECK(byGrove < 0.75 * byMean);
 }
 
 TEST_CASE(
@@ -1189,7 +1242,7 @@ TEST_CASE("plants of a planet stand where they stood before their rivals lay in 
 		CHECK(grown[kind] > 0);
 	}
 	CAPTURE(hash);
-	CHECK(hash == 0xaf570f2bed193433ull);
+	CHECK(hash == 0x507155041173a834ull);
 }
 
 // Only two numbers cross the link, so each machine has to come to the same species, whatever other

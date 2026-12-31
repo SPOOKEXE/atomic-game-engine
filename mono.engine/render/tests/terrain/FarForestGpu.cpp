@@ -43,6 +43,11 @@ namespace {
 		glm::vec4 Pattern{};
 		// What low plants hide of the ground, and their colour.
 		glm::vec4 Low{};
+		// `GroveAt`, and the mean of what `WoodTreeAt` gives for many trees there.
+		glm::vec4 Grove{};
+		// `woodStrand` and `woodSand`. A distance, by that of the last tree, and how many of the crowns stand
+		// there.
+		glm::vec4 Land{};
 	};
 	struct ProbeInputs {
 		// The height of the ground over the anchor, the metres between places and of a pixel, and the part
@@ -82,7 +87,7 @@ struct ProbeScatter { float Bleed; float Spark; };
 struct TerrainSurface { vec3 Colour; float Roughness; vec3 Normal; float Openness; float Dullness; ProbeScatter Scatter; };
 )" + ShaderText("terrain-woods.glsl") +
 			   R"(
-struct Probe { vec4 Pattern; vec4 Low; };
+struct Probe { vec4 Pattern; vec4 Low; vec4 Grove; vec4 Land; };
 layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
 void main() {
 	uint index = gl_GlobalInvocationID.x;
@@ -98,6 +103,19 @@ void main() {
 	results.Values[index].Pattern =
 		vec4(WoodedAt(inputs.Setup.w, foot, wide, 0.0), WoodGrouped(inputs.Right.w, foot, 0.0).x, WoodThicket(foot, 0.0), wood.Cover);
 	results.Values[index].Low = vec4(low.Hides, low.Colour);
+	float grove = WoodGroveAt(foot);
+	vec3 trees = vec3(0.0);
+	for (int tree = 0; tree < 1600; ++tree)
+		trees += WoodTreeAt(grove, (float(tree % 40) + 0.5) / 40.0, (float(tree / 40) + 0.5) / 40.0).rgb / 1600.0;
+	results.Values[index].Grove = vec4(grove, trees);
+	WoodStand whole = wood;
+	whole.Cover = 1.0;
+	whole.Height = 5.0 + 60.0 * fract(float(index) * 0.618);
+	whole.Width = 0.5 * whole.Height;
+	float away = 1.5 * float(index % 64u) / 63.0;
+	results.Values[index].Land = vec4(
+		woodStrand, woodSand, away, WoodCrowned(whole, away * terrainWoods.Eye.y, float(index / 64u) / 63.0)
+	);
 }
 )";
 	}
@@ -187,6 +205,10 @@ void main() {
 	// What one climate and all others have.
 	struct Told {
 		float Grass = 0.0f, Shrubs = 0.0f, Leaves = 1.0f, Bushes = 0.0f, Part = 0.0f, Crowns = 0.0f;
+		float Desert = 0.0f, Beach = 0.0f;
+	};
+	constexpr std::array<std::array<uint8_t, 4>, scene::FarWoods::KINDS> KIND_COLOURS{
+		{{255, 0, 0, 0}, {0, 255, 0, 0}, {0, 0, 255, 0}, {255, 255, 0, 0}, {0, 255, 255, 0}, {51, 0, 102, 0}}
 	};
 	// Tables for bodies that each have their own.
 	scene::FarWoods Table(std::span<const Told> planets, uint64_t signature) {
@@ -197,8 +219,12 @@ void main() {
 			const std::array<std::array<uint8_t, 4>, FarWoods::PAGES> texels{{
 				{part(told.Crowns), 0, part(told.Part), part(12.0f / FarWoods::TALLEST)},
 				{90, 110, 60, part(6.0f / FarWoods::WIDEST)},
-				{0, 0, 0, 0},
-				{90, 110, 60, 128},
+				KIND_COLOURS[0],
+				KIND_COLOURS[1],
+				KIND_COLOURS[2],
+				KIND_COLOURS[3],
+				KIND_COLOURS[4],
+				KIND_COLOURS[5],
 				{part(told.Shrubs),
 				 part(0.8f / FarWoods::SHRUB_TALLEST),
 				 part(1.4f / FarWoods::SHRUB_WIDEST),
@@ -206,7 +232,7 @@ void main() {
 				{90, 110, 60, part(told.Grass)},
 				{90, 110, 60, 128},
 				{90, 110, 60, 30},
-				{0, 0, part(told.Bushes), 0},
+				{part(told.Desert), part(told.Beach), part(told.Bushes), 0},
 			}};
 			for (const std::array<uint8_t, 4> &texel : texels)
 				pages.insert(pages.end(), FarWoods::PAGE, texel);
@@ -279,7 +305,12 @@ TEST_CASE(
 		return glm::normalize(glm::dvec3(spread(random), spread(random), spread(random)));
 	};
 	// Square pieces of ground on one of the bodies, from straight above, some 200 m high.
-	const auto seen = [&](size_t body, std::span<const Told> told, float pixel, int spots, const auto &each) {
+	const auto seen = [&](size_t body,
+						  std::span<const Told> told,
+						  float pixel,
+						  int spots,
+						  const auto &each,
+						  double over = 20.0) {
 		const scene::FarWoods woods = Table(told, ++signature);
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(device);
 		REQUIRE(command != nullptr);
@@ -291,7 +322,7 @@ TEST_CASE(
 		for (int spot = 0; spot < spots; ++spot) {
 			const glm::dvec3 up = way(), side = glm::normalize(glm::cross(up, way())),
 							 on = glm::cross(side, up);
-			const double over = 20.0, radius = double(of.Planet.Radius);
+			const double radius = double(of.Planet.Radius);
 			const glm::dvec3 eye = middle + up * (radius + over + 200.0);
 			const TerrainRulesUniforms rules =
 				TerrainRulesFor({}, {eye.x, eye.y, eye.z}, round.get(), bound.Side);
@@ -319,23 +350,70 @@ TEST_CASE(
 	// Trees near by stand by the same patterns.
 	for (const float part : {0.1f, 0.35f, 0.8f}) {
 		const std::array told{Told{.Part = part, .Crowns = 0.3f}};
-		double most = 0.0, mean = 0.0;
-		size_t places = 0;
+		double most = 0.0, mean = 0.0, kinds = 0.0;
+		size_t places = 0, strange = 0;
 		seen(0, told, 0.1f, 6, [&](const scene::FarWoods &woods, const ProbeRow &row, const auto &foot) {
 			const std::array gaps{
 				std::abs(double(row.Pattern.x) - double(scene::WoodedAt(part, foot, woods.Shift))),
 				std::abs(double(row.Pattern.y) - double(scene::GroupedAt(0.3f, foot, woods.Shift))),
 				std::abs(double(row.Pattern.z) - double(scene::ThicketAt(foot, woods.Shift)))
 			};
+			// Right at the edge of a grove it may be either.
+			if (std::abs(double(row.Grove.x) - double(scene::GroveAt(foot, woods.Shift))) > 1e-4) ++strange;
 			for (const double gap : gaps) {
 				most = std::max(most, gap);
-				mean += gap / 3.0;
+				mean += gap / double(gaps.size());
+			}
+			// Each kind of tree has the part of a grove that it has near by.
+			for (glm::length_t channel = 0; channel < 3; ++channel) {
+				float trees = 0.0f;
+				for (size_t kind = 0; kind < KIND_COLOURS.size(); ++kind)
+					trees += float(KIND_COLOURS[kind][size_t(channel)]) / 255.0f *
+							 scene::GroveShare(
+								 row.Grove.x,
+								 float(kind) / float(KIND_COLOURS.size()),
+								 float(kind + 1) / float(KIND_COLOURS.size())
+							 );
+				kinds = std::max(kinds, std::abs(double(row.Grove[channel + 1]) - double(trees)));
 			}
 			++places;
 		});
 		INFO("part " << part << ": off by " << mean / double(places) << ", at most " << most);
 		CHECK(mean / double(places) < 0.005);
+		INFO(strange << " of " << places << " places are in another grove");
+		CHECK(double(strange) < 0.001 * double(places));
+		INFO("the trees of a grove are off by " << kinds);
+		CHECK(kinds < 0.04);
 		CHECK(most < 0.25);
+	}
+
+	// No crown stands where trees do, however few of those have come yet, and from there on as many as
+	// wanted.
+	size_t early = 0, late = 0;
+	seen(0, std::array{Told{}}, 0.1f, 1, [&](const auto &, const ProbeRow &row, const auto &) {
+		if (row.Land.z <= 0.55f && row.Land.w != 0.0f) ++early;
+		if (row.Land.z >= 1.0f && row.Land.z < 1.1f && row.Land.w < 0.99f) ++late;
+	});
+	CHECK(early == 0);
+	CHECK(late == 0);
+
+	// Bare stretches of a hot beach and of a desert are where nothing is planted either.
+	const std::array shores{Told{.Desert = 0.8f, .Beach = 1.0f}};
+	for (const double over : {1.0, 20.0}) {
+		double strand = 0.0, sand = 0.0;
+		const auto shore = [&](const scene::FarWoods &woods,
+							   const ProbeRow &row,
+							   const scene::PlanetPlace &foot) {
+			const auto thicket = [&](double by) {
+				return double(scene::ThicketAt({foot[0] * by, foot[1] * by, foot[2] * by}, woods.Shift));
+			};
+			strand += std::abs(double(row.Land.x) - (over < 1.5 ? thicket(0.25) : 1.0)) / double(4 * PLACES);
+			sand += std::abs(double(row.Land.y) - 0.8 * (1.0 - thicket(0.125))) / double(4 * PLACES);
+		};
+		seen(0, shores, 0.1f, 4, shore, over);
+		INFO(over << " m over the sea: beaches off by " << strand << ", sand by " << sand);
+		CHECK(strand < 0.005);
+		CHECK(sand < 0.005);
 	}
 
 	// As much of the ground is hidden as is told, with tufts and shrubs wider and narrower than a pixel.

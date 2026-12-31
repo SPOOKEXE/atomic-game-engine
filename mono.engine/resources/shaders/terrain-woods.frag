@@ -49,7 +49,6 @@ void main() {
 	if (wood.Cover * crowned < 0.01 || wood.Height < 1.0) discard;
 	CoverOn(CoverTiles(inPlace).First, inPlace);
 	float pixel = away / terrainWoods.Eye.x * terrainColours.Kind.y;
-	WoodKind(wood, CoverMetres(inPlace), pixel);
 	WoodCrown crown = WoodCrownAlong(CoverMetres(inPlace), CoverTo(way), CoverTo(normal), GroundBend(way, normal), inAbove, wood, crowned, pixel);
 	if (crown.Along < 0.0) discard;
 	// Among the last trees where it is. Past them nearer, or the swells of the ground would come before it,

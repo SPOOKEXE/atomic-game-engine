@@ -25,16 +25,21 @@ namespace engine::scene {
 		constexpr double ASIDE = 4096.0;
 		// The same of thickets, and how far theirs go.
 		constexpr double THICKET_ASIDE = 9216.0, THICKET = 0.06;
+		// The same of groves. They are the cubes of a lattice of so many metres, bent by up to `GROVE_BENDS`.
+		constexpr double GROVE_ASIDE = 14'336.0, GROVE = 128.0, GROVE_BENDS = 64.0;
 		constexpr double REPEAT = 65'536.0;
 		// What is read this much smaller repeats as much later.
 		constexpr double WIDER = 8.0;
 
 		// `TerrainHash` and `TerrainNoise` of `terrain-weights.glsl`, in doubles.
 		//@{
-		double HashAt(int32_t x, int32_t y) {
+		uint32_t HashOf(int32_t x, int32_t y) {
 			uint32_t n = uint32_t(x) * 1597334677u ^ uint32_t(y) * 3812015801u;
 			n = (n ^ (n >> 15)) * 2246822519u;
-			return double((n ^ (n >> 13)) & 0xFFFFu) / 65535.0;
+			return n ^ (n >> 13);
+		}
+		double HashAt(int32_t x, int32_t y) {
+			return double(HashOf(x, y) & 0xFFFFu) / 65535.0;
 		}
 		double Between(double a, double b, double part) {
 			return a + (b - a) * part;
@@ -63,6 +68,32 @@ namespace engine::scene {
 			return std::clamp(0.5 + 1.15 * (Between(levels[0], levels[1], part[2]) - 0.5), 0.0, 1.0);
 		}
 		//@}
+
+		// `WoodBend` of `terrain-woods.glsl`: three noises at once, from -0.5 to 0.5.
+		PlanetPlace BendAt(const PlanetPlace &place, double metres) {
+			const int32_t mask = int32_t(REPEAT / metres) - 1;
+			std::array<int32_t, 3> low;
+			std::array<double, 3> part;
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const double at = place[axis] / metres, whole = std::floor(at), rest = at - whole;
+				low[axis] = int32_t(int64_t(whole) & mask);
+				part[axis] = rest * rest * (3.0 - 2.0 * rest);
+			}
+			PlanetPlace bend{-0.5, -0.5, -0.5};
+			for (int32_t corner = 0; corner < 8; ++corner) {
+				const std::array<int32_t, 3> over{corner & 1, corner >> 1 & 1, corner >> 2};
+				double weight = 1.0;
+				for (size_t axis = 0; axis < 3; ++axis)
+					weight *= over[axis] == 1 ? part[axis] : 1.0 - part[axis];
+				const int32_t level = (low[2] + over[2]) & mask;
+				const uint32_t n = HashOf(
+					((low[0] + over[0]) & mask) + level * 7919, ((low[1] + over[1]) & mask) + level * 104729
+				);
+				for (size_t axis = 0; axis < 3; ++axis)
+					bend[axis] += weight * double(n >> (10 * axis) & 1023u) / 1023.0;
+			}
+			return bend;
+		}
 
 		// The share of all places where the noise is lower.
 		double ShareUnder(double noise) {
@@ -130,5 +161,29 @@ namespace engine::scene {
 			place[axis] = foot[axis] + double(shift[axis]) + THICKET_ASIDE;
 		const double noise = NoiseAt(place, 64.0) * 0.6 + NoiseAt(place, 16.0) * 0.4;
 		return float(Smooth(0.5 - THICKET, 0.5 + THICKET, noise));
+	}
+
+	float GroveAt(const PlanetPlace &foot, const WoodShift &shift) {
+		PlanetPlace place{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			place[axis] = foot[axis] + double(shift[axis]) + GROVE_ASIDE;
+		// Each has a number of its own, so that none lies as a ring round another.
+		const PlanetPlace bend = BendAt(place, GROVE_BENDS);
+		constexpr int32_t MASK = int32_t(REPEAT / GROVE) - 1;
+		std::array<int32_t, 3> cube;
+		for (size_t axis = 0; axis < 3; ++axis)
+			cube[axis] =
+				int32_t(int64_t(std::floor((place[axis] + 2.0 * GROVE_BENDS * bend[axis]) / GROVE)) & MASK);
+		return float(HashAt(cube[0] + cube[2] * 7919, cube[1] + cube[2] * 104729));
+	}
+
+	float GroveShare(float grove, float from, float to) {
+		const float low = grove - 0.5f * GROVE_WIDE, high = grove + 0.5f * GROVE_WIDE;
+		const auto within = [&](float a, float b) {
+			return std::max(std::min(b, high) - std::max(a, low), 0.0f);
+		};
+		// What reaches past an end of the row is folded back into it.
+		const float share = within(from, to) + within(-to, -from) + within(2.0f - to, 2.0f - from);
+		return GROVE_STRAYS * (to - from) + (1.0f - GROVE_STRAYS) / GROVE_WIDE * share;
 	}
 }

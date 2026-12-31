@@ -16,26 +16,33 @@ const float CROWN_TOPS = 0.82, CROWN_GIANT = WOOD_GIANT;
 const int CROWN_STEPS = 9;
 // How wide it is under its boughs, by its radius.
 const float CROWN_STEM = 0.3;
-// How deep the crown of a tree on open land is, by that of one in a wood.
+// How deep the crown of a tree on open land is, by that of one in a wood. Cones are no flatter there.
 const float CROWN_FLAT = 0.5;
+// How much of the ground behind it such a cone hides for who looks along the land.
+const float CROWN_UPRIGHT = 0.5;
 // Pixels of height at which the last crown has melted into the paint.
 const float CROWN_MELTS = 1.2;
 // How wide a crown looks: its boughs reach further than its leaves close.
 const float CROWN_SHOWS = 0.62, CROWN_SHOWS_ALONE = 0.44;
+// How much darker a closed wood is for who looks along it, as crowns and as paint: more of what one sees are the shaded
+// sides under the tops. Cones stand far enough apart for the sun.
+const float CROWN_SIDES = 0.18, WOOD_SIDES = 0.15;
+// How bright the crown of a tree on open land is beside one in a wood: one sees through it into its own shade.
+const float CROWN_OPEN = 0.72, CROWN_OPEN_CONES = 0.5;
 // How much of the ground whole crowns hide where boughs lie over all of it.
 const float CROWN_CLOSES = 0.53;
 // And how much more where they stand under each other in storeys.
 const float CROWN_CLOSES_HIGH = 0.25;
 // The same for a copse, which one sees from its side all round.
 const float CROWN_CLOSES_COPSE = 0.62;
-// How much of the cover of copses stands between them, tree by tree.
-const float WOOD_STRAYS = 0.25;
 // The light on the top of a crown and at its foot.
 const float CROWN_LIT = 1.75, CROWN_DARK = 1.2;
+// The light at the foot of one in a closed forest, where the others keep the sun out.
+const float CROWN_DARK_CLOSED = 0.55;
 // How bright a wood is beside an even cover of its colour, for the shade its crowns cast on each other.
 const float WOOD_SHADE = 1.15, WOOD_SHADE_CONES = 1.05;
-// Leaves let some light through, which comes out warmer. Needles do so less.
-const vec3 WOOD_LEAVES = vec3(1.22, 1.13, 1.05), WOOD_NEEDLES = vec3(1.3, 1.25, 1.2);
+// How bright the crowns are beside the colour that one leaf has by itself.
+const vec3 WOOD_LEAVES = vec3(0.92, 0.87, 1.0), WOOD_NEEDLES = vec3(1.05, 0.98, 1.2);
 // How bright a high wood is beside a low one, whose crowns stand less in each other's shade.
 const float WOOD_HIGH = 0.74;
 // The shares of `terrainWoods.Eye.y` between which the crowns grow up under the last trees.
@@ -49,14 +56,9 @@ struct WoodStand {
 	// How much of the crowns are cones.
 	float Pointed;
 	vec3 Colour;
-	// How much of it are its darker trees, their colour and that of the lighter ones.
-	float Dark;
-	vec3 Darker;
-	vec3 Lighter;
-	// How much of the darker and of the lighter ones are cones.
-	vec2 Cones;
-	// How far trees are from the colour of those as dark as they are, as a share.
-	vec3 Spread;
+	// How bright it is beside its leaves, and which of the groves it is, `scene::GroveAt`.
+	float Shade;
+	float Grove;
 	// Whether it is a glade in a forest.
 	float Glade;
 	// How much of it is trees that each stand alone on open land, whose crowns are flat and full of holes.
@@ -66,7 +68,7 @@ struct WoodStand {
 	// The part of the land that lies under woods.
 	float Part;
 };
-const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), 0.0, vec3(0.0), vec3(0.0), vec2(0.0), vec3(0.0), 0.0, 0.0, 0.0, 0.0);
+const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), 1.0, 0.5, 0.0, 0.0, 0.0, 0.0);
 
 // Metres from the middle of the body, too large to tell one metre from the next, and read that much smaller for a
 // noise that repeats as much later.
@@ -111,6 +113,34 @@ vec2 WoodGrouped(float cover, vec3 foot, float width) {
 	return 1.0 + (1.8 * smoothstep(0.36, 0.64, noise) - 0.9) * vec2(1.0, 1.0 - smoothstep(0.35, 0.55, cover));
 }
 
+uint WoodHash(ivec2 at) {
+	uint n = uint(at.x) * 1597334677u ^ uint(at.y) * 3812015801u;
+	n = (n ^ (n >> 15)) * 2246822519u;
+	return n ^ (n >> 13);
+}
+// Three noises for the cost of one, from -0.5 to 0.5.
+vec3 WoodBend(vec3 place, float metres) {
+	vec3 at = place / metres, whole = floor(at), part = at - whole, bend = vec3(-0.5);
+	part = part * part * (3.0 - 2.0 * part);
+	int mask = int(65536.0 / metres) - 1;
+	ivec3 low = ivec3(whole);
+	for (int corner = 0; corner < 8; ++corner) {
+		ivec3 over = ivec3(corner & 1, (corner >> 1) & 1, corner >> 2), here = (low + over) & mask;
+		vec3 weights = mix(1.0 - part, part, vec3(over));
+		uint n = WoodHash(here.xy + here.z * ivec2(7919, 104729));
+		bend += weights.x * weights.y * weights.z * vec3(uvec3(n, n >> 10, n >> 20) & 1023u) / 1023.0;
+	}
+	return bend;
+}
+
+// `scene::GroveAt`, and how much of the row of trees one grove holds and how many of its trees are strays.
+const float WOOD_GROVE = 0.25, WOOD_GROVE_STRAYS = 0.08;
+float WoodGroveAt(vec3 foot) {
+	foot += terrainWoods.Shift.xyz + 14336.0;
+	ivec3 cube = ivec3(floor((foot + 128.0 * WoodBend(foot, 64.0)) / 128.0)) & 511;
+	return float(WoodHash(cube.xy + cube.z * ivec2(7919, 104729)) & 0xFFFFu) / 65535.0;
+}
+
 // What `WoodAt` found out on its way, for the low plants of the same place: where in the table it is, and how
 // well plants root there.
 vec3 woodSought = vec3(0.0), woodFoot = vec3(0.0);
@@ -132,6 +162,22 @@ float WoodThicket(vec3 foot, float width) {
 // Metres over the sea between which the reeds of a warm shore begin.
 const vec2 WOOD_REEDS = vec2(-0.3, 0.1);
 
+// The kind of tree at one point of the row of all trees of the place that `WoodAt` was asked for, whose ends are
+// folded back: the root of its colour, and how many are cones.
+vec4 WoodKindAt(float at) {
+	at = 1.0 - abs(1.0 - abs(at));
+	return WoodPage(woodSought, 2.0 + min(floor(at * WOOD_KINDS), WOOD_KINDS - 1.0));
+}
+// The kind of one tree in a grove, as `scene::GroveShare` tells how many there are of each.
+//
+// @param one   Its number, and in `stray` another, from 0 to 1.
+vec4 WoodTreeAt(float grove, float one, float stray) {
+	return WoodKindAt(stray < WOOD_GROVE_STRAYS ? stray / WOOD_GROVE_STRAYS : grove + WOOD_GROVE * (one - 0.5));
+}
+vec3 WoodLeaves(vec4 kind) {
+	return kind.rgb * kind.rgb * mix(WOOD_LEAVES, WOOD_NEEDLES, kind.w);
+}
+
 // @param level As `TerrainLevel` gives it.
 // @param way   From the eye, for who asks from `shell` metres over the ground: then it is the place where the way comes
 //              down to the crowns.
@@ -145,7 +191,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	vec3 seek = WoodSeek(of, TerrainClimateAt(at, height, width), over);
 	woodSought = seek;
 	woodFoot = TerrainPlaceOf(at) - TerrainUp(at) * height;
-	vec4 stands = WoodPage(seek, 0.0), bare = WoodPage(seek, 8.0);
+	vec4 stands = WoodPage(seek, 0.0), bare = WoodPage(seek, WOOD_LOW + 4.0);
 	woodStrand = 1.0;
 	woodSand = 0.0;
 	woodBushes = bare.z;
@@ -173,27 +219,27 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	wood.Glade = min((1.0 - wooded) * 8.0, 1.0) * smoothstep(0.3, 0.7, stands.z);
 	wood.Copse = 1.0 - smoothstep(0.2, 0.5, stands.z);
 	wood.Part = stands.z;
-	float open = max(stands.y, stands.x * WOOD_STRAYS * wood.Copse);
+	float open = stands.y;
 	wood.Cover = mix(open, stands.x, wooded);
-	// Trees by themselves, all over or as strays, and those of a light wood.
+	// Trees that stand by themselves all over, and those of a light wood.
 	float alone = clamp((1.0 - wooded + wooded * stands.y / stands.x) * open / max(wood.Cover, 1e-3), 0.0, 1.0);
 	wood.Airy = mix(0.65 - 0.65 * smoothstep(0.3, 0.6, stands.x), 1.0 - 0.5 * smoothstep(0.15, 0.6, stands.x) * stands.y / stands.x, alone);
 	vec2 grouped = WoodGrouped(stands.x * terrainWoods.Table.w, foot + on * max(shell - 0.5 * tall, 0.0), width);
 	wood.Cover = roots * woodStrand * (open * grouped.x + wooded * (stands.x - open) * grouped.y);
 	wood.Height = stands.w * WOOD_TALLEST;
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
-	vec4 kinds = WoodPage(seek, 2.0), dark = WoodPage(seek, 3.0);
-	wood.Spread = kinds.zww;
-	wood.Cones = kinds.xy;
-	wood.Dark = dark.w;
-	wood.Pointed = mix(kinds.y, kinds.x, dark.w);
-	// What the dark ones leave of the mean.
-	vec3 all = looks.rgb * looks.rgb, darker = dark.rgb * dark.rgb;
-	vec3 lighter = dark.w < 0.95 ? max(all - darker * dark.w, 0.0) / (1.0 - dark.w) : all;
-	float shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * (1.0 - 0.2 * wood.Copse * (1.0 - wood.Airy));
-	wood.Darker = darker * mix(WOOD_LEAVES, WOOD_NEEDLES, kinds.x) * shade;
-	wood.Lighter = lighter * mix(WOOD_LEAVES, WOOD_NEEDLES, kinds.y) * shade;
-	wood.Colour = mix(wood.Lighter, wood.Darker, wood.Dark);
+	wood.Pointed = bare.w;
+	wood.Shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * mix(1.0 - 0.2 * wood.Copse, mix(CROWN_OPEN, CROWN_OPEN_CONES, wood.Pointed), wood.Airy);
+	wood.Colour = WoodLeaves(vec4(looks.rgb, wood.Pointed)) * wood.Shade;
+	wood.Grove = 0.5;
+	// Where many groves share a pixel there is only their mean.
+	if (width < 48.0) {
+		wood.Grove = WoodGroveAt(foot + on * max(shell - 0.6 * tall, 0.0));
+		vec4 kind = 0.5 * (WoodKindAt(wood.Grove - 0.25 * WOOD_GROVE) + WoodKindAt(wood.Grove + 0.25 * WOOD_GROVE));
+		float own = (1.0 - WOOD_GROVE_STRAYS) * (1.0 - smoothstep(12.0, 48.0, width));
+		wood.Colour = mix(wood.Colour, WoodLeaves(kind) * wood.Shade, own);
+		wood.Pointed = mix(wood.Pointed, kind.w, own);
+	}
 	return wood;
 }
 
@@ -206,23 +252,25 @@ float WoodClosed(WoodStand wood) {
 	);
 }
 
-// Groves of one kind of tree, some 200 m wide: -1 for the darkest to 1, and 0 where a pixel holds many.
+// Stretches of a wood that are darker or lighter, some 200 m wide: from -1 to 1, and 0 where a pixel holds many.
 float WoodGrove(vec2 on, float pixel) {
 	float grove = TerrainNoise(on + 97.0, 256.0, pixel) * 0.35 + TerrainNoise(on, 128.0, pixel) * 0.4 +
 		TerrainNoise(on + 211.0, 64.0, pixel) * 0.25;
 	return clamp((grove - 0.5) * 5.0, -1.0, 1.0);
 }
 
-// How much of a very place are its darker trees. They stand in groves of their own.
-//
-// @param on Metres on the tile's plane.
-void WoodKind(inout WoodStand wood, vec2 on, float pixel) {
-	if (wood.Dark < 0.02 || wood.Dark > 0.98) return;
-	wood.Dark = mix(
-		smoothstep(-0.42, 0.42, wood.Dark - 0.5 - 0.5 * WoodGrove(on, pixel)), wood.Dark, smoothstep(12.0, 48.0, pixel)
-	);
-	wood.Pointed = mix(wood.Cones.y, wood.Cones.x, wood.Dark);
-	wood.Colour = mix(wood.Lighter, wood.Darker, wood.Dark);
+// How deep and how stout its crowns are beside those of a wood.
+float WoodFlat(WoodStand wood) {
+	return mix(1.0, CROWN_FLAT, wood.Airy * (1.0 - wood.Pointed));
+}
+
+// How closed a wood is, by which its crowns keep the sun from each other.
+float WoodThick(WoodStand wood) {
+	return (1.0 - wood.Copse) * smoothstep(0.3, 0.6, wood.Cover);
+}
+// Whether one looks along it more than down on it.
+float WoodAlong(float facing) {
+	return smoothstep(0.5, 0.35, facing);
 }
 
 // How many of the crowns at a place stand in the shell, and how many are left to the ground.
@@ -231,7 +279,7 @@ void WoodKind(inout WoodStand wood, vec2 on, float pixel) {
 float WoodCrowned(WoodStand wood, float away, float facing) {
 	if (terrainWoods.Eye.z <= 0.0) return 0.0;
 	// A crown that is seen less than some two pixels high would be a dash.
-	float deep = 0.7 * wood.Height * mix(1.0, CROWN_FLAT, wood.Airy);
+	float deep = 0.7 * wood.Height * WoodFlat(wood);
 	float high = (deep * sqrt(max(1.0 - facing * facing, 0.0)) + wood.Width * max(facing, 0.0)) * terrainWoods.Eye.x / away;
 	return smoothstep(terrainWoods.Eye.y * WOOD_GROWS, terrainWoods.Eye.y * WOOD_GROWN, away) *
 		(1.0 - smoothstep(terrainWoods.Eye.z * 0.6, terrainWoods.Eye.z, away)) *
@@ -242,7 +290,8 @@ float WoodCrowned(WoodStand wood, float away, float facing) {
 // what is between them.
 float WoodHides(WoodStand wood, float facing) {
 	float slant = sqrt(max(1.0 - facing * facing, 0.0)) / max(facing, 0.05);
-	return 1.0 - pow(1.0 - WoodClosed(wood), 1.0 + 0.35 * min(slant, 12.0) * wood.Height / wood.Width);
+	slant = min(slant, 12.0) * wood.Height / wood.Width;
+	return 1.0 - pow(1.0 - WoodClosed(wood), 1.0 + 0.35 * slant) * exp(-CROWN_UPRIGHT * wood.Airy * wood.Pointed * wood.Cover * slant);
 }
 
 // No wood is one green: stands some hundred metres wide lean to yellow or to blue, and from far off some
@@ -293,7 +342,7 @@ WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float bend, float she
 	// An even count of squares goes round the tile's repeat.
 	int around = 2 * int(32768.0 / exp2(wide) + 0.5);
 	float cell = 65536.0 / float(around);
-	float tall = wood.Height, deep = clamp(tall * mix(0.7, 0.8, wood.Pointed), 1.0, cell * mix(0.9, 4.5, wood.Pointed)) * mix(1.0, CROWN_FLAT, wood.Airy);
+	float tall = wood.Height, deep = clamp(tall * mix(0.7, 0.8, wood.Pointed), 1.0, cell * mix(0.9, 4.5, wood.Pointed)) * WoodFlat(wood);
 	float stride = 1.2 * cell / max(length(way.xz), 1e-3), lowest = CROWN_TOPS * tall - deep;
 	// Of the way: from where it comes under the tops until it is past the lowest foot. One that runs level
 	// starts at the tops of most crowns, or its steps would end over them.
@@ -309,7 +358,7 @@ WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float bend, float she
 	// One that stands for several has some of the ground between them in its colour.
 	float closed = WoodClosed(wood), taken = min(closed / CROWN_COVERS, 1.0);
 	taken = mix(mix(taken, 1.0, smoothstep(0.28, 0.42, closed)), taken, alone);
-	float nearest = 1e9, stout = CROWN_STEM * mix(1.0, CROWN_FLAT, wood.Airy);
+	float nearest = 1e9, stout = CROWN_STEM * WoodFlat(wood);
 	for (int stage = 0; stage <= steps; ++stage) {
 		bool met = nearest < 1e8;
 		vec2 here = from + way.xz * min(start + stride * float(stage), stop);
@@ -380,15 +429,16 @@ void WoodCrownLook(WoodCrown crown, WoodStand wood, vec2 at, vec3 way, vec3 slop
 	vec2 boughs = vec2(TerrainNoise(on, 4.0, pixel), TerrainNoise(on + 311.0, 4.0, pixel)) * 0.6 +
 		vec2(TerrainNoise(on + 127.0, 2.0, pixel), TerrainNoise(on + 53.0, 2.0, pixel)) * 0.4 - 0.5;
 	// Leaves hand light on to those behind them, so the side away from it is not dark.
-	normal = normalize(mix(slope, normal, 0.4 + 0.6 * crown.Alone) + vec3(boughs.x * 2.0, 0.0, boughs.y * 2.0) + (1.1 + 0.2 * wood.Pointed) * slope);
-	// From further off groves would be spots all over a wood, so there they come nearer to each other.
-	float grove = mix(1.1, 0.35, smoothstep(1.0, 4.0, pixel * terrainWoods.Eye.x / terrainWoods.Eye.y));
-	float kind = grove * WoodGrove(on, pixel) + 1.4 * crown.Alone * (crown.Luck - 0.5);
-	light = mix(CROWN_LIT, CROWN_DARK, mix(0.4, crown.Down, 0.4 + 0.6 * crown.Alone)) * (1.0 + boughs.x + boughs.y);
+	normal = normalize(mix(slope, normal, 0.4 + 0.6 * crown.Alone) + vec3(boughs.x * 2.0, 0.0, boughs.y * 2.0) + (1.9 + 0.2 * wood.Pointed) * slope);
+	float closed = WoodThick(wood);
+	light = mix(CROWN_LIT, mix(CROWN_DARK, CROWN_DARK_CLOSED, closed), mix(0.4, crown.Down, 0.4 + 0.6 * crown.Alone)) * (1.0 + boughs.x + boughs.y);
 	// No two trees and no two stands are as bright as each other.
 	float bright = 1.0 + 1.0 * crown.Alone * (fract(crown.Luck * 7.31) - 0.5) + 0.2 * WoodGrove(on.yx + 500.0, pixel);
-	vec3 own = mix(wood.Lighter, wood.Darker, mix(wood.Dark, step(fract(crown.Luck * 3.7), wood.Dark), crown.Alone));
-	colour = own * bright * max(1.0 + wood.Spread * kind, vec3(0.25)) * mix(0.93, 1.2, light) * mix(0.85, 1.0, crown.Alone);
+	vec3 own = WoodLeaves(WoodTreeAt(wood.Grove, fract(crown.Luck * 3.7), fract(crown.Luck * 13.3)));
+	own = mix(wood.Colour, own * wood.Shade, crown.Alone);
+	// One that stands for several has the gaps between them in it.
+	colour = own * bright * mix(0.93, 1.2, light) * mix(mix(0.85, 0.65, closed), 1.0, crown.Alone) *
+		(1.0 - CROWN_SIDES * (1.0 - wood.Pointed) * closed * WoodAlong(-dot(way, slope)));
 }
 
 // How much of the sun the trees of a copse keep from the open ground behind it.
@@ -433,11 +483,10 @@ WoodSeen WoodSeenOn(vec3 place, vec2 on, vec3 normal, float painted, float shore
 	seen.Hides = WoodHides(wood, -dot(way, normal)) * (stood - crowned);
 	seen.Floor = mix(1.0, 0.6, wood.Cover * stood);
 	if (crowned > 0.0) seen.Floor = min(seen.Floor, 1.0 - WoodShadow(place, wood, level, width) * crowned);
-	WoodKind(wood, on, width);
 	// The groves and the grain that the crowns have as well, and fade in with.
 	float grain = 0.2 * WoodGrove(on.yx + 500.0, width) + 0.5 * (TerrainNoise(on, 32.0, width) + TerrainNoise(on, 16.0, width) - 1.0);
-	seen.Colour = wood.Colour * (1.0 + grain) * max(1.0 + 0.35 * wood.Spread * WoodGrove(on, width), vec3(0.25)) *
-		WoodGreens(place, away, width) * mix(WOOD_SHADE, WOOD_SHADE_CONES, wood.Pointed);
+	seen.Colour = wood.Colour * (1.0 + grain) * WoodGreens(place, away, width) * mix(WOOD_SHADE, WOOD_SHADE_CONES, wood.Pointed) *
+		(1.0 - WOOD_SIDES * WoodThick(wood) * WoodAlong(-dot(way, normal)));
 	seen.Normal = normalize(normal + 0.6 * TerrainUp(place) - 0.65 * way);
 	return seen;
 }
@@ -613,9 +662,9 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 	vec2 stands = vec2(LowStands(away, terrainWoods.Low.x, GRASS_ENDS), LowStands(away, terrainWoods.Low.y, SHRUBS_END));
 	if (away < max(terrainWoods.Low.x, terrainWoods.Low.y)) stands *= 1.0 - LowBare(place);
 	float grasses = free * (1.0 - stands.x), shrubs = free * (1.0 - stands.y);
-	vec4 mean = WoodPage(woodSought, 5.0);
+	vec4 mean = WoodPage(woodSought, WOOD_LOW + 1.0);
 	if (grasses > 0.0) {
-		vec4 grass = WoodPage(woodSought, 7.0);
+		vec4 grass = WoodPage(woodSought, WOOD_LOW + 3.0);
 		// Tufts of a pixel or two, and from further off each is many: then one is more like the next.
 		float octave = max(log2(width * sqrt(facing) * 1.1 / GRASS_GRAIN), 0.0), whole = floor(octave), part = octave - whole;
 		float grain = GRASS_GRAIN * exp2(whole);
@@ -652,11 +701,11 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (0.6 + 0.28 * min(slant, 4.0)) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
 		seen.Floor = 1.0 - GRASS_SHADE * grasses;
 	}
-	vec4 stand = WoodPage(woodSought, 4.0);
+	vec4 stand = WoodPage(woodSought, WOOD_LOW);
 	float cover = stand.x * shrubs;
 	if (cover > 0.002) {
 		vec2 size = max(vec2(stand.z * SHRUB_WIDEST, stand.y * SHRUB_TALLEST), vec2(0.3));
-		vec4 darker = WoodPage(woodSought, 6.0);
+		vec4 darker = WoodPage(woodSought, WOOD_LOW + 2.0);
 		vec3 all = mean.rgb * mean.rgb, dark = darker.rgb * darker.rgb;
 		vec3 lighter = darker.w < 0.95 ? max(all - dark * darker.w, 0.0) / (1.0 - darker.w) : all;
 		// In the middle of a bush.

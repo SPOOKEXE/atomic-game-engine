@@ -243,7 +243,7 @@ How trees stand follows the biome, for your own species as well:
   Those with a `Spacing` of 1 metre or more gather in bushes of three to eight that touch.
 - On a Tropical Shore about half of the beach is bare, in stretches some 200 metres long.
 
-Trees of one kind gather in groves of about 190 metres. A tree whose `Spacing` is 12 metres or more
+Trees of one kind gather in groves of 100 to 200 metres. A tree whose `Spacing` is 12 metres or more
 stands by itself between the others, over the roof of the wood. A list without a biome keeps to
 none of these but the groves.
 
@@ -260,7 +260,7 @@ What differs from flat ground:
   another green look like stones from the air. One shrub in some twenty keeps more of its own colour. Trees keep
   theirs, but one that is yellower than its ground gives up half of that. Set the four colours to those of your
   ground, a little lighter.
-- Trees of one kind stand together in groves some 200 metres wide, so a wood seen from
+- Trees of one kind stand together in groves up to some 200 metres wide, so a wood seen from
   above has patches and no speckle.
 - Far trees are worked out ahead of an eye that flies, up to 1200 metres along its way.
   `GetStats(layer).NearestMissing` tells how near the nearest are that came too late.

@@ -1,10 +1,12 @@
 #include "FarWoodsTable.hpp"
 
 #include "LowPlants.hpp"
+#include "RoundPlacement.hpp"
 #include "Seeds.hpp"
 
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/PlanetWoods.hpp>
 
@@ -21,96 +23,151 @@ namespace engine::vegetation {
 		// Trees of some kinds, by how common each is and by the ground its crown covers.
 		struct Kinds {
 			float Crowns = 0.0f;
-			// The share of the crowns that are cones.
-			float Pointed = 0.0f;
 			float Spread = 0.0f, Height = 0.0f;
-			Color3 Leaves{0.0f, 0.0f, 0.0f}, Squares{0.0f, 0.0f, 0.0f};
 
 			void Add(const SpeciesRecipe &recipe) {
-				const float by = recipe.Abundance * recipe.Spread * recipe.Spread;
+				// Giants keep each other so far off that only so many of those that would come stand.
+				constexpr float GIANTS = 0.15f;
+				const float by = recipe.Abundance * recipe.Spread * recipe.Spread *
+								 (recipe.Spacing >= GIANT_SPACING ? GIANTS : 1.0f);
 				Crowns += by;
-				if (recipe.Crown == CrownShape::Cone) Pointed += by;
 				Spread += recipe.Spread * by;
 				Height += recipe.Height * by;
-				Leaves = Leaves + recipe.LeafColour * by;
-				Squares = Squares + recipe.LeafColour * recipe.LeafColour * by;
 			}
 			// The same for one crown.
 			Kinds Mean() const {
 				const float by = Crowns > 0.0f ? 1.0f / Crowns : 0.0f;
-				return {Crowns, Pointed * by, Spread * by, Height * by, Leaves * by, Squares * by};
+				return {Crowns, Spread * by, Height * by};
 			}
 		};
-		// How far a colour differs from tree to tree, as a share of it.
-		float Differs(float mean, float square) {
-			return std::sqrt(std::max(square - mean * mean, 0.0f)) / std::max(mean, 1e-4f);
-		}
-		float Luminance(const Color3 &colour) {
-			return colour.R * 0.2126f + colour.G * 0.7152f + colour.B * 0.0722f;
-		}
-
 		// The wood of each biome as this layer grows it. `BiomeWoods` was measured on the built-in species,
 		// so what a layer's own or invented ones are beside those is what its wood is beside that.
-		struct Grown {
-			BiomeWood Wood;
-			// The share of the crowns whose trees are darker than the mean, and their linear colour.
-			float Dark = 0.0f;
-			Color3 Darker{0.0f, 0.0f, 0.0f};
-			// How much of the darker and of the lighter crowns are cones.
-			std::array<float, 2> Pointed{};
-			// Of red and green, among trees as dark as each other.
-			std::array<float, 2> Differ{};
-		};
-		std::array<Grown, scene::PLANET_BIOMES>
+		std::array<BiomeWood, scene::PLANET_BIOMES>
 		GrownBy(std::span<const SpeciesRecipe> species, std::span<const uint32_t> biomes) {
-			std::array<Grown, scene::PLANET_BIOMES> all{};
+			std::array<BiomeWood, scene::PLANET_BIOMES> all{};
 			for (size_t biome = 0; biome < all.size(); ++biome) {
-				Grown &grown = all[biome];
-				grown.Wood = BiomeWoods()[biome];
+				BiomeWood &wood = all[biome];
+				wood = BiomeWoods()[biome];
 				Kinds usual, own;
 				if (const Biome *const known = FindBiome(scene::PlanetBiomeTable()[biome].Name))
 					for (const std::string_view name : known->Planet)
 						if (const SpeciesRecipe *const recipe = FindBuiltInSpecies(name);
 							recipe != nullptr && recipe->Layer == Stratum::Canopy)
 							usual.Add(*recipe);
-				const auto each = [&](const auto &visit) {
-					for (size_t index = 0; index < std::min(species.size(), biomes.size()); ++index)
-						if (species[index].Layer == Stratum::Canopy && (biomes[index] >> biome & 1) != 0)
-							visit(species[index]);
-				};
-				each([&](const SpeciesRecipe &recipe) { own.Add(recipe); });
+				for (size_t index = 0; index < std::min(species.size(), biomes.size()); ++index)
+					if (species[index].Layer == Stratum::Canopy && (biomes[index] >> biome & 1) != 0)
+						own.Add(species[index]);
 				if (usual.Crowns <= 0.0f || own.Crowns <= 0.0f) continue;
 				const Kinds was = usual.Mean(), is = own.Mean();
-				std::array<Kinds, 2> halves;
-				each([&](const SpeciesRecipe &recipe) {
-					halves[Luminance(recipe.LeafColour) < Luminance(is.Leaves) ? 0 : 1].Add(recipe);
-				});
 				const auto beside = [](float now, float then) {
 					return std::clamp(now / std::max(then, 1e-4f), 0.25f, 4.0f);
 				};
-				const auto lit = [&](const Color3 &leaves) {
-					const Color3 &told = BiomeWoods()[biome].Colour;
-					return Color3{
-						told.R * beside(leaves.R, was.Leaves.R),
-						told.G * beside(leaves.G, was.Leaves.G),
-						told.B * beside(leaves.B, was.Leaves.B)
-					};
-				};
-				grown.Wood.CrownWidth *= beside(is.Spread, was.Spread);
-				grown.Wood.Height *= beside(is.Height, was.Height);
-				grown.Wood.Colour = lit(is.Leaves);
-				grown.Dark = halves[0].Crowns / own.Crowns;
-				for (size_t half = 0; half < halves.size(); ++half) {
-					const Kinds mean = halves[half].Mean();
-					const float share = mean.Crowns / own.Crowns;
-					grown.Pointed[half] = mean.Pointed;
-					grown.Differ[0] += Differs(mean.Leaves.R, mean.Squares.R) * share;
-					grown.Differ[1] += Differs(mean.Leaves.G, mean.Squares.G) * share;
-					if (half == 0) grown.Darker = lit(mean.Leaves);
-				}
+				wood.CrownWidth *= beside(is.Spread, was.Spread);
+				wood.Height *= beside(is.Height, was.Height);
 			}
 			return all;
 		}
+
+		// The trees of a climate in the row that `scene::GroveShare` tells of, as `Placement.cpp` picks them.
+		class TreeRow {
+		  public:
+			// The mean linear colour of the trees in one stretch of the row, and how many of them are cones.
+			struct Stretch {
+				Color3 Leaves{0.0f, 0.0f, 0.0f};
+				float Pointed = 0.0f;
+			};
+			using Stretches = std::array<Stretch, FarWoods::KINDS>;
+
+			TreeRow(
+				std::span<const SpeciesRecipe> species,
+				std::span<const uint32_t> biomes,
+				const PlacementSettings &settings
+			)
+				: Settings(settings) {
+				for (size_t index = 0; index < std::min(species.size(), biomes.size()); ++index)
+					if (species[index].Layer == Stratum::Canopy && species[index].Abundance > 0.0f &&
+						biomes[index] != 0)
+						Trees.push_back({&species[index], biomes[index], GrovePlaceOf(species[index])});
+				std::ranges::sort(Trees, {}, &Tree::Place);
+			}
+
+			// @param woody As `PlanetWoods::WoodySharesOf` has it.
+			// @param water Metres over the water.
+			Stretches
+			At(const scene::PlanetBiomeShares &woody,
+			   const scene::PlanetClimate &climate,
+			   float water) const {
+				// What patches of `Placement.cpp` leave of a kind on average.
+				constexpr float PATCHES = 0.8f;
+				ClimateSample sample;
+				sample.Temperature = climate.Temperature;
+				sample.Moisture = climate.Moisture;
+				sample.Fertility =
+					std::clamp(Settings.Climate.Fertility - (climate.Rock - 0.5f) * 0.3f, 0.0f, 1.0f);
+				sample.WaterDistance = water;
+				const Color3 ground = GroundColour(Settings.Palette, sample, 1.0f, 0.0f);
+				struct Grown {
+					float Weight;
+					Stretch Looks;
+				};
+				std::vector<Grown> row;
+				float whole = 0.0f;
+				// Giants are few and in no grove, so they count only where nothing else grows.
+				bool giants = true;
+				for (const Tree &tree : Trees) {
+					float share = 0.0f;
+					for (size_t biome = 0; biome < woody.size(); ++biome)
+						if ((tree.Biomes >> biome & 1) != 0) share += woody[biome];
+					if (share <= 0.0f) continue;
+					const SpeciesRecipe &recipe = *tree.Recipe;
+					const float health =
+						Suitability(recipe.WaterDistance, water) *
+						Suitability(recipe.Fertility, sample.Fertility) *
+						(0.25f + 0.75f * Suitability(recipe.Temperature, climate.Temperature) *
+									 Suitability(recipe.Moisture, climate.Moisture));
+					const float weight =
+						share * health * recipe.Abundance * (1.0f - (1.0f - PATCHES) * recipe.PatchStrength);
+					const bool giant = recipe.Spacing >= GIANT_SPACING;
+					if (weight <= 0.0f || (giant && !giants)) continue;
+					if (giants && !giant) {
+						giants = false;
+						row.clear();
+						whole = 0.0f;
+					}
+					whole += weight;
+					// As `TintOf` of `Placement.cpp` has it.
+					const float turned =
+						std::max((1.0f - health) * 0.1f, AutumnInSeason(recipe, Settings.Season) * 0.8f);
+					row.push_back(
+						{weight,
+						 {MixPerceptual(LeavesOnGround(recipe, ground), recipe.AutumnColour, turned),
+						  recipe.Crown == CrownShape::Cone ? 1.0f : 0.0f}}
+					);
+				}
+				Stretches all{};
+				float upTo = 0.0f;
+				for (const Grown &tree : row) {
+					const float from = upTo;
+					upTo += tree.Weight / whole * float(FarWoods::KINDS);
+					for (size_t kind = 0; kind < all.size(); ++kind) {
+						const float in =
+							std::max(std::min(upTo, float(kind + 1)) - std::max(from, float(kind)), 0.0f);
+						all[kind].Leaves = all[kind].Leaves + tree.Looks.Leaves * in;
+						all[kind].Pointed += tree.Looks.Pointed * in;
+					}
+				}
+				return all;
+			}
+
+		  private:
+			struct Tree {
+				const SpeciesRecipe *Recipe;
+				uint32_t Biomes;
+				uint64_t Place;
+			};
+			const PlacementSettings &Settings;
+			std::vector<Tree> Trees;
+		};
 
 		uint8_t Part(float share) {
 			return uint8_t(std::clamp(share, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -134,7 +191,10 @@ namespace engine::vegetation {
 			float stands,
 			std::array<uint8_t, 4> *pages
 		) {
-			const std::array<Grown, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
+			const std::array<BiomeWood, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
+			const TreeRow trees(species, biomes, settings);
+			// Where the pages of the low plants begin.
+			constexpr size_t LOWS = FarWoods::PAGE * (2 + FarWoods::KINDS);
 			const LowPlants low(species, biomes, settings);
 			size_t at = 0;
 			for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
@@ -146,22 +206,21 @@ namespace engine::vegetation {
 							float(damp) / float(FarWoods::DAMPS - 1),
 							0.5f
 						};
-						const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(
-							climate, FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1)
-						);
+						const float over = FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1);
+						const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(climate, over);
 						const LowStand shrubs = low.At(Stratum::Understory, shares, climate),
 									   grass = low.At(Stratum::Ground, shares, climate);
-						pages[at + FarWoods::PAGE * 4] = {
+						pages[at + LOWS] = {
 							Part(shrubs.Cover),
 							Part(shrubs.Height / FarWoods::SHRUB_TALLEST),
 							Part(shrubs.Width / FarWoods::SHRUB_WIDEST),
 							Part(shrubs.Hides / std::max(shrubs.Cover, 1e-4f))
 						};
-						pages[at + FarWoods::PAGE * 5] = Texel(shrubs.Colour, grass.Hides);
-						pages[at + FarWoods::PAGE * 6] = Texel(shrubs.Darker, shrubs.Dark);
-						pages[at + FarWoods::PAGE * 7] =
+						pages[at + LOWS + FarWoods::PAGE * 1] = Texel(shrubs.Colour, grass.Hides);
+						pages[at + LOWS + FarWoods::PAGE * 2] = Texel(shrubs.Darker, shrubs.Dark);
+						pages[at + LOWS + FarWoods::PAGE * 3] =
 							Texel(grass.Colour, grass.Height / FarWoods::GRASS_TALLEST);
-						pages[at + FarWoods::PAGE * 8] = {
+						pages[at + LOWS + FarWoods::PAGE * 4] = {
 							Part(shares[size_t(scene::PlanetBiome::Desert)]),
 							Part(2.0f * shares[size_t(scene::PlanetBiome::TropicalShore)]),
 							Part(shrubs.Bushes),
@@ -170,56 +229,37 @@ namespace engine::vegetation {
 						const scene::PlanetBiomeShares woody = PlanetWoods::WoodySharesOf(shares);
 						float whole = 0.0f, open = 0.0f;
 						WoodSample wood;
-						// Of the darker and of the lighter trees.
-						std::array<float, 2> halves{}, cones{}, differ{};
-						Color3 darker{0.0f, 0.0f, 0.0f};
 						for (size_t biome = 0; biome < shares.size(); ++biome) {
-							const Grown &of = grown[biome];
-							const BiomeWood &own = of.Wood;
+							const BiomeWood &own = grown[biome];
 							const float cover = woody[biome] * own.Cover * stands;
 							if (own.Stands == WoodStand::None || cover <= 0.0f) continue;
 							whole += cover;
 							if (own.Stands == WoodStand::Thin) open += cover;
 							wood.CrownWidth += own.CrownWidth * cover;
 							wood.Height += own.Height * cover;
-							wood.Colour = wood.Colour + own.Colour * cover;
-							const std::array<float, 2> parts{cover * of.Dark, cover * (1.0f - of.Dark)};
-							darker = darker + of.Darker * parts[0];
-							for (size_t half = 0; half < halves.size(); ++half) {
-								halves[half] += parts[half];
-								cones[half] += of.Pointed[half] * parts[half];
-								differ[half] += of.Differ[half] * cover;
-							}
 						}
 						if (whole <= 0.0f) continue;
 						const float by = 1.0f / whole;
-						const std::array<float, 2> each{
-							1.0f / std::max(halves[0], 1e-6f), 1.0f / std::max(halves[1], 1e-6f)
-						};
+						const TreeRow::Stretches row = trees.At(woody, climate, over);
+						// No tree of these biomes bears it there.
+						if (row[0].Leaves.G <= 0.0f) continue;
+						TreeRow::Stretch all;
+						for (size_t kind = 0; kind < row.size(); ++kind) {
+							constexpr float EACH = 1.0f / float(FarWoods::KINDS);
+							all.Leaves = all.Leaves + row[kind].Leaves * EACH;
+							all.Pointed += row[kind].Pointed * EACH;
+							pages[at + FarWoods::PAGE * (2 + kind)] =
+								Texel(row[kind].Leaves, row[kind].Pointed);
+						}
 						pages[at] = {
 							Part(whole),
 							Part(open),
 							Part(PlanetWoods::PartOf(shares)),
 							Part(wood.Height * by / FarWoods::TALLEST)
 						};
-						pages[at + FarWoods::PAGE] = {
-							Part(std::sqrt(wood.Colour.R * by)),
-							Part(std::sqrt(wood.Colour.G * by)),
-							Part(std::sqrt(wood.Colour.B * by)),
-							Part(wood.CrownWidth * by / FarWoods::WIDEST)
-						};
-						pages[at + FarWoods::PAGE * 2] = {
-							Part(cones[0] * each[0]),
-							Part(cones[1] * each[1]),
-							Part(differ[0] * by),
-							Part(differ[1] * by)
-						};
-						pages[at + FarWoods::PAGE * 3] = {
-							Part(std::sqrt(darker.R * each[0])),
-							Part(std::sqrt(darker.G * each[0])),
-							Part(std::sqrt(darker.B * each[0])),
-							Part(halves[0] * by)
-						};
+						pages[at + FarWoods::PAGE] =
+							Texel(all.Leaves, wood.CrownWidth * by / FarWoods::WIDEST);
+						pages[at + LOWS + FarWoods::PAGE * 4][3] = Part(all.Pointed);
 					}
 		}
 
