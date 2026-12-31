@@ -31,12 +31,10 @@
 
 namespace engine::render {
 	namespace {
-		// `Light` of `terrain-forward.frag`.
-		struct TerrainLightUniforms {
-			glm::mat4 Sun{1.0f};
-			glm::vec4 Direction{0.0f}, Direct{0.0f}, Ambient{0.0f}, OutdoorAmbient{0.0f}, FogColour{0.0f},
-				Eye{0.0f}, Fog{0.0f}, Origin{0.0f};
-			PlaceRows Place;
+		// `TerrainColours` of `terrain-cover.glsl` with TERRAIN_TURF_WITHIN.
+		struct TerrainTurfedUniforms {
+			TerrainColoursUniforms Colours;
+			TerrainTurfUniforms Turf;
 		};
 
 		// `Maps` of `terrain-layer.frag`.
@@ -247,9 +245,9 @@ namespace engine::render {
 		const size_t woodsFragment = shader("terrain-woods.frag", ShaderStage::Fragment, 5, 4, 2);
 		const size_t shadowVertex = shader("terrain-shadow.vert", ShaderStage::Vertex, 0, 1, 0, false);
 		const size_t shadowFragment = shader("terrain-shadow.frag", ShaderStage::Fragment, 0, 0, 0, false);
-		const size_t pictureFragment = shader("terrain-forward.frag", ShaderStage::Fragment, 5, 4, 2);
+		const size_t pictureFragment = shader("terrain-forward.frag", ShaderStage::Fragment, 7, 4, 2);
 		const size_t pictureTurfFragment =
-			shader("terrain-turf-forward.frag", ShaderStage::Fragment, 5, 4, 2);
+			shader("terrain-turf-forward.frag", ShaderStage::Fragment, 7, 4, 2);
 		const size_t maskFragment = shader("terrain-mask.frag", ShaderStage::Fragment, 0, 1);
 		const size_t whole = shader("overlay.vert", ShaderStage::Vertex, 0, 0);
 		const size_t layerFragment =
@@ -1792,40 +1790,36 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
 		size_t picture,
-		const LightingUniforms &lighting,
-		const SDL_GPUTextureSamplerBinding &sun,
-		const glm::mat4 &lightViewProjection,
+		const PictureLighting &light,
+		bool toneMapped,
 		TargetFormats formats
 	) {
 		if (!DrawsPicture(picture)) return 0;
-		TerrainColoursUniforms colours = Colours;
-		colours.Eye = glm::vec4(EyeOf(Inner->Looks[picture]), 0.0f);
-		const TerrainTurfUniforms &turf = Inner->TurfOf[picture];
+		TerrainTurfedUniforms turfed{Colours, Inner->TurfOf[picture]};
+		turfed.Colours.Eye = glm::vec4(EyeOf(Inner->Looks[picture]), 0.0f);
 		const PassClip clip = PassClip::OfScene(Inner->Drawn.Looks[picture].View);
-		TerrainLightUniforms light;
-		light.Sun = FromEye(lightViewProjection);
-		light.Direction = glm::vec4(glm::vec3(lighting.Direction), lighting.Flags.x);
-		light.Direct = glm::vec4(glm::vec3(lighting.Direct), lighting.Mirror.z);
-		light.Ambient = lighting.Ambient;
-		light.OutdoorAmbient = lighting.OutdoorAmbient;
-		light.FogColour = lighting.FogColour;
-		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
-		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
-		light.Origin = glm::vec4(glm::vec3(Eye), state.ActiveCrowns != nullptr ? 1.0f : 0.0f);
-		light.Place = state.Place;
+		const PictureGroundUniforms lit{
+			light.Uniforms, *light.Lights, glm::vec4(glm::vec3(Eye), toneMapped ? 1.0f : 0.0f)
+		};
 		// Its ground or its grass, with the light on it.
 		const auto draw = [&](const TargetPipeline &pipeline, const Calls &calls, const Buffer &instances) {
 			state.Graphics.Bind(pass, pipeline, formats);
 			const SDL_GPUTextureSamplerBinding maps[]{
-				sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}, {ClimateCubes, Smooth}
+				light.Shadow,
+				{Maps[0], Tiled},
+				{Maps[1], Tiled},
+				{Maps[2], Tiled},
+				{ClimateCubes, Smooth},
+				light.WideSun,
+				light.Clouds
 			};
 			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 			const std::array rows = CoverRows(state);
 			SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
 			SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
-			SDL_PushGPUFragmentUniformData(command, 1, &colours, sizeof(colours));
-			SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
-			SDL_PushGPUFragmentUniformData(command, 3, &turf, sizeof(turf));
+			SDL_PushGPUFragmentUniformData(command, 1, &turfed, sizeof(turfed));
+			SDL_PushGPUFragmentUniformData(command, 2, &lit, sizeof(lit));
+			SDL_PushGPUFragmentUniformData(command, 3, &state.Beams, sizeof(state.Beams));
 			return DrawCalls(command, pass, calls, picture, clip, instances);
 		};
 		if (!Inner->Turf.Draws(picture)) return draw(Picture, Inner->Drawn, Shown->List.Table);
@@ -1833,7 +1827,7 @@ namespace engine::render {
 		state.Graphics.Bind(pass, PictureDepth, formats);
 		uint32_t calls = DrawCalls(command, pass, Inner->Drawn, picture, clip, Shown->List.Table);
 		state.Graphics.Bind(pass, PictureTurfDepth, formats);
-		BindCover(state, command, pass, colours, turf);
+		BindCover(state, command, pass, turfed.Colours, turfed.Turf);
 		calls += DrawCalls(command, pass, Inner->Turf, picture, clip, Inner->TurfTable);
 		calls += draw(PictureSeen, Inner->Drawn, Shown->List.Table);
 		return calls + draw(PictureTurfSeen, Inner->Turf, Inner->TurfTable);

@@ -1434,7 +1434,7 @@ namespace engine::render {
 					State->SecondarySlotMask = worldMask;
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
-					DrawTerrainPicture(pass, place, lighting, faceFrame);
+					DrawTerrainPicture(pass, place, lighting, faceFrame, viewProjection);
 					DrawFoliagePicture(pass, place, lighting, faceFrame, viewProjection);
 					DrawPartPicture(pass, place, lighting, faceFrame, viewProjection);
 					if (!PaintCaptureDecals(
@@ -1760,7 +1760,7 @@ namespace engine::render {
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
 				if (!over) {
-					DrawTerrainPicture(pass, 0, lighting, camera);
+					DrawTerrainPicture(pass, 0, lighting, camera, viewProjection);
 					DrawFoliagePicture(pass, 0, lighting, camera, viewProjection);
 					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
 					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height, 0);

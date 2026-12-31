@@ -10,6 +10,8 @@
 // samplers are all taken defines CROWN_ROWS_BINDING instead, and reads the copy of the map
 // that `crown-rows.comp` made.
 
+#ifndef CROWN_SKY_GLSL
+#define CROWN_SKY_GLSL
 #include "crown-frame.glsl"
 
 #ifdef CROWN_ROWS_BINDING
@@ -86,3 +88,4 @@ float CrownSky(vec3 world) {
 float CrownSkyOnLeaf(vec3 world, float openness) {
 	return min(CrownSky(world) / max(openness, 1e-3), 1.0);
 }
+#endif

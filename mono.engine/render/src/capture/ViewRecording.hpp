@@ -412,7 +412,8 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			size_t picture,
 			const LightingUniforms &lighting,
-			const FrameUniforms &frame
+			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection
 		);
 		//@}
 

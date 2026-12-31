@@ -3,7 +3,13 @@
 // `TurfHeight`, `TurfFrom` and `TurfSize` of a layer.
 //
 // Include after `terrain-cover.glsl` with TERRAIN_TURF a uniform binding of the fragment
-// stage.
+// stage. A program with too many blocks defines TERRAIN_TURF_WITHIN before both: the block of the
+// colours then has these too.
+#ifdef TERRAIN_TURF_WITHIN
+#define TURF_ROW(index) terrainColours.TurfRows[index]
+#define TURF_COLOUR(index) terrainColours.TurfColours[index]
+#define TURF_EYE terrainColours.TurfEye
+#else
 layout(set = 3, binding = TERRAIN_TURF) uniform TerrainTurf {
 	// x: metres tall. y: metres from the eye at which it is whole. z: between its tufts.
 	vec4 Rows[16];
@@ -14,6 +20,10 @@ layout(set = 3, binding = TERRAIN_TURF) uniform TerrainTurf {
 	// tufts, or zero where they differ.
 	vec4 Eye;
 } terrainTurf;
+#define TURF_ROW(index) terrainTurf.Rows[index]
+#define TURF_COLOUR(index) terrainTurf.Colours[index]
+#define TURF_EYE terrainTurf.Eye
+#endif
 
 // The share of `TurfFrom` at which it begins to stand up. `TerrainDevice` starts there too.
 const float TURF_START = 0.6;
@@ -36,23 +46,23 @@ TurfStand TurfStandAt(vec3 place, uvec4 ids, vec4 weights, float farShare, float
 	float away = length(TerrainFromEye(place)), all = 0.0, most = 0.0;
 	TurfStand stand = TurfStand(0.0, 1.0, 0.0, vec3(1.0), 0.0);
 	for (int rank = 0; rank < 4; ++rank) {
-		vec4 row = terrainTurf.Rows[ids[rank]];
+		vec4 row = TURF_ROW(ids[rank]);
 		all += weights[rank];
 		if (row.x <= 0.0) continue;
 		float grown = weights[rank] * smoothstep(row.y * TURF_START, row.y, away);
 		stand.Tall += row.x * grown;
 		// Grass that would only begin where it is no longer a pixel tall is a layer without any.
-		if (row.y * TURF_START * TURF_LEAST < row.x * terrainTurf.Eye.x) stand.Grass += grown;
+		if (row.y * TURF_START * TURF_LEAST < row.x * TURF_EYE.x) stand.Grass += grown;
 		// One size and no mean of two: a size that changes with the place tears the tufts.
 		if (weights[rank] > most) {
 			most = weights[rank];
 			stand.Size = row.z;
-			stand.Colour = terrainTurf.Colours[ids[rank]].rgb;
+			stand.Colour = TURF_COLOUR(ids[rank]).rgb;
 		}
 	}
 	stand.Tall *= (1.0 - farShare) / max(all, 1e-4) * smoothstep(-0.5, 1.0, shore);
 	stand.Grass *= (1.0 - farShare) / max(all, 1e-4);
-	float pixels = stand.Tall * terrainTurf.Eye.x / max(away, 1.0);
+	float pixels = stand.Tall * TURF_EYE.x / max(away, 1.0);
 	stand.Contrast = smoothstep(TURF_LEAST, TURF_LEAST * 4.0, pixels);
 	return stand;
 }
@@ -90,8 +100,8 @@ float TurfTuft(vec2 place, float size, float width) {
 // Whether no layer's grass can reach `above` metres here, by its tuft and its distance alone. That
 // is next to nothing beside finding out which layers lie here, and true of most of a slice.
 bool TurfUnder(float above, vec3 place, vec2 metres, float width) {
-	float tall = terrainTurf.Eye.y * smoothstep(terrainTurf.Eye.z * TURF_START, max(terrainTurf.Eye.z, 1e-3), length(TerrainFromEye(place)));
-	if (terrainTurf.Eye.w > 0.0) tall *= TurfTuft(metres, terrainTurf.Eye.w, width);
+	float tall = TURF_EYE.y * smoothstep(TURF_EYE.z * TURF_START, max(TURF_EYE.z, 1e-3), length(TerrainFromEye(place)));
+	if (TURF_EYE.w > 0.0) tall *= TurfTuft(metres, TURF_EYE.w, width);
 	return above > tall * 1.0001;
 }
 

@@ -56,6 +56,12 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// xyz: the eye of the picture from the anchor, zero for the camera. What hangs on how far off
 	// the ground is, is measured from it.
 	vec4 Eye;
+#ifdef TERRAIN_TURF_WITHIN
+	// `TerrainTurf` of `terrain-turf.glsl`.
+	vec4 TurfRows[16];
+	vec4 TurfColours[16];
+	vec4 TurfEye;
+#endif
 } terrainColours;
 
 // From the eye of the picture to a place.

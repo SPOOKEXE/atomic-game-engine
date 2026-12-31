@@ -63,20 +63,22 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawTerrainPicture(
-		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		const LightingUniforms &lighting,
+		const FrameUniforms &frame,
+		const glm::mat4 &viewProjection
 	) {
 		if (State->Terrain == nullptr || !State->Terrain->DrawsPicture(picture)) return;
 		ENGINE_PROFILE_CAT("picture.terrain", core::ProfileCategory::Portals);
 		const TargetFormats formats = State->ActiveFormats;
-		const ShadowBinding shadow = ShadowBindings();
 		Result.DrawCalls += State->Terrain->DrawPicture(
 			*State,
 			Live.Command,
 			pass,
 			picture,
-			lighting,
-			{shadow.Texture, shadow.Sampler},
-			Prepared.LightViewProjection,
+			LightForwardPicture(viewProjection, lighting),
+			lighting.Mirror.z > 0.5f,
 			formats
 		);
 		State->ActivePipeline = {};

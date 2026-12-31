@@ -7,7 +7,7 @@
 #define TERRAIN_CLIMATES 4
 #define TERRAIN_MAPS 1
 #define TERRAIN_RIVERS 6
-#define TERRAIN_TURF 3
+#define TERRAIN_TURF_WITHIN
 #include "terrain-turf-slice.glsl"
 #include "terrain-lit.glsl"
 

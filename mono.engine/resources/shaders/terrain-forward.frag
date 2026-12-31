@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Lights smooth ground where it is drawn, for the pictures that have no G-buffer:
-// mirrors, doorways and wormholes. The sun, its near shadow map, the sky and fog.
+// mirrors, doorways and wormholes.
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec3 inPlace;
 layout(location = 2) in vec4 inPainted0;
@@ -19,10 +19,10 @@ layout(location = 0) out vec4 outColour;
 #define TERRAIN_CLIMATES 4
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
+#define TERRAIN_TURF_WITHIN
 #define TERRAIN_MAPS 1
 #define TERRAIN_RIVERS 6
 #include "terrain-cover.glsl"
-#define TERRAIN_TURF 3
 #include "terrain-turf.glsl"
 #include "terrain-lit.glsl"
 

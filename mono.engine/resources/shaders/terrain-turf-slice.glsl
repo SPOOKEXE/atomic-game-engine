@@ -13,7 +13,7 @@ layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 layout(location = 7) flat in float inAbove;
 
-#ifndef TERRAIN_TURF
+#ifndef TERRAIN_TURF_WITHIN
 #define CROWN_ROWS_BINDING 4
 #define TERRAIN_CLIMATES 3
 #define TERRAIN_MAPS 0

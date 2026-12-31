@@ -36,6 +36,18 @@ namespace engine::render {
 		"std140 layout of picture-lighting.glsl's block"
 	);
 
+	// The one block the ground reads both from, and what it adds.
+	struct PictureGroundUniforms {
+		PictureLightUniforms Light;
+		LightUniforms Lamps;
+		// xyz: the eye its places are from. w: whether it is tone mapped as it is drawn.
+		glm::vec4 Ground{};
+	};
+	static_assert(
+		sizeof(PictureGroundUniforms) == sizeof(PictureLightUniforms) + (3 * 16 + 2) * sizeof(glm::vec4),
+		"std140 layout of picture-lighting.glsl's block for the ground"
+	);
+
 	// The blocks and images one picture is lit from.
 	struct PictureLighting {
 		PictureLightUniforms Uniforms;

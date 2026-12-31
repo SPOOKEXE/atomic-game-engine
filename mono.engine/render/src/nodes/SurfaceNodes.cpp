@@ -420,7 +420,7 @@ namespace engine::render {
 			State->SecondarySlotMask = worldMask;
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
-			DrawTerrainPicture(pass, place, lighting, frame);
+			DrawTerrainPicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			DrawFoliagePicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			DrawPartPicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			const auto shadow = ShadowBindings();

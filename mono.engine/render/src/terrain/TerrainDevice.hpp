@@ -24,6 +24,7 @@
 #include "TerrainSight.hpp"
 #include "TerrainTiles.hpp"
 #include "TerrainWoods.hpp"
+#include "capture/PictureLighting.hpp"
 #include "nodes/DecalPack.hpp"
 #include "pipeline/ShaderBuild.hpp"
 
@@ -383,9 +384,8 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			size_t picture,
-			const LightingUniforms &lighting,
-			const SDL_GPUTextureSamplerBinding &sun,
-			const glm::mat4 &lightViewProjection,
+			const PictureLighting &light,
+			bool toneMapped,
 			TargetFormats formats
 		);
 

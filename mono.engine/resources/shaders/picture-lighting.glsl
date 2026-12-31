@@ -5,6 +5,9 @@
 // Before this, define `shadowImage`, `WEATHER_SHADOW_SAMPLER_BINDING` and
 // `CROWN_ROWS_BINDING`. Things that stand past the sun's near map also define
 // `PORTAL_BEAM_SAMPLER_BINDING`, which reads the wide ones.
+//
+// The ground has two blocks of its own and a stage no more than four. So it defines
+// PICTURE_LIGHT_BINDING, one block with the light and the lamps in it, `PictureGroundUniforms`.
 
 struct WeatherShadowState {
 	vec4 Regions[4];
@@ -13,7 +16,19 @@ struct WeatherShadowState {
 	vec4 Receiver;
 };
 
-layout(set = 3, binding = 0) uniform Pass {
+#ifdef PICTURE_LIGHT_BINDING
+struct PictureLampRows {
+	vec4 Position[16];
+	vec4 Colour[16];
+	vec4 Direction[16];
+	vec4 Count;
+};
+#define mediumLights pass.Lamps
+#else
+#define PICTURE_LIGHT_BINDING 0
+#endif
+
+layout(set = 3, binding = PICTURE_LIGHT_BINDING) uniform Pass {
 	// Clip space to a point relative to the eye.
 	mat4 ClipToEye;
 	mat4 LightViewProjection;
@@ -35,6 +50,12 @@ layout(set = 3, binding = 0) uniform Pass {
 	// `PlaceRows`.
 	vec4 PlaceHead[12];
 	vec4 PlaceTable[48];
+#ifdef mediumLights
+	PictureLampRows Lamps;
+	// xyz: the eye the ground was made for, which its places are from. w: whether the picture is
+	// shown as it is, and so tone mapped by who draws into it.
+	vec4 Ground;
+#endif
 } pass;
 #define AIR_HEAD(row) pass.PlaceHead[row]
 #define AIR_TABLE(row) pass.PlaceTable[row]
@@ -88,14 +109,15 @@ vec3 PictureLamps(
 	return lit;
 }
 
-// The light a surface sends to the eye, before fog.
+// What the sun and the lamps send out from a surface to the eye, and the light all around it, before
+// fog.
 //
-// @param ground The surface's normal without its detail, which is what shadows use.
+// @param sunlit How much of the sun reaches it, of each colour.
 // @param view Towards the eye.
 // @param open How much of the light around it reaches it.
 // @param shine How strong its reflection is, of a whole one.
-vec3 PictureLight(
-	vec3 world, vec3 normal, vec3 ground, vec3 view, vec3 colour, float roughness, float metalness, float open, float shine
+vec3 PictureLightIn(
+	vec3 sunlit, vec3 world, vec3 normal, vec3 view, vec3 colour, float roughness, float metalness, float open, float shine
 ) {
 	vec3 toSun = -normalize(pass.Direction.xyz);
 	vec3 base = mix(vec3(0.04), colour, metalness) * shine;
@@ -103,12 +125,20 @@ vec3 PictureLight(
 	vec3 fresnel = FresnelSchlick(max(dot(halfway, view), 0.0), base);
 	vec3 diffuse = colour * (1.0 - fresnel) * (1.0 - metalness);
 	float cosine = max(dot(normal, toSun), 0.0);
-	vec3 throughAir = SunThroughAir(world);
 	vec3 lit = mix(colour, base, metalness) * open *
-		(pass.Ambient.rgb + LightAround(normal, world, pass.OutdoorAmbient.rgb, pass.Direct.rgb * throughAir) * CrownSky(world));
-	lit += (diffuse * cosine * pass.Direct.rgb + fresnel * SunHighlight(normal, view, toSun, roughness, pass.Direct.rgb)) *
-		PictureSun(world, ground) * WeatherShadowFactor(world) * throughAir;
+		(pass.Ambient.rgb + LightAround(normal, world, pass.OutdoorAmbient.rgb, pass.Direct.rgb * SunThroughAir(world)) * CrownSky(world));
+	lit += (diffuse * cosine * pass.Direct.rgb + fresnel * SunHighlight(normal, view, toSun, roughness, pass.Direct.rgb)) * sunlit;
 	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness, 0.0);
+}
+
+// The same with the shade of the scene and of the clouds.
+//
+// @param ground The surface's normal without its detail, which is what shadows use.
+vec3 PictureLight(
+	vec3 world, vec3 normal, vec3 ground, vec3 view, vec3 colour, float roughness, float metalness, float open, float shine
+) {
+	vec3 sunlit = PictureSun(world, ground) * WeatherShadowFactor(world) * SunThroughAir(world);
+	return PictureLightIn(sunlit, world, normal, view, colour, roughness, metalness, open, shine);
 }
 
 // How much of the picture's fog lies in front of something `away` metres off.
