@@ -144,3 +144,13 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [_] **J11** The shores of SurvivalIsles are baked twice in a load (`water.shores.bake`). The cause was not looked for: water is the work of another session.
 - [_] **J12** `PlantsNear` in the vegetation module walks the tables of layers in each call. Another session has that module.
 - [_] **J9** Skins: `build skin palettes` 2.1 / 0.2, `scene resolve bones` 0.39 / 0.10 (concert)
+
+## K. What a property wakes when it is written
+
+A look must not wake the physics, and a thing the physics reads must not wake the picture. A value written again must wake nothing.
+
+- [_] **K1** Measure for each property of a part, of what hangs on it and of the interface which readers wake and how many rows they go through, for one part and for 1,000 in a world of 20,000.
+- [_] **K2** `Color` and `Transparency` are in one component with the mesh, which the fit of colliders follows. Find how far that goes in the physics.
+- [_] **K3** Setters that mark a component although the value is the same, as `CanTouch` does.
+- [_] **K4** Shadow maps, ray tracing, mirrors and replication: what a write of a look alone costs there.
+- [_] **K5** A test with a table of properties and the readers each may wake.
