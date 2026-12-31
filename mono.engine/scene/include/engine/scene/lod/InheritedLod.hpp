@@ -16,8 +16,10 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
+#include <array>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -52,6 +54,43 @@ namespace engine::scene {
 	// @param entity The instance to resolve for.
 	// @return The rows that apply. Pointers stay valid until the store changes.
 	InheritedLod ResolveInheritedLod(const ecs::Store &store, ecs::Entity entity);
+
+	// `ResolveInheritedLod` for many instances of a store that nothing writes in between.
+	//
+	// Asks only for the row types the world has, and what a parent hands down is found once
+	// for all the children that come after each other. For whoever resolves every drawable.
+	//
+	// @since v0.28
+	class InheritedLodWalk {
+	public:
+		explicit InheritedLodWalk(ecs::Store &store);
+
+		// What `ResolveInheritedLod` gives for `entity`.
+		InheritedLod Resolve(ecs::Entity entity);
+
+	private:
+		// The nearest row of each type on an instance and above it.
+		struct Nearest {
+			const LODAuto *Automatic = nullptr;
+			const LODSettings *Settings = nullptr;
+			const LODHider *Hider = nullptr;
+			const LODImpostor *Impostor = nullptr;
+		};
+		struct Known {
+			ecs::Entity Instance = ecs::NULL_ENTITY;
+			Nearest Found;
+		};
+
+		// The rows of `instance` itself, and those of `above` where it has none.
+		Nearest Over(ecs::Entity instance, const Nearest &above) const;
+		const Nearest &FromAbove(ecs::Entity parent);
+
+		const ecs::Store *From;
+		bool Automatics, Floors, Hiders, Impostors;
+		// By the instance's id. Two that share a place are found again in turn.
+		std::array<Known, 64> Parents;
+		std::vector<ecs::Entity> Path;
+	};
 
 	// The part of an automatic policy a descendant inherits.
 	//

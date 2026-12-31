@@ -31,6 +31,55 @@ namespace engine::scene {
 		return resolved;
 	}
 
+	InheritedLodWalk::InheritedLodWalk(ecs::Store &store)
+		: From(&store), Automatics(store.CountMatching<LODAuto>() != 0),
+		  Floors(store.CountMatching<LODSettings>() != 0), Hiders(store.CountMatching<LODHider>() != 0),
+		  Impostors(store.CountMatching<LODImpostor>() != 0) {}
+
+	InheritedLodWalk::Nearest InheritedLodWalk::Over(ecs::Entity instance, const Nearest &above) const {
+		Nearest found = above;
+		if (Automatics)
+			if (const auto *own = From->Get<LODAuto>(instance)) found.Automatic = own;
+		if (Floors)
+			if (const auto *own = From->Get<LODSettings>(instance)) found.Settings = own;
+		if (Hiders)
+			if (const auto *own = From->Get<LODHider>(instance)) found.Hider = own;
+		if (Impostors)
+			if (const auto *own = From->Get<LODImpostor>(instance)) found.Impostor = own;
+		return found;
+	}
+
+	const InheritedLodWalk::Nearest &InheritedLodWalk::FromAbove(ecs::Entity parent) {
+		static constexpr Nearest NOTHING;
+		const auto placeOf = [this](ecs::Entity instance) -> Known & {
+			return Parents[instance.Id % Parents.size()];
+		};
+		// Up to the root or the first that is known, and down again.
+		Path.clear();
+		ecs::Entity at = parent;
+		while (at != ecs::NULL_ENTITY && placeOf(at).Instance != at) {
+			Path.push_back(at);
+			at = From->ParentOf(at);
+		}
+		if (at == ecs::NULL_ENTITY && Path.empty()) return NOTHING;
+		Nearest found = at == ecs::NULL_ENTITY ? NOTHING : placeOf(at).Found;
+		for (; !Path.empty(); Path.pop_back()) {
+			found = Over(Path.back(), found);
+			placeOf(Path.back()) = {Path.back(), found};
+		}
+		return placeOf(parent).Found;
+	}
+
+	InheritedLod InheritedLodWalk::Resolve(ecs::Entity entity) {
+		const Nearest &above = FromAbove(From->ParentOf(entity));
+		const Nearest found = Over(entity, above);
+		InheritedLod resolved{{}, found.Settings, found.Hider, found.Impostor};
+		if (found.Automatic != nullptr)
+			resolved.Automatic = found.Automatic == above.Automatic ? InheritedAutoPolicy(*found.Automatic)
+																	: *found.Automatic;
+		return resolved;
+	}
+
 	LODAuto InheritedAutoPolicy(LODAuto policy) {
 		for (core::Name &mesh : policy.Meshes) {
 			mesh = {};

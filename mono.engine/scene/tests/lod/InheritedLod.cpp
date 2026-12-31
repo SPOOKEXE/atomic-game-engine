@@ -14,6 +14,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <random>
 #include <set>
@@ -97,6 +99,48 @@ TEST_CASE("a container's LOD rows reach descendants until a nearer row overrides
 	CHECK(visited.size() == 2);
 	for (const auto &[entity, ratio] : visited) {
 		CHECK(ratio == (entity == near ? 0.2f : 0.4f));
+	}
+}
+
+TEST_CASE("a walk over many instances finds what asking for each alone finds", "[scene][lod]") {
+	std::mt19937 random(5);
+	// A world with one type of row, with two and with all.
+	for (const uint32_t types : {1u, 2u, 5u, 10u, 15u}) {
+		Store store("lod_walk");
+		RegisterSceneClasses();
+		std::vector<Entity> made;
+		for (uint32_t at = 0; at < 900; at++) {
+			// Mostly under one of the last, so that it is deep, and with many children each.
+			const Entity parent =
+				at % 40 == 0 ? NULL_ENTITY : made[made.size() - 1 - random() % std::min<size_t>(made.size(), 12)];
+			made.push_back(Make(store, at % 4 == 0 ? "Model" : "Part", "at", parent));
+			const float distance = static_cast<float>(at + 1);
+			if ((types & 1u) != 0 && random() % 9 == 0) {
+				LODAuto automatic;
+				automatic.Meshes[0] = Name("own-mesh");
+				store.Set(made.back(), automatic);
+			}
+			if ((types & 2u) != 0 && random() % 9 == 0) store.Set(made.back(), LODSettings{distance});
+			if ((types & 4u) != 0 && random() % 9 == 0) store.Set(made.back(), LODHider{distance});
+			if ((types & 8u) != 0 && random() % 9 == 0) store.Set(made.back(), LODImpostor{distance});
+		}
+		InheritedLodWalk walk(store);
+		size_t inherited = 0;
+		for (int round = 0; round < 2; round++) {
+			for (const Entity entity : made) {
+				const InheritedLod alone = ResolveInheritedLod(store, entity), found = walk.Resolve(entity);
+				REQUIRE(found.Settings == alone.Settings);
+				REQUIRE(found.Hider == alone.Hider);
+				REQUIRE(found.Impostor == alone.Impostor);
+				REQUIRE(found.Automatic.has_value() == alone.Automatic.has_value());
+				if (alone.Automatic) {
+					REQUIRE(std::ranges::equal(found.Automatic->Meshes, alone.Automatic->Meshes));
+					inherited += alone.Automatic->Meshes[0].IsValid() ? 0 : 1;
+				}
+			}
+			std::ranges::shuffle(made, random);
+		}
+		CHECK((inherited > 100) == ((types & 1u) != 0));
 	}
 }
 

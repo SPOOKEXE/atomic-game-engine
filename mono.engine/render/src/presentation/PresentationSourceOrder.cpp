@@ -15,9 +15,7 @@ namespace engine::render {
 	void FinalizePresentationSourceRows(ecs::Store &store, DrawList &drawList, bool removeFullyTransparent) {
 		// An ancestor walk a row, paid only when a world holds a LOD, hider or effect row.
 		if (PresentationSource::AnyRenderState(store)) {
-			for (scene::DrawInstance &instance : drawList.Instances) {
-				PresentationSource::ApplyOptionalRenderState(store, ecs::Entity(instance.Source), instance);
-			}
+			PresentationSource::ApplyOptionalRenderState(store, drawList.Instances);
 		}
 		if (store.CountMatching<scene::LocalReveal>() != 0) {
 			for (scene::DrawInstance &instance : drawList.Instances) {
