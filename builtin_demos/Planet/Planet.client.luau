@@ -171,8 +171,10 @@ local function showBiome(index: number)
 		local foot = ground:FindGround(spot + up * 50, up * -100)
 		eye = if foot then foot + up * over else eye
 	end
-	-- The higher the eye, the more it looks down, or a hill's height shows nothing but the horizon.
-	look(eye, ahead, up, -math.rad(math.min(over / 20, 14)))
+	-- The higher the eye, the more it looks down, or a hill's height shows nothing but the horizon. From space the horizon
+	-- itself lies lower than that.
+	local horizon = math.acos(radius / (radius + math.max(over, 0)))
+	look(eye, ahead, up, -math.max(math.rad(math.min(over / 20, 14)), horizon))
 	used = PlanetBiomes.ShadeAt(aurelia, eye, over)
 	adapt(1)
 	print(`Planet: {place.Name}`)

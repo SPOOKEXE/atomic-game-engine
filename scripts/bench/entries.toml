@@ -103,6 +103,20 @@ seconds = 30
 covers = "A wood on a planet, seen on foot"
 
 [[entry]]
+id = "demo.planet.shore"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Tropical Shore,Eye=2" }
+seconds = 30
+covers = "A shore on a planet, seen on foot"
+
+[[entry]]
+id = "demo.planet.orbit"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Temperate Forest,Eye=240000" }
+seconds = 30
+covers = "A planet from 240 km up, where it fills half the picture"
+
+[[entry]]
 id = "demo.lighting.courtyard"
 base = "demo.lighting"
 flags = { "demo.attributes" = "Scene=Courtyard,Panel=false" }
