@@ -62,10 +62,11 @@ Measured on a replay of the 100,000 blocks and on servers, old and new build in 
 - [x] **D4** Every grid cell of a box was a cache miss of its own. `physics.query` 4.6 to 3.6 ms (8bcfa9da5).
 - [x] **D5** One still part that came or went had all still parts looked at again. `physics.sync-statics` 2.6 and 4.4 to 0.5 ms with 20,000 parts, 0.75 to 0.28 in SurvivalIsles (0d406cc34).
 - [x] **D6** The server of 100,000 blocks: 377 to 360 ms of processor time a tick, 8 % fewer cycles. More ticks a second, or shorter frames of the client: not proved.
-- [_] **D7** `physics.publish-velocity` 1.1 to 1.4 ms on one thread: needs a bulk write in the store that keeps the order of changed rows.
-- [_] **D8** Not tried: the own time of `physics.publish-events` 1.2 ms, `physics.solve-order` 0.9, `physics.editable-mesh` 0.6.
-- [_] **D9** `physics.statics-edit` 1.08 (stressmirrors), `physics.index-dynamic` 2.42 (stressphysics): one idea each was tried and gave nothing or another end state.
-- [_] **D10** MidairCollision sometimes ends in another state in two runs of one server, old or new. A fault and not a cost: find the cause.
+- [x] **D7** `physics.publish-velocity` wrote one body after the other on one thread: 1.14 to 0.27 ms, unoptimised 6.7 to 1.7 (f023c27ae). All of `physics.publish` 8.6 to 6.0 ms. Rows of `Motion` that changed are listed in the order of the table now and not by id.
+- [x] **D8** `physics.publish-events` sorted bodies that were awake: 0.19 to 0.04 ms unoptimised (stressmirrors, 703f0e86f). `physics.editable-mesh` on workers saved nothing and `physics.solve-order` is thin accessors.
+- [x] **D9** `physics.statics-edit` worked out the surfaces of a box twice: 5 % fewer instructions in StressMirrors, 11 % unoptimised (67f8787b5, whose message says a tenth for both). `physics.index-dynamic`: no lever.
+- [_] **D10** MidairCollision ends in another state in 5 to 20 of 100 runs. The cause is proved: Luau starts its next collection by the wall clock (`getheaptrigger` in `lgc.cpp`), the time of a collection changes the order in which `for name, shot in shots` goes through a table that lost keys, and the script destroys its bodies in that order. With the trigger at the heap goal 1,152 of 1,152 runs end alike. That would be a patch of one line in `mono.vendor/patches/luau`; what it does to the size of the heap and to pauses is not measured. Any script that loops over a table after it took keys out can be hit.
+- [_] **D11** `physics.count-local` (tuft) walks 584 local colliders again whenever the tree of instances changes. What changes the tree was not found.
 
 ## E. The store, and rows on their way to the card
 
@@ -131,7 +132,7 @@ StressParticles, ms a tick or a call, optimised. Of its 5,135 emitters 1,125 mov
 
 An optimised build can inline wasteful code and hide it. Own time a drawn frame at 320x180, `dev` against optimised, before most of the changes above. A bar counts here when it can do less work, not when it only has thin accessors.
 
-- [_] **J1** Bodies: `physics.statics-edit` 10.8 / 1.2 (stressmirrors), `physics.index-dynamic` 8.5 / 1.9, `physics.publish-velocity` 8.4 / 2.1, `physics.continuous` 6.0 / 0.8, `physics.solve-order` 4.2 / 1.1 (stressphysics)
+- [x] **J1** Bodies: see D7 to D9. `physics.publish-velocity` 6.7 to 1.7 and `physics.statics-edit` 10.7 to 9.1. A lookup for each body went from `physics.continuous` and `physics.solve-bodies-fallback`, without a proved gain (d84dce6ef). `physics.index-dynamic`, `physics.solve-order`, `physics.statics-list` and the helpers of the solver are thin accessors.
 - [_] **J2** Cloth: workers below `soft body solve` 517 / 34, `cloth solve` 12.8 / 0.7, `strand solve` 6.8 / 0.5, `cloth body surface` 4.1 / 0.4, `cloth colliders` 3.7 / 0.55 (clothbench), `sun caster shape` 3.5 / 0.1 (tuft)
 - [x] **J3** Mirrors, before and after C1, with all that is below each bar: `capture surfaces` 46 to 17, `compose capture opaque panes` 12.5 to 5.7, `gather surface slots` 3.8 to 1.7, `world camera scene` 5.5 to 4.1. `aim surface cameras` 4.6, `plan surface captures` 4.4 and `gather surface panes` 2.0 are matrix work and thin accessors, no lever found (stressmirrors).
 - [_] **J4** Rows on their way to the card: `draw slots` 71 / 5.7, `order scene` 9.6 / 2.8, `resident.scene.parallel finish` 4.8 / 2.3, `ensure instance capacity` 3.1 / 0.45 (stressphysics)
