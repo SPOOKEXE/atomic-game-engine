@@ -507,10 +507,26 @@ namespace engine::ecs {
 	}
 
 	namespace {
+		// Whether a class is a viewer's own, read without the class table's lock, which
+		// is slow when many threads take it, even shared.
+		bool RuntimeLocalClass(ClassId id) {
+			struct Known {
+				uint64_t Revision = 0;
+				ClassId Class;
+				bool Local = false;
+			};
+			thread_local std::array<Known, 64> memo;
+			Known &known = memo[id.Index % memo.size()];
+			const uint64_t revision = Classes::Revision();
+			if (!id.IsValid() || known.Revision != revision || known.Class != id)
+				known = Known{revision, id, Classes::Describe(id).RuntimeLocal};
+			return known.Local;
+		}
+
 		bool WalkClientLocal(const Store &store, Entity instance) {
 			for (size_t depth = 0; instance != NULL_ENTITY && depth < MAXIMUM_DEPTH; ++depth) {
 				if (store.Has<ClientLocal>(instance) ||
-					Classes::Describe(store.ClassOf(instance)).RuntimeLocal) {
+					RuntimeLocalClass(store.ClassOf(instance))) {
 					return true;
 				}
 				instance = store.ParentOf(instance);

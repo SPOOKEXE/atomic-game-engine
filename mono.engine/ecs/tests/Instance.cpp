@@ -210,6 +210,8 @@ TEST_CASE("locality absence follows live markers and exact class policy", "[ecs]
 	const ClassId changingClass = Classes::Register("test.ChangingLocality", tree.Instance, {});
 	const Entity changing = store.CreateInstance(changingClass, "changing");
 	CHECK_FALSE(engine::ecs::HasClientLocalInstances(store));
+	// Read before each change, so that an answer kept from then would show.
+	CHECK_FALSE(engine::ecs::IsClientLocalInstance(store, changing));
 	Classes::SetRuntimeLocal(changingClass, true);
 	CHECK(engine::ecs::HasClientLocalInstances(store));
 	CHECK(engine::ecs::IsClientLocalInstance(store, changing));
