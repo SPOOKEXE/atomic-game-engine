@@ -3556,12 +3556,7 @@ namespace studio {
 				const engine::core::Name shaderOwner = Universe->NameOf(visual);
 				{
 					ENGINE_PROFILE_CAT("shaders", engine::core::ProfileCategory::Render);
-					// Who types a shader sees the last one until the new one is compiled, and the editor
-					// goes on. A picture somebody asked for shows the shaders as they are written.
-					const auto edits =
-						Settings.Headless || FactoryHost != nullptr || !Settings.Capture.empty()
-							? engine::render::ShaderEdits::Finish
-							: engine::render::ShaderEdits::Behind;
+					const engine::render::ShaderEdits edits = ShaderEditsNow();
 					// Panels take turns with one interface pass. Whose shaders it draws with belongs to
 					// this panel's interface signature, and is no change of what every panel shows.
 					GameInterface.SetContentOwner(shaderOwner);
@@ -7788,6 +7783,12 @@ namespace studio {
 
 		SyncWorldStates();
 		return true;
+	}
+
+	engine::render::ShaderEdits Editor::ShaderEditsNow() const {
+		return Settings.Headless || FactoryHost != nullptr || !Settings.Capture.empty()
+				   ? engine::render::ShaderEdits::Finish
+				   : engine::render::ShaderEdits::Behind;
 	}
 
 	void Editor::ReleaseWorldPresentation(WorldId world) {

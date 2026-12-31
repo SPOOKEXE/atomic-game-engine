@@ -1,18 +1,17 @@
 #include "ShellPicture.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/resources/ShaderAssembly.hpp>
-#include <engine/render/resources/ShaderCompiler.hpp>
-#include <engine/scene/content/Shaders.hpp>
-#include <engine/scene/content/StockShaders.hpp>
+#include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <vector>
 
 namespace studio {
 	namespace {
@@ -21,6 +20,11 @@ namespace studio {
 		// has retired.
 		constexpr uint32_t PICTURE_SPACING = 4;
 	}
+
+	ShellPicture::ShellPicture(const char *owner, const char *stock, float orbit, float tip)
+		: PictureOwner(owner), PictureShader(stock), Orbit(orbit), Tip(tip) {}
+
+	ShellPicture::~ShellPicture() = default;
 
 	uint64_t ShellPicture::Fold(uint64_t key, float value) {
 		return (key ^ std::bit_cast<uint32_t>(value)) * 0x9e3779b97f4a7c15ull;
@@ -56,38 +60,31 @@ namespace studio {
 		return engine::core::Name(std::string(PictureOwner.Text()) + "/" + std::string(leaf));
 	}
 
-	bool ShellPicture::Ready(engine::render::Renderer &renderer, engine::render::ShaderCompiler &compiler) {
+	bool ShellPicture::Ready(
+		engine::render::Renderer &renderer,
+		engine::render::ShaderLibrary &shaders,
+		engine::render::ShaderEdits edits
+	) {
 		using namespace engine;
 		if (!PictureWanted || PictureAge < PICTURE_SPACING) return false;
-		// Compiled here rather than by a world, because no part of any world wears it.
-		if (!ShaderTried) {
-			ShaderTried = true;
-			const auto modules = [](std::string_view module) -> std::optional<std::string> {
-				if (const auto text = scene::StockShaderModule(module)) return std::string(*text);
-				return std::nullopt;
-			};
-			const render::ShaderAssembly assembled = render::AssembleShader(
-				PictureShader.Text(), scene::StockSurfaceShader(PictureStock).value_or(""), modules
+		if (!renderer.HasShader(PictureShader, PictureOwner)) {
+			if (ShaderWorld == nullptr) {
+				ShaderWorld = std::make_unique<ecs::Store>(PictureOwner.Text());
+				scene::MaterialRef material;
+				material.Shader = PictureShader;
+				ShaderWorld->Set(ShaderWorld->Create(), material);
+			}
+			(void)render::PrepareWorldShaders(
+				*ShaderWorld, PictureOwner, shaders, renderer, nullptr, false, edits
 			);
-			ShaderError = assembled.Error;
-			const auto words = [&](const std::string &text, render::ShaderStage stage) {
-				if (text.empty() || !ShaderError.empty()) return std::vector<uint32_t>{};
-				auto compiled = compiler.Compile(text, stage, PictureShader.Text());
-				if (compiled.Failed) ShaderError = compiled.Error;
-				return std::move(compiled.SpirV);
-			};
-			std::vector<std::vector<uint32_t>> vertex;
-			for (const std::string &stage : assembled.Vertex)
-				vertex.push_back(words(stage, render::ShaderStage::Vertex));
-			const auto forward = words(assembled.Forward, render::ShaderStage::Fragment);
-			const auto gbuffer = words(assembled.GBuffer, render::ShaderStage::Fragment);
-			if (ShaderError.empty() &&
-				!renderer.AddMaterialShader(
-					PictureShader, forward, PictureOwner, gbuffer, vertex, assembled.Shells
-				))
-				ShaderError = std::string("the renderer refused ") + PictureStock;
+			if (!renderer.HasShader(PictureShader, PictureOwner)) {
+				if (const auto *made = shaders.Find(PictureShader, PictureOwner)) ShaderError = made->Error;
+				if (ShaderError.empty() && edits == render::ShaderEdits::Finish)
+					ShaderError = "the renderer refused " + std::string(PictureShader.Text());
+				return false;
+			}
+			ShaderWorld.reset();
 		}
-		if (!ShaderError.empty()) return false;
 		if (!MeshesAdded) {
 			(void)renderer.AddMesh(
 				PictureName("ball"), assets::MakeBuiltin(assets::BuiltinMesh::Sphere), PictureOwner

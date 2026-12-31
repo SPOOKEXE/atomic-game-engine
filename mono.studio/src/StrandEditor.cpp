@@ -498,7 +498,7 @@ namespace studio {
 		if (Renderer.Backend().Device == nullptr || !panel.PictureWanted) return false;
 		ENGINE_PROFILE_CAT("strand preview", core::ProfileCategory::Render);
 		const bool first = !panel.MeshesAdded;
-		if (!panel.Ready(Renderer, MaterialPreviewCompiler)) return false;
+		if (!panel.Ready(Renderer, Shaders, ShaderEditsNow())) return false;
 		const Name jaw = panel.PictureName("jaw");
 		const auto pieceMesh = [&panel](size_t index) {
 			return panel.PictureName("head" + std::to_string(index));

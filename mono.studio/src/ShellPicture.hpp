@@ -14,27 +14,31 @@
 #include <array>
 #include <cstdint>
 #include <imgui.h>
+#include <memory>
 #include <span>
 #include <string>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::render {
 	class Renderer;
-	class ShaderCompiler;
+	class ShaderLibrary;
 	class FrameOverlayHook;
 	class OverlayImage;
+	enum class ShaderEdits : uint8_t;
 }
 
 namespace studio {
 	struct ShellPicture {
 		// @param owner Who owns the meshes, the shader and the captures in the renderer.
 		// @param stock The engine's shader that is shown.
-		ShellPicture(const char *owner, const char *stock, float orbit, float tip)
-			: PictureOwner(owner), PictureShader(std::string(owner) + "/shader"), PictureStock(stock),
-			  Orbit(orbit), Tip(tip) {}
+		ShellPicture(const char *owner, const char *stock, float orbit, float tip);
+		~ShellPicture();
 
 		engine::core::Name PictureOwner;
 		engine::core::Name PictureShader;
-		const char *PictureStock;
 
 		// Radians the picture is turned and tipped, and how near it is.
 		float Orbit;
@@ -52,7 +56,9 @@ namespace studio {
 		int PictureShown = -1;
 		void *PictureHandle = nullptr;
 		uint32_t PictureAge = 0;
-		bool ShaderTried = false;
+		// A world of its own whose one material names the shader, so that it is made the way
+		// the shaders of every other world are. There while the shader is waited for.
+		std::unique_ptr<engine::ecs::Store> ShaderWorld;
 		bool MeshesAdded = false;
 		std::string ShaderError;
 
@@ -67,9 +73,15 @@ namespace studio {
 		// A name in the renderer that belongs to this picture.
 		engine::core::Name PictureName(std::string_view leaf) const;
 
-		// Compiles the shader the first time and puts in the ball and the block, `ball` and `block`.
-		// Answers false until there is something to draw and the last capture has retired.
-		bool Ready(engine::render::Renderer &renderer, engine::render::ShaderCompiler &compiler);
+		// Asks for the shader and puts in the ball and the block, `ball` and `block`. Answers false
+		// until the shader is made and the last capture has retired.
+		//
+		// @param edits Whether the first call waits for the shader or the later ones find it.
+		bool Ready(
+			engine::render::Renderer &renderer,
+			engine::render::ShaderLibrary &shaders,
+			engine::render::ShaderEdits edits
+		);
 		// Draws `rows` as seen from the picture's side and keeps the capture.
 		//
 		// @param radius How far from the middle they reach.

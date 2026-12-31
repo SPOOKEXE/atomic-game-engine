@@ -192,6 +192,7 @@ namespace engine::render {
 	class ShaderLibrary;
 	class ShaderCompiler;
 	struct ShaderCompilation;
+	enum class ShaderEdits : uint8_t;
 	class EditableMeshUploader;
 	class EditableImageUploader;
 	class ImageGraphMeshUploader;
@@ -1657,6 +1658,9 @@ namespace studio {
 		);
 		// Renders the edited plant into the preview slot and captures it.
 		bool RenderVegetationPreviewSlot();
+		// Who types a shader or opens a panel sees what was there until the new one is compiled,
+		// and the editor goes on. A picture somebody asked for waits for its shaders.
+		engine::render::ShaderEdits ShaderEditsNow() const;
 		// The window that shapes a coat of strands: `src/StrandEditor.hpp`.
 		void DrawStrandEditor();
 		// Shows it and brings it to the front.

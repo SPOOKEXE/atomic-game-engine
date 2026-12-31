@@ -1128,7 +1128,7 @@ namespace studio {
 		BiomeEditorPanel &panel = State->Biomes;
 		if (Renderer.Backend().Device == nullptr || !panel.PictureWanted || panel.Map) return false;
 		ENGINE_PROFILE_CAT("biome preview", core::ProfileCategory::Render);
-		if (!panel.Ready(Renderer, MaterialPreviewCompiler)) return false;
+		if (!panel.Ready(Renderer, Shaders, ShaderEditsNow())) return false;
 		if (LastPostProcessShader.IsValid()) {
 			Renderer.ClearPostProcessShader();
 			LastPostProcessShader = {};

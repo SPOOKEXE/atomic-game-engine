@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/imagecodec/Image.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -25,12 +26,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("studio.strand_editor")
@@ -75,6 +78,15 @@ namespace studio {
 		}
 		static CommandLog &Log(Editor &editor) {
 			return *editor.Commands;
+		}
+		static bool Ready(Editor &editor, ShellPicture &panel, engine::render::ShaderEdits edits) {
+			return panel.Ready(editor.Renderer, editor.Shaders, edits);
+		}
+		static ShellPicture &Biomes(Editor &editor) {
+			return editor.State->Biomes;
+		}
+		static bool HasShader(Editor &editor, const ShellPicture &panel) {
+			return editor.Renderer.HasShader(panel.PictureShader, panel.PictureOwner);
 		}
 
 		// The picture on screen, RGBA with 8 bits each, and its side.
@@ -356,6 +368,33 @@ TEST_CASE("a drag in the Strand Editor is one edit of the selected Material", "[
 	CHECK(panel.Draft.Style.Aspect == Approx(before));
 	CHECK_FALSE(StrandEditorProbe::Log(editor).CanUndo());
 	panelpicture::SavePanelPicture("strand-editor");
+}
+
+TEST_CASE("a picture of layers waits for its shader without holding a frame", "[studio][strands][gpu][.]") {
+	studio::Editor editor;
+	REQUIRE(StrandEditorProbe::Initialise(editor));
+	for (studio::ShellPicture *const panel :
+		 {static_cast<studio::ShellPicture *>(&StrandEditorProbe::Panel(editor)),
+		  &StrandEditorProbe::Biomes(editor)}) {
+		INFO(panel->PictureOwner.Text());
+		panel->PictureWanted = true;
+		panel->PictureAge = 100;
+		const auto ready = [&](engine::render::ShaderEdits edits) {
+			return StrandEditorProbe::Ready(editor, *panel, edits);
+		};
+		// Asked for and not made: that call would have taken as long as the compiler.
+		CHECK_FALSE(ready(engine::render::ShaderEdits::Behind));
+		CHECK_FALSE(StrandEditorProbe::HasShader(editor, *panel));
+		CHECK(panel->ShaderWorld != nullptr);
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (!ready(engine::render::ShaderEdits::Behind) && std::chrono::steady_clock::now() < end) {
+			REQUIRE(panel->ShaderError.empty());
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(StrandEditorProbe::HasShader(editor, *panel));
+		CHECK(panel->ShaderWorld == nullptr);
+		CHECK(ready(engine::render::ShaderEdits::Behind));
+	}
 }
 
 TEST_CASE("the Strand Editor pictures its coats and the head", "[studio][strands][gpu][.]") {
