@@ -106,6 +106,21 @@ namespace engine::spatial {
 		}
 	}
 
+	inline HashGrid::Entry
+	HashGrid::EntryOf(const CellRange &range, int32_t cellX, int32_t cellY, int32_t cellZ, size_t index) {
+		static_assert(Entry::FIRST_X == 1 && Entry::FIRST_Y == 2 && Entry::FIRST_Z == 4);
+		const uint32_t first = static_cast<uint32_t>(cellX == range.MinimumX) |
+							   static_cast<uint32_t>(cellY == range.MinimumY) << 1 |
+							   static_cast<uint32_t>(cellZ == range.MinimumZ) << 2;
+		return Entry{
+			cellX,
+			cellY,
+			cellZ,
+			static_cast<uint32_t>(index) & ((1u << Entry::INDEX_BITS) - 1),
+			first & Entry::FIRST
+		};
+	}
+
 	HashGridStats HashGrid::Stats() const {
 		auto bytes = [](const auto &values, size_t live) {
 			using Value = typename std::remove_reference_t<decltype(values)>::value_type;
@@ -219,7 +234,7 @@ namespace engine::spatial {
 					[&](int32_t cellX, int32_t cellY, int32_t cellZ) {
 						visit(
 							HashCell(cellX, cellY, cellZ) & static_cast<uint32_t>(Buckets - 1),
-							Entry{cellX, cellY, cellZ, static_cast<uint32_t>(index)}
+							EntryOf(range, cellX, cellY, cellZ, index)
 						);
 					}
 				);
@@ -667,8 +682,7 @@ namespace engine::spatial {
 						range.MaximumZ,
 						[&](int32_t cellX, int32_t cellY, int32_t cellZ) {
 							const size_t bucket = HashCell(cellX, cellY, cellZ) & (buckets - 1);
-							Entries[BucketStart[bucket]++] =
-								Entry{cellX, cellY, cellZ, static_cast<uint32_t>(index)};
+							Entries[BucketStart[bucket]++] = EntryOf(range, cellX, cellY, cellZ, index);
 						}
 					);
 				}
@@ -850,8 +864,7 @@ namespace engine::spatial {
 					range.MaximumZ,
 					[&](int32_t cellX, int32_t cellY, int32_t cellZ) {
 						const size_t bucket = HashCell(cellX, cellY, cellZ) & (buckets - 1);
-						levelEntries[bucketStart[bucket]++] =
-							Entry{cellX, cellY, cellZ, static_cast<uint32_t>(index)};
+						levelEntries[bucketStart[bucket]++] = EntryOf(range, cellX, cellY, cellZ, index);
 					}
 				);
 			}

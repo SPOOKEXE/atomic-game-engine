@@ -422,12 +422,27 @@ namespace engine::spatial {
 		// part that actually bites - could not tell two cells of the *same*
 		// proxy apart when both landed in one bucket, which would report that
 		// proxy twice.
+		//
+		// `First` says on which axes the cell is the first of the proxy's range. A
+		// proxy is reported from one of its cells alone, and a box walk tells by
+		// this which, without a read of the range: most entries it meets are of
+		// proxies it reports from another cell.
 		struct Entry {
+			static constexpr uint32_t INDEX_BITS = 29;
+			static constexpr uint32_t FIRST_X = 1;
+			static constexpr uint32_t FIRST_Y = 2;
+			static constexpr uint32_t FIRST_Z = 4;
+			static constexpr uint32_t FIRST = FIRST_X | FIRST_Y | FIRST_Z;
+
 			int32_t CellX = 0;
 			int32_t CellY = 0;
 			int32_t CellZ = 0;
-			uint32_t ProxyIndex = 0;
+			uint32_t ProxyIndex : INDEX_BITS = 0;
+			uint32_t First : 32 - INDEX_BITS = 0;
 		};
+
+		static Entry
+		EntryOf(const CellRange &range, int32_t cellX, int32_t cellY, int32_t cellZ, size_t index);
 
 		struct LevelStorage {
 			float Spacing = DEFAULT_CELL_SIZE;

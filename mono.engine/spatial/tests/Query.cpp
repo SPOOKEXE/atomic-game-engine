@@ -60,7 +60,7 @@ namespace {
 	}
 
 	std::vector<uint64_t> AllIds(const HashGrid &grid, const AABB &box, LayerMask mask = LayerMask::All()) {
-		std::vector<uint64_t> storage(32, 0);
+		std::vector<uint64_t> storage(2000, 0);
 		const QueryResult result = OverlapBox(grid, box, mask, storage);
 		REQUIRE_FALSE(result.Overflowed);
 		storage.resize(result.Written);
@@ -1131,4 +1131,63 @@ TEST_CASE("a ray walk with no direction or no reach visits nothing", "[query]") 
 	CHECK(visited == 0);
 	// Starting inside reports an entry of zero.
 	CHECK(Raycast(tree, Ray{Vector3{}, Vector3::XAxis}, 10.0f)->Distance == 0.0f);
+}
+
+TEST_CASE("a box walk is charged one a cell and one an entry wherever it ends", "[query]") {
+	using engine::spatial::TraversalBudget;
+	constexpr size_t PLENTY = 1'000'000;
+
+	// One cell of three proxies.
+	HashGrid small(UNIT_CELL);
+	const std::array<Proxy, 3> three{
+		Cube(1, Vector3{0.5f, 0.5f, 0.5f}),
+		Cube(2, Vector3{0.5f, 0.5f, 0.5f}),
+		Cube(3, Vector3{0.5f, 0.5f, 0.5f})
+	};
+	small.Rebuild(three);
+	std::array<uint64_t, 8> few{};
+	TraversalBudget exact{4};
+	const auto fits =
+		OverlapBox(small, Cube(0, Vector3{0.5f, 0.5f, 0.5f}, 0.1f).Bounds, LayerMask::All(), few, exact);
+	CHECK(fits.Written == 3);
+	CHECK_FALSE(fits.BudgetExhausted);
+	CHECK(exact.Remaining == 0);
+
+	// Boxes of a few cells and of several times what the walk looks up at once.
+	HashGrid grid(2.0f);
+	grid.Rebuild(RandomScene(11, 700));
+	for (const float half : {0.5f, 2.0f, 6.0f, 11.0f}) {
+		const AABB box = AABB::FromCentre(Vector3{1.3f, 0.2f, -2.1f}, Vector3{half, half * 0.5f, half});
+		std::vector<uint64_t> all(2000), some(2000);
+		TraversalBudget whole{PLENTY};
+		const QueryResult complete = OverlapBox(grid, box, LayerMask::All(), all, whole);
+		REQUIRE_FALSE(complete.BudgetExhausted);
+		REQUIRE(complete.Written == AllIds(grid, box).size());
+		const size_t cost = PLENTY - whole.Remaining;
+
+		TraversalBudget enough{cost};
+		CHECK_FALSE(OverlapBox(grid, box, LayerMask::All(), some, enough).BudgetExhausted);
+		CHECK(enough.Remaining == 0);
+		TraversalBudget short1{cost - 1};
+		CHECK(OverlapBox(grid, box, LayerMask::All(), some, short1).BudgetExhausted);
+		CHECK(short1.Remaining == 0);
+
+		// A walk that stops at a proxy was charged to that proxy and no further,
+		// and a budget that ends there lets the same proxies through.
+		for (size_t room = 0; room < complete.Written; room += 1 + complete.Written / 9) {
+			TraversalBudget stopped{PLENTY};
+			const QueryResult cut =
+				OverlapBox(grid, box, LayerMask::All(), std::span<uint64_t>(some).first(room), stopped);
+			REQUIRE(cut.Overflowed);
+			REQUIRE(cut.Written == room);
+			const size_t reached = PLENTY - stopped.Remaining;
+			for (const size_t less : {size_t{0}, size_t{1}}) {
+				TraversalBudget dry{reached - less};
+				const QueryResult found = OverlapBox(grid, box, LayerMask::All(), some, dry);
+				CHECK(found.Written == room + 1 - less);
+				CHECK(std::equal(some.begin(), some.begin() + found.Written, all.begin()));
+				CHECK(dry.Remaining == 0);
+			}
+		}
+	}
 }

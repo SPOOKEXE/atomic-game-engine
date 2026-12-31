@@ -102,6 +102,14 @@ namespace engine::spatial {
 		return x ^ y ^ z;
 	}
 
+	// Asks for the cache line at `address` before it is read. A hint, so a compiler
+	// without it loses speed and nothing else.
+	inline void Prefetch([[maybe_unused]] const void *address) {
+#if defined(__GNUC__) || defined(__clang__)
+		__builtin_prefetch(address);
+#endif
+	}
+
 	// Reaches the grid's storage, and walks it.
 	struct GridInternals {
 		// Private diagnostics inspect the actual index after timed work. Coordinate
@@ -227,6 +235,116 @@ namespace engine::spatial {
 			return bytes;
 		}
 
+		// On which axes a cell is the first of a box. A cell of a proxy's range is the
+		// one the proxy is reported from when, on each axis, it is the first of the
+		// range, which `Entry::First` holds, or the first of the box.
+		static uint32_t EdgeOf(int32_t cellX, int32_t cellY, int32_t cellZ, const int32_t (&minimum)[3]) {
+			return (cellX == minimum[0] ? HashGrid::Entry::FIRST_X : 0u) |
+				   (cellY == minimum[1] ? HashGrid::Entry::FIRST_Y : 0u) |
+				   (cellZ == minimum[2] ? HashGrid::Entry::FIRST_Z : 0u);
+		}
+
+		// How many cells a box walk looks up at a time. Cells beside each other lie far
+		// apart in the table, so their buckets are fetched together and not one after
+		// another. A body's box covers 8 to 27.
+		static constexpr size_t CELLS_AHEAD = 32;
+
+		// The cells of a box in one level, ascending, with every proxy in them once.
+		//
+		// @param minimum The box's first cell, which a proxy that starts before it is
+		//                reported from.
+		template <bool Bounded, class Accept, class Visit>
+		static bool WalkBox(
+			const HashGrid &grid,
+			const std::vector<uint32_t> &bucketStart,
+			const std::vector<HashGrid::Entry> &entries,
+			const int32_t (&minimum)[3],
+			const int32_t (&maximum)[3],
+			const core::AABB &volume,
+			LayerMask mask,
+			Accept &accept,
+			Visit &visit,
+			TraversalBudget *budget
+		) {
+			struct Cell {
+				int32_t X, Y, Z;
+				uint32_t Begin, End;
+			};
+			std::array<Cell, CELLS_AHEAD> cells;
+			size_t held = 0;
+			const uint32_t *const starts = bucketStart.data();
+			const uint32_t bucketMask = static_cast<uint32_t>(bucketStart.size() - 2);
+
+			const auto walk = [&](bool counted) {
+				for (size_t at = 0; at < held; at++) {
+					const Cell &cell = cells[at];
+					if constexpr (Bounded) {
+						if (counted && !budget->Consume()) return false;
+					}
+					const uint32_t edge = EdgeOf(cell.X, cell.Y, cell.Z, minimum);
+					for (uint32_t slot = cell.Begin; slot < cell.End; slot++) {
+						if constexpr (Bounded) {
+							if (counted && !budget->Consume()) return false;
+						}
+						const HashGrid::Entry &entry = entries[slot];
+						if (entry.CellX != cell.X || entry.CellY != cell.Y || entry.CellZ != cell.Z ||
+							(entry.First | edge) != HashGrid::Entry::FIRST) {
+							continue;
+						}
+						const Proxy &proxy = grid.Proxies[entry.ProxyIndex];
+						if (!accept(proxy) || !proxy.Layers.Overlaps(mask) ||
+							!proxy.Bounds.Overlaps(volume)) {
+							continue;
+						}
+						if (!visit(proxy)) {
+							if constexpr (Bounded) {
+								// What the slots left unread were charged ahead.
+								if (!counted) {
+									budget->Remaining += cell.End - slot - 1;
+									for (size_t after = at + 1; after < held; after++)
+										budget->Remaining += 1 + cells[after].End - cells[after].Begin;
+								}
+							}
+							return false;
+						}
+					}
+				}
+				return true;
+			};
+			const auto flush = [&] {
+				size_t units = held;
+				for (size_t at = 0; at < held; at++) {
+					Cell &cell = cells[at];
+					const uint32_t bucket = cell.Begin;
+					cell.Begin = starts[bucket];
+					cell.End = starts[bucket + 1];
+					units += cell.End - cell.Begin;
+					Prefetch(entries.data() + cell.Begin);
+				}
+				bool counted = false;
+				if constexpr (Bounded) {
+					// One charge for them all, unless the budget runs dry among them.
+					counted = budget->Exhausted || budget->Remaining < units;
+					if (!counted) budget->Remaining -= units;
+				}
+				const bool more = walk(counted);
+				held = 0;
+				return more;
+			};
+
+			for (int32_t cellZ = minimum[2]; cellZ <= maximum[2]; cellZ++) {
+				for (int32_t cellY = minimum[1]; cellY <= maximum[1]; cellY++) {
+					for (int32_t cellX = minimum[0]; cellX <= maximum[0]; cellX++) {
+						const uint32_t bucket = HashCell(cellX, cellY, cellZ) & bucketMask;
+						Prefetch(starts + bucket);
+						cells[held++] = Cell{cellX, cellY, cellZ, bucket, 0};
+						if (held == CELLS_AHEAD && !flush()) return false;
+					}
+				}
+			}
+			return flush();
+		}
+
 		// Calls `visit` once for each proxy whose box overlaps `volume` and
 		// whose layers overlap `mask`.
 		//
@@ -267,42 +385,20 @@ namespace engine::spatial {
 					return ScanEveryProxyAccepted<Bounded>(grid, volume, mask, accept, visit, budget);
 				}
 
-				for (int32_t cellZ = minimumZ; cellZ <= maximumZ; cellZ++) {
-					for (int32_t cellY = minimumY; cellY <= maximumY; cellY++) {
-						for (int32_t cellX = minimumX; cellX <= maximumX; cellX++) {
-							if constexpr (Bounded) {
-								if (!budget->Consume()) return false;
-							}
-							const size_t bucket = HashCell(cellX, cellY, cellZ) & (BucketCount(grid) - 1);
-							for (uint32_t slot = grid.BucketStart[bucket];
-								 slot < grid.BucketStart[bucket + 1];
-								 slot++) {
-								if constexpr (Bounded) {
-									if (!budget->Consume()) return false;
-								}
-								const HashGrid::Entry &entry = grid.Entries[slot];
-								if (entry.CellX != cellX || entry.CellY != cellY || entry.CellZ != cellZ) {
-									continue;
-								}
-								const HashGrid::CellRange &range = grid.Ranges[entry.ProxyIndex];
-								if (cellX != std::max(range.MinimumX, minimumX) ||
-									cellY != std::max(range.MinimumY, minimumY) ||
-									cellZ != std::max(range.MinimumZ, minimumZ)) {
-									continue;
-								}
-								const Proxy &proxy = grid.Proxies[entry.ProxyIndex];
-								if (!accept(proxy) || !proxy.Layers.Overlaps(mask) ||
-									!proxy.Bounds.Overlaps(volume)) {
-									continue;
-								}
-								if (!visit(proxy)) {
-									return false;
-								}
-							}
-						}
-					}
-				}
-				return true;
+				const int32_t minimum[3] = {minimumX, minimumY, minimumZ};
+				const int32_t maximum[3] = {maximumX, maximumY, maximumZ};
+				return WalkBox<Bounded>(
+					grid,
+					grid.BucketStart,
+					grid.Entries,
+					minimum,
+					maximum,
+					volume,
+					mask,
+					accept,
+					visit,
+					budget
+				);
 			}
 
 			auto needsScan = [&](float inverseSpacing, const std::vector<HashGrid::Entry> &entries) {
@@ -332,68 +428,34 @@ namespace engine::spatial {
 				}
 			}
 
-			auto walkLevel = [&](size_t levelIndex,
-								 float inverseSpacing,
+			auto walkLevel = [&](float inverseSpacing,
 								 const std::vector<uint32_t> &bucketStart,
 								 const std::vector<HashGrid::Entry> &entries) {
 				if (entries.empty()) {
 					return true;
 				}
-				const int32_t minimumX = CellCoordinateOf(volume.Minimum.X, inverseSpacing);
-				const int32_t minimumY = CellCoordinateOf(volume.Minimum.Y, inverseSpacing);
-				const int32_t minimumZ = CellCoordinateOf(volume.Minimum.Z, inverseSpacing);
-				const int32_t maximumX = CellCoordinateOf(volume.Maximum.X, inverseSpacing);
-				const int32_t maximumY = CellCoordinateOf(volume.Maximum.Y, inverseSpacing);
-				const int32_t maximumZ = CellCoordinateOf(volume.Maximum.Z, inverseSpacing);
-				const size_t bucketCount = bucketStart.size() - 1;
-
-				for (int32_t cellZ = minimumZ; cellZ <= maximumZ; cellZ++) {
-					for (int32_t cellY = minimumY; cellY <= maximumY; cellY++) {
-						for (int32_t cellX = minimumX; cellX <= maximumX; cellX++) {
-							if constexpr (Bounded) {
-								if (!budget->Consume()) return false;
-							}
-							const size_t bucket = HashCell(cellX, cellY, cellZ) & (bucketCount - 1);
-							for (uint32_t slot = bucketStart[bucket]; slot < bucketStart[bucket + 1];
-								 slot++) {
-								if constexpr (Bounded) {
-									if (!budget->Consume()) return false;
-								}
-								const HashGrid::Entry &entry = entries[slot];
-								if (entry.CellX != cellX || entry.CellY != cellY || entry.CellZ != cellZ) {
-									continue;
-								}
-
-								const HashGrid::CellRange &range = grid.Ranges[entry.ProxyIndex];
-								if (range.Level != levelIndex ||
-									cellX != std::max(range.MinimumX, minimumX) ||
-									cellY != std::max(range.MinimumY, minimumY) ||
-									cellZ != std::max(range.MinimumZ, minimumZ)) {
-									continue;
-								}
-
-								const Proxy &proxy = grid.Proxies[entry.ProxyIndex];
-								if (!accept(proxy) || !proxy.Layers.Overlaps(mask) ||
-									!proxy.Bounds.Overlaps(volume)) {
-									continue;
-								}
-								if (!visit(proxy)) {
-									return false;
-								}
-							}
-						}
-					}
-				}
-				return true;
+				const int32_t minimum[3] = {
+					CellCoordinateOf(volume.Minimum.X, inverseSpacing),
+					CellCoordinateOf(volume.Minimum.Y, inverseSpacing),
+					CellCoordinateOf(volume.Minimum.Z, inverseSpacing),
+				};
+				const int32_t maximum[3] = {
+					CellCoordinateOf(volume.Maximum.X, inverseSpacing),
+					CellCoordinateOf(volume.Maximum.Y, inverseSpacing),
+					CellCoordinateOf(volume.Maximum.Z, inverseSpacing),
+				};
+				return WalkBox<Bounded>(
+					grid, bucketStart, entries, minimum, maximum, volume, mask, accept, visit, budget
+				);
 			};
 
-			if (!walkLevel(0, grid.InverseSpacing, grid.BucketStart, grid.Entries)) {
+			if (!walkLevel(grid.InverseSpacing, grid.BucketStart, grid.Entries)) {
 				return false;
 			}
 			if (grid.HasHierarchy) {
 				for (size_t level = 1; level < HashGrid::HIERARCHY_LEVEL_COUNT; level++) {
 					const HashGrid::LevelStorage &storage = grid.CoarseLevels[level - 1];
-					if (!walkLevel(level, storage.InverseSpacing, storage.BucketStart, storage.Entries)) {
+					if (!walkLevel(storage.InverseSpacing, storage.BucketStart, storage.Entries)) {
 						return false;
 					}
 				}
@@ -854,8 +916,7 @@ namespace engine::spatial {
 				}
 			}
 
-			auto walkLevel = [&](size_t levelIndex,
-								 float spacing,
+			auto walkLevel = [&](float spacing,
 								 float inverseSpacing,
 								 const std::vector<uint32_t> &bucketStart,
 								 const std::vector<HashGrid::Entry> &entries) {
@@ -893,6 +954,7 @@ namespace engine::spatial {
 									if constexpr (Bounded) {
 										if (!budget->Consume()) return false;
 									}
+									const uint32_t edge = EdgeOf(cellX, cellY, cellZ, minimum);
 									const size_t bucket =
 										HashCell(cellX, cellY, cellZ) & (bucketStart.size() - 2);
 									for (uint32_t slot = bucketStart[bucket]; slot < bucketStart[bucket + 1];
@@ -902,18 +964,13 @@ namespace engine::spatial {
 										}
 										const HashGrid::Entry &entry = entries[slot];
 										if (entry.CellX != cellX || entry.CellY != cellY ||
-											entry.CellZ != cellZ) {
+											entry.CellZ != cellZ ||
+											(entry.First | edge) != HashGrid::Entry::FIRST) {
 											continue;
 										}
-
-										const HashGrid::CellRange &range = grid.Ranges[entry.ProxyIndex];
-										if (range.Level != levelIndex ||
-											cellX != std::max(range.MinimumX, minimum[0]) ||
-											cellY != std::max(range.MinimumY, minimum[1]) ||
-											cellZ != std::max(range.MinimumZ, minimum[2])) {
-											continue;
-										}
-										if (stepped && WithinExpandedCellRange(range, previous, radius)) {
+										if (stepped && WithinExpandedCellRange(
+														   grid.Ranges[entry.ProxyIndex], previous, radius
+													   )) {
 											continue;
 										}
 
@@ -934,18 +991,14 @@ namespace engine::spatial {
 				);
 			};
 
-			if (!walkLevel(0, grid.Spacing, grid.InverseSpacing, grid.BucketStart, grid.Entries)) {
+			if (!walkLevel(grid.Spacing, grid.InverseSpacing, grid.BucketStart, grid.Entries)) {
 				return false;
 			}
 			if (grid.HasHierarchy) {
 				for (size_t level = 1; level < HashGrid::HIERARCHY_LEVEL_COUNT; level++) {
 					const HashGrid::LevelStorage &storage = grid.CoarseLevels[level - 1];
 					if (!walkLevel(
-							level,
-							storage.Spacing,
-							storage.InverseSpacing,
-							storage.BucketStart,
-							storage.Entries
+							storage.Spacing, storage.InverseSpacing, storage.BucketStart, storage.Entries
 						)) {
 						return false;
 					}
