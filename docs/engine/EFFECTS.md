@@ -360,7 +360,8 @@ An emitter picks its near or far mesh, and is left out when it is out of view, a
 whole. It is measured by the box its particles can reach, so many small emitters are
 culled better than one that fills a map. A new or edited emitter is drawn whatever the
 distance until its first particles have died, because until then the box is not
-trusted.
+trusted. One that only moves is still left out of view: its box then also has the places
+it was at within the last lifetime or two.
 
 Each particle draws every triangle of its mesh. A thousand stones of twenty triangles
 is cheap and a thousand of two thousand is not, so give `Mesh` something light and
