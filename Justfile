@@ -2453,6 +2453,14 @@ bench *args:
 updates *args:
     @python3 scripts/bench/updates.py "$@"
 
+# The bars of the CPU and the GPU frame graph that cost the most over any number of demos, by
+# their longest reading in each of five seconds. `just bottlenecks --help` says how it reads them.
+[group('bench')]
+[doc("Dump both frame graphs of demos and list their dearest bars.")]
+[positional-arguments]
+bottlenecks *args:
+    @python3 scripts/bench/bottlenecks.py "$@"
+
 # The tool itself, on made-up programs, and that every entry can be read.
 [group('check')]
 [doc("Check the benchmark tool and its entries. Needs no GPU.")]

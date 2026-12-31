@@ -460,6 +460,7 @@ the backend submission call separately from engine submission bookkeeping.
 |---|---|
 | `bench [ids, 'patterns' or @tags] [options]` | Measure demos, servers, links and functions, keep every result and compare builds. Without words it lists the ids. See below. |
 | `updates ID [seconds] [options]` | Run a demo, a server or a link without a window and list what it updated for nothing. |
+| `bottlenecks [ids or @tags] [options]` | Dump the CPU and the GPU frame graph of demos for five seconds and list the bars with the longest reading in each second. `--parse` reads the dumps again. |
 | `bench-check` | Check the benchmark tool and its entries. Needs no GPU. |
 | `domain-runtime-verify [build_preset]` | Build and verify image/audio heap probes and cold/warm procedural delivery against their full output checks. Default: `bench`. The manual build workflow runs the same checks on Linux, Windows and macOS when `domain_benchmarks=true`; output stays on stdout and timings remain invalid. |
 | `input-fuzz [runs] [compiler]` | Fuzz the input map and profile readers and the action evaluator with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |

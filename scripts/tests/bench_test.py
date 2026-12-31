@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/bench"))
 
 import bench  # noqa: E402
+import bottlenecks  # noqa: E402
 import builds  # noqa: E402
 import catalogue  # noqa: E402
 import machine  # noqa: E402
@@ -577,6 +578,59 @@ class Whole(Tree):
 			with self.subTest(said), contextlib.redirect_stderr(errors), self.assertRaises(SystemExit):
 				self.bench(*words)
 			self.assertIn(said, errors.getvalue())
+
+
+class Bottlenecks(unittest.TestCase):
+	"""Reading the dumps of `just bottlenecks`. Its runs are those of `just bench`."""
+
+	def setUp(self) -> None:
+		holder = tempfile.TemporaryDirectory()
+		self.addCleanup(holder.cleanup)
+		self.store = Path(holder.name)
+		patch = mock.patch.object(bottlenecks, "STORE", self.store)
+		patch.start()
+		self.addCleanup(patch.stop)
+		folder = self.store / "demo.room"
+		folder.mkdir()
+		# Seven seconds of ten frames. The second is cut short by loading, and is no window.
+		for number, (covered, high) in enumerate([(1, 90), (0.2, 99), (1, 1), (1, 2), (1, 3), (1, 4), (1, 9)], 1):
+			(folder / f"frame-{number}.txt").write_text(
+				f"window   40 frames over {covered:.3f} s (bounds: 5.0 s, 20000 frames)\n\n"
+				"span                                frames     mean      p50      p99      max\n"
+				f"Renderer::Render views                  10    2.000    2.000    2.000   10.000\n"
+				f"draw slots                              20    0.500    0.500    0.500   {high:.3f}\n"
+				"gpu shadow                              10    9.000    9.000    9.000    9.000\n\nworst 1 frames\n",
+				encoding="utf-8",
+			)
+		frames = "frame,interval_ms,cpu_ms,gpu_ms\n" + "".join(f"{n},100,1,7\n" for n in range(1, 71))
+		(folder / "timings.csv").write_text(frames, encoding="utf-8")
+		(folder / "folded.csv").write_text(frames, encoding="utf-8")
+		(folder / "timings.csv.passes.csv").write_text(
+			"frame,pass,gpu_ms\n1,shadow,80\n" + "".join(f"{n},shadow,{3 if n == 70 else 1}\n" for n in range(21, 71)), encoding="utf-8"
+		)
+		(folder / "stacks.folded").write_text("frame;draw slots 5000\nframe;mirror;draw slots 15000\n", encoding="utf-8")
+		(folder / "first").write_text("61", encoding="utf-8")
+		self.folder = folder
+
+	def test_the_last_whole_seconds_are_read(self) -> None:
+		bars = {(bar.side, bar.name): bar for bar in bottlenecks.cpu_bars("demo.room", self.folder)}
+		slots = bars["cpu", "draw slots"]
+		self.assertEqual((slots.windows, slots.typical, slots.worst), ([1, 2, 3, 4, 9], 3, 9))
+		# Twice in a drawn frame at half a millisecond, and 20 ms of its own over ten frames.
+		self.assertEqual((slots.mean, slots.own, slots.path), (1.0, 2.0, "frame;mirror;draw slots"))
+		self.assertNotIn(("cpu", "gpu shadow"), bars)
+		(shadow,) = bottlenecks.gpu_bars("demo.room", self.folder)
+		self.assertEqual((shadow.typical, shadow.worst), (1, 3))
+		self.assertAlmostEqual(shadow.mean, 52 / 50)
+
+	def test_the_report_names_a_spoiled_run(self) -> None:
+		state = {"users": {}, "starved_percent": 9.0}
+		(self.folder / "snapshots.machine.json").write_text(json.dumps(state), encoding="utf-8")
+		text = bottlenecks.report(["demo.room"], 1)
+		self.assertIn("- demo.room: the main thread had no core for 9.0 % of the time", text)
+		self.assertIn("| `shadow` | 1.00 | 3.00 |", text)
+		self.assertIn("1 smaller ones are in", text)
+		self.assertEqual(len(json.loads((self.store / "bars.json").read_text(encoding="utf-8"))), 3)
 
 
 class Commands(unittest.TestCase):
