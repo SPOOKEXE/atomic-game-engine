@@ -372,12 +372,14 @@ TEST_CASE("a picture made while the engine runs is averaged from afar", "[render
 		REQUIRE(uploader.Refresh(store, renderer, owner) == 1);
 		CHECK(render::TextureBytes(renderer) - before == CHAIN);
 		steady(name);
+		void *const handle = renderer.TextureHandle(name, owner);
 		auto *edited = store.GetMutable<EditableImage>(entity);
 		REQUIRE(edited != nullptr);
 		edited->Pixels = noise(2, 127);
 		edited->Revision++;
 		REQUIRE(uploader.Refresh(store, renderer, owner) == 1);
 		CHECK(render::TextureBytes(renderer) - before == CHAIN);
+		CHECK(renderer.TextureHandle(name, owner) == handle);
 		steady(name);
 	}
 	{

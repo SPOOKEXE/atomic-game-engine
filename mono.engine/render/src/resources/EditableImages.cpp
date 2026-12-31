@@ -45,7 +45,8 @@ namespace engine::render {
 			shape.Width = image.Width;
 			shape.Height = image.Height;
 			shape.Format = EditableTextureFormat(image);
-			if (!State->Textures.AddBorrowed(name, shape, std::as_bytes(std::span(image.Pixels)), owner))
+			// The next picture of an image goes into the texture of the one before.
+			if (!State->Textures.Refill(name, shape, std::as_bytes(std::span(image.Pixels)), owner))
 				return false;
 			++State->ResourceEpoch;
 			return true;
