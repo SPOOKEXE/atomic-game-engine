@@ -527,7 +527,7 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 		// The side of it that is turned to the sun is light and the other dark, and so is it deep between others.
 		vec3 toSun = -normalize(view.Row.Sun.xyz), outward = normal * (dot(eye, normal) < 0.0 ? -1.0 : 1.0);
 		vec3 curved = normalize(outward - right * clamp(met.y, -2.0, 2.0));
-		sheet.Round = clamp(1.0 + 0.9 * dot(curved - outward, toSun), 0.45, 1.3) * mix(1.1, 0.5, met.z * met.z);
+		sheet.Round = clamp(1.0 + 0.9 * dot(curved - outward, toSun), 0.45, 1.3) * mix(1.1, 0.6, met.z * met.z);
 	} else {
 		strands = FallStrands(beside, left, pace, pixel).x;
 	}
@@ -536,14 +536,17 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	if (drops > 0.0)
 		strands += (FallNoise(beside * 33.0, left, 28.0, 203u).w - 0.5) * 0.4 * drops;
 	sheet.Strands = clamp(0.5 + (strands - 0.5) * 2.3, 0.0, 1.0);
-	sheet.White = smoothstep(0.1, 0.42, torn + (strands - 0.5) * 0.5);
+	sheet.White = smoothstep(0.14, 0.52, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
 	// so no strand ends in the air. The thinner it is, the more shows through.
 	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 16.0 * broken);
 	// Spray hangs between them, so no strand ends in the air.
-	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.34 * broken);
+	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.42 * broken);
 	// Its sides have the least water and fray first, each strand of them by itself.
 	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
+	// Loose drops fly beside it, drawn out by as much as they fall while an eye looks. Far off they are too small to see.
+	float loose = broken * smoothstep(0.6, 2.5, fallen) * (1.0 - smoothstep(0.35, 0.9, bank)) * smoothstep(0.0, 0.1, bank) * (1.0 - smoothstep(0.02, 0.04, pixel));
+	if (loose > 0.0) dense = max(dense, 2.5 * loose * smoothstep(0.66, 0.76, FallNoise(beside * 17.0, left, 55.0, 210u).x));
 	// Where it strikes, it is thrown up as a mound of froth that hides what is behind it: high where
 	// much comes down, low at the sides, with lumps that heave and a torn crown.
 	// A step that leans as it falls has not landed, or froth would stand on all of it and light up in its place.
@@ -689,7 +692,10 @@ vec4 WaterFoam(
 		// The skin holds together and goes as the middle of the stream does, or the slow water at the
 		// sides would comb it into lines.
 		float side = width != 0.0 ? min(abs(channel.y * 2.0 / width), 1.0) : 0.0;
-		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), WATER_MIDDLE_SPEED(length(flow.xyz), side), channel.w * mix(riffle, 1.0, whole) * sides, landing, seen);
+		// The fall beats at no even pace, so the skin runs out from it in broken arcs, thick and thin, the middle ahead.
+		float arcs = smoothstep(0.35, 0.65, LookNoise(vec3((channel.x + 0.08 * channel.y * channel.y - view.Row.Eye.w * 0.9) * 1.3, channel.y * 0.45, 17.0)));
+		float thick = mix(1.0, 0.6 + 0.65 * arcs, whole * (1.0 - landing) * smoothstep(0.1, 0.4, channel.w));
+		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), WATER_MIDDLE_SPEED(length(flow.xyz), side), channel.w * mix(riffle, 1.0, whole) * sides * thick, landing, seen);
 #ifdef WATER_ROUND_RIVER
 		// A swift stream tears the net of bubbles into threads.
 		beaten.x *= mix(1.0, smoothstep(0.25, 0.55, StreaksDown(vec3(channel.xy, 0.0), inCarries.z)),

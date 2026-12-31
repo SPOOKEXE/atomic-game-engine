@@ -12,6 +12,8 @@ const float FALL_CLEARANCE = 1.0;
 // How far the middle of a falling sheet stands out before its sides: a share of half its width, and metres
 // at most.
 const float FALL_ROUND = 0.3, FALL_ROUND_MOST = 0.5;
+// Metres its sides go apart for each it has fallen, and at most: drops leave it there.
+const float FALL_SPREAD = 0.06, FALL_SPREAD_MOST = 0.35;
 // Metres before the shore of that water at which it starts.
 const float MOUTH_REACH = 3.0;
 
@@ -72,11 +74,12 @@ WaterRibbon WaterRibbonAt(int vertex) {
 	ribbon.Surface = centre.y - way.w * (1.0 - side * side);
 	float tilt = 2.0 * way.w * side / centre.w * ribbon.Normal.y;
 	ribbon.Normal = normalize(ribbon.Normal - vec3(right.x, 0.0, right.y) * tilt);
-	// Falling water draws together, and its sheet is round and no board.
-	float bulge = min(FALL_ROUND * centre.w, FALL_ROUND_MOST) * smoothstep(0.0, 1.5, ribbon.Channel.z) * (1.0 - smoothstep(0.3, 0.7, ribbon.Normal.y));
+	// The sheet is round and no board, and frays the wider the further it falls.
+	float hangs = 1.0 - smoothstep(0.3, 0.7, ribbon.Normal.y);
+	float bulge = min(FALL_ROUND * centre.w, FALL_ROUND_MOST) * smoothstep(0.0, 1.5, ribbon.Channel.z) * hangs;
 	if (bulge > 0.0) {
 		vec2 outward = ribbon.Normal.xz / max(length(ribbon.Normal.xz), 1e-3);
-		ribbon.Rest += outward * bulge * (1.0 - side * side);
+		ribbon.Rest += outward * bulge * (1.0 - side * side) + right * side * min(FALL_SPREAD * ribbon.Channel.z, FALL_SPREAD_MOST) * hangs;
 		ribbon.Normal = normalize(ribbon.Normal + vec3(right.x, 0.0, right.y) * 2.0 * side * bulge / centre.w);
 	}
 	return ribbon;
