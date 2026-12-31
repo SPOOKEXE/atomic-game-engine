@@ -47,6 +47,9 @@ namespace engine::render {
 			// together. False once in a while after such values, so that rows which came to
 			// look alike are drawn together again.
 			bool OrderStands = true;
+			// Whether it was promised that the rows are those of the last list, each perhaps
+			// somewhere else. It may be so without `Known`, and says nothing of who moved.
+			bool OnlyMoved = false;
 			// The changed rows, ascending.
 			std::span<const uint32_t> Rows;
 			// Whether `Came` and `Gone` hold all that differs, wherever it stands in the list.

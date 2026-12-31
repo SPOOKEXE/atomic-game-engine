@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -160,6 +161,12 @@ namespace engine::render {
 			return slot < Entries.size() && Entries[slot].Occupied && Entries[slot].Key == key;
 		}
 
+		// Whether the row of a held slot was packed with this placement.
+		bool PlacedAt(uint32_t slot, const core::CFrame &frame) const {
+			return Entries[slot].SourceKnown &&
+				   std::memcmp(&Entries[slot].Source.Frame, &frame, sizeof(frame)) == 0;
+		}
+
 		// What occupies `slot`, or an empty key.
 		InstanceKey KeyOf(uint32_t slot) const {
 			return slot < Entries.size() && Entries[slot].Occupied ? Entries[slot].Key : InstanceKey{};
@@ -274,6 +281,8 @@ namespace engine::render {
 		std::vector<uint32_t> Writes;
 		std::vector<uint32_t> Free;
 		std::vector<uint32_t> Dirty;
+		// A bit for each slot, for the order of a long `Dirty`.
+		std::vector<uint64_t> DirtyMarks;
 		std::vector<InstanceUploadRange> Ranges;
 		std::unordered_map<uint32_t, uint32_t> StagedByMesh;
 		std::vector<uint8_t> Claims;

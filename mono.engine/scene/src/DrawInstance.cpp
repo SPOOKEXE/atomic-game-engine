@@ -718,7 +718,11 @@ namespace engine::scene {
 	}
 
 	const RowFacts *RowFacts::Read(
-		std::span<const DrawInstance> rows, uint64_t promise, uint64_t from, std::span<const uint32_t> written
+		std::span<const DrawInstance> rows,
+		uint64_t promise,
+		uint64_t from,
+		std::span<const uint32_t> written,
+		bool moved
 	) {
 		const bool asLong = promise != 0 && rows.size() == Rows;
 		const bool same = asLong && promise == Promise && rows.data() == Of;
@@ -738,8 +742,16 @@ namespace engine::scene {
 		const auto numberOf = [this](uint64_t look) {
 			return Numbers.try_emplace(look, uint32_t(Numbers.size())).first->second;
 		};
+		constexpr size_t GRAIN = 2048;
 		if (std::exchange(Ready, true)) {
 			if (same) return this;
+			if (moved) {
+				ENGINE_DELTA_ROWS("scene.rows.places", rows.size(), rows.size());
+				parallel::Jobs::For(rows.size(), GRAIN, [&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++)
+						Places[at] = rows[at].Frame.Position;
+				});
+			}
 			ENGINE_DELTA_ROWS("scene.rows.facts", written.size(), written.size());
 			for (const uint32_t at : written) {
 				if (at >= rows.size()) continue;
@@ -753,7 +765,6 @@ namespace engine::scene {
 		}
 		ENGINE_PROFILE_CAT("scene.row-facts", core::ProfileCategory::Render);
 		ENGINE_DELTA_ROWS("scene.rows.facts", rows.size(), rows.size());
-		constexpr size_t GRAIN = 2048;
 		Facts.resize(rows.size());
 		Places.resize(rows.size());
 		RowLooks.resize(rows.size());

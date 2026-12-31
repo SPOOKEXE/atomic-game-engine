@@ -24,6 +24,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstring>
@@ -183,9 +184,12 @@ namespace engine::render {
 		const bool followChanges = haveOwnSources && changes.Known && !target.InstanceSourcesShared &&
 								   changes.Rows.size() <= MOST_FOLLOWED &&
 								   changes.Rows.size() * SceneRowWatch::BUSY_SHARE <= sceneCount;
+		// Or every row is the one it was, and may only stand somewhere else.
+		const bool followMoved =
+			haveOwnSources && !followChanges && changes.OnlyMoved && !target.InstanceSourcesShared;
 		const bool rebuildOwnSources =
-			!haveOwnSources ||
-			(!followChanges && (Prepared.Damage.Objects || (changes.Known && !changes.Rows.empty())));
+			!haveOwnSources || (!followChanges && !followMoved &&
+								(Prepared.Damage.Objects || (changes.Known && !changes.Rows.empty())));
 		bool sourceOrderRetained = false;
 		bool metadataRetained = false;
 		if (!haveOwnSources) {
@@ -379,6 +383,53 @@ namespace engine::render {
 							// It may be the slot of another row now, which the next rebuild finds out.
 							target.InstanceSourcesShared = true;
 						}
+					}
+					if (followMoved) {
+						ENGINE_PROFILE_CAT("resident.scene.moved rows", core::ProfileCategory::Render);
+						// One job a stretch, as each stretch has a stamp of its own.
+						constexpr size_t GRAIN = Impl::SLOT_STRETCH;
+						const size_t ranges = (rows + GRAIN - 1) / GRAIN;
+						const std::span<InstanceResidency::HeldPass> passes = residency.HeldPasses(ranges);
+						const uint32_t stamp = State->LastSlotStamp + 1;
+						std::atomic_bool stamped = false;
+						parallel::Jobs::For(
+							ranges,
+							1,
+							[&](size_t firstRange, size_t endRange) {
+								for (size_t range = firstRange; range < endRange; range++) {
+									bool any = false;
+									const size_t end = std::min(rows, (range + 1) * GRAIN);
+									for (size_t index = range * GRAIN; index < end; index++) {
+										const uint32_t source = State->SceneOrder[index];
+										const scene::DrawInstance &instance = State->SceneInstances[source];
+										core::CFrame &shown = State->SlotBox[index].Frame;
+										if (std::memcmp(&shown, &instance.Frame, sizeof(shown)) != 0) {
+											shown = instance.Frame;
+											if (metadataRetained) State->SlotStamps[index] = stamp;
+											any = true;
+										}
+										// Another target of this world may have been here before.
+										const uint32_t resident = target.InstanceIndices[index];
+										if (residency.PlacedAt(resident, instance.Frame)) continue;
+										const MeshEntry &mesh = *target.InstanceSources[source].Mesh;
+										residency.RefreshHeld(
+											resident, ToGpu(instance, mesh), instance, mesh, passes[range]
+										);
+									}
+									if (!any || !metadataRetained) continue;
+									State->StretchStamps[range] = stamp;
+									stamped.store(true, std::memory_order_relaxed);
+								}
+							},
+							2
+						);
+						size_t moved = 0;
+						for (InstanceResidency::HeldPass &pass : passes) {
+							moved += pass.Dirty.size();
+							residency.MergeHeld(pass);
+						}
+						if (stamped.load(std::memory_order_relaxed)) State->LastSlotStamp = stamp;
+						ENGINE_DELTA_ROWS("render.instances.rows.move", rows, moved);
 					}
 					{
 						ENGINE_PROFILE_CAT("resident.scene.reuse touch", core::ProfileCategory::Render);

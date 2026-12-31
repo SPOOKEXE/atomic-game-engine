@@ -181,6 +181,34 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		tell({15'158});
 		twice(0.0f);
 
+		// Most of them move at once, and nobody lists which. A look, glass and a mesh are
+		// written among them, and see-through boxes pass others.
+		const auto drift = [&](float along, std::initializer_list<uint32_t> rows) {
+			for (size_t at = 0; at < wall.size(); at++) {
+				if (at % 5 == 0) continue;
+				wall[at].Frame.Position.X += along;
+				wall[at].Frame.Position.Z += at % 26 == 0 ? along * 9.0f : 0.0f;
+			}
+			tell(rows);
+			written.Moved = true;
+			twice(0.0f);
+		};
+		drift(0.4f, {});
+		drift(0.3f, {});
+		wall[15'158].SpecularFactor = 0.8f;
+		wall[15'154].Transparency = 0.7f;
+		wall[15'156].Mesh = {};
+		drift(-0.5f, {15'154, 15'156, 15'158});
+		drift(0.2f, {});
+		drift(-0.3f, {});
+		// One is painted by itself in between.
+		wall[15'158].Tint = {1.0f, 0.1f, 0.1f};
+		tell({15'158});
+		twice(0.0f);
+		drift(0.1f, {});
+		shoot(wall, wallRevision, 0.0f, {20.0f, 5.0f, -4.0f});
+		drift(-0.2f, {});
+
 		// Boxes that go with the distance, measured from each eye anew.
 		for (size_t at = 0; at < wall.size(); at += 6)
 			if (at != 15'150) wall[at].LodHideDistance = 32.0f;
@@ -264,7 +292,7 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		CHECK(submitted > 50);
 		CHECK(behind > 1900);
 		// Pictures that never change would agree about nothing.
-		CHECK(different >= 24);
+		CHECK(different >= 33);
 	}
 }
 

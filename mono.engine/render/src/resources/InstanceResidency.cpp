@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -375,11 +376,18 @@ namespace engine::render {
 	}
 
 	void InstanceResidency::AcknowledgeDirty() {
+		// Most rows have the mesh of the one before.
+		uint32_t mesh = 0;
+		uint32_t *staged = nullptr;
 		for (const uint32_t slot : Dirty) {
 			if (slot < Entries.size()) {
 				const Entry &entry = Entries[slot];
 				if (entry.Occupied && entry.Mesh.IsValid()) {
-					StagedByMesh[entry.Mesh.Id()]++;
+					if (staged == nullptr || entry.Mesh.Id() != mesh) {
+						mesh = entry.Mesh.Id();
+						staged = &StagedByMesh[mesh];
+					}
+					++*staged;
 				}
 				Entries[slot].Dirty = false;
 			}
@@ -398,7 +406,20 @@ namespace engine::render {
 			return Ranges;
 		}
 
-		std::sort(Dirty.begin(), Dirty.end());
+		// A list of many is put in order by a mark for each slot, in one walk over all marks.
+		constexpr size_t SORTED_SHARE = 64;
+		if (Dirty.size() > Entries.size() / SORTED_SHARE) {
+			std::vector<uint64_t> &marks = DirtyMarks;
+			marks.assign(Entries.size() / 64 + 1, 0);
+			for (const uint32_t slot : Dirty)
+				marks[slot / 64] |= uint64_t(1) << (slot % 64);
+			uint32_t count = 0;
+			for (size_t word = 0; word < marks.size(); word++)
+				for (uint64_t left = marks[word]; left != 0; left &= left - 1)
+					Dirty[count++] = uint32_t(word * 64 + std::countr_zero(left));
+			Dirty.resize(count);
+		} else
+			std::sort(Dirty.begin(), Dirty.end());
 		uint32_t first = Dirty.front();
 		uint32_t previous = first;
 		for (size_t index = 1; index < Dirty.size(); index++) {

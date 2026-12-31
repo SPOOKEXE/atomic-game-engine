@@ -48,6 +48,8 @@ namespace engine::scene {
 		//                zero when nobody knows. It names the rows wherever they lay then, so
 		//                no two lists may share it.
 		// @param written The rows that may be others since then, in any order.
+		// @param moved   Whether any other row may stand somewhere else, and is the same in
+		//                all else.
 		// @return These facts from the second time a promise is given on, or from the first
 		//         that goes on from the last one, and null before that: a list that is another
 		//         in every frame is not worth reading.
@@ -56,7 +58,8 @@ namespace engine::scene {
 			std::span<const DrawInstance> rows,
 			uint64_t promise,
 			uint64_t from = 0,
-			std::span<const uint32_t> written = {}
+			std::span<const uint32_t> written = {},
+			bool moved = false
 		);
 
 		// How many rows it knows.

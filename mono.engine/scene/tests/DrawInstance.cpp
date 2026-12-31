@@ -531,11 +531,16 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 			if (below(5) == 0) written.push_back(COUNT + 3);
 		}
 		const uint64_t from = promise++;
+		// All of them may have moved, whoever is listed.
+		const bool moved = step % 3 == 2;
+		if (moved)
+			for (DrawInstance &row : rows)
+				row.Frame.Position.Y += 1.5f;
 		// Even the first of these is answered, as it goes on from what was given. Each is
 		// written into the other of two buffers, as a client's are.
 		std::vector<DrawInstance> &next = buffers[step % 2];
 		next = rows;
-		agree(kept.Read(next, promise, from, written));
+		agree(kept.Read(next, promise, from, written, moved));
 	}
 	// The last row with a fact loses it.
 	written.clear();

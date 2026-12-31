@@ -3,6 +3,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <resources/InstanceResidency.hpp>
 #include <vector>
 
@@ -318,6 +320,42 @@ TEST_CASE("materialized upload ranges follow later camera edits and resets", "[r
 	CHECK(rows.DirtyRanges()[0].Count == 4);
 	rows.BeginFrame();
 	CHECK(rows.DirtyRanges().empty());
+}
+
+TEST_CASE("upload ranges cover the written rows, few or many of them", "[render][residency]") {
+	constexpr uint32_t ROWS = 3000;
+	InstanceResidency rows;
+	std::vector<float> at(ROWS, 1.0f);
+	const auto pack = [&](uint32_t row) { return rows.Upsert(Key(row + 1), Row(at[row])); };
+	rows.BeginFrame(1);
+	for (uint32_t row = 0; row < ROWS; row++)
+		REQUIRE(pack(row) == row);
+	rows.AcknowledgeDirty();
+	uint32_t random = 11;
+	for (const uint32_t each : {2000u, 300u, 40u, 5u, 2u, 1u}) {
+		std::vector<uint8_t> written(ROWS, 0);
+		// From the back, so that they do not come in the order of their slots.
+		for (uint32_t row = ROWS; row-- > 0;) {
+			random = random * 1664525u + 1013904223u;
+			if ((random >> 8) % each != 0) continue;
+			at[row] += 1.0f;
+			written[row] = 1;
+			pack(row);
+		}
+		std::vector<uint8_t> covered(ROWS, 0);
+		uint32_t behind = 0;
+		for (const InstanceUploadRange &range : rows.DirtyRanges()) {
+			// Apart from the one before it, or they would be one.
+			REQUIRE((range.First > behind || behind == 0));
+			REQUIRE(range.Count > 0);
+			behind = range.First + range.Count;
+			REQUIRE(behind <= ROWS);
+			std::fill_n(covered.begin() + range.First, range.Count, uint8_t{1});
+		}
+		CHECK(covered == written);
+		CHECK(rows.DirtyCount() == uint32_t(std::ranges::count(written, 1)));
+		rows.AcknowledgeDirty();
+	}
 }
 
 TEST_CASE("materialized upload ranges remove retired rows before slot reuse", "[render][residency]") {

@@ -225,6 +225,36 @@ TEST_CASE("a list too long to keep is known for as long as it is promised", "[re
 	CHECK_FALSE(watch.Observe(many, 7).Known);
 }
 
+TEST_CASE("a list whose rows only moved is told as such, however long it is", "[render][row-watch]") {
+	const RunningJobs jobs;
+	for (const size_t count : {size_t{9000}, SceneRowWatch::MAXIMUM_ROWS + 5}) {
+		SceneRowWatch watch;
+		std::vector<DrawInstance> rows = Scene(count);
+		uint64_t revision = 3;
+		CHECK_FALSE(watch.Observe(rows, revision).OnlyMoved);
+		const auto told = [&](std::vector<uint32_t> listed, uint64_t from) {
+			WrittenRows written;
+			written.From = from;
+			written.To = ++revision;
+			written.Moved = true;
+			for (const uint32_t row : listed)
+				written.Add(row);
+			return watch.Observe(rows, revision, false, &written).OnlyMoved;
+		};
+		// Through the rest that so many moved rows bring, too.
+		for (int frame = 0; frame < 40; frame++) {
+			for (DrawInstance &row : rows)
+				row.Frame.Position.Z += 1.0f;
+			REQUIRE(told({}, revision));
+		}
+		// Not when a look may be another, nor for one that does not go on from the last.
+		CHECK_FALSE(told({4}, revision));
+		CHECK_FALSE(told({}, revision - 1));
+		CHECK(told({}, revision));
+		CHECK_FALSE(watch.Observe(rows, revision + 1).OnlyMoved);
+	}
+}
+
 TEST_CASE("a list that mostly moves rests and then starts anew", "[render][row-watch]") {
 	SceneRowWatch watch;
 	std::vector<DrawInstance> rows = Scene(2048);

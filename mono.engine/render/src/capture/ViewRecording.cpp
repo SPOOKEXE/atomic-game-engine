@@ -762,14 +762,14 @@ namespace engine::render {
 							  filter.Count == all.size() &&
 							  (filter.Complete || std::ranges::equal(filter.HiddenOf, source.EyeHiddenRows));
 			Prepared.Written = {};
-			if (source.Written != nullptr && source.Written->Tells(source.InstanceRevision)) {
+			if (source.Written != nullptr && source.Written->TellsLooks(source.InstanceRevision)) {
 				Prepared.Written = *source.Written;
 				Prepared.Written.From = RowFilterKey(source, source.Written->From, State->Meshes.Edition());
 				Prepared.Written.To = key;
 			}
 			if (!kept) {
 				// Where all rows stayed, only a written one can be a row that does not.
-				const bool told = Prepared.Written.Tells(key) && Prepared.Written.From == filter.Key &&
+				const bool told = Prepared.Written.TellsLooks(key) && Prepared.Written.From == filter.Key &&
 								  filter.Count == all.size() && filter.Complete;
 				filter.Rows = all.data();
 				filter.Count = all.size();
@@ -1112,8 +1112,15 @@ namespace engine::render {
 		graph::RowsWritten written;
 		if (Prepared.Written.Tells(Prepared.InstanceRevision))
 			written = {Prepared.Written.From, Prepared.Written.Listed()};
+		const bool looks = Prepared.Written.TellsLooks(Prepared.InstanceRevision);
 		Facts = State->SlotAt(Input.TargetSlot)
-					.Facts.Read(Prepared.Instances, Prepared.InstanceRevision, written.From, written.Rows);
+					.Facts.Read(
+						Prepared.Instances,
+						Prepared.InstanceRevision,
+						looks ? Prepared.Written.From : 0,
+						Prepared.Written.Listed(),
+						Prepared.Written.Moved
+					);
 
 		// **The whole CPU half of the pipeline.** Frustum culling, distance
 		// culling, tag filtering and the draw-order sort all run here, before a
@@ -1887,7 +1894,7 @@ namespace engine::render {
 		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
 		// A row that moved, or gave its shader other values, stays where it is; anything else may
 		// change its run or its look.
-		if (!kept.Ready || !changes.Known || !changes.OrderStands ||
+		if (!kept.Ready || (!changes.Known && !changes.OnlyMoved) || !changes.OrderStands ||
 			slot.InstanceSourceOrder.size() != State->SceneInstances.size())
 			return false;
 		ENGINE_PROFILE_CAT("keep scene order", core::ProfileCategory::Render);
@@ -1898,7 +1905,8 @@ namespace engine::render {
 		// own. While there is neither they stay where they are, and with them all that is kept
 		// for each slot: a flight sorts and writes thousands of them again otherwise.
 		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
-		if (drawn && kept.Transparent > 0 && (kept.Eye != Prepared.SceneEye || !changes.Rows.empty())) {
+		if (drawn && kept.Transparent > 0 &&
+			(kept.Eye != Prepared.SceneEye || changes.OnlyMoved || !changes.Rows.empty())) {
 			ENGINE_DELTA("render.scene.blended.order");
 			scene::OrderSubset(
 				State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder, State->SceneLooks
@@ -1948,7 +1956,7 @@ namespace engine::render {
 				inspected.Rows == source.data() && inspected.Count == rows && inspected.Joints == joints;
 			// A flag of a row that lost it since stays until all rows are read, which costs a
 			// walk that finds nothing. Not that one for which the rows are copied.
-			const bool told = !known && Prepared.Written.Tells(Prepared.InstanceRevision) &&
+			const bool told = !known && Prepared.Written.TellsLooks(Prepared.InstanceRevision) &&
 							  inspected.Revision == Prepared.Written.From && inspected.Count == rows &&
 							  inspected.Joints == joints && (inspected.Flags & SCENE_ROWS_NEED_CLEARING) == 0;
 			const std::span<const uint32_t> listed =

@@ -388,7 +388,7 @@ namespace client {
 				return before;
 			};
 			// Only a view that is drawn alone keeps its rows' places.
-			if (Parts.empty() && prefix.Written.Tells(prefix.Rows)) DrawnWritten = prefix.Written;
+			if (Parts.empty() && prefix.Written.TellsLooks(prefix.Rows)) DrawnWritten = prefix.Written;
 			earlier = folded(revision, prefix.Written.From);
 			revision = folded(revision, prefix.Rows);
 

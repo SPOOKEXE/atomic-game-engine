@@ -189,6 +189,9 @@ namespace engine::render {
 		Result.Sequence = ++Sequence;
 		const bool samePromise = revision != 0 && revision == PromisedRevision &&
 								 rows.data() == PromisedRows && rows.size() == PromisedCount;
+		Result.OnlyMoved = written != nullptr && written->Moved && written->TellsLooks(revision) &&
+						   written->Listed().empty() && written->From == PromisedRevision &&
+						   rows.size() == PromisedCount;
 		if (rows.size() > MAXIMUM_ROWS) {
 			Forget();
 			Last = {};

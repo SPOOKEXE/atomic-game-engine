@@ -680,7 +680,7 @@ namespace engine::render {
 			const uint64_t deformed = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
 			frame.InstanceRevision = draw != nullptr ? revisionOf(draw->RowsRevision, deformed) : 0;
 			frame.Written = {};
-			if (draw != nullptr && draw->Written.Tells(draw->RowsRevision)) {
+			if (draw != nullptr && draw->Written.TellsLooks(draw->RowsRevision)) {
 				frame.Written = draw->Written;
 				frame.Written.From = revisionOf(draw->Written.From, deformed);
 				frame.Written.To = frame.InstanceRevision;
