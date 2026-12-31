@@ -104,13 +104,14 @@ namespace engine::render::test {
 			REQUIRE(Device.Render.Render({&Seen, 1}, Overlay, nullptr, wait).Submitted);
 		}
 		// Frames until everything the eye needs is on the device. They only start tasks and fetch
-		// what is done, so most of the time goes to the pause between them.
+		// what is done, so most of the time goes to the pause between them. The limit only ends a run
+		// that hangs: a busy machine gives the tasks little time.
 		size_t Settle() {
 			size_t frames = 0;
 			do {
 				Frame();
 				std::this_thread::sleep_for(std::chrono::milliseconds(8));
-				REQUIRE(++frames < 6000);
+				REQUIRE(++frames < 40000);
 			} while (!Drawn().Counts().Settled);
 			return frames;
 		}

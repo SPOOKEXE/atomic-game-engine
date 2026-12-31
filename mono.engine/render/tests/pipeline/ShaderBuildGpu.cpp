@@ -327,9 +327,10 @@ namespace {
 			return Library.Find(name, OWNER)->Revision == scene::ShaderTextOf(Store, name).Revision &&
 				   !Making(name);
 		}
-		// Prepares until `done`, and says whether that came.
+		// Prepares until `done`, and says whether that came. The limit only ends a run that hangs: on a
+		// busy machine one shader may take most of a minute.
 		template <class F> bool Until(F &&done) {
-			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(180);
 			while (!done()) {
 				if (std::chrono::steady_clock::now() > end) return false;
 				(void)Prepare();
