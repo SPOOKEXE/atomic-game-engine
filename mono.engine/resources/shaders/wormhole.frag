@@ -118,6 +118,19 @@ const vec2 SEAM_SAMPLES[4] = vec2[4](vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2
 // What a pixel whose ray misses the lens writes in the exit and step outputs.
 const vec4 NOT_LENSED = vec4(-16.0);
 
+// How far the lit picture's surface at `uv` lies along the camera's way. The picture beyond a
+// doorway (Ambient.z -1) has the depth of the device, and sky where that has nothing.
+float SceneDistance(vec2 uv) {
+	float stored = textureLod(linearDepth, uv, 0.0).r;
+	if (pass.Ambient.z > -0.5) {
+		return stored;
+	}
+	if (NothingDrawn(stored)) {
+		return pass.Parallax.w;
+	}
+	return CameraDepthAt(pass.InverseViewProjection, pass.CameraDepth, pass.Lens.xy, uv, stored);
+}
+
 vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 	float along;
 	return textureLod(strip, CubeStripUv(direction, vec2(textureSize(strip, 0)), along), 0.0);
@@ -616,7 +629,7 @@ float SceneSees(vec3 from, vec3 way, float along, out vec2 uv) {
 			break;
 		}
 		float forward = max(dot(pass.CameraDepth.xyz, ray), 1e-6);
-		float depth = textureLod(linearDepth, uv, 0.0).r - dot(pass.CameraDepth, vec4(eye, 1.0));
+		float depth = SceneDistance(uv) - dot(pass.CameraDepth, vec4(eye, 1.0));
 		along = max(dot(eye + ray * (depth / forward) - from, way), 0.0);
 	}
 	float off = length((uv - before) * size);
@@ -695,7 +708,7 @@ void main() {
 			float enter;
 			bool lensed = mode == 3 ||
 				MeetsLens((pass.WorldToMouth * vec4(eye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * ray), enter);
-			if (lensed && !CoveredByLens(eye, ray, texture(linearDepth, inUv).r)) {
+			if (lensed && !CoveredByLens(eye, ray, SceneDistance(inUv))) {
 				encoded = EncodeTexel(Trace(mode, eye, ray));
 			}
 		}
@@ -721,7 +734,7 @@ void main() {
 		if (meets && mode == 2) {
 			enter = max(enter, BendEnter(origin, direction, enter));
 		}
-		float sceneDistance = texture(linearDepth, inUv).r;
+		float sceneDistance = SceneDistance(inUv);
 		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 		float rayForward = dot(pass.CameraDepth.xyz, ray);
 		// wormhole-ambient.frag has lit the scene this leaves.
@@ -731,7 +744,7 @@ void main() {
 		}
 	}
 
-	if (ShowsRider(eye, ray, texture(linearDepth, inUv).r)) {
+	if (ShowsRider(eye, ray, SceneDistance(inUv))) {
 		discard;
 	}
 	MarchResult result;

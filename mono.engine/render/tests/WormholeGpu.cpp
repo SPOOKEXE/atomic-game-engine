@@ -1544,6 +1544,85 @@ namespace {
 		return luminance > threshold ? SeamClass::Light : SeamClass::Dark;
 	}
 
+	// A ball beyond a flat doorway is there for an eye a centimetre before the opening as it is for
+	// one a centimetre past it, in one place and with the same world in it.
+	void BallPastDoorway(WormholeDevice &device) {
+		constexpr uint32_t SIDE = 256;
+		const core::Vector3 far{200.0f, 0.0f, 0.0f};
+		const core::Vector3 elsewhere{0.0f, 0.0f, 400.0f};
+		std::vector<scene::DrawInstance> rows;
+		const auto card = [&](core::Vector3 at, core::Color3 colour) {
+			scene::DrawInstance row;
+			row.Source = 10 + rows.size();
+			row.Mesh = device.Card;
+			row.Frame.Position = at;
+			row.HalfExtent = {60.0f, 60.0f, 0.01f};
+			row.Tint = colour;
+			row.CastShadow = false;
+			rows.push_back(row);
+		};
+		// Red behind the ball, green on the side it leads to, and blue behind the doorway itself.
+		card(far + core::Vector3{0.0f, 0.0f, -20.0f}, {1.0f, 0.05f, 0.05f});
+		card(elsewhere + core::Vector3{0.0f, 0.0f, -10.0f}, {0.05f, 1.0f, 0.05f});
+		card({0.0f, 0.0f, -20.0f}, {0.05f, 0.05f, 1.0f});
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 4470;
+		view.WorldName = core::Name("wormhole.gpu.ball-past-door.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.02f;
+		view.Camera.FarPlane = 400.0f;
+		view.Instances = std::span(rows);
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+		scene::WormholeState door;
+		door.FrameB = core::CFrame{far};
+		door.EntityA = 1;
+		door.EntityB = 2;
+		door.Shape = scene::WormholeShape::Box;
+		door.Size = {2.0f, 2.0f, 0.05f};
+		door.Depth = 0.001f;
+		door.Softness = 0.0f;
+		scene::WormholeState ball;
+		ball.FrameA = core::CFrame{far + core::Vector3{0.6f, 0.3f, -7.0f}};
+		ball.FrameB = core::CFrame{elsewhere};
+		ball.EntityA = 3;
+		ball.EntityB = 4;
+		ball.Size = {1.0f, 1.0f, 1.0f};
+		ball.Depth = 0.25f;
+		ball.Softness = 0.1f;
+		view.Lighting.Wormholes[0] = door;
+		view.Lighting.Wormholes[1] = ball;
+		view.Lighting.WormholeCount = 2;
+		const auto render = [&](core::Vector3 eye) {
+			view.CameraFrame = core::CFrame{eye};
+			OverlayImage overlay;
+			for (int frame = 0; frame < 6; ++frame) {
+				view.Damage.Scene = true;
+				(void)device.Fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			}
+			return CaptureHalf(device.Fixture.Render, OUTPUT, SIDE, SIDE);
+		};
+		const auto before = render({0.0f, 0.0f, 0.01f});
+		const auto after = render(far + core::Vector3{0.0f, 0.0f, -0.01f});
+		size_t inBall = 0, missing = 0, apart = 0;
+		for (size_t pixel = 0; pixel < after.size(); ++pixel) {
+			const bool green = after[pixel].g > 2.0f * after[pixel].r;
+			inBall += green ? 1 : 0;
+			missing += green && !(before[pixel].g > 2.0f * before[pixel].r) ? 1 : 0;
+			const glm::vec3 off = glm::abs(glm::vec3(before[pixel]) - glm::vec3(after[pixel]));
+			apart += std::max({off.r, off.g, off.b}) > 0.05f ? 1 : 0;
+		}
+		std::cout << "wormhole ball past a doorway: in-ball=" << inBall << " missing=" << missing
+				  << " apart=" << apart << '\n';
+		REQUIRE(inBall > 1000);
+		// The two centimetres between the eyes move its edge by less than a pixel.
+		CHECK(missing <= inBall / 20);
+		CHECK(apart <= inBall / 5);
+	}
+
 	// The no-seam gate (docs/system-plans/wormholes.md, Acceptance): a square
 	// doorway with a 1 mm throat against one continuous room. A striped floor
 	// runs up to mouth A on side A and on from mouth B on side B; the reference
@@ -2540,6 +2619,7 @@ TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render
 		if (shape.Shape != scene::WormholeShape::Torus) Upright(device, shape, ++world);
 	for (const auto &[width, height] : {std::pair{512u, 512u}, std::pair{640u, 360u}})
 		DoorwaySeam(device, width, height, ++world);
+	BallPastDoorway(device);
 	GrazingWall(device);
 	PillarStreaks(device);
 	DoorwayFromAbove(device);

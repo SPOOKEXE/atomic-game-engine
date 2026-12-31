@@ -345,6 +345,8 @@ find what breaks them. What is there to use:
   given in `RenderPipelines.cpp`, so change both.
 - A flat doorway (`IsFlatDoorway`) is drawn as a hole by `wormhole-doorway.frag`, from
   the eye and not from a cube. A change to the cube path does not reach it.
+- Balls past such a doorway are drawn into its picture by the same lens (`drawBallsBeyond`), and `aimLens`
+  fills the uniforms for both. A doorway seen through a doorway, and any mouth in a cube, is not drawn.
 - A flat doorway to another world shows its `DoorwayPicture`, which the host draws
   first from its own copy of that world (`DoorwayPictures`). Doors on screen are drawn
   each frame, over their own pixels. Doors inside a picture show the last picture
