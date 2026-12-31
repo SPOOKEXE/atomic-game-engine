@@ -60,6 +60,8 @@ vec3 Aurora(vec3 direction, vec4 foot, vec4 crown, float time, float seed, vec2 
 		float awake = smoothstep(
 			0.55 - crown.w * 1.4, 1.05 - crown.w * 1.1, AuroraNoise(vec2(along * 0.45, floor(line) * 7.3 + time * 0.02))
 		);
+		// Between the curtains that glow there is nothing to add.
+		if (awake <= 0.0) continue;
 		float rays = 0.6 + 0.3 * AuroraNoise(vec2(along * 7.0, time * 0.25 + floor(line) * 3.0)) +
 			0.22 * AuroraNoise(vec2(along * 26.0, time * 0.4)) * fine;
 		float glow = smoothstep(0.0, 0.05, rise) * exp(-rise * (4.6 - 2.4 * rays)) * curtain * awake * rays;
