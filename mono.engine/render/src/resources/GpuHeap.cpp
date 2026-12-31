@@ -5,10 +5,15 @@
 
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/SystemScope.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <format>
+#include <map>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
 
 namespace engine::render::gpu {
@@ -42,6 +47,10 @@ namespace engine::render::gpu {
 			TargetShape Shape{};
 			// Of an upload buffer, what it holds. It may be more than was asked for.
 			uint32_t Capacity = 0;
+			// `SDL_GPUBufferUsageFlags` or `SDL_GPUTransferBufferUsage`, by its kind.
+			uint32_t Usage = 0;
+			// The system that asked for it.
+			core::ProfileCategory System = core::ProfileCategory::Render;
 		};
 
 		struct TagTotals {
@@ -49,11 +58,14 @@ namespace engine::render::gpu {
 			uint64_t Resources = 0;
 		};
 
+		constexpr auto SYSTEMS = static_cast<size_t>(core::ProfileCategory::Count);
+
 		struct Registry {
 			std::mutex Mutex;
 			std::unordered_map<ResourceKey, Allocation, ResourceKeyHash> Allocations;
 			std::unordered_map<SDL_GPUDevice *, GpuMemoryStatistics> Devices;
 			std::unordered_map<SDL_GPUDevice *, std::unordered_map<uint32_t, TagTotals>> Tags;
+			std::unordered_map<SDL_GPUDevice *, std::array<TagTotals, SYSTEMS>> Systems;
 			std::unordered_map<SDL_GPUDevice *, TargetPool> Pools;
 			std::unordered_map<SDL_GPUDevice *, StagingPool> Staging;
 		};
@@ -95,8 +107,20 @@ namespace engine::render::gpu {
 			return bytes * Samples(info.sample_count);
 		}
 
-		// Takes a resource off its tag's totals.
+		// Whom a resource made now is for. What no system asked for is the renderer's own.
+		core::ProfileCategory AskingSystem() {
+			const core::ProfileCategory system = core::CurrentSystem();
+			return core::NamesSystem(system) ? system : core::ProfileCategory::Render;
+		}
+
+		// Takes a resource off the totals of its system and its tag.
 		void Untag(Registry &resources, const Allocation &allocation) {
+			if (const auto systems = resources.Systems.find(allocation.Device);
+				systems != resources.Systems.end()) {
+				TagTotals &held = systems->second[static_cast<size_t>(allocation.System)];
+				held.Bytes -= std::min(held.Bytes, allocation.Bytes);
+				held.Resources -= std::min(held.Resources, uint64_t{1});
+			}
 			const auto tags = resources.Tags.find(allocation.Device);
 			if (tags == resources.Tags.end()) return;
 			const auto tagged = tags->second.find(allocation.Tag);
@@ -106,13 +130,22 @@ namespace engine::render::gpu {
 			if (tagged->second.Resources == 0) tags->second.erase(tagged);
 		}
 
-		// Files a resource under the tag open now.
-		void Retag(Registry &resources, Allocation &allocation) {
+		// Adds a resource to the totals of its system and its tag.
+		void Tag(Registry &resources, const Allocation &allocation) {
+			for (TagTotals *held :
+				 {&resources.Tags[allocation.Device][allocation.Tag],
+				  &resources.Systems[allocation.Device][static_cast<size_t>(allocation.System)]}) {
+				held->Bytes += allocation.Bytes;
+				held->Resources++;
+			}
+		}
+
+		// Files a resource under the tag open now and under `system`.
+		void Retag(Registry &resources, Allocation &allocation, core::ProfileCategory system) {
 			Untag(resources, allocation);
 			allocation.Tag = core::HeapProfile::Current();
-			TagTotals &tagged = resources.Tags[allocation.Device][allocation.Tag];
-			tagged.Bytes += allocation.Bytes;
-			tagged.Resources++;
+			allocation.System = system;
+			Tag(resources, allocation);
 		}
 
 		void
@@ -120,25 +153,22 @@ namespace engine::render::gpu {
 			const void *handle,
 			ResourceKind kind,
 			uint64_t bytes,
+			uint32_t usage,
 			const TargetShape &shape = {},
 			uint32_t capacity = 0) {
 			if (device == nullptr || handle == nullptr) {
 				return;
 			}
 
-			const uint32_t tag = core::HeapProfile::Current();
+			const Allocation made{
+				device, bytes, core::HeapProfile::Current(), shape, capacity, usage, AskingSystem()
+			};
 			Registry &resources = Resources();
 			std::lock_guard lock(resources.Mutex);
-			const bool inserted =
-				resources.Allocations
-					.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag, shape, capacity})
-					.second;
-			if (!inserted) {
+			if (!resources.Allocations.emplace(ResourceKey{handle, kind}, made).second) {
 				return;
 			}
-			TagTotals &tagged = resources.Tags[device][tag];
-			tagged.Bytes += bytes;
-			tagged.Resources++;
+			Tag(resources, made);
 			GpuMemoryStatistics &totals = resources.Devices[device];
 			totals.AllocatedBytes += bytes;
 			switch (kind) {
@@ -203,7 +233,7 @@ namespace engine::render::gpu {
 	SDL_GPUBuffer *CreateBuffer(SDL_GPUDevice *device, const SDL_GPUBufferCreateInfo *info) {
 		SDL_GPUBuffer *const buffer = SDL_CreateGPUBuffer(device, info);
 		if (buffer != nullptr && info != nullptr) {
-			Add(device, buffer, ResourceKind::Buffer, info->size);
+			Add(device, buffer, ResourceKind::Buffer, info->size, info->usage);
 		}
 		return buffer;
 	}
@@ -242,6 +272,7 @@ namespace engine::render::gpu {
 						parked.Handle,
 						ResourceKind::TransferBuffer,
 						effective->size,
+						effective->usage,
 						{},
 						parked.Capacity);
 					return parked.Handle;
@@ -255,6 +286,7 @@ namespace engine::render::gpu {
 				buffer,
 				ResourceKind::TransferBuffer,
 				effective->size,
+				effective->usage,
 				{},
 				upload ? effective->size : 0);
 		}
@@ -282,11 +314,12 @@ namespace engine::render::gpu {
 	}
 
 	SDL_GPUTexture *CreateTexture(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info) {
-		// Named, since the memory is found inside whichever pass first asked for the texture.
-		ENGINE_PROFILE_CAT("create texture", core::ProfileCategory::Render);
+		// Named, since the memory is found inside whichever pass first asked for the texture. It
+		// is that pass's system that holds it.
+		ENGINE_PROFILE_CAT("create texture", AskingSystem());
 		SDL_GPUTexture *const texture = SDL_CreateGPUTexture(device, info);
 		if (texture != nullptr && info != nullptr) {
-			Add(device, texture, ResourceKind::Texture, TextureByteSize(*info), ShapeOf(*info));
+			Add(device, texture, ResourceKind::Texture, TextureByteSize(*info), info->usage, ShapeOf(*info));
 		}
 		return texture;
 	}
@@ -331,7 +364,7 @@ namespace engine::render::gpu {
 			if (parked != nullptr) {
 				if (const auto known = resources.Allocations.find({parked, ResourceKind::Texture});
 					known != resources.Allocations.end())
-					Retag(resources, known->second);
+					Retag(resources, known->second, AskingSystem());
 				return parked;
 			}
 		}
@@ -349,7 +382,8 @@ namespace engine::render::gpu {
 			if (known == resources.Allocations.end()) {
 				drop.push_back(texture);
 			} else {
-				Retag(resources, known->second);
+				// Nobody's any more, so the renderer's until somebody takes it.
+				Retag(resources, known->second, core::ProfileCategory::Render);
 				resources.Pools[device].Park(texture, known->second.Shape, known->second.Bytes, drop);
 			}
 		}
@@ -419,10 +453,188 @@ namespace engine::render::gpu {
 		return rows;
 	}
 
+	namespace {
+		const char *FamilyOf(ResourceKind kind, uint32_t usage) {
+			switch (kind) {
+			case ResourceKind::Buffer:
+				return "buffers";
+			case ResourceKind::TransferBuffer:
+				return "transfer buffers";
+			case ResourceKind::Texture:
+				break;
+			}
+			constexpr uint32_t TARGET =
+				SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+			return (usage & TARGET) != 0 ? "render targets" : "textures";
+		}
+
+		// Without the prefix that all of SDL's formats share.
+		std::string_view FormatName(SDL_GPUTextureFormat format) {
+			switch (format) {
+#define GPU_HEAP_FORMAT(name)                                                                                \
+	case SDL_GPU_TEXTUREFORMAT_##name:                                                                       \
+		return #name;
+				GPU_HEAP_FORMAT(A8_UNORM)
+				GPU_HEAP_FORMAT(R8_UNORM)
+				GPU_HEAP_FORMAT(R8G8_UNORM)
+				GPU_HEAP_FORMAT(R8G8B8A8_UNORM)
+				GPU_HEAP_FORMAT(R8G8B8A8_UNORM_SRGB)
+				GPU_HEAP_FORMAT(B8G8R8A8_UNORM)
+				GPU_HEAP_FORMAT(B8G8R8A8_UNORM_SRGB)
+				GPU_HEAP_FORMAT(R16_UNORM)
+				GPU_HEAP_FORMAT(R16G16_UNORM)
+				GPU_HEAP_FORMAT(R16G16B16A16_UNORM)
+				GPU_HEAP_FORMAT(R10G10B10A2_UNORM)
+				GPU_HEAP_FORMAT(R8G8B8A8_SNORM)
+				GPU_HEAP_FORMAT(R16_FLOAT)
+				GPU_HEAP_FORMAT(R16G16_FLOAT)
+				GPU_HEAP_FORMAT(R16G16B16A16_FLOAT)
+				GPU_HEAP_FORMAT(R32_FLOAT)
+				GPU_HEAP_FORMAT(R32G32_FLOAT)
+				GPU_HEAP_FORMAT(R32G32B32A32_FLOAT)
+				GPU_HEAP_FORMAT(R11G11B10_UFLOAT)
+				GPU_HEAP_FORMAT(R8_UINT)
+				GPU_HEAP_FORMAT(R16_UINT)
+				GPU_HEAP_FORMAT(R32_UINT)
+				GPU_HEAP_FORMAT(R32G32_UINT)
+				GPU_HEAP_FORMAT(R32G32B32A32_UINT)
+				GPU_HEAP_FORMAT(BC1_RGBA_UNORM)
+				GPU_HEAP_FORMAT(BC3_RGBA_UNORM)
+				GPU_HEAP_FORMAT(BC4_R_UNORM)
+				GPU_HEAP_FORMAT(BC5_RG_UNORM)
+				GPU_HEAP_FORMAT(BC7_RGBA_UNORM)
+				GPU_HEAP_FORMAT(BC7_RGBA_UNORM_SRGB)
+				GPU_HEAP_FORMAT(BC6H_RGB_FLOAT)
+				GPU_HEAP_FORMAT(BC6H_RGB_UFLOAT)
+				GPU_HEAP_FORMAT(D16_UNORM)
+				GPU_HEAP_FORMAT(D24_UNORM)
+				GPU_HEAP_FORMAT(D32_FLOAT)
+				GPU_HEAP_FORMAT(D24_UNORM_S8_UINT)
+				GPU_HEAP_FORMAT(D32_FLOAT_S8_UINT)
+#undef GPU_HEAP_FORMAT
+			default:
+				return "other format";
+			}
+		}
+
+		std::string DescribeShape(const TargetShape &shape) {
+			std::string text = std::format("{}x{}", shape.Width, shape.Height);
+			if (shape.Layers > 1) text += std::format("x{}", shape.Layers);
+			text += ' ';
+			text += FormatName(shape.Format);
+			if (shape.Levels > 1) text += std::format(", {} levels", shape.Levels);
+			if (shape.Samples != SDL_GPU_SAMPLECOUNT_1)
+				text += std::format(", {} samples", Samples(shape.Samples));
+			return text;
+		}
+
+		std::string DescribeUsage(ResourceKind kind, uint32_t usage) {
+			if (kind == ResourceKind::TransferBuffer)
+				return usage == SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD ? "readback" : "upload";
+			std::string text;
+			const auto add = [&](uint32_t flags, std::string_view name) {
+				if ((usage & flags) == 0) return;
+				if (!text.empty()) text += ", ";
+				text += name;
+			};
+			add(SDL_GPU_BUFFERUSAGE_VERTEX, "vertex");
+			add(SDL_GPU_BUFFERUSAGE_INDEX, "index");
+			add(SDL_GPU_BUFFERUSAGE_INDIRECT, "indirect");
+			add(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+					SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+				"storage");
+			return text.empty() ? "other" : text;
+		}
+
+		// Resources that make one bar: alike in all that the bar's name says.
+		struct Alike {
+			uint32_t Tag = 0;
+			core::ProfileCategory System = core::ProfileCategory::Render;
+			ResourceKind Kind = ResourceKind::Buffer;
+			uint32_t Usage = 0;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			SDL_GPUSampleCount Samples = SDL_GPU_SAMPLECOUNT_1;
+			uint32_t Width = 0, Height = 0, Layers = 0, Levels = 0;
+
+			auto operator<=>(const Alike &) const = default;
+		};
+	}
+
+	void AddMemoryRows(SDL_GPUDevice *device, bool precise, std::vector<core::MemoryRow> &rows) {
+		Registry &resources = Resources();
+		if (!precise) {
+			std::lock_guard lock(resources.Mutex);
+			const auto systems = resources.Systems.find(device);
+			if (systems == resources.Systems.end()) return;
+			for (size_t system = 0; system < SYSTEMS; system++)
+				if (const TagTotals &held = systems->second[system]; held.Resources > 0)
+					rows.push_back(
+						{.Name = {},
+						 .System = static_cast<core::ProfileCategory>(system),
+						 .Bytes = held.Bytes,
+						 .Count = held.Resources}
+					);
+			return;
+		}
+
+		std::map<Alike, TagTotals> alike;
+		{
+			std::lock_guard lock(resources.Mutex);
+			for (const auto &[key, made] : resources.Allocations) {
+				if (made.Device != device) continue;
+				const TargetShape &shape = made.Shape;
+				TagTotals &held = alike[{
+					made.Tag,
+					made.System,
+					key.Kind,
+					made.Usage,
+					shape.Format,
+					shape.Samples,
+					shape.Width,
+					shape.Height,
+					shape.Layers,
+					shape.Levels
+				}];
+				held.Bytes += made.Bytes;
+				held.Resources++;
+			}
+		}
+		core::HeapTagRows tags(rows);
+		// The row of a family under a tag and a system.
+		std::map<std::tuple<uint32_t, core::ProfileCategory, std::string_view>, uint32_t> families;
+		for (const auto &[what, held] : alike) {
+			const std::string_view family = FamilyOf(what.Kind, what.Usage);
+			const uint32_t above = tags.RowOf(what.Tag);
+			const auto [found, added] =
+				families.try_emplace({what.Tag, what.System, family}, static_cast<uint32_t>(rows.size()));
+			if (added) rows.push_back({.Name = std::string(family), .Parent = above, .System = what.System});
+			// A texture with properties of its own keeps no shape.
+			const bool shaped = what.Kind == ResourceKind::Texture && what.Width > 0;
+			std::string name = shaped ? DescribeShape(
+											{.Format = what.Format,
+											 .Width = what.Width,
+											 .Height = what.Height,
+											 .Layers = what.Layers,
+											 .Levels = what.Levels,
+											 .Samples = what.Samples}
+										)
+							   : what.Kind == ResourceKind::Texture ? "other shape"
+																	: DescribeUsage(what.Kind, what.Usage);
+			rows.push_back(
+				{.Name = std::move(name),
+				 .Parent = found->second,
+				 .System = what.System,
+				 .Bytes = held.Bytes,
+				 .Count = held.Resources}
+			);
+		}
+	}
+
 	void ForgetDevice(SDL_GPUDevice *device) {
 		Registry &resources = Resources();
 		std::lock_guard lock(resources.Mutex);
 		resources.Tags.erase(device);
+		resources.Systems.erase(device);
 		resources.Pools.erase(device);
 		resources.Staging.erase(device);
 		for (auto allocation = resources.Allocations.begin(); allocation != resources.Allocations.end();) {

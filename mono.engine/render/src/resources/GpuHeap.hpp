@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/ChannelLayout.hpp>
+#include <engine/core/MemoryGraph.hpp>
 #include <engine/render/FrameResult.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -44,5 +45,7 @@ namespace engine::render::gpu {
 	GpuMemoryStatistics MemoryStatistics(SDL_GPUDevice *device);
 	// Live bytes per CPU heap tag open at creation, largest first.
 	std::vector<GpuMemoryTag> MemoryByTag(SDL_GPUDevice *device);
+	// See `render::AddGpuMemory`.
+	void AddMemoryRows(SDL_GPUDevice *device, bool precise, std::vector<core::MemoryRow> &rows);
 	void ForgetDevice(SDL_GPUDevice *device);
 }
