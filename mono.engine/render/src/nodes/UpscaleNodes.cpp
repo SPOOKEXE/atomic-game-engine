@@ -79,21 +79,30 @@ namespace engine::render {
 		// of its own.
 		std::vector<uint8_t> moved(State->SlotMesh.size(), 0), leveled;
 		const auto opaque = static_cast<uint32_t>(Prepared.OpaqueCount);
-		view.Motion.Begin(view.Ready);
+		const bool resides = Prepared.HaveInstances && State->ActiveInstanceWorld != nullptr;
+		view.Motion.Begin(view.Ready, resides ? State->ActiveInstanceWorld->Instances.Generation() : 0);
 		bool movedImpostors = false;
-		if (Prepared.HaveInstances && State->ActiveInstanceWorld != nullptr) {
+		if (resides) {
 			ENGINE_PROFILE_CAT("velocity.find-moved", core::ProfileCategory::Render);
 			const InstanceResidency &instances = State->ActiveInstanceWorld->Instances;
 			// Whether the surface of the last row looked at puts vertices elsewhere.
 			core::Name shader, shaderOwner;
 			bool authored = false;
-			for (uint32_t index = 0; index < opaque; ++index) {
-				const uint32_t draw = Prepared.SceneCount + index;
-				if (draw >= moved.size() || draw >= slot.InstanceIndices.size()) break;
+			const uint32_t end = static_cast<uint32_t>(
+				std::min({size_t(Prepared.SceneCount) + opaque, moved.size(), slot.InstanceIndices.size()})
+			);
+			const uint32_t *const residents = slot.InstanceIndices.data();
+			for (uint32_t draw = Prepared.SceneCount; draw < end; ++draw) {
+				const uint32_t resident = residents[draw];
+				const uint32_t writes = instances.WritesOf(resident);
+				const uint32_t skin =
+					resident < slot.SkinOffsets.size() ? slot.SkinOffsets[resident] : UINT32_MAX;
+				if (skin == UINT32_MAX && !State->SlotShader[draw].IsValid() &&
+					view.Motion.Rests(resident, writes))
+					continue;
 				// A carrier stands for bodies or points the device moves. Its own row says
 				// nothing about where they were; the field's rows do.
 				if (StandsForMany(*State, draw)) continue;
-				const uint32_t resident = slot.InstanceIndices[draw];
 				const MeshEntry *const mesh = State->SlotMesh[draw];
 				if (State->SlotShader[draw] != shader || State->SlotShaderOwner[draw] != shaderOwner) {
 					shader = State->SlotShader[draw];
@@ -108,10 +117,11 @@ namespace engine::render {
 					resident,
 					instances.KeyOf(resident),
 					instances.Row(resident),
-					resident < slot.SkinOffsets.size() ? slot.SkinOffsets[resident] : UINT32_MAX,
+					skin,
 					mesh != nullptr ? mesh->JointCount : 0,
 					slot.JointWords,
-					authored ? &values : nullptr
+					authored ? &values : nullptr,
+					writes
 				);
 				const LodDraw *const levels = moved[draw] != 0 ? State->LevelsAt(draw) : nullptr;
 				if (levels == nullptr) continue;
@@ -130,16 +140,21 @@ namespace engine::render {
 			}
 			// Parts that are impostors left the camera's list and may move as well.
 			if (State->PartImpostorDraws != nullptr)
-				for (const uint32_t resident : State->PartImpostorDraws->Alone())
+				for (const uint32_t resident : State->PartImpostorDraws->Alone()) {
+					const uint32_t writes = instances.WritesOf(resident);
+					if (view.Motion.Rests(resident, writes)) continue;
 					movedImpostors = view.Motion.Visit(
 										 resident,
 										 instances.KeyOf(resident),
 										 instances.Row(resident),
 										 UINT32_MAX,
 										 0,
-										 slot.JointWords
+										 slot.JointWords,
+										 nullptr,
+										 writes
 									 ) ||
 									 movedImpostors;
+				}
 		}
 		ENGINE_DELTA_ROWS("render.motion.rows.find", opaque, view.Motion.Moved());
 		view.Motion.End(slot.JointWords);

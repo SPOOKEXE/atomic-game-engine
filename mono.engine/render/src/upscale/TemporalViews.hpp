@@ -127,8 +127,21 @@ namespace engine::render {
 	// Finds the rows of a view that are not where they were last frame.
 	class RowMotion {
 	  public:
-		// Starts a frame. `keep` is whether last frame's rows are worth comparing with.
-		void Begin(bool keep);
+		// Starts a frame.
+		//
+		// @param keep  Whether last frame's rows are worth comparing with.
+		// @param table What promises that the write counts `Rests` is given go on from those
+		//              of the last frame, or zero. See `InstanceResidency::Generation`.
+		void Begin(bool keep, uint64_t table = 0);
+
+		// Whether a drawn row without joints or authored values is the one last visited in
+		// its slot, by how often that was written. It then has not moved and is remembered
+		// for the next frame, and `Visit` is not needed.
+		bool Rests(uint32_t slot, uint32_t writes) {
+			if (slot >= Marks.size() || Marks[slot].Writes != writes || writes == 0) return false;
+			Marks[slot].Frame = Frame;
+			return true;
+		}
 
 		// Compares one drawn row with last frame's and remembers it for the next.
 		//
@@ -140,6 +153,7 @@ namespace engine::render {
 		// @param values    What the `Vertex` of its surface reads this frame, or null
 		//                  for one that leaves the vertices where they are. It may do
 		//                  anything with the clock, so a row with one always moves.
+		// @param writes    How often its slot was written, for `Rests`, or zero.
 		// @return Whether it moved.
 		bool Visit(
 			uint32_t slot,
@@ -148,7 +162,8 @@ namespace engine::render {
 			uint32_t skin,
 			uint32_t joints,
 			std::span<const uint32_t> pose,
-			const VertexValues *values = nullptr
+			const VertexValues *values = nullptr,
+			uint32_t writes = 0
 		);
 
 		// Gives a level of the row `Visit` just said has moved the same motion. A
@@ -184,7 +199,6 @@ namespace engine::render {
 	  private:
 		struct Held {
 			InstanceKey Key;
-			uint64_t Frame = 0;
 			glm::vec3 Position{0.0f};
 			glm::vec3 Scale{1.0f};
 			PackedRotation Rotation;
@@ -192,7 +206,16 @@ namespace engine::render {
 			// Its place in `Values`, or `MotionRow::NONE`.
 			uint32_t Values = MotionRow::NONE;
 		};
+		// What is asked of every drawn row, apart from what is held of it.
+		struct Mark {
+			// The last frame it was drawn in.
+			uint32_t Frame = 0;
+			// `Rests` for these, or zero for a row that has to be visited.
+			uint32_t Writes = 0;
+		};
 		std::vector<Held> Slots;
+		std::vector<Mark> Marks;
+		uint64_t Table = 0;
 		std::vector<MotionRow> Rows;
 		// The resident slot of each of `Rows`.
 		std::vector<uint32_t> RowSlots;
@@ -204,7 +227,7 @@ namespace engine::render {
 		// that follow each other with the same share one.
 		std::vector<VertexValues> Values, ValuesBefore;
 		std::vector<uint32_t> Packed;
-		uint64_t Frame = 1;
+		uint32_t Frame = 1;
 		bool Compare = false;
 		bool Deformed = false;
 	};

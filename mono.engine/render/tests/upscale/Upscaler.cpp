@@ -201,6 +201,44 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	motion.End(pose);
 	CHECK(motion.Words().empty());
 
+	{
+		// By how often its slot was written a row that rests is known without a visit, and
+		// where it was then is still known when it moves.
+		RowMotion rested;
+		GpuInstance moved = row;
+		moved.Position.x = 9;
+		rested.Begin(false, 1);
+		CHECK_FALSE(rested.Rests(5, 3));
+		CHECK_FALSE(rested.Visit(5, first, row, NONE, 0, pose, nullptr, 3));
+		CHECK_FALSE(rested.Visit(9, second, row, 0, 2, pose, nullptr, 1));
+		rested.End(pose);
+		for (int frame = 0; frame < 3; ++frame) {
+			rested.Begin(true, 1);
+			CHECK(rested.Rests(5, 3));
+			// One with joints is always visited, and so is one nobody counts.
+			CHECK_FALSE(rested.Rests(9, 1));
+			CHECK_FALSE(rested.Rests(9, 0));
+			CHECK_FALSE(rested.Visit(9, second, row, 0, 2, pose, nullptr, 1));
+			rested.End(pose);
+		}
+		rested.Begin(true, 1);
+		CHECK_FALSE(rested.Rests(5, 4));
+		CHECK(rested.Visit(5, first, moved, NONE, 0, pose, nullptr, 4));
+		rested.End(pose);
+		REQUIRE(rested.Moved() == 1);
+		MotionRow was;
+		std::memcpy(static_cast<void *>(&was), &rested.Words()[rested.Words()[6]], sizeof(was));
+		CHECK(was.Position == row.Position);
+		// It stands again, and then in a table whose slots may hold others.
+		rested.Begin(true, 1);
+		CHECK(rested.Rests(5, 4));
+		rested.End(pose);
+		rested.Begin(true, 2);
+		CHECK_FALSE(rested.Rests(5, 4));
+		CHECK_FALSE(rested.Visit(5, first, moved, NONE, 0, pose, nullptr, 4));
+		rested.End(pose);
+	}
+
 	// Nothing changed.
 	motion.Begin(true);
 	CHECK_FALSE(motion.Visit(5, first, row, NONE, 0, pose));

@@ -186,6 +186,12 @@ namespace engine::render {
 
 		const GpuInstance &Row(uint32_t slot) const;
 
+		// How often the packed row of an occupied slot was written, never zero. While
+		// `Generation` is the same, the same number means the same row of the same key.
+		uint32_t WritesOf(uint32_t slot) const {
+			return slot < Writes.size() ? Writes[slot] : 0;
+		}
+
 		std::span<const GpuInstance> PackedRows() const {
 			return Packed;
 		}
@@ -265,6 +271,7 @@ namespace engine::render {
 		std::unordered_map<InstanceKey, uint32_t, InstanceKeyHash> Slots;
 		std::vector<Entry> Entries;
 		std::vector<GpuInstance> Packed;
+		std::vector<uint32_t> Writes;
 		std::vector<uint32_t> Free;
 		std::vector<uint32_t> Dirty;
 		std::vector<InstanceUploadRange> Ranges;

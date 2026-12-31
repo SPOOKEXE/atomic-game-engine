@@ -115,7 +115,10 @@ namespace engine::render {
 		return {is - scale * double(before[constant][2]) / double(before[constant][3]), scale};
 	}
 
-	void RowMotion::Begin(bool keep) {
+	void RowMotion::Begin(bool keep, uint64_t table) {
+		if (std::exchange(Table, table) != table)
+			for (Mark &mark : Marks)
+				mark.Writes = 0;
 		Compare = keep;
 		++Frame;
 		Deformed = false;
@@ -135,17 +138,22 @@ namespace engine::render {
 		uint32_t skin,
 		uint32_t joints,
 		std::span<const uint32_t> pose,
-		const VertexValues *values
+		const VertexValues *values,
+		uint32_t writes
 	) {
-		if (slot >= Slots.size()) Slots.resize(slot + 1);
+		if (slot >= Slots.size()) {
+			Slots.resize(slot + 1);
+			Marks.resize(slot + 1);
+		}
 		Held &held = Slots[slot];
+		Mark &mark = Marks[slot];
 		const bool deformed = skin != UINT32_MAX && (skin & DEFORMED) != 0;
 		Deformed |= deformed;
-		const bool known = Compare && held.Frame + 1 == Frame && held.Key == key;
+		const bool known = Compare && mark.Frame + 1 == Frame && held.Key == key;
 		const bool placed = held.Position == row.Position && held.Scale == row.Scale &&
 							std::memcmp(&held.Rotation, &row.Rotation, sizeof(PackedRotation)) == 0;
-		held.Frame = Frame;
-		// Most rows of most frames end here, with nothing but the frame written.
+		mark = {Frame, skin == UINT32_MAX && values == nullptr ? writes : 0};
+		// Most rows of most frames end here, with nothing but the mark written.
 		if (known && placed && skin == UINT32_MAX && held.Skin == UINT32_MAX && values == nullptr &&
 			held.Values == MotionRow::NONE)
 			return false;

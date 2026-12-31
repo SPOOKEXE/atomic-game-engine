@@ -39,6 +39,9 @@ TEST_CASE("an exact source row reuses its slot until a packing input changes", "
 	const uint32_t original = rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
 	rows.EndFrame();
 	rows.AcknowledgeDirty();
+	const uint32_t written = rows.WritesOf(original);
+	CHECK(written != 0);
+	CHECK(rows.WritesOf(original + 1) == 0);
 
 	rows.BeginFrame();
 	uint32_t slot = 0;
@@ -55,6 +58,8 @@ TEST_CASE("an exact source row reuses its slot until a packing input changes", "
 	CHECK(slot == original);
 	CHECK(rows.DirtyCount() == 0);
 
+	CHECK(rows.WritesOf(original) == written);
+
 	// Each source, mesh, feature and label input invalidates exact reuse and
 	// dirties exactly the one row.
 	rows.BeginFrame();
@@ -63,6 +68,7 @@ TEST_CASE("an exact source row reuses its slot until a packing input changes", "
 	CHECK(rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
+	CHECK(rows.WritesOf(original) != written);
 	rows.AcknowledgeDirty();
 
 	rows.BeginFrame();

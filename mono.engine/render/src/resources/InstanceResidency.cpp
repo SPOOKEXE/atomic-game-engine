@@ -178,11 +178,13 @@ namespace engine::render {
 			slot = static_cast<uint32_t>(Entries.size());
 			Entries.emplace_back();
 			Packed.emplace_back();
+			Writes.emplace_back();
 		}
 
 		Entry &entry = Entries[slot];
 		entry.Key = key;
 		Packed[slot] = row;
+		Writes[slot] = std::max(Writes[slot] + 1, 1u);
 		entry.Occupied = true;
 		MarkSeen(entry);
 		RecordSource(entry, source, mesh);
@@ -233,6 +235,7 @@ namespace engine::render {
 					? RowChange::Full
 					: RowChange::Prefix;
 			Packed[slot] = row;
+			Writes[slot] = std::max(Writes[slot] + 1, 1u);
 		}
 		RecordSource(Entries[slot], source, mesh);
 		return change;
@@ -354,6 +357,7 @@ namespace engine::render {
 		while (!Entries.empty() && !Entries.back().Occupied) {
 			Entries.pop_back();
 			Packed.pop_back();
+			Writes.pop_back();
 		}
 		const size_t removed = std::erase_if(Dirty, [&](uint32_t slot) {
 			return slot >= Entries.size() || !Entries[slot].Occupied;
