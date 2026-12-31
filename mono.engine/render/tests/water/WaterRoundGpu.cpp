@@ -106,43 +106,6 @@ void main() {
 )";
 	}
 
-<<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
-=======
-<<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
->>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
-	// The tile of the net of light over a round sea, with a pattern in it that is plainly the same in every
-	// copy.
-	std::string NetSource() {
-		const std::string text = PartOf("water-caustics.glsl");
-		const size_t from = text.find("#ifdef WATER_ROUND"), to = text.find("#else", from);
-		REQUIRE(from != std::string::npos);
-		REQUIRE(to != std::string::npos);
-		return "#version 450\nlayout(local_size_x = 64) in;\n#define WATER_ROUND\n" +
-			   PartOf("engine-noise.glsl") +
-			   R"(
-vec4 Tile(vec2 at) { return vec4(1.0 + 0.5 * sin(6.2831853 * at.x) + 0.4 * sin(6.2831853 * (2.0 * at.y + at.x) + 1.0)); }
-#define textureGrad(image, at, right, below) Tile(at)
-)" + text.substr(from, to - from) +
-			   R"(#endif
-struct Probe { vec4 Offset; vec4 Normal; vec4 Ground; };
-layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
-layout(set = 2, binding = 0) uniform Inputs { vec4 Setup; } inputs;
-float Net(vec2 at) { return WaterCausticsTile(at, vec2(0.0), vec2(0.0), inputs.Setup.x).r; }
-void main() {
-	uint index = gl_GlobalInvocationID.x;
-	// Sixteen by sixteen places that spread over some twenty tiles each way.
-	vec2 at = vec2(index % 16u, index / 16u) * 1.273 + inputs.Setup.yz;
-	results.Values[index].Offset = vec4(Net(at), Net(at + vec2(1.0, 0.0)), Net(at + vec2(0.0, 1.0)), Net(at + vec2(1.0)));
-	results.Values[index].Normal = vec4(Net(at + vec2(0.002, 0.0)), Net(at + vec2(0.0, 0.002)), Tile(at).r, Tile(at + vec2(1.0)).r);
-	results.Values[index].Ground = vec4(0.0);
-<<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
-}
-)";
-	}
-
-=======
-=======
->>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
 	// What `water-mouth.glsl` finds at places round the mouths of the rows, and the look it gives the first
 	// wave's rows with that.
 	std::string MouthSource() {
@@ -168,7 +131,35 @@ void main() {
 	results.Values[index].Offset = vec4(found.Own, found.Silt, found.Waves, found.Out);
 	results.Values[index].Normal = vec4(found.Flow, WaterMouthsCalm(rest), row.Absorption.r);
 	results.Values[index].Ground = row.Colour;
->>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
+}
+)";
+	}
+
+	// The tile of the net of light over a round sea, with a pattern in it that is plainly the same in every
+	// copy.
+	std::string NetSource() {
+		const std::string text = PartOf("water-caustics.glsl");
+		const size_t from = text.find("#ifdef WATER_ROUND"), to = text.find("#else", from);
+		REQUIRE(from != std::string::npos);
+		REQUIRE(to != std::string::npos);
+		return "#version 450\nlayout(local_size_x = 64) in;\n#define WATER_ROUND\n" +
+			   PartOf("engine-noise.glsl") +
+			   R"(
+vec4 Tile(vec2 at) { return vec4(1.0 + 0.5 * sin(6.2831853 * at.x) + 0.4 * sin(6.2831853 * (2.0 * at.y + at.x) + 1.0)); }
+#define textureGrad(image, at, right, below) Tile(at)
+)" + text.substr(from, to - from) +
+			   R"(#endif
+struct Probe { vec4 Offset; vec4 Normal; vec4 Ground; };
+layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
+layout(set = 2, binding = 0) uniform Inputs { vec4 Setup; } inputs;
+float Net(vec2 at) { return WaterCausticsTile(at, vec2(0.0), vec2(0.0), inputs.Setup.x).r; }
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	// Sixteen by sixteen places that spread over some twenty tiles each way.
+	vec2 at = vec2(index % 16u, index / 16u) * 1.273 + inputs.Setup.yz;
+	results.Values[index].Offset = vec4(Net(at), Net(at + vec2(1.0, 0.0)), Net(at + vec2(0.0, 1.0)), Net(at + vec2(1.0)));
+	results.Values[index].Normal = vec4(Net(at + vec2(0.002, 0.0)), Net(at + vec2(0.0, 0.002)), Tile(at).r, Tile(at + vec2(1.0)).r);
+	results.Values[index].Ground = vec4(0.0);
 }
 )";
 	}
