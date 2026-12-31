@@ -97,14 +97,16 @@ Measured on a replay of the 100,000 blocks and on servers, old and new build in 
 
 ## F. Cloth, soft bodies and strands
 
-- [_] **F1** Shape of a cloth that casts a shadow: up to 440 ms for one, on a worker, and frames that wait for it.
-  - CPU: `sun caster shape` 68.40 (cloth), `pick sun casters` 2.01 (cloth), `sun caster shapes` 1.99 (cloth)
-- [_] **F2** Solver on the workers: 57 ms of worker time a frame in ClothBench.
-  - CPU: `deform.softbody` 3.97 (clothbench), `soft body solve` 3.92 (clothbench), `cloth finish` 1.60 (clothbench), `deform.cloth` 1.59 (clothbench), `soft body prepare` 0.69 (clothbench), `soft body finish` 0.63 (clothbench), `cloth solve` 0.59 (clothbench)
-- [_] **F3** Strands.
-  - CPU: `deform.strands` 0.74 (clothbench), `strand publish` 0.26 (clothbench)
-- [_] **F4** Meshes sent again, and the device side.
-  - CPU: `mesh deform` 3.06 (clothbench), `editable meshes` 2.51 (clothbench), `mesh deform cloth` 2.25 (cloth), `device cloth` 2.25 (cloth), `mesh deform record` 1.51 (clothbench), `editable mesh convert` 0.74 (clothbench), `mesh deform poll` 0.34 (clothbench)
+Times are ms a frame on the frame thread of the optimised client, before and after in turns, on a busy machine. The cost of a whole frame of ClothBench did not change beyond the noise.
+
+- [x] **F1** Shape of a cloth that casts a shadow. Each tick raised the revision of the mesh, so it was simplified anew for the wide sun maps, about 1000 times for each of 15 meshes in 20 s, and every copy sent all of them again. A mesh that moves now casts itself until it has rested for 60 updates (3f58cbb12). Cloth demo: drawing the views 3.8 to 1.8, `pick sun casters` 0.6 to 0.03, workers 4 to 5 ms less. No frame waited for the long bars: they were workers without a core.
+- [x] **F2** Finishing cloths and soft bodies: the worker that solved one now also works out how it is drawn (dbe0737f5). ClothBench: `cloth finish` 2.07 to 0.49, `soft body finish` 0.94 to 0.28.
+- [x] **F3** Strands: no lever found. Solving the sets side by side took 0.63 and not 0.55, so it was taken out.
+- [x] **F4** Meshes sent again: those that moved are written into the mesh table side by side (26d84d751). `editable meshes` 5.2 to 3.5 in ClothBench, for about 5 ms of worker time. Splitting `mesh deform poll` gained nothing.
+- [_] **F5** `soft body solve` waits for one item, the trampoline. An eight wide form of two of its loops may save 0.5 ms (estimate), and needs code chosen by the kind of processor.
+- [_] **F6** `mesh deform record` and `device cloth`: SDL sets a barrier for every buffer that a pass binds, also when it is read before and after. A patch exists and saves 0.4 to 1.0 ms; it is not landed, since all that includes SDL compiles again.
+- [_] **F7** `editable mesh convert`, 0.9 ms: one mesh is converted anew each frame, probably the station that shows stress (deduced, not proved).
+- [_] **F8** Recording the deform passes on a worker with its own command buffer: 2 to 4 ms of the frame thread in ClothBench (estimate).
 
 ## G. Particles and what is see-through
 
@@ -145,3 +147,15 @@ Measured on a replay of the 100,000 blocks and on servers, old and new build in 
 - [_] **I3** Studio, playing Island: `replication links` 0.57 ms, `present views`, `build interface` 0.39 ms, `sample frame` 3.0 ms once.
 - [_] **I4** Studio, `water.rivers` 24 ms when a world starts: check that no frame waits for it.
 
+## J. The unoptimised build
+
+An optimised build can inline wasteful code and hide it. Own time a drawn frame at 320x180, `dev` against optimised, before most of the changes above. A bar counts here when it can do less work, not when it only has thin accessors.
+
+- [_] **J1** Bodies: `physics.statics-edit` 10.8 / 1.2 (stressmirrors), `physics.index-dynamic` 8.5 / 1.9, `physics.publish-velocity` 8.4 / 2.1, `physics.continuous` 6.0 / 0.8, `physics.solve-order` 4.2 / 1.1 (stressphysics)
+- [_] **J2** Cloth: workers below `soft body solve` 517 / 34, `cloth solve` 12.8 / 0.7, `strand solve` 6.8 / 0.5, `cloth body surface` 4.1 / 0.4, `cloth colliders` 3.7 / 0.55 (clothbench), `sun caster shape` 3.5 / 0.1 (tuft)
+- [_] **J3** Mirrors: `capture surfaces` 18.1 / 2.6, `compose capture opaque panes` 8.9 / 1.4, `aim surface cameras` 4.9 / 0.44, `plan surface captures` 4.6 / 0.31, `gather surface slots` 3.6 / 0.36, `accept surfaces` 1.2 / 0.05 (stressmirrors)
+- [_] **J4** Rows on their way to the card: `draw slots` 71 / 5.7, `order scene` 9.6 / 2.8, `resident.scene.parallel finish` 4.8 / 2.3, `ensure instance capacity` 3.1 / 0.45 (stressphysics)
+- [_] **J5** Particles: `emitters.claim` 6.4 / 0.64, `particles.draw plan` 4.4 / 1.5, `particles.stage` 4.1 / 1.1 (stressparticles)
+- [_] **J6** Script calls: `BulkMoveTo` 7.3 / 0.74 (stressmirrors), `GetPlantsNear` 6.2 / 0.48 (wildforest), `scene.StepCellSimulation` 3.8 / 0.33 (streamedtown), `SetVertexPosition` 3.1 / 0.2 (clothbench), `__newindex` 6.5 / 0.06 (survivalisles, loading)
+- [_] **J7** Plants: `build authored lod` 2.1 / 0.07 (wildforest), `foliage gather` 1.0 / 0.01 (survivalisles, loading)
+- [_] **J8** SurvivalIsles is still loading after 35 s in this build. The most worker time a frame goes to `terrain.mesh` 390 ms, `vegetation.place` 287, `vegetation.place-far` 278, `water.shore-bake` 237 and `ground.ahead` 82. No helper has this one.
