@@ -65,17 +65,19 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 
 ## D. Bodies
 
-- [_] **D1** Contact solver: worker balance, order, what is copied in and out.
-  - CPU: `physics` 24.32 (stressphysics), `physics.contacts` 24.29 (stressphysics), `physics.solve` 12.31 (stressphysics), `physics.solve-descent` 4.98 (stressphysics), `physics.solve-prepare` 3.65 (stressphysics), `physics.solve-remember` 1.23 (stressphysics), `physics.solve-order` 0.91 (stressphysics), `physics.solve-rest` 0.80 (stressphysics), `physics.solve-link` 0.76 (stressphysics), `physics.solve-gather` 0.71 (stressphysics), `physics.solve-bodies` 0.59 (stressphysics), `physics.solve-bodies-archetype` 0.56 (stressphysics), `physics.solve-wake`, `physics.solve-gather-owners`, `physics.solve-gather-sort`
-- [_] **D2** Fast bodies: rows looked at that cannot tunnel.
-  - CPU: `physics.continuous` 6.73 (stressphysics), `physics.continuous.gather` 2.83 (stressphysics), `physics.continuous.events` 1.58 (stressphysics), `physics.continuous.islands` 1.25 (stressphysics), `physics.continuous.index` 0.66 (stressphysics), `physics.continuous.rows` 0.48 (stressphysics)
-- [_] **D3** Publishing: three walks on one thread.
-  - CPU: `physics.publish` 5.73 (stressphysics), `physics.publish-events` 2.41 (stressphysics), `physics.publish-structural` 1.66 (stressphysics), `physics.publish-velocity` 1.62 (stressphysics)
-- [_] **D4** Pairs and contacts.
-  - CPU: `physics.narrowphase` 4.19 (stressphysics), `physics.broadphase` 2.74 (stressphysics), `physics.contact-measure` 2.31 (stressphysics), `physics.query` 2.06 (stressphysics), `physics.contact-compact` 1.52 (stressphysics), `physics.contact-surfaces` 0.85 (stressphysics), `physics.pair-order` 0.83 (stressphysics), `physics.contact-charge` 0.49 (stressphysics), `physics.count-local` 0.47 (tuft)
-- [_] **D5** Index of moving bodies, and spikes when standing parts come and go (SurvivalIsles, StressMirrors).
-  - CPU: `physics.simulation` 10.28 (stressphysics), `physics.sync-broadphase` 2.47 (stressphysics), `physics.index-dynamic` 2.42 (stressphysics), `physics.sync-statics` 1.60 (survivalisles), `physics.statics-members` 1.58 (survivalisles), `physics.fill-dynamic` 1.08 (stressphysics), `physics.statics-edit` 1.08 (stressmirrors)
-- [_] **D6** A server of 100,000 blocks makes 16 ticks a second, not 60: measure `server.stressphysics` before and after.
+Measured on a replay of the 100,000 blocks and on servers, old and new build in turns. The machine was loaded all day, so ticks a second are not proved.
+`docs/system-plans/physics-performance.md` lists what was tried and dropped.
+
+- [x] **D1** Contact solver: bodies were linked to their contacts on one thread before the preparation. `physics.solve-prepare` 5.0 to 4.1 ms (c8862995a).
+- [x] **D2** Fast bodies: one thread joined pairs into islands. `physics.continuous.islands` 2.7 to 2.2 ms (b691db762).
+- [x] **D3** Marking what moved ran on one thread. `physics.publish-structural` 1.24 to 0.45 ms (99389b401).
+- [x] **D4** Every grid cell of a box was a cache miss of its own. `physics.query` 4.6 to 3.6 ms (8bcfa9da5).
+- [x] **D5** One still part that came or went had all still parts looked at again. `physics.sync-statics` 2.6 and 4.4 to 0.5 ms with 20,000 parts (0d406cc34).
+- [x] **D6** The server of 100,000 blocks: 377 to 360 ms of processor time a tick, 8 % fewer cycles. More ticks a second: not proved.
+- [_] **D7** `physics.publish-velocity` 1.1 to 1.4 ms on one thread: needs a bulk write in the store that keeps the order of changed rows.
+- [_] **D8** Not tried: the own time of `physics.publish-events` 1.2 ms, `physics.solve-order` 0.9, `physics.editable-mesh` 0.6.
+- [_] **D9** `physics.statics-edit` 1.08 (stressmirrors), `physics.index-dynamic` 2.42 (stressphysics): one idea each was tried and gave nothing or another end state.
+- [_] **D10** MidairCollision sometimes ends in another state in two runs of one server, old or new. A fault and not a cost: find the cause.
 
 ## E. The store, and rows on their way to the card
 
