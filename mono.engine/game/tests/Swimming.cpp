@@ -1,5 +1,5 @@
 // Characters in deep water, with the installed controller: a flat pool with waves, a shore, a pier
-// and a cliff, a river that carries, and the sea of a planet at its poles and its equator. The copy
+// and a cliff, a river that carries, and the sea, a lake and a river of a planet. The copy
 // a client predicts must end each tick where the authority ends it.
 
 #include <engine/ecs/Classes.hpp>
@@ -21,6 +21,10 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/planets/PlanetBake.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/CharacterController.hpp>
@@ -500,4 +504,81 @@ TEST_CASE("a character walks into the sea of a planet and out again", "[game][sw
 	CHECK(world.Left == 1);
 	INFO(world.Unlike << " ticks unlike the prediction, by " << world.Off << " m");
 	CHECK(world.Unlike == 0);
+}
+
+TEST_CASE("characters swim the lakes and rivers of a planet", "[game][swimming][planets][rivers]") {
+	// Large enough for rivers in which a character cannot stand.
+	scene::TerrainPlanet recipe;
+	recipe.Seed = 7, recipe.Radius = 2'000'000.0f, recipe.Age = 60.0f, recipe.Plates = 12;
+	scene::PlanetBakeOptions options;
+	options.Side = 128, options.Samples = 4'000;
+	const std::shared_ptr<const scene::PlanetMap> map = scene::BakePlanet(recipe, options);
+	recipe.Map = core::Name("test.swimming.planet");
+	const std::shared_ptr<const scene::PlanetGround> land = scene::PlanetGround::Make(recipe, map);
+	REQUIRE(land != nullptr);
+	const scene::PlanetRivers *const rivers = land->AllRivers();
+	REQUIRE(rivers != nullptr);
+
+	// The deepest river that is over the sea and in no lake, and the deepest lake a river comes to.
+	scene::PlanetPlace inRiver{}, inLake{};
+	double riverLevel = 0.0, riverDepth = 0.0, lakeLevel = 0.0, lakeDepth = 0.0;
+	scene::PlanetRiver stream;
+	for (uint32_t node = 0; node < rivers->Nodes().size(); ++node) {
+		const scene::PlanetPlace way = rivers->Nodes()[node].Way;
+		if (const scene::PlanetLake lake = land->LakeAt(way); lake.Share >= 1.0f) {
+			const double deep = double(lake.Level) - land->HeightAt(way);
+			if (deep > lakeDepth && double(lake.Level) > 1.0)
+				inLake = way, lakeDepth = deep, lakeLevel = double(lake.Level);
+			continue;
+		}
+		if (rivers->Nodes()[node].Next == scene::PlanetRivers::NOWHERE) continue;
+		const scene::PlanetRivers::Point here = rivers->PointsFrom(node)[8];
+		scene::PlanetRiver river;
+		if (here.Level < 1.0 || land->LakeAt(here.Way).Share > 0.0f || !land->RiverAt(here.Way, 0.0, river))
+			continue;
+		const double deep = river.Depth;
+		if (deep > riverDepth) inRiver = here.Way, riverDepth = deep, riverLevel = here.Level, stream = river;
+	}
+	INFO(
+		"a river " << riverDepth << " m deep, " << stream.Speed << " m/s, a lake " << lakeDepth << " m deep"
+	);
+	REQUIRE(riverDepth > 4.0);
+	REQUIRE(lakeDepth > 8.0);
+
+	for (const bool lake : {true, false}) {
+		INFO((lake ? "the lake" : "the river"));
+		const scene::PlanetPlace &way = lake ? inLake : inRiver;
+		const double out = double(recipe.Radius) + (lake ? lakeLevel : riverLevel);
+		SwimWorld world;
+		scene::SetPlanetMap(world.Store, recipe.Map, map);
+		world.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(world.Store))->Smooth = true;
+		const Entity planet = world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+		scene::TerrainPlanet row = recipe;
+		// The world's zero is at the surface there.
+		row.Position = {float(-way[0] * out), float(-way[1] * out), float(-way[2] * out)};
+		world.Store.Set(planet, row);
+		REQUIRE(world.Store.SetParent(planet, scene::TerrainInstanceOf(world.Store)));
+		REQUIRE(scene::TerrainSnapshotOf(world.Store).Round != nullptr);
+		const Vector3 up{float(way[0]), float(way[1]), float(way[2])};
+		world.Stand(CFrame(up * 1.0f) * scene::UprightOf(up));
+		world.Run(240);
+		CHECK(world.State() == "Swimming");
+		CHECK(world.Worst(180) < NEAR);
+		const Vector3 begun = world.Pose().Position;
+		world.Run(300);
+		const Vector3 went = world.Pose().Position - begun;
+		if (lake) {
+			CHECK(went.Magnitude() < 1.0f);
+		} else {
+			const Vector3 along{float(stream.Along[0]), float(stream.Along[1]), float(stream.Along[2])};
+			INFO("carried " << went.Dot(along) << " m in 5 s");
+			CHECK(went.Dot(along) > 0.5f * float(stream.Speed) * 5.0f);
+			CHECK(went.Dot(along) < 1.2f * float(stream.Speed) * 5.0f);
+		}
+		CHECK(world.State() == "Swimming");
+		CHECK(world.Entered == 1);
+		CHECK(world.Left == 0);
+		INFO(world.Unlike << " ticks unlike the prediction, by " << world.Off << " m");
+		CHECK(world.Unlike == 0);
+	}
 }
