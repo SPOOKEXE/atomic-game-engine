@@ -225,6 +225,8 @@ TEST_CASE("rows whose boxes are no boxes are walked plainly", "[graph][row-bound
 	const DrawInstance still = rows[70];
 	rows[70].HalfExtent = {-3.0f, 2.0f, 1.0f};
 	Agree(kept, rows, view);
+	// One such row does not have the boxes of all the others made again.
+	CHECK(Agree(kept, rows, view) == 0);
 	rows[70].Frame.Position.X = std::numeric_limits<float>::infinity();
 	CullAndBound(rows, view, expected, expectedBounds);
 	kept.CullAndBound(rows, view, visible, bounds);

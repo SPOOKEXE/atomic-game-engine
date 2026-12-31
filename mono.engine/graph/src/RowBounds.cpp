@@ -264,7 +264,15 @@ namespace engine::graph {
 								chunk.Bounds = chunk.Bounds.Union(Blocks[block].Bounds);
 						}
 						if (sameView && !changed) continue;
-						if (!chunk.Odd) Look(instances, frustum, smallest, first, last, chunk.Visible);
+						if (!chunk.Odd) {
+							Look(instances, frustum, smallest, first, last, chunk.Visible);
+							continue;
+						}
+						// The tests over a whole block say nothing here, so each row is asked.
+						chunk.Visible.clear();
+						for (size_t row = first * BLOCK_ROWS; row < end; row++)
+							if (Sees(instances, row, frustum, smallest))
+								chunk.Visible.push_back(static_cast<uint32_t>(row));
 					}
 				},
 				detail::FILTER_PARALLEL_MINIMUM / detail::FILTER_GRAIN
@@ -283,17 +291,6 @@ namespace engine::graph {
 		}
 		// Rows whose boxes were compared again, and those that are other boxes now.
 		if (!promised) ENGINE_DELTA_ROWS("graph.rows.bound", rows, MadeCount);
-		if (odd) {
-			// The order such boxes are joined in shows in the bound, so the plain walk does it.
-			HaveSeen = false;
-			graph::CullAndBound(instances, frustum, visible, bounds);
-			if (smallest.Width > 0.0f)
-				std::erase_if(visible, [&](uint32_t index) {
-					return (Traits[index] & SHOWS_SMALL) == 0 && smallest.LeavesOut(Boxed[index]);
-				});
-			return visible.size();
-		}
-
 		{
 			ENGINE_PROFILE_CAT("cull-bound.join", core::ProfileCategory::Render);
 			visible.resize(count);
@@ -307,6 +304,17 @@ namespace engine::graph {
 			bounds = Chunks[0].Bounds;
 			for (size_t index = 1; index < chunkCount; index++)
 				bounds = bounds.Union(Chunks[index].Bounds);
+			// The order boxes that are no numbers are joined in shows in the bound, so they are
+			// joined as the plain walk does it.
+			if (odd) {
+				const size_t share = rows < detail::FILTER_PARALLEL_MINIMUM ? rows : detail::FILTER_GRAIN;
+				for (size_t begin = 0; begin < rows; begin += share) {
+					core::AABB joined = Boxed[begin];
+					for (size_t row = begin + 1; row < std::min(begin + share, rows); row++)
+						joined = joined.Union(Boxed[row]);
+					bounds = begin == 0 ? joined : bounds.Union(joined);
+				}
+			}
 		}
 		core::Metrics::Count("graph.cull.boxes-made", static_cast<double>(MadeCount));
 		return count;
