@@ -14,6 +14,7 @@ return [==[
 #pragma parameter float cushion = 0.4 // the share of that which is moss
 #pragma parameter float moss = 0.5
 #pragma parameter float soak = 0      // how wet it is all over, besides what the mesh says
+#pragma parameter float slime = 0     // how much of it slime covers, as on what lies in deep water: it is as dark as the depth
 #pragma texture scatter
 #pragma texture pictures
 
@@ -135,8 +136,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float wet = smoothstep(0.05, 0.5, damp + (mid - 0.5) * 0.5 + (0.5 - height) * 0.25);
 	vec3 soaked = stone * mix(vec3(0.36), vec3(0.30, 0.33, 0.28), broad);
 	// Slime where it never dries.
-	float slime = wet * smoothstep(0.45, 0.8, LookNoise(at * vec3(1.6, 0.5, 1.6) + 50.0));
-	soaked = mix(soaked, vec3(0.020, 0.030, 0.012), 0.55 * slime);
+	float slimy = max(wet * smoothstep(0.45, 0.8, LookNoise(at * vec3(1.6, 0.5, 1.6) + 50.0)) * 0.55, slime * 0.92);
+	soaked = mix(soaked, vec3(0.020, 0.030, 0.012) * (1.0 - 0.6 * slime), slimy);
 	vec3 albedo = mix(stone, soaked, wet);
 	float rough = mix(clamp(packed_.r, 0.6, 1.0), 0.36 + 0.24 * mid, wet);
 	mapped.xy = mix(mapped.xy, vec2(0.5), 0.35 * wet);

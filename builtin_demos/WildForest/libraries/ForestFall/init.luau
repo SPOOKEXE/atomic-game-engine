@@ -690,6 +690,10 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	drenched.Parent = ReplicatedStorage
 	drenched:SetMaterialParameter("soak", 0.85)
 	drenched:SetMaterialParameter("moss", 0.02)
+	local sunken = drenched:Clone() :: Material
+	sunken.Name = "FallRockSunken"
+	sunken.Parent = ReplicatedStorage
+	sunken:SetMaterialParameter("slime", 1)
 	local function lay(name: string, at: CFrame, scale: number): MeshPart
 		local piece = PIECES[name]
 		local part = Instance.new("MeshPart")
@@ -725,7 +729,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		end
 	end
 	for _, stone in BEARERS do
-		lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7]), math.rad(stone[5]), 0), stone[6]).MaterialInstance = drenched
+		lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7]), math.rad(stone[5]), 0), stone[6]).MaterialInstance = sunken
 	end
 	for _, stone in STONES do
 		local part = lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7]), math.rad(stone[5]), 0), stone[6])
