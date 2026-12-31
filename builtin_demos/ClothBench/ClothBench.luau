@@ -1,4 +1,5 @@
 --!strict
+--!native
 -- A plain cloth test bench: small stations on one floor, each showing one
 -- thing cloth must do well, without the harbour yard's scenery.
 --
