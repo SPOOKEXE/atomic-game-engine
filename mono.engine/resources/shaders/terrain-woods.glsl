@@ -516,6 +516,17 @@ struct LowSeen {
 	vec3 Normal;
 };
 
+// The same in two whole numbers, and back.
+uvec2 LowKept(LowSeen seen) {
+	return uvec2(
+		packUnorm4x8(vec4(sqrt(max(seen.Colour, 0.0)), seen.Hides)), packSnorm4x8(vec4(normalize(seen.Normal), seen.Floor))
+	);
+}
+LowSeen LowFrom(uvec2 kept) {
+	vec4 leaves = unpackUnorm4x8(kept.x), stands = unpackSnorm4x8(kept.y);
+	return LowSeen(leaves.a, stands.w, leaves.rgb * leaves.rgb, stands.xyz);
+}
+
 // The shares of its distance at which the first plants of a kind end, for they end by their size.
 const float GRASS_ENDS = 0.28, SHRUBS_END = 0.6;
 // Metres of the smallest tuft. `TerrainNoise` takes powers of two.
@@ -533,7 +544,7 @@ const float GRASS_ON_SAND = 0.12;
 // The darkest shade under a shrub, and that between blades of grass.
 const float SHRUB_SHADE = 0.6, GRASS_SHADE = 0.1;
 // How bright blades are beside an even cover of their colour: they stand in each other's shade.
-const vec3 GRASS_LIT = vec3(0.4, 0.45, 0.45);
+const vec3 GRASS_LIT = vec3(0.4, 0.45, 0.35);
 
 // How many of the plants of a kind are drawn as such.
 float LowStands(float away, float to, float ends) {
@@ -665,18 +676,20 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 	vec4 mean = WoodPage(woodSought, WOOD_LOW + 1.0);
 	if (grasses > 0.0) {
 		vec4 grass = WoodPage(woodSought, WOOD_LOW + 3.0);
+		float left = woodStrand * mix(1.0, GRASS_ON_SAND, woodSand);
+		float above = 1.0 - pow(1.0 - min(mean.a, 0.99), left);
+		// Where next to nothing grows, what does is large, stands in patches, and is seen by its height.
+		float few = 1.0 - smoothstep(0.015, 0.06, above);
 		// Tufts of a pixel or two, and from further off each is many: then one is more like the next.
-		float octave = max(log2(width * sqrt(facing) * 1.1 / GRASS_GRAIN), 0.0), whole = floor(octave), part = octave - whole;
+		float octave = max(log2(width * sqrt(facing) * 1.1 / GRASS_GRAIN), 2.5 * few), whole = floor(octave), part = octave - whole;
 		float grain = GRASS_GRAIN * exp2(whole);
 		float clear = 1.0 / (1.0 + 0.3 * max(octave - 1.0, 0.0) + 0.1 * slant);
 		// Sparse and dense patches, and slow ones of lighter and of darker grass.
 		vec2 patches = mix(LowNoise(on + 71.0, 8.0).xy, vec2(0.5), smoothstep(2.0, 6.0, width));
 		float sparse = TerrainNoise(on + 33.0, 2.0, width) + 0.6 * patches.x - 0.8;
 		float slow = 0.4 * patches.y + 0.6 * TerrainNoise(on + 17.0, 32.0, width) - 0.5;
-		float left = woodStrand * mix(1.0, GRASS_ON_SAND, woodSand);
-		float above = 1.0 - pow(1.0 - min(mean.a, 0.99), left);
 		// A closed cover has no patches.
-		above = clamp(above * (1.0 + 1.1 * sparse * (1.0 - above * above)), 0.0, 0.97);
+		above = clamp(above * (1.0 + (1.1 + 3.0 * few) * sparse * (1.0 - above * above)) * (1.0 + 0.35 * few * min(slant, 8.0)), 0.0, 0.97);
 		float hides = 1.0 - pow(1.0 - above, 1.0 + 0.8 * min(slant, 3.0));
 		// Slices through the tufts from the top down, each further back on the way: so a tuft stands up.
 		vec2 back = -way.xz / max(-way.y, 0.2) * grain * (1.0 + part) * 1.2;
@@ -698,7 +711,10 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		}
 		float light = mix(1.0, lit / max(1.0 - open, 1e-3), step(open, 0.999)) * (1.0 + 0.7 * slow);
 		seen.Hides = mix(hides, 1.0 - open, clear) * grasses * smoothstep(0.0, 0.01, above);
-		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (0.6 + 0.28 * min(slant, 4.0)) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
+		// In a closed sward one sees the lit tips from the side, and from above the shade between them. Tufts that stand
+		// alone are lit all over.
+		vec2 lone = mix(vec2(0.9, 0.08), vec2(0.3, 0.2), smoothstep(0.1, 0.6, mean.a));
+		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (lone.x + lone.y * min(slant, 3.0)) * (1.0 - 0.35 * few) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
 		seen.Floor = 1.0 - GRASS_SHADE * grasses;
 	}
 	vec4 stand = WoodPage(woodSought, WOOD_LOW);

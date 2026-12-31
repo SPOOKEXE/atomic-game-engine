@@ -44,7 +44,11 @@ void main() {
 		LowSeen low = LowSeenOn(
 			inPlace, metres, CoverTo(normalize(inPlace)), CoverTo(normal), CoverTo(terrainWoods.Sun.xyz), wood.Hides, free, width
 		);
-		if (low.Hides < 0.97) {
+		if (low.Hides >= 0.97) low.Hides = 1.0;
+		low.Normal = CoverBack(low.Normal);
+		// Kept as eight numbers through all of the layers these would cost more than the plants do.
+		uvec2 kept = LowKept(low);
+		if (low.Hides < 1.0) {
 			TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore, placeX, placeY);
 			surface = TerrainLaid(inPlace, normal, covers);
 			TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
@@ -55,10 +59,10 @@ void main() {
 			}
 			surface.Colour *= TurfFloor(stand) * grain;
 			CoverOn(tiles.First, inPlace);
-		} else
-			low.Hides = 1.0;
+		}
+		low = LowFrom(kept);
 		surface = LowOver(low, surface);
-		surface.Normal = normalize(mix(surface.Normal, CoverBack(low.Normal), low.Hides));
+		surface.Normal = normalize(mix(surface.Normal, low.Normal, low.Hides));
 	} else
 		wood.Hides = 1.0;
 	surface = TerrainRivered(
