@@ -38,7 +38,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 CameraForward;
 
 	// x: how many cells the flipbook has on each side, as a float so the divide
-	// is one multiply. y: how far towards the camera to nudge. z: the
+	// is one multiply. y: how many metres nearer to the camera it is drawn. z: the
 	// `effects::ParticleOrientation`. w: the share of all particles that is
 	// thinned out.
 	vec4 Options;
@@ -59,6 +59,7 @@ layout(location = 3) out vec3 outAround;
 
 #include "particle-direction.glsl"
 #include "particle-thinning.glsl"
+#include "nearer.glsl"
 
 void main() {
 	// **The corner comes out of the index, not out of a buffer.** Bit 0 is the
@@ -122,10 +123,8 @@ void main() {
 	// The Z offset moves the particle towards the eye in *world* space, so it
 	// sorts in front of the geometry it is attached to without being moved where
 	// its physics happen.
-	vec3 world = inPosition
-		+ right * spun.x
-		+ quadUp * spun.y
-		- frame.CameraForward.xyz * frame.Options.y;
+	vec3 world = NearerBy(frame.ViewProjection, frame.Eye.xyz, frame.CameraForward.xyz,
+		inPosition + right * spun.x + quadUp * spun.y, frame.Options.y);
 
 	// The flipbook cell picks a rectangle of the texture. A side of 1 - no
 	// flipbook - makes this the whole of it, with no branch.
