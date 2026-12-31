@@ -1902,7 +1902,8 @@ namespace engine::render {
 					for (size_t side = 0; side < 2; ++side) {
 						if (itself && itself->Entity == (side == 0 ? pair.EntityA : pair.EntityB)) continue;
 						auto ball = BallIn(pictures[picture], pair, side);
-						if (!ball) continue;
+						// Two mouths whose lenses overlap would show each other without end.
+						if (!ball || (itself && ball->Distance < 1.0f)) continue;
 						ball->Picture = picture;
 						ball->Plan = plan;
 						balls.push_back(*ball);
@@ -2552,8 +2553,10 @@ namespace engine::render {
 			size_t covers = 0;
 			for (size_t other = first; other < drawCount; ++other) {
 				const scene::WormholeState &otherPair = pairs[draws[other].Plan->Pair];
-				// One the eye is in reads the frame with what is drawn before it.
-				if (otherPair.Shape != scene::WormholeShape::Sphere || eyeIn(draws[other])) continue;
+				if (otherPair.Shape != scene::WormholeShape::Sphere) continue;
+				// One the eye is in reads the frame with the mouths drawn before it. Of two such, the nearest
+				// is all there is.
+				if (eyeIn(draws[other]) && !eyeIn(draws[first - 1])) continue;
 				const double radius = EffectiveLensRadius(otherPair, LibraryShape(otherPair));
 				const core::Vector3 &centre =
 					(draws[other].Mouth == 1 ? otherPair.FrameB : otherPair.FrameA).Position;
