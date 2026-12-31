@@ -410,16 +410,61 @@ struct WaterSheet {
 	float White;
 	// How much of the view behind it is covered.
 	float Cover;
+	// The light its strands take from the sun against that of a flat sheet, for they are round.
+	float Round;
 	// How white a thin sheet is stirred from the edge of its fall to where it has run off the ledge
 	// it struck. Much water bends over an edge clear.
 	float Stirred;
 };
+// Of water that does not fall.
+const WaterSheet NO_SHEET = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0);
 
 // The pattern of a fall: four smooth random fields, 0 to 1, with a new value every metre across and
 // `rate` of them a second, as near to that as comes out even when the clock wraps.
 vec4 FallNoise(float across, float seconds, float rate, uint salt) {
 	float turns = round(rate * 1024.0);
 	return StrandNoise(vec2(across, seconds * turns / 1024.0), turns, salt);
+}
+
+// The strands of a fall, 0 to 1: bodies, strands in them, threads in those. Each is shorter than the way
+// down, or it would not be seen to fall: it would light up and go out in its place, one after the other
+// from side to side.
+//
+// @param left When this water left the lip.
+float FallStrands(float beside, float left, float pace, float pixel) {
+	return FallNoise(beside * 1.3, left, 2.0 * pace, 200u).x * 0.18 +
+		   FallNoise(beside * 5.3, left, 3.4 * pace, 201u).y * 0.36 +
+		   mix(0.5, FallNoise(beside * 15.0, left, 10.0 * pace, 202u).z,
+			   1.0 - smoothstep(0.025, 0.07, pixel)) * 0.46;
+}
+
+// Metres from the strands that stand furthest out of a fall to its back, the steps in which sight goes
+// through that, and metres between two places that say how a strand curves.
+const float FALL_DEEP = 0.4;
+const int FALL_STEPS = 6;
+const float FALL_CURVE = 0.05;
+
+// Strands as round bodies: the denser one is, the further it stands out. Sight goes into the fall until
+// it meets one, so near strands move before far ones and hide them.
+//
+// @param deep  Metres from the front to the back.
+// @param slant Metres sight goes across and down for each it goes in.
+// @param falling Metres a second the water falls there.
+// @return The strands where sight ends, and how much further out they stand beside it, in metres a metre.
+vec2 FallMet(float beside, float left, float pace, float pixel, float deep, vec2 slant, float falling) {
+	vec2 way = vec2(slant.x, -slant.y / max(falling, 0.5)) * deep, last = vec2(0.0), at = vec2(beside, left);
+	float strands = FallStrands(at.x, at.y, pace, pixel), stood = smoothstep(0.25, 0.75, strands) - 1.0;
+	for (int step_ = 1; step_ <= FALL_STEPS && stood < 0.0; step_++) {
+		float inside = float(step_) / float(FALL_STEPS);
+		vec2 next = vec2(beside, left) + way * inside;
+		float here = FallStrands(next.x, next.y, pace, pixel), over = smoothstep(0.25, 0.75, here) - 1.0 + inside;
+		float share = over > 0.0 ? stood / min(stood - over, -1e-4) : 1.0;
+		at = mix(at, next, share);
+		strands = mix(strands, here, share);
+		stood = over;
+	}
+	float next = FallStrands(at.x + FALL_CURVE, at.y, pace, pixel);
+	return vec2(strands, (smoothstep(0.25, 0.75, next) - smoothstep(0.25, 0.75, strands)) * deep / FALL_CURVE);
 }
 
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
@@ -429,8 +474,9 @@ vec4 FallNoise(float across, float seconds, float rate, uint salt) {
 // @param pixel Metres a pixel is wide there.
 // @param width Metres across the river, as `water-surface.vert` hands it over.
 // @param luck What tells this fall from others, 0 to 1.
-WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel, float width, float luck) {
-	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+// @param eye Unit, to the eye.
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel, float width, float luck, vec3 eye) {
+	WaterSheet sheet = NO_SHEET;
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
 	// Falls that share a place in the pattern, its clock or the length of its streaks light up in the
 	// same places at the same moment, which the eye finds at once.
@@ -460,18 +506,27 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	// Every drop leaves the lip at one moment and falls for so many seconds, so the
 	// pattern is drawn out as the water gains speed.
 	float left = now - (falling - speed) / 9.81;
-	// Bodies, strands in them, threads in those. Each is shorter than the way down, or it would not be
-	// seen to fall: it would light up and go out in its place, one after the other from side to side.
-	float strands = FallNoise(beside * 1.3, left, 2.0 * pace, 200u).x * 0.18 +
-					FallNoise(beside * 5.3, left, 3.4 * pace, 201u).y * 0.36 +
-					mix(0.5, FallNoise(beside * 15.0, left, 10.0 * pace, 202u).z,
-						1.0 - smoothstep(0.025, 0.07, pixel)) * 0.46;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
 	// That is off a smooth weir. A lip of rock tears the thin sheet of a creek, by eye, in half
 	// of that, and hardly troubles a deep one.
 	float torn = fallen / (mix(3.0, 6.0, smoothstep(0.1, 0.35, over)) * pow(over, 0.32));
 	float broken = smoothstep(0.2, 1.6, torn);
+	// Whole water is flat, and so is a fall so far off that its strands are thinner than a pixel.
+	float deep = min(FALL_DEEP, 0.3 * abs(width)) * sheet.Share * smoothstep(0.05, 0.6, torn) * (1.0 - smoothstep(0.03, 0.08, pixel));
+	float strands;
+	if (deep > 0.01) {
+		vec3 down = flow.xyz / max(speed, 1e-3), right = normalize(cross(down, normal));
+		float inward = max(abs(dot(eye, normal)), 0.25);
+		vec2 met = FallMet(beside, left, pace, pixel, deep, -vec2(dot(eye, right), dot(eye, down)) / inward, falling);
+		strands = met.x;
+		// The side of it that is turned to the sun is light and the other dark.
+		vec3 toSun = -normalize(view.Row.Sun.xyz), outward = normal * (dot(eye, normal) < 0.0 ? -1.0 : 1.0);
+		vec3 curved = normalize(outward - right * clamp(met.y, -2.0, 2.0));
+		sheet.Round = 1.0 + clamp(dot(curved - outward, toSun), -0.7, 0.7) * 0.75;
+	} else {
+		strands = FallStrands(beside, left, pace, pixel);
+	}
 	// Near by the threads fall apart into drops.
 	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
 	if (drops > 0.0)
@@ -509,6 +564,7 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	float stirred = sheet.Stirred * (1.0 - smoothstep(1.5, 4.0, fallen));
 	sheet.White = max(sheet.White, max(froth, stirred * smoothstep(0.2, 0.7, strands)));
 	sheet.Strands = mix(sheet.Strands, 0.62 + 0.38 * sheet.Strands, froth);
+	sheet.Round = mix(sheet.Round, 1.0, froth);
 	// Over the lip it is still whole water, and at its foot there is nothing but froth.
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), max(sheet.Share, sheet.Bent * landed));
 	// Nor does the last of the bend end straight, before it lies on the water.
@@ -690,6 +746,7 @@ vec4 WaterFoam(
 		// The strands of a sheet stand out by their shade once all of it is white.
 		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.25, 0.9, grain) * 0.68 + 0.32, sheet.Share);
 		white *= mix(1.0, lit, flow.w);
+		white *= mix(1.0, sheet.Round, sheet.Share);
 	}
 	return vec4(white, clamp(foam, 0.0, 1.0) * 0.92);
 }
