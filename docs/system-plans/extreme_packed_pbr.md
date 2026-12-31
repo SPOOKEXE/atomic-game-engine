@@ -136,7 +136,7 @@ the side: rejected. Occlusion from height explains 53 % (19 to 85). Roughness fr
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
 | U1 | is lean 2048 as near in the engine, with mips, anisotropy and motion? | my pictures are flat and still | P1: one wall at 0.5, 1, 2 and 8 m, 60 frames of slow motion | over 0.08 at 1 m: colour stays 4096 | open |
-| U2 | does the number for evenness hold for other eyes? | one pair of eyes set it on 13 pictures | 20 pictures, pairs shown blind to the user | move 0.55, or drop the warning | open. Brick shows it can miss |
+| U2 | does the number for evenness hold for other eyes? | one pair of eyes set it on 13 pictures | 20 pictures, pairs shown blind to two fresh judges | move 0.55, or drop the warning | open. Brick shows it can miss |
 | U3 | what does a detail tile cost, and does it shimmer? | B5 comes from another table `[E]` | P4 behind one material, turns with and without | over 0.06 ms: one read, repeats visible | open |
 | U4 | may a buffer's blocks reach a BC7 texture without the processor? | P5 would skip a readback | copy a picture of four 32 bit whole numbers into BC7 on Vulkan; SDL compares formats only in debug (`mono.vendor/sdl/src/gpu/SDL_gpu.c:2943`) | no: read back, as impostors do | open. D3D12's [list](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-copyresource) lacks BC7 `[W]` |
 | U5 | do scripts read or edit cooked demo pictures by pixel? | a block has no pixel to read | P2: list the callers of pixel reads on demo assets | those stay plain by name | open |
