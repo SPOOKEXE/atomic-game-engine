@@ -4,7 +4,7 @@
 // The including shader has `sceneImage`, a copy of the picture without this water, and declares
 //   float SceneDepthAt(vec2 uv)              the axial depth there, the far one over the sky
 //   float GroundDepthAt(vec2 uv)             the same without any water
-//   solids                                   what `water-solids.comp` counted, or nought in `Ready`
+//   bool OpenBetween(vec2 one, vec2 other)   whether only sky lies between two places
 //   bool MirrorsSkyOnly()                    whether there is no picture to look in
 // `view.Row` has `ViewProjection`, `CameraDepth` and `Screen` of that picture.
 
@@ -21,16 +21,6 @@ const float REFLECTED_RISE = 0.06;
 
 // The way out of the water that mirrors: up, but for the faces of a box and painted water.
 vec3 mirrorsUp = vec3(0.0, 1.0, 0.0);
-
-// Whether the picture shows nothing but sky between two places.
-bool OpenBetween(vec2 one, vec2 other) {
-	if (solids.Ready == 0u) return false;
-	vec2 tiles = vec2(SOLID_TILES);
-	uvec2 low = uvec2(min(min(one, other) * tiles, tiles - 1.0));
-	uvec2 high = uvec2(min(max(one, other) * tiles, tiles - 1.0)) + 1u;
-	return solids.Counts[high.y * SOLID_ROW + high.x] + solids.Counts[low.y * SOLID_ROW + low.x] ==
-		solids.Counts[low.y * SOLID_ROW + high.x] + solids.Counts[high.y * SOLID_ROW + low.x];
-}
 
 // The nearest place that the picture holds.
 vec2 Within(vec2 uv) {

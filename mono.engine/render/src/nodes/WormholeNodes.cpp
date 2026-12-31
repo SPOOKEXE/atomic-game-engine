@@ -2412,7 +2412,6 @@ namespace engine::render {
 							{(low + 0.5f) / whole,
 							 (low + glm::vec2(view.Rect.Width, view.Rect.Height) - 0.5f) / whole}
 						};
-						FindSolidsInPicture(layer.Stood);
 						pass = open(true, true);
 						if (!pass) return false;
 					}

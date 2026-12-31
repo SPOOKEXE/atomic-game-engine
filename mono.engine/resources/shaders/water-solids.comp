@@ -4,7 +4,6 @@
 // Counts the tiles of a picture that hold anything solid, see `water-solids.glsl`. The first turn
 // looks at every tile, the second adds them up.
 
-#include "scene-depth.glsl"
 #include "water-solids.glsl"
 
 layout(local_size_x = 64, local_size_y = 1) in;
@@ -16,8 +15,7 @@ layout(std430, set = 1, binding = 0) buffer Solids {
 	uint Counts[];
 } solids;
 layout(set = 2, binding = 0) uniform Step {
-	// x the depth from which on there is only sky, or 0 where depths are as a scene stores them, y 1
-	// to add up.
+	// x the depth from which on there is only sky, y 1 to add up.
 	vec4 Row;
 	// `SeabedRows` of `RoundSea.hpp`.
 	vec4 Corner;
@@ -48,10 +46,6 @@ bool Holds(uvec2 tile) {
 			// The four texels round their common corner.
 			vec2 at = vec2(x + 1, y + 1) * texel;
 			vec4 depths = textureGather(sceneDepth, at);
-			if (step_.Row.x <= 0.0) {
-				if (any(notEqual(depths, vec4(DEPTH_FAR)))) return true;
-				continue;
-			}
 			if (!any(lessThan(depths, vec4(step_.Row.x)))) continue;
 			if (step_.Corner.w <= 0.0) return true;
 			const vec2 beside[4] = vec2[4](vec2(-0.5, 0.5), vec2(0.5, 0.5), vec2(0.5, -0.5), vec2(-0.5, -0.5));

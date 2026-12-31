@@ -71,13 +71,6 @@ layout(set = 3, binding = 3) uniform Wakes {
 #ifndef WATER_ROUND
 #include "water-caustics.glsl"
 #include "scene-depth.glsl"
-#include "water-solids.glsl"
-
-layout(std430, set = 2, binding = 10) readonly buffer Solids {
-	// Zero while nobody knows.
-	uint Ready;
-	uint Counts[];
-} solids;
 
 bool MirrorsSkyOnly() {
 	return view.Row.Screen.z <= 0.0;
@@ -100,6 +93,11 @@ float SceneDepthAt(vec2 uv) {
 // The copy was made before the water.
 float GroundDepthAt(vec2 uv) {
 	return SceneDepthAt(uv);
+}
+
+// Unknown. Counting it for a doorway of the Oasis took as long as it saved.
+bool OpenBetween(vec2 one, vec2 other) {
+	return false;
 }
 
 #include "water-mirrored.glsl"

@@ -558,8 +558,7 @@ namespace engine::render {
 		// Finds the parts of a picture that hold anything solid, with `CountSolids`, for the
 		// surfaces that mirror it next. Returns the dispatches recorded.
 		//
-		// @param depth Metres along the view, and `farPlane` or nearly so in the sky. Or, with a
-		//              `farPlane` of 0, the depth of a scene as it is stored.
+		// @param depth Metres along the view, and `farPlane` or nearly so in the sky.
 		// @param bed   The bed of a sea round a ball, which counts as open.
 		uint32_t FindSolids(
 			SDL_GPUCommandBuffer *command,
