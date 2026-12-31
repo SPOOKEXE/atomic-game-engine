@@ -453,7 +453,7 @@ namespace engine::game {
 			// one piece of the rock than at the next.
 			const float peak = Roll(spray) * 1.2f - 0.6f;
 			const float lift = std::min(STRIKE_LIFT + STRIKE_LIFTS * source.Rise, STRIKE_LIFTS_MOST) *
-							   std::min(force, 1.0f) * (0.65f + 0.45f * Roll(spray));
+							   (0.45f + 0.55f * std::min(force, 1.0f)) * (0.65f + 0.45f * Roll(spray));
 			for (int place = 0; place < STRIKE_PLACES; place++) {
 				const float across = (static_cast<float>(place) + Roll(spray)) * 2.0f / STRIKE_PLACES - 1.0f;
 				const Vector3 at = source.Place + side * (across * source.HalfWidth) + source.Out * 0.4f;

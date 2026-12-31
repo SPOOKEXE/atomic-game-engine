@@ -339,10 +339,12 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		CHECK_THAT(std::fabs(off.Coming - off.Leaving), Catch::Matchers::WithinAbs(24.0f, 4.0f));
 	}
 
-	const auto wavesAt = [&](double seconds, float wind) {
+	// Of the wind, or a swell so many metres high.
+	const auto wavesAt = [&](double seconds, float swell = 0.0f) {
 		scene::WaterWaves waves;
-		waves.Model = scene::WaterWaveModel::WindSea;
-		waves.WindSpeed = wind;
+		waves.Model = swell > 0.0f ? scene::WaterWaveModel::Swell : scene::WaterWaveModel::WindSea;
+		waves.Height = swell;
+		waves.WindSpeed = 9.0f;
 		waves.Fetch = 45.0f;
 		waves.Length = 42.0f;
 		waves.Direction = 0.0f;
@@ -362,7 +364,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 	const auto countsOf = [&](float x, float z) {
 		std::vector<float> heights;
 		for (int step = 0; step < STEPS; step += 4)
-			heights.push_back(waterAt(wavesAt(step * STEP, 9.0f), x, z).Offset.Y);
+			heights.push_back(waterAt(wavesAt(step * STEP), x, z).Offset.Y);
 		return heights;
 	};
 	// How alike two places move, 1 for the same and 0 for nothing to do with each other.
@@ -388,7 +390,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 	// a third of a wave.
 	WaterWorld world;
 	const ecs::Entity body = world.Lake();
-	const auto strikesOf = [&](float wind, int steps) {
+	const auto strikesOf = [&](float swell, int steps) {
 		struct Strike {
 			float Seconds = 0.0f, X = 0.0f, Z = 0.0f, Rise = 0.0f;
 		};
@@ -400,7 +402,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		sea.Settings.Shape = scene::WaterShape::Ocean;
 		sea.Shore = shore;
 		for (int step = 0; step < steps; step++) {
-			sea.Waves = wavesAt(step * STEP, wind);
+			sea.Waves = wavesAt(step * STEP, swell);
 			water::WaterField field;
 			field.Bodies.push_back(sea);
 			spray.Step(world.Store, field, std::span(&eye, 1), STEP);
@@ -410,16 +412,13 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		}
 		return strikes;
 	};
-	const auto strikes = strikesOf(9.0f, STEPS);
-	const float period = 6.2831853f / wavesAt(0.0, 9.0f).Waves[0].AngularFrequency;
+	const auto strikes = strikesOf(0.0f, STEPS);
+	const float period = 6.2831853f / wavesAt(0.0).Waves[0].AngularFrequency;
 	std::vector<float> times;
-	double rises = 0.0;
 	for (const auto &strike : strikes) {
 		if (strike.Z > WALL + 4.0f || std::fabs(strike.X - MIDDLE_X) > REACHES * 0.5f) continue;
 		times.push_back(strike.Seconds);
-		rises += strike.Rise;
 	}
-	rises /= static_cast<double>(std::max<size_t>(times.size(), 1));
 	// The strikes of one wave have a gap to those of the next.
 	int waves = times.empty() ? 0 : 1, together = 0;
 	float began = times.empty() ? 0.0f : times[0], longest = 0.0f;
@@ -433,7 +432,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 	}
 	INFO(
 		times.size() << " strikes in " << waves << " waves of " << period << " s, " << together
-					 << " together, the longest for " << longest << " s, rising at " << rises
+					 << " together, the longest for " << longest << " s"
 	);
 	CHECK(waves > SECONDS / period * 0.5f);
 	CHECK(waves < SECONDS / period * 1.3f);
@@ -442,13 +441,17 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 	for (const auto &strike : strikes)
 		CHECK(strike.Rise > 0.0f);
 
-	// More wind, a higher sea, and water that is thrown up faster.
-	double higher = 0.0;
-	const auto storm = strikesOf(12.0f, STEPS / 3);
-	for (const auto &strike : storm)
-		higher += strike.Rise / static_cast<double>(storm.size());
-	INFO("in more wind it rises at " << higher);
-	CHECK(higher > rises * 1.1);
+	// A higher swell throws the water up faster.
+	const auto risesIn = [&](float swell) {
+		double rises = 0.0;
+		const auto thrown = strikesOf(swell, STEPS / 3);
+		for (const auto &strike : thrown)
+			rises += strike.Rise / static_cast<double>(thrown.size());
+		return rises;
+	};
+	const double rises = risesIn(0.6f), higher = risesIn(1.2f);
+	INFO("the water rises at " << rises << " m/s, and in a swell twice as high at " << higher);
+	CHECK(higher > rises * 1.4);
 
 	// The rock is struck on the side of the sea, and it is calmer behind.
 	const auto swings = [&](float x, float z) {
