@@ -548,7 +548,8 @@ namespace engine::physics {
 					}
 				}
 
-				{
+				// None, when every body was a row of the walk above.
+				if (std::find(loaded.begin(), loaded.end(), uint8_t{0}) != loaded.end()) {
 					ENGINE_PROFILE_CAT("physics.solve-bodies-fallback", core::ProfileCategory::Physics);
 					parallel::Jobs::For(
 						bodies.size(),

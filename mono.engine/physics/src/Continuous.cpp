@@ -1294,8 +1294,9 @@ namespace engine::physics {
 			);
 		}
 		if (turns.size() > turnsBefore) {
+			const float before = static_cast<float>(StepsDone(store)) * delta;
 			for (size_t turn = turnsBefore; turn < turns.size(); turn++)
-				turns[turn].Seconds += static_cast<float>(StepsDone(store)) * delta;
+				turns[turn].Seconds += before;
 			// Stable, so each body's turns stay in the order they happened.
 			std::stable_sort(turns.begin(), turns.end(), [](const PathTurn &a, const PathTurn &b) {
 				return a.Owner.Id < b.Owner.Id;
