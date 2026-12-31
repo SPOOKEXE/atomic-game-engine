@@ -1582,11 +1582,11 @@ namespace engine::render {
 			}
 		}
 
-		void DrawFrameGraphPanel(OverlayImage &image, const DebugPanelData &data) {
+		// Where the frame graph panel goes, which `DrawDebugPanels` asks before it clears.
+		Rect FrameGraphBounds(const DebugPanelData &data, int imageWidth, int imageHeight) {
 			const int scale = std::max(data.Scale, 1);
 			const int padding = 4 * scale;
 			const int lineHeight = DebugText::LineHeight(scale);
-			const int width = FrameGraphWidth(data, image.GetWidth());
 
 			// Sized to what is actually in it. A fixed half-screen panel spends
 			// most of its life as a large dark rectangle over the game, which
@@ -1594,9 +1594,8 @@ namespace engine::render {
 			// leave open.
 			//
 			// Measured because it is a pass over every span before a single
-			// pixel is drawn, and because it decides how large the background
-			// fill below is going to be - so it is upstream of the panel's
-			// biggest cost as well as being a cost itself.
+			// pixel is drawn, and because it decides how large the panel's
+			// background is going to be.
 			int bodyRows = 1;
 			{
 				ENGINE_PROFILE_CAT("panel layout", core::ProfileCategory::Render);
@@ -1650,10 +1649,19 @@ namespace engine::render {
 			// first row moved every time the frame's shape changed, and reading
 			// down a tree meant re-finding where it started on every repaint.
 			const int top = data.ShowStatistics ? StatisticsHeight(data) + padding : 0;
-			const int room = std::max(image.GetHeight() - top, lineHeight);
+			const int room = std::max(imageHeight - top, lineHeight);
 
 			// Three header lines, a blank, then the body.
 			const int height = std::min(room, (4 + bodyRows) * lineHeight + padding * 2);
+			return {0, top, FrameGraphWidth(data, imageWidth), height};
+		}
+
+		void DrawFrameGraphPanel(OverlayImage &image, const DebugPanelData &data, const Rect &bounds) {
+			const int scale = std::max(data.Scale, 1);
+			const int padding = 4 * scale;
+			const int top = bounds.Y;
+			const int width = bounds.Width;
+			const int height = bounds.Height;
 
 			{
 				// The largest single rectangle either panel draws, and the only
@@ -1797,12 +1805,14 @@ namespace engine::render {
 	}
 
 	void DrawDebugPanels(OverlayImage &image, const DebugPanelData &data) {
+		const Rect frameGraph = data.ShowFrameGraph && !image.IsEmpty()
+									? FrameGraphBounds(data, image.GetWidth(), image.GetHeight())
+									: Rect{};
 		{
-			// A full-buffer write of the overlay every frame, whatever is drawn
-			// on top of it afterwards. At 4K that is thirty megabytes touched
-			// before any panel has drawn a single glyph.
+			// The frame graph is most of what the last drawing covered, and its background
+			// writes every pixel under it, so that part is not cleared first.
 			ENGINE_PROFILE_CAT("overlay clear", core::ProfileCategory::Render);
-			image.Clear();
+			image.Clear({frameGraph.X, frameGraph.Y, frameGraph.Width, frameGraph.Height});
 		}
 
 		if (image.IsEmpty()) {
@@ -1824,7 +1834,7 @@ namespace engine::render {
 		}
 		if (data.ShowFrameGraph) {
 			ENGINE_PROFILE_CAT("profiler panel", core::ProfileCategory::Render);
-			DrawFrameGraphPanel(image, data);
+			DrawFrameGraphPanel(image, data, frameGraph);
 		}
 	}
 }

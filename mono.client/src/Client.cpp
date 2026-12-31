@@ -4720,17 +4720,20 @@ namespace client {
 				if (Settings.ShowFrameGraph) {
 					ENGINE_PROFILE_CAT("frame statistic", engine::core::ProfileCategory::Render);
 					reading = FrameGraph::ReadRecent(ProfilerStatistic);
-					systemRows = SystemWindow.Read(ProfilerStatistic);
+					// The heading of every tab is the frame's, and of the rest one tab shows each.
+					using Tab = engine::render::ProfilerTab;
+					if (Settings.Tab == Tab::Systems) systemRows = SystemWindow.Read(ProfilerStatistic);
 					for (const engine::core::FrameRow &row : systemRows)
 						SystemTimings.push_back({row.Name, static_cast<float>(row.Value)});
-					for (const engine::core::FrameRow &row : CounterWindow.Read(ProfilerStatistic))
-						counterRows.push_back(
-							{engine::core::Name(row.Name),
-							 row.IsTime ? row.Value * 1'000'000.0 : row.Value,
-							 row.Samples,
-							 row.IsTime}
-						);
-					heap = HeapSamples.Read(ProfilerStatistic);
+					if (Settings.Tab == Tab::Counters)
+						for (const engine::core::FrameRow &row : CounterWindow.Read(ProfilerStatistic))
+							counterRows.push_back(
+								{engine::core::Name(row.Name),
+								 row.IsTime ? row.Value * 1'000'000.0 : row.Value,
+								 row.Samples,
+								 row.IsTime}
+							);
+					if (Settings.Tab == Tab::Heap) heap = HeapSamples.Read(ProfilerStatistic);
 				}
 
 				engine::render::DebugPanelData panels;
