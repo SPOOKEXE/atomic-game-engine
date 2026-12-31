@@ -379,9 +379,9 @@ namespace engine::deform::detail {
 		}
 	}
 
-	void LinkBatches::BeginLimit(float limit) {
+	void LinkBatches::BeginLimit(float limit, float room) {
 		for (Batch &batch : Batches) {
-			(Four::Load(batch.Rest) * Four::Of(1.0f + limit)).Store(batch.Alpha);
+			(Four::Load(batch.Rest) * Four::Of(1.0f + limit) + Four::Of(room)).Store(batch.Alpha);
 			Four::Of(0.0f).Store(batch.Lambda);
 		}
 		// What `Begin` kept there is gone.

@@ -184,6 +184,7 @@ namespace engine::deform {
 				  settings.TearStretch,
 				  settings.SweepLimit,
 				  settings.StretchLimit,
+				  settings.StretchRoom,
 				  settings.MaxSpeed})
 				key = Fold(key, value);
 			for (const int value : {settings.Substeps, settings.Iterations})
@@ -1417,7 +1418,7 @@ namespace engine::deform {
 		}
 	}
 
-	void ParticleSystem::LimitStretch(float limit) {
+	void ParticleSystem::LimitStretch(float limit, float room) {
 		const PhaseTimer timer(Profile, StepPhase::Limit);
 		// Over-relaxed passes in link order, which carry a pull from a dent to
 		// the held edges of a sheet in about as many passes as it has rows.
@@ -1430,7 +1431,7 @@ namespace engine::deform {
 		constexpr float RELAX = 1.85f, TOLERANCE = 0.002f;
 		if (Order->Limited.Ready(Weights)) {
 			detail::ToPlaces(Positions, Order->Places);
-			Order->Limited.BeginLimit(limit);
+			Order->Limited.BeginLimit(limit, room);
 			for (int pass = 0; pass < PASSES; ++pass) {
 				if (Profile != nullptr) [[unlikely]]
 					++Profile->Counts.LimitPasses;
@@ -1442,7 +1443,7 @@ namespace engine::deform {
 		Limited.clear();
 		for (const Link &link : Links)
 			if (!link.Torn && link.Kind == LinkKind::Stretch && Weights[link.A] + Weights[link.B] > 0.0f)
-				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit), 0.0f});
+				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit) + room, 0.0f});
 		for (int pass = 0; pass < PASSES; ++pass) {
 			bool settled = true;
 			if (Profile != nullptr) [[unlikely]]
@@ -1521,7 +1522,7 @@ namespace engine::deform {
 	void ParticleSystem::HoldLimits(
 		const Settings &settings, std::span<const Collider> colliders, float from, float to
 	) {
-		LimitStretch(settings.StretchLimit);
+		LimitStretch(settings.StretchLimit, settings.StretchRoom);
 		ClothHeld = true;
 		// What this pushes is rubbed with here, on top of what the solver did.
 		Pushes.assign(Positions.size() * colliders.size(), 0.0f);

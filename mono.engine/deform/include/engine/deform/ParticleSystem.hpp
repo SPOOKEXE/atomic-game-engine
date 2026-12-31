@@ -298,6 +298,10 @@ namespace engine::deform {
 		// at this limit is as good as rigid to a pushable shape, which then
 		// takes the whole of what is left of their overlap.
 		float StretchLimit = 0.0f;
+		// Studs a Stretch link may be past that again, whatever its rest, so a
+		// finely meshed soft body can be dented as deep as a coarse one. Read
+		// only with a StretchLimit.
+		float StretchRoom = 0.0f;
 		// Studs a second no particle may exceed; 0 for no limit.
 		float MaxSpeed = 0.0f;
 		// Pull partial anchors before the constraints rather than after, so
@@ -625,8 +629,9 @@ namespace engine::deform {
 		// Ends a substep with no link past `StretchLimit` and every pushable
 		// shape clear of the cloth, which stays where the limit left it.
 		void HoldLimits(const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		// Pulls whole Stretch links back to within `limit` of their rest.
-		void LimitStretch(float limit);
+		// Pulls whole Stretch links back to within `limit` of their rest and
+		// `room` studs more.
+		void LimitStretch(float limit, float room);
 		// The links `LimitStretch` holds and the longest each may be.
 		struct LimitedLink {
 			uint32_t A = 0;

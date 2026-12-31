@@ -997,6 +997,9 @@ namespace engine::deform {
 			// and is now, and the animated normal there for a backstop.
 			bool Limited = false;
 			std::vector<Vector3> LastPlaces, Places, PlaceNormals;
+			// How far the body reaches from its middle at rest, which its leash
+			// is measured in; 0 for a cloth or a lattice tissue, which has none.
+			float Reach = 0.0f;
 			size_t Torn = 0;
 			// What it draws, made beside the solve when the world draws.
 			Picture Drawn;
@@ -1063,6 +1066,42 @@ namespace engine::deform {
 			step.State->Drawn = true;
 		}
 
+		// A surface edge of a soft body is never longer than its rest and this
+		// share of the body's reach. A share of the edge alone would let a fine
+		// mesh dent less deep than a coarse one: the skin then climbs the press.
+		// Without it a ball swung through a post stays hooked on it, drawn into
+		// spikes across the whole circle (edges at 60 times their rest).
+		constexpr float EDGE_ROOM = 0.2f;
+		// How far past TearStretch that is put for a body that tears, so an edge
+		// is torn by its stretch before the limit takes the stretch away.
+		constexpr float TEAR_ROOM = 1.25f;
+		// The furthest a particle may be from its place on the Mesh, in the
+		// body's reaches: across the whole body for one that is pulled there, less
+		// for the let-go end of a torn edge, so a rip gapes and its scraps come
+		// along instead of being left behind.
+		constexpr float LEASH = 2.0f, TORN_LEASH = 0.75f;
+
+		// Draws each particle of a soft body that its Mesh holds back to within
+		// its leash, `from` to `to` of the way through the step. One the leash
+		// draws moves as its place does and keeps no other speed, so nothing is
+		// thrown by it.
+		void HoldLeash(BodyStep &step, float from, float to) {
+			BodyState &state = *step.State;
+			ParticleSystem &system = state.System;
+			const std::vector<Vector3> &was =
+				step.LastPlaces.size() == step.Places.size() ? step.LastPlaces : step.Places;
+			for (uint32_t p = 0; p < uint32_t(step.Places.size()); ++p) {
+				if (system.InverseMasses[p] == 0.0f || !(state.BuiltRetention[p] > 0.0f)) continue;
+				const float most = step.Reach * (state.Retention[p] > 0.0f ? LEASH : TORN_LEASH);
+				const Vector3 way = step.Places[p] - was[p], place = was[p] + way * to;
+				const Vector3 away = system.Positions[p] - place;
+				const float squared = away.MagnitudeSquared();
+				if (squared <= most * most) continue;
+				system.Positions[p] = place + away * (most / std::sqrt(squared));
+				system.Previous[p] = system.Positions[p] - way * (to - from);
+			}
+		}
+
 		// Solves a readied body, after every substep held against the body's
 		// surface as it stands then, the cloths under it, and its limits. It
 		// writes the body's own state, and with LayerCoupling the cloths under
@@ -1076,7 +1115,12 @@ namespace engine::deform {
 			const BodySurface *bodySurface = step.Surface;
 			const bool limited = step.Limited;
 			if (bodySurface == nullptr && !limited) {
-				step.Torn = system.Step(dt, settings, step.Colliders);
+				if (step.Reach > 0.0f)
+					step.Torn = system.Step(dt, settings, step.Colliders, [&](float, float from, float to) {
+						HoldLeash(step, from, to);
+					});
+				else
+					step.Torn = system.Step(dt, settings, step.Colliders);
 				return;
 			}
 			const scene::ClothLimits &limits = job.Limits;
@@ -1964,6 +2008,15 @@ namespace engine::deform {
 			settings.Solver = job.Solver;
 			settings.Substeps = SubstepsForStep(row.Substeps, dt);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
+			float reach = 0.0f;
+			if (!state.Cloth && !state.Tissue && !state.Source.empty()) {
+				const Vector3 middle = centroid / float(state.Source.size());
+				for (const uint32_t v : state.Source)
+					reach = std::max(reach, (rest[v] - middle).MagnitudeSquared());
+				reach = std::sqrt(reach);
+				settings.StretchLimit = std::max(row.TearStretch * TEAR_ROOM - 1.0f, 0.01f);
+				settings.StretchRoom = reach * EDGE_ROOM;
+			}
 			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;
 			std::pair<Vector3, Vector3> colliderBox;
@@ -2101,9 +2154,12 @@ namespace engine::deform {
 			step.Regions = std::move(regionInputs);
 			step.Surface = bodySurface;
 			step.Limited = limited;
-			if (limited) {
+			step.Reach = reach;
+			if (limited || reach > 0.0f) {
 				step.LastPlaces = lastPlaces;
 				step.Places = std::move(places);
+			}
+			if (limited) {
 				step.PlaceNormals = std::move(placeNormals);
 			}
 			++stepped;
