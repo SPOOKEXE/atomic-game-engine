@@ -100,6 +100,9 @@ RENDERING:
 - [x] optimise and improve new and old implementations
 - [x] docs/system-plans/fireworks-particle-upgrade.md
 - [x] screenspace scattering and baking static scenes
+- [x] light probes: `LightProbeVolume`, a box of probes baked in Studio that lights what stands and what moves with the light its room hands on ([guide](docs/engine/BOUNCED_LIGHT.md))
+- [_] reflection probes: `ReflectionProbe`, a baked picture of a room for what shines in it, with the sky of the moment in its windows ([plan](docs/system-plans/reflection-probes.md))
+- [_] probes you can see in Studio: an orb at each with the light it holds, a mirror ball for a reflection probe, and the box each covers
 - [x] WaterVolume which is a cube of water, also terrain can paint same water
 - [x] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([plan](docs/system-plans/upscaling.md))
 - [x] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive). Built as octahedral impostors ([guide](docs/engine/IMPOSTORS.md)).
