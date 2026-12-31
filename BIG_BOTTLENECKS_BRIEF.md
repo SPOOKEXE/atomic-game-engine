@@ -68,12 +68,12 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 Measured on a replay of the 100,000 blocks and on servers, old and new build in turns. The machine was loaded all day, so ticks a second are not proved.
 `docs/system-plans/physics-performance.md` lists what was tried and dropped.
 
-- [x] **D1** Contact solver: bodies were linked to their contacts on one thread before the preparation. `physics.solve-prepare` 5.0 to 4.1 ms (c8862995a).
+- [x] **D1** Contact solver: bodies were linked to their contacts on one thread before the preparation. `physics.solve-prepare` 5.0 to 4.1 ms on the replay (c8862995a). The client shows no gain.
 - [x] **D2** Fast bodies: one thread joined pairs into islands. `physics.continuous.islands` 2.7 to 2.2 ms (b691db762).
 - [x] **D3** Marking what moved ran on one thread. `physics.publish-structural` 1.24 to 0.45 ms (99389b401).
 - [x] **D4** Every grid cell of a box was a cache miss of its own. `physics.query` 4.6 to 3.6 ms (8bcfa9da5).
-- [x] **D5** One still part that came or went had all still parts looked at again. `physics.sync-statics` 2.6 and 4.4 to 0.5 ms with 20,000 parts (0d406cc34).
-- [x] **D6** The server of 100,000 blocks: 377 to 360 ms of processor time a tick, 8 % fewer cycles. More ticks a second: not proved.
+- [x] **D5** One still part that came or went had all still parts looked at again. `physics.sync-statics` 2.6 and 4.4 to 0.5 ms with 20,000 parts, 0.75 to 0.28 in SurvivalIsles (0d406cc34).
+- [x] **D6** The server of 100,000 blocks: 377 to 360 ms of processor time a tick, 8 % fewer cycles. More ticks a second, or shorter frames of the client: not proved.
 - [_] **D7** `physics.publish-velocity` 1.1 to 1.4 ms on one thread: needs a bulk write in the store that keeps the order of changed rows.
 - [_] **D8** Not tried: the own time of `physics.publish-events` 1.2 ms, `physics.solve-order` 0.9, `physics.editable-mesh` 0.6.
 - [_] **D9** `physics.statics-edit` 1.08 (stressmirrors), `physics.index-dynamic` 2.42 (stressphysics): one idea each was tried and gave nothing or another end state.
