@@ -364,9 +364,8 @@ namespace mesh_bench {
 			for (uint32_t row = 0; row + 1 < side; row++)
 				for (uint32_t column = 0; column + 1 < side; column++) {
 					const uint32_t at = row * side + column;
-					mesh.Indices.insert(
-						mesh.Indices.end(), {at, at + side, at + 1, at + 1, at + side, at + side + 1}
-					);
+					for (const uint32_t corner : {at, at + side, at + 1, at + 1, at + side, at + side + 1})
+						mesh.Indices.push_back(corner);
 				}
 			return mesh;
 		}();

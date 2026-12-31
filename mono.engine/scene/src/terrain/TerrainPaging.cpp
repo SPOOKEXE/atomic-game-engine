@@ -44,7 +44,7 @@ namespace engine::scene {
 		constexpr size_t MOVED_REGIONS = 32;
 		// The same for ground somebody is held above until it comes.
 		constexpr uint64_t CLOSE_CALLS = 4;
-		constexpr size_t CLOSE_REGIONS = 192;
+		constexpr size_t CLOSE_MOVED = 192;
 		constexpr size_t CLOSE_LEAVING = 96;
 		// Cubes of patches looked at in one call, and packs laid on the disk.
 		constexpr size_t PAGED_CUBES = 4096;
@@ -475,7 +475,7 @@ namespace engine::scene {
 				if (patch.Pack == ecs::NULL_ENTITY || patch.Busy) continue;
 				wanted += patch.PackedBricks;
 				full |= bricks + patch.PackedBricks > MAX_TERRAIN_BRICKS;
-				if (full || moved >= CLOSE_REGIONS) continue;
+				if (full || moved >= CLOSE_MOVED) continue;
 				patch.Refused = false;
 				bricks += patch.PackedBricks;
 				++pages.Waited;
