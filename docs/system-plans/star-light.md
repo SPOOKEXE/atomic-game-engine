@@ -16,7 +16,7 @@ You put a `Star` (new) at a place in the world. Day, night, shadows, sky and the
 
 **Uses.** A planet and its moon with own days and eclipses. A desert under two suns. An arena with a burning ball 100 m over it.
 
-## Decisions
+## Decisions for you
 
 D1 and D4 are decided as recommended `[U]`, 2026-12-31. The others are open.
 
