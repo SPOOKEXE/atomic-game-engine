@@ -240,14 +240,26 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 		walled.back().HalfExtent = {30, 5, 0.5f};
 		walled.back().Tint = {0.04f, 0.8f, 0.05f};
 		const Shown through = show(walled, {200, 0, -22}, "mirrored");
+		// The same with the doorway three centimetres before the eye, which its near plane then nearly
+		// touches.
+		view.Lighting.Wormholes[0].FrameA.Position = {0, 3, 5.97f};
+		view.Lighting.Wormholes[0].FrameB.Position = {200, 3, 5.97f};
+		const Shown stepping = show(walled, {200, 0, -22}, "mirrored-stepping");
 		view.Lighting.WormholeCount = 0;
 		view.CameraFrame.Position.X += 200;
 		const Shown there = show(walled, {200, 0, -22}, "mirrored-there");
-		size_t both = 0, green = 0, same = 0;
+		size_t both = 0, green = 0, same = 0, wet = 0, other = 0;
 		for (size_t at = 0; at < there.Picture.Mask.size(); ++at) {
+			const auto mirrors = [](const glm::dvec3 &colour) { return colour.y > colour.z * 1.15; };
+			// The middle rows: further off waves are finer than a pixel, and nearer the picture has the
+			// bed show where a lake that ends in the open has its edge.
+			const size_t row = at / WIDTH;
+			if (row >= 152 && row < 184 && stepping.Picture.Mask[at] != 0 && there.Picture.Mask[at] != 0) {
+				wet++;
+				other += mirrors(stepping.Picture.Colours[at]) != mirrors(there.Picture.Colours[at]);
+			}
 			if (through.Picture.Mask[at] == 0 || there.Picture.Mask[at] == 0) continue;
 			both++;
-			const auto mirrors = [](const glm::dvec3 &colour) { return colour.y > colour.z * 1.15; };
 			if (!mirrors(there.Picture.Colours[at])) continue;
 			green++;
 			same += mirrors(through.Picture.Colours[at]);
@@ -258,6 +270,9 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 		);
 		CHECK(green > both / 5);
 		CHECK(same > green * 9 / 10);
+		INFO(other << " of " << wet << " pixels of water mirror another thing just before the step");
+		CHECK(wet > size_t{WIDTH} * 24);
+		CHECK(other < wet / 64);
 	}
 	SECTION("a doorway into deep water shows its surface from below") {
 		pair.Shape = scene::WormholeShape::Box;

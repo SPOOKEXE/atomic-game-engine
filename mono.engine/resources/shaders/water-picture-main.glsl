@@ -77,9 +77,13 @@ bool MirrorsSkyOnly() {
 }
 
 // The near plane may lie aslant, in the plane of the doorway, so the depth is read back with the
-// matrix it was stored with.
+// matrix it was stored with, and at the middle of its pixel: with the eye a hand from the
+// doorway half a pixel aside is metres.
 float SceneDepthAt(vec2 uv) {
-	float raw = textureLod(sceneDepth, uv, 0.0).r;
+	ivec2 size = textureSize(sceneDepth, 0);
+	ivec2 pixel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+	float raw = texelFetch(sceneDepth, pixel, 0).r;
+	uv = (vec2(pixel) + 0.5) / vec2(size);
 	if (NothingDrawn(raw)) return view.Row.Screen.z;
 	mat4 back = view.Row.InverseViewProjection;
 	vec4 at = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, raw, 1.0);
