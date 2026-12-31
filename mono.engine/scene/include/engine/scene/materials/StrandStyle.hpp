@@ -22,9 +22,54 @@
 #include <string_view>
 
 namespace engine::scene {
+	// What a coat of combed hair is made of.
+	enum class StrandDrawing : uint8_t {
+		// Single strands and locks.
+		Strands,
+		// Soft lines along the way the hair lies, with no gaps: the smoothest coat and the cheapest. They
+		// need
+		// `Comb` above 0.
+		Streaks,
+		// Strands that stand on streaks.
+		Both,
+		// Fine hairs in locks of eight around a guide. All guides are the one path of `Path1` to `Path4`,
+		// each turned,
+		// stretched and leaning its own way. They need `Comb` above 0 too.
+		Curves,
+	};
+	constexpr std::string_view Describe(StrandDrawing drawing) {
+		switch (drawing) {
+		case StrandDrawing::Strands:
+			return "Strands";
+		case StrandDrawing::Streaks:
+			return "Streaks";
+		case StrandDrawing::Both:
+			return "Both";
+		case StrandDrawing::Curves:
+			return "Curves";
+		}
+		return {};
+	}
+
 	// Lengths are shares of the coat's `size`, `height` or of one strand's cell, so one
 	// style fits an animal of any size.
 	struct StrandStyle {
+		// A `StrandDrawing`.
+		float Drawn = 0.0f;
+		// How far up the streaks of `Both` fill the coat, as a share of the height.
+		float Ground = 0.5f;
+
+		// How far a guide of `Curves` lies to the side at a quarter, a half and three quarters of its way and
+		// at its tip, as shares of its length. At its root it is 0.
+		//@{
+		float Path1 = 0.006f;
+		float Path2 = -0.008f;
+		float Path3 = 0.006f;
+		float Path4 = 0.03f;
+		//@}
+		// How much its hairs differ in thickness.
+		float Mixed = 0.4f;
+
 		// The cut through one strand.
 		//@{
 		// Its narrow side over its wide one: 1 is round.
@@ -109,6 +154,13 @@ namespace engine::scene {
 		float Shine = 0.3f;
 		//@}
 
+		// How far strands run into their neighbours in colour, length and light: 0 each stands out, 1 a
+		// brushed coat with no lines. And the share of the locks that does so, the others stay coarse.
+		//@{
+		float Smooth = 0.0f;
+		float SmoothShare = 1.0f;
+		//@}
+
 		// The layers the coat is cut into.
 		//@{
 		float Layers = 32.0f;
@@ -132,7 +184,7 @@ namespace engine::scene {
 	using StrandField = StyleField;
 
 	// How many four-number texels a style's texture is wide.
-	inline constexpr uint32_t STRAND_TEXELS = 11;
+	inline constexpr uint32_t STRAND_TEXELS = 13;
 
 	// Every number of a style, in the order an editor shows them.
 	std::span<const StrandField> StrandFields();
@@ -150,6 +202,9 @@ namespace engine::scene {
 	bool ParseStrandStyle(std::string_view text, StrandStyle &out, std::string *problem = nullptr);
 	// The text of a style. Numbers at their default are left out.
 	std::string FormatStrandStyle(const StrandStyle &style);
+
+	// What the shader takes `Drawn` as: the share of the height that streaks fill, or 2 for curves.
+	float StreakShare(const StrandStyle &style);
 
 	// What the shader reads: `ReadCoat` in `engine-shell.glsl` unpacks it.
 	std::array<float, STRAND_TEXELS * 4> StrandTexels(const StrandStyle &style);

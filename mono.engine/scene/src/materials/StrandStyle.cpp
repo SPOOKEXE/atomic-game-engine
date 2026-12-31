@@ -12,7 +12,31 @@ namespace engine::scene {
 		static_assert(std::is_trivially_copyable_v<StrandStyle> && sizeof(StrandStyle) % sizeof(float) == 0);
 #define STRAND_AT(member) static_cast<uint32_t>(offsetof(StrandStyle, member) / sizeof(float))
 		// clang-format off
+		constexpr StyleEnum STRAND_DRAWINGS{"StrandDrawing", STYLE_MEMBERS<StrandDrawing>};
 		constexpr StrandField STRAND_FIELDS[] = {
+			{"drawn", "Drawn as", "Drawing",
+			 "Single strands, soft lines along combed hair, strands that stand on such lines, or fine curved hairs",
+			 STRAND_AT(Drawn), 1, 0.0f, 3.0f, StyleKind::Choice, &STRAND_DRAWINGS},
+			{"ground", "Lines up to", "Drawing",
+			 "How far up the lines fill the coat that strands stand on",
+			 STRAND_AT(Ground), 1, 0.05f, 0.95f, StyleKind::Number, nullptr, StyleBit(StrandDrawing::Both)},
+
+			{"path1", "At a quarter", "Path",
+			 "How far to the side the path of every lock lies there, in lengths",
+			 STRAND_AT(Path1), 1, -0.3f, 0.3f, StyleKind::Number, nullptr, StyleBit(StrandDrawing::Curves)},
+			{"path2", "At a half", "Path",
+			 "And at its middle",
+			 STRAND_AT(Path2), 1, -0.3f, 0.3f, StyleKind::Number, nullptr, StyleBit(StrandDrawing::Curves)},
+			{"path3", "At three quarters", "Path",
+			 "And there",
+			 STRAND_AT(Path3), 1, -0.3f, 0.3f, StyleKind::Number, nullptr, StyleBit(StrandDrawing::Curves)},
+			{"path4", "At the tip", "Path",
+			 "And at its end",
+			 STRAND_AT(Path4), 1, -0.3f, 0.3f, StyleKind::Number, nullptr, StyleBit(StrandDrawing::Curves)},
+			{"mixed", "Thick and thin", "Path",
+			 "How much hairs differ in thickness",
+			 STRAND_AT(Mixed), 1, 0.0f, 1.0f, StyleKind::Number, nullptr, StyleBit(StrandDrawing::Curves)},
+
 			{"aspect", "Roundness", "Strand",
 			 "1 is round, less is an ellipse and then a blade",
 			 STRAND_AT(Aspect), 1, 0.08f, 1.0f},
@@ -41,7 +65,7 @@ namespace engine::scene {
 
 			{"strands", "Strands", "Density",
 			 "Across one size. More stand closer and are thinner",
-			 STRAND_AT(Strands), 1, 2.0f, 400.0f},
+			 STRAND_AT(Strands), 1, 2.0f, 1200.0f},
 			{"density", "Density", "Density",
 			 "The share of places that hold a strand",
 			 STRAND_AT(Density), 1, 0.0f, 1.0f},
@@ -82,10 +106,10 @@ namespace engine::scene {
 
 			{"tufts", "Tufts", "Clumps",
 			 "Across one size",
-			 STRAND_AT(Tufts), 1, 0.5f, 80.0f},
+			 STRAND_AT(Tufts), 1, 0.5f, 400.0f},
 			{"clump", "Clumping", "Clumps",
-			 "0 strands stand alone, 1 each tuft closes to a point",
-			 STRAND_AT(Clump), 1, 0.0f, 1.0f},
+			 "0 strands stand alone, 1 each tuft closes to a point, below 0 curves part to their ends",
+			 STRAND_AT(Clump), 1, -1.0f, 1.0f},
 			{"loose", "Free ends", "Clumps",
 			 "How far ends come away from their tuft again",
 			 STRAND_AT(Loose), 1, 0.0f, 1.0f},
@@ -126,6 +150,13 @@ namespace engine::scene {
 			{"shine", "Shine", "Gradient",
 			 "0 dull wool, 1 wet hair",
 			 STRAND_AT(Shine), 1, 0.0f, 1.0f},
+
+			{"smooth", "Smoothness", "Smoothness",
+			 "How far strands run into their neighbours: 0 coarse lines, 1 a brushed coat",
+			 STRAND_AT(Smooth), 1, 0.0f, 1.0f},
+			{"smoothShare", "Smooth share", "Smoothness",
+			 "How many locks do, the others stay coarse",
+			 STRAND_AT(SmoothShare), 1, 0.0f, 1.0f},
 
 			{"layers", "Layers", "Layers",
 			 "Seen from close by; far off it takes fewer",
@@ -188,23 +219,39 @@ namespace engine::scene {
 		return text;
 	}
 
+	float StreakShare(const StrandStyle &style) {
+		switch (static_cast<StrandDrawing>(style.Drawn)) {
+		case StrandDrawing::Streaks:
+			return 1.0f;
+		case StrandDrawing::Both:
+			return style.Ground;
+		case StrandDrawing::Curves:
+			return 2.0f;
+		default:
+			return 0.0f;
+		}
+	}
+
 	std::array<float, STRAND_TEXELS * 4> StrandTexels(const StrandStyle &style) {
 		return {
-			style.Aspect,	  style.Square,		 style.Turn,
-			style.Twist,	  style.RootWidth,	 style.MiddleWidth,
-			style.TipWidth,	  style.MiddleAt,	 style.Strands,
-			style.Density,	  style.Scatter,	 style.Fill,
-			style.Patches,	  style.PatchSize,	 style.Uneven,
-			style.Loose,	  style.Comb,		 style.CombTurn * 0.017453292f,
-			style.Stray,	  style.Curl,		 style.CurlTurns,
-			style.Tufts,	  style.Clump,		 style.BiomeSize,
-			style.BiomeClump, style.BiomeLength, style.BiomeLean,
-			style.ColourAt,	  style.Root.R,		 style.Root.G,
-			style.Root.B,	  style.Shade,		 style.Middle.R,
-			style.Middle.G,	  style.Middle.B,	 style.StrandTint,
-			style.Tip.R,	  style.Tip.G,		 style.Tip.B,
-			style.TuftTint,	  style.Accent,		 style.AccentShare,
-			style.Lying,	  style.Shine,
+			style.Aspect,	   style.Square,	   style.Turn,
+			style.Twist,	   style.RootWidth,	   style.MiddleWidth,
+			style.TipWidth,	   style.MiddleAt,	   style.Strands,
+			style.Density,	   style.Scatter,	   style.Fill,
+			style.Patches,	   style.PatchSize,	   style.Uneven,
+			style.Loose,	   style.Comb,		   style.CombTurn * 0.017453292f,
+			style.Stray,	   style.Curl,		   style.CurlTurns,
+			style.Tufts,	   style.Clump,		   style.BiomeSize,
+			style.BiomeClump,  style.BiomeLength,  style.BiomeLean,
+			style.ColourAt,	   style.Root.R,	   style.Root.G,
+			style.Root.B,	   style.Shade,		   style.Middle.R,
+			style.Middle.G,	   style.Middle.B,	   style.StrandTint,
+			style.Tip.R,	   style.Tip.G,		   style.Tip.B,
+			style.TuftTint,	   style.Accent,	   style.AccentShare,
+			style.Lying,	   style.Shine,		   style.Smooth,
+			style.SmoothShare, StreakShare(style), style.Mixed,
+			style.Path1,	   style.Path2,		   style.Path3,
+			style.Path4,
 		};
 	}
 

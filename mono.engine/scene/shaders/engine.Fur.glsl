@@ -25,11 +25,10 @@
 // With one, only `size`, `height`, `droop` and `wind` are read from the numbers above.
 #pragma texture strand
 
-// The way `lie` points along the picture, as a way along the skin. `CotangentFrame` cannot say it: its
-// length fades where a pixel covers little of the picture, and on a fin it is noise, as a fin shows no
-// more of the skin than one edge. There the hair keeps the share of its way that runs along that edge.
-vec3 CoatWay(Shell k, vec2 uv, vec2 lie) {
-	vec2 x = dFdx(uv), y = dFdy(uv);
+// The way `lie` points along the picture, as a way along the skin. `CotangentFrame` cannot say it on a
+// fin, which shows no more of the skin than one edge. There the hair keeps the share of its way that runs along that edge.
+// `x` and `y` are how the picture's place moves from pixel to pixel.
+vec3 CoatWay(Shell k, vec2 x, vec2 y, vec2 lie) {
 	float turned = x.x * y.y - y.x * x.y;
 	if (abs(turned) > 0.01 * (dot(x, x) + dot(y, y))) {
 		vec3 u = (k.Across[0] * y.y - k.Across[1] * x.y) * sign(turned);
@@ -42,6 +41,13 @@ vec3 CoatWay(Shell k, vec2 uv, vec2 lie) {
 	return along * (dot(lie, edge) / max(length(edge) * length(along), 1e-20));
 }
 
+// The way in the coat picture, as the mean of a few texels: eight bits are too coarse for a line drawn along it.
+vec2 CoatLie(vec2 uv, vec2 x, vec2 y) {
+	vec2 reach = 1.5 / vec2(textureSize(coat, 0)), lie = vec2(0.0);
+	for (int index = 0; index < 4; index++) lie += textureGrad(coat, uv + reach * (vec2(index & 1, index >> 1) * 2.0 - 1.0), x, y).gb;
+	return lie * 0.5 - 1.0;
+}
+
 void Vertex(inout VertexInput v) {
 	float stir = sin(v.Time * 2.1 + dot(v.Position, vec3(1.3, 0.7, 1.7))) * 0.35 + 0.75;
 	GrowShell(v, height * size, vec3(0.0, -droop, 0.0) + v.Wind * 0.1 * wind * stir);
@@ -52,13 +58,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 over = cross(vec3(0.0, 1.0, 0.0), k.N);
 	float grown = 1.0;
 	mat3 along = CotangentFrame(k.N, k.P, i.UV);
-	float pixel = length(vec2(dFdx(i.UV.x), dFdy(i.UV.x)));
-	if (coatBound()) {
-		vec4 map = texture(coat, i.UV);
-		grown = map.r;
-		over = CoatWay(k, i.UV, map.gb * 2.0 - 1.0);
-	}
+	vec2 x = dFdx(i.UV), y = dFdy(i.UV);
+	float pixel = length(vec2(x.x, y.x));
+	vec4 map = vec4(1.0, 0.5, 0.5, 1.0);
+	if (coatBound()) map = texture(coat, i.UV), grown = map.r;
 	DefaultSurface(i, o);
+	// Here nothing asks the neighbours of a pixel any more, so it may end.
+	float drawn = strandBound() ? texelFetch(strand, ivec2(11, 0), 0).z : 0.0;
+	bool combed = drawn > 0.0 && (coatBound() || texelFetch(strand, ivec2(10, 0), 0).z < 0.5) && texelFetch(strand, ivec2(4, 0), 0).x > 0.0;
+	if (combed && drawn >= 1.0 && ShellHidden(k, grown)) discard;
+	if (coatBound()) over = CoatWay(k, x, y, drawn > 0.0 ? CoatLie(i.UV, x, y) : map.gb * 2.0 - 1.0);
 
 	ShellCoat fur;
 	if (strandBound()) {
@@ -78,9 +87,15 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	fur.Length = grown;
 	ShellStrand hair;
-	if (fur.Lying >= 0.5 && coatBound()) hair = ReadSleek(k, fur);
-	else if (fur.Lying >= 0.5) hair = ReadLying(k, fur, i.UV, pixel, along[0]);
-	else hair = ReadStrand(k, fur);
+	// Lines are the ground of a coat that has them, and strands stand on it.
+	bool lined = combed && length(fur.Comb) > 1e-6;
+	if (lined && fur.Streaks > 1.5) hair = ReadCurves(k, fur);
+	else if (lined) hair = ReadStreaks(k, fur);
+	if (!lined || (!hair.Solid && fur.Streaks < 1.0)) {
+		if (fur.Lying < 0.5) hair = ReadStrand(k, fur);
+		else if (coatBound()) hair = ReadSleek(k, fur);
+		else hair = ReadLying(k, fur, i.UV, pixel, along[0]);
+	}
 	if (!hair.Solid) discard;
 
 	// Skin the coat leaves bare keeps the Material's own look.

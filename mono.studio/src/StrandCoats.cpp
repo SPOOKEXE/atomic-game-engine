@@ -271,6 +271,19 @@ namespace studio {
 					 "strand:strands=150;tufts=22;fill=0.1;comb=0.75;biomeClump=0.2", 1.0f, 0.17f, 0.25f, 0.3f
 				 ),
 				 {0.56f, 0.2f, 0.05f}},
+				{"Sleek",
+				 CoatFrom(
+					 "strand:drawn=Curves;strands=700;tufts=170;clump=0.5;loose=0.7;comb=2.6;stray=0.4;"
+					 "uneven=0.7;"
+					 "rootWidth=1.1;middleWidth=0.95;tipWidth=0.1;smooth=0.3;shade=0.6;strandTint=1;tuftTint="
+					 "0.4;"
+					 "layers=14",
+					 1.0f,
+					 0.05f,
+					 0.25f,
+					 0.1f
+				 ),
+				 {0.5f, 0.27f, 0.11f}},
 				{"Wool",
 				 CoatFrom(
 					 "strand:strands=60;rootWidth=0.95;middleWidth=0.75;tufts=7;clump=0.85;fill=0.3;uneven=0."

@@ -108,6 +108,8 @@ namespace {
 		double Light = 0.0;
 		// How wide the covered part of the middle row is.
 		uint32_t Wide = 0;
+		// How much a pixel differs from the next beside it, as a share of their light.
+		double Rough = 0.0;
 	};
 	// Everything the ball covers: what is behind it is black.
 	Seen Look(const HdrImage &image) {
@@ -119,11 +121,13 @@ namespace {
 				if (light < 0.002f) continue;
 				++seen.Covered;
 				seen.Light += light;
+				if (x > 0) seen.Rough += std::abs(light - image.At(x - 1, y).g);
 				if (y != image.Height / 2) continue;
 				left = std::min(left, x);
 				right = std::max(right, x);
 			}
 		seen.Wide = right > left ? right - left : 0;
+		seen.Rough /= std::max(seen.Light, 1e-6);
 		return seen;
 	}
 }
@@ -325,6 +329,59 @@ TEST_CASE("a strand style shapes the coat its text describes", "[render][gpu][.]
 	);
 	CHECK(calls == plainCalls - 1);
 	CHECK(cut.Covered < sleek.Covered);
+
+	// Smooth strands run into one another, in every kind of coat, and a share of the locks may stay coarse.
+	const std::string lies =
+		"strand:lying=1;strands=60;tufts=12;clump=0.6;comb=4;rootWidth=1.4;middleWidth=1.2;"
+		"tipWidth=0.2;strandTint=1;smooth=";
+	const Seen coarse = picture("sleek-coarse", (lies + "0").c_str());
+	const Seen brushed = picture("sleek-smooth", (lies + "1").c_str());
+	const Seen mixed = picture("sleek-mixed", (lies + "1;smoothShare=0.5").c_str());
+	INFO("rough " << coarse.Rough << ", mixed " << mixed.Rough << ", smooth " << brushed.Rough);
+	CHECK(brushed.Rough < coarse.Rough * 0.75);
+	CHECK(mixed.Rough < coarse.Rough);
+	CHECK(mixed.Rough > brushed.Rough);
+	CHECK(std::abs(brushed.Light - coarse.Light) < 0.25 * coarse.Light);
+
+	// Lines and curves fill the same body, and halfway up lines are the ground that locks stand on.
+	const Seen half = picture("sleek-half", (lies + "0;drawn=Both").c_str());
+	const Seen drawn = picture("sleek-streaks", (lies + "0;drawn=Streaks").c_str());
+	const Seen soft = picture("sleek-soft", (lies + "1;drawn=Streaks").c_str());
+	const Seen curves = picture("sleek-curves", (lies + "0;drawn=Curves").c_str());
+	INFO(
+		"half " << half.Rough << ", streaks " << drawn.Rough << ", soft " << soft.Rough << ", curves "
+				<< curves.Rough
+	);
+	CHECK(half.Rough != coarse.Rough);
+	CHECK(drawn.Rough < coarse.Rough);
+	CHECK(soft.Rough < drawn.Rough);
+	CHECK(soft.Rough > 0.005);
+	CHECK(curves.Rough > 0.005);
+	for (const Seen &one : {half, drawn, curves}) {
+		CHECK(std::abs(one.Light - coarse.Light) < 0.4 * coarse.Light);
+		CHECK(one.Wide > coarse.Wide * 0.9);
+	}
+	// The layers left out were hidden: a coat of few shows as much as one of many.
+	const Seen few = picture("curves-few", (lies + "0;drawn=Curves;layers=6").c_str());
+	CHECK(std::abs(few.Light - curves.Light) < 0.08 * curves.Light);
+	CHECK(few.Covered > curves.Covered * 0.96);
+	// Hairs far thinner than a pixel become their mean and do not sparkle.
+	const Seen thin = picture("curves-thin", (lies + "0;drawn=Curves;strands=1200;tufts=400").c_str());
+	INFO("thin " << thin.Rough);
+	CHECK(thin.Rough < curves.Rough);
+	// The path, the clumping and the thickness of its hairs all show.
+	for (const char *const other : {"path4=0.3", "clump=-1", "mixed=1", "curl=1"}) {
+		INFO(other);
+		CHECK(picture("curves-other", (lies + "0;drawn=Curves;" + other).c_str()).Light != curves.Light);
+	}
+	ball.MaterialTexture0 = {};
+	for (const std::string kind :
+		 {"strand:strands=40;strandTint=1;", "strand:lying=1;strands=60;strandTint=1;"}) {
+		INFO(kind);
+		const Seen lined = picture("lined", (kind + "smooth=0").c_str());
+		const Seen even = picture("even", (kind + "smooth=1").c_str());
+		CHECK(even.Rough < lined.Rough * 0.9);
+	}
 }
 
 // Every preset grows something over the ball, and a biome lies on the picture where

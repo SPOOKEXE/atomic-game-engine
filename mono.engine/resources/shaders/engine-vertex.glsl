@@ -51,7 +51,7 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	vec4 Parameter2;
 	vec4 Parameter3;
 	vec4 ParameterState;
-	// x seconds, yz the wind along x and z, w the layer of a shelled surface.
+	// x seconds, yz the wind along x and z, w the layer of a shelled surface, whose next one up is `ParameterState.y`.
 	vec4 View;
 #ifdef FIN_VERTEX
 	// `PieceValues` in RenderTypes.hpp, zero for a coat without pieces.
@@ -68,6 +68,12 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 float engineShell = vertexValues.Drawn.View.w;
 #else
 float engineShell = lighting.View.w;
+#endif
+// Where the layer over this one stands, 2 for none. A fin has none, and keeps its mesh in that number.
+#if defined(VERTEX_MOTION) || defined(FIN_VERTEX)
+const float ENGINE_SHELL_ABOVE = 2.0;
+#else
+#define ENGINE_SHELL_ABOVE lighting.ParameterState.y
 #endif
 vec3 engineRest = vec3(0.0), engineRestNormal = vec3(0.0, 1.0, 0.0);
 // The last word of the row, which group-rows.comp packs and is nought for a part.
@@ -124,7 +130,7 @@ void GrowShell(inout VertexInput v, float height, vec3 lean) {
 	along += v.Normal * max(0.15 - dot(along, v.Normal), 0.0);
 	v.Position += normalize(along) * height * v.Shell;
 	v.Attribute[0] = vec4(v.Rest, height);
-	v.Attribute[1].xyz = v.RestNormal;
+	v.Attribute[1] = vec4(v.RestNormal, ENGINE_SHELL_ABOVE);
 }
 
 // Runs the author's Vertex over one engine vertex.

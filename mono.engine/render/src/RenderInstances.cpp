@@ -889,8 +889,10 @@ namespace engine::render {
 				shadowUniformsDirty = false;
 			}
 			VertexValues vertexValues;
-			const auto pushVertexValues = [&](float layer) {
+			// Each layer knows where the next one over it stands, 2 for none, and so whether that hides it.
+			const auto pushVertexValues = [&](float layer, float above = 2.0f) {
 				vertexValues.View.w = layer;
+				vertexValues.ParameterState.y = above;
 				encoder.VertexUniform(
 					static_cast<uint32_t>(vertexValuesSlot), &vertexValues, sizeof(vertexValues)
 				);
@@ -1238,7 +1240,10 @@ namespace engine::render {
 				if (blended) skin();
 				for (uint32_t index = 0; index < layers; ++index) {
 					const uint32_t layer = blended ? index + 1 : layers - index;
-					pushVertexValues(scene::StrandLayer(layerCurve, static_cast<float>(layer) / shellLayers));
+					const auto stands = [&](uint32_t which) {
+						return scene::StrandLayer(layerCurve, static_cast<float>(which) / shellLayers);
+					};
+					pushVertexValues(stands(layer), layer < layers ? stands(layer + 1) : 2.0f);
 					issue();
 				}
 				if (!blended) skin();

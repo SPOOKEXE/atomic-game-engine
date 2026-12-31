@@ -32,7 +32,8 @@ TEST_CASE("a strand style survives its text and refuses what it cannot mean", "[
 		}
 		for (uint32_t index = 0; index < field.Count; ++index) {
 			CHECK(places.insert(field.Index + index).second);
-			StrandValue(style, field)[index] = field.Least + (field.Most - field.Least) * 0.37f;
+			StrandValue(style, field)[index] =
+				FitStyleValue(field, field.Least + (field.Most - field.Least) * 0.37f);
 		}
 	}
 	CHECK(places.size() == sizeof(StrandStyle) / sizeof(float));
@@ -47,6 +48,18 @@ TEST_CASE("a strand style survives its text and refuses what it cannot mean", "[
 	CHECK(read.Square == -1.0f);
 	CHECK(read.Tip.G == 1.0f);
 	CHECK(read.Clump == StrandStyle{}.Clump);
+	CHECK(StreakShare(read) == 0.0f);
+	// How it is drawn has a name in the text.
+	REQUIRE(ParseStrandStyle("strand:drawn=Streaks;ground=0.3", read));
+	CHECK(read.Drawn == float(StrandDrawing::Streaks));
+	CHECK(StreakShare(read) == 1.0f);
+	REQUIRE(ParseStrandStyle("strand:drawn=Both;ground=0.3", read));
+	CHECK(StreakShare(read) == 0.3f);
+	REQUIRE(ParseStrandStyle("strand:drawn=Curves;path4=0.1;clump=-0.5", read));
+	CHECK(StreakShare(read) == 2.0f);
+	CHECK(FormatStrandStyle(read) == "strand:drawn=Curves;path4=0.1;clump=-0.5");
+	REQUIRE(ParseStrandStyle("strand:drawn=Both;ground=0.3", read));
+	CHECK(FormatStrandStyle(read) == "strand:drawn=Both;ground=0.3");
 	// What is refused changes nothing.
 	const StrandStyle kept = read;
 	for (const char *const wrong :
@@ -57,7 +70,9 @@ TEST_CASE("a strand style survives its text and refuses what it cannot mean", "[
 		  "strand:layers=x",
 		  "strand:tip=1,2",
 		  "strand:tip=1,2,3,4",
-		  "strand:layers=nan"}) {
+		  "strand:layers=nan",
+		  "strand:drawn=1",
+		  "strand:drawn=streaks"}) {
 		INFO(wrong);
 		problem.clear();
 		CHECK_FALSE(ParseStrandStyle(wrong, read, &problem));

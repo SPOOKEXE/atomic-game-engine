@@ -133,6 +133,10 @@ namespace studio {
 			board.Fields = engine::scene::StrandFields();
 			board.Values = engine::scene::StyleValues(coat.Style);
 			board.Usual = engine::scene::StyleValues(usual);
+			const auto drawn = static_cast<engine::scene::StrandDrawing>(coat.Style.Drawn);
+			board.Shows = [drawn](const StrandField &field) {
+				return engine::scene::StyleUses(field, drawn);
+			};
 			board.More = [&](std::string_view group) {
 				if (group == "Layers") DrawLayerSpacing(coat, USUAL);
 				if (group != "Lie") return;

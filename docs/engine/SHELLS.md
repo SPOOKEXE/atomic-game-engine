@@ -38,7 +38,7 @@ In Studio, Windows > Render > Strand Editor, or the button Edit strands on a Mat
 - The sliders on the right are the tables below.
 - With a Material selected each change goes to it, and one drag is one undo. Without one, `New Material` makes it and
   puts it on the selected parts.
-- `Start from` has ready coats: fur, fox, wool, long hair, moustache, stubble, spikes and grass.
+- `Start from` has ready coats: fur, fox, sleek, wool, long hair, moustache, stubble, spikes and grass.
 - The shape `Head` is a head with long hair, a moustache and stubble. Choose which of them the sliders change, and
   `Insert head` puts it into the world with four Materials.
 - `Copy text` gives the style as a script sets it.
@@ -54,6 +54,46 @@ coat:SetMaterialTexture("strand", "strand:strands=95;tufts=14;clump=0.5;loose=1;
 It is saved and sent like the name of a picture. A key left out keeps the value it starts at. With a style the shader
 reads only `size`, `height`, `droop` and `wind` from its own numbers. A text with a fault is refused as a whole, the
 log says why, and the coat falls back to the shader's numbers.
+
+### Drawing
+
+| Key | Choice or slider | What it does | From, to | Starts at |
+|---|---|---|---|---|
+| `drawn` | Drawn as | What the coat is made of, one of the names below. | | `Strands` |
+| `ground` | Lines up to | With `Both`, how far up the lines go, as a share of the height. | 0.05, 0.95 | 0.5 |
+
+- `Strands`: single strands and locks, cut by the layers.
+- `Curves`: fine hairs that lie in many directions, in locks of eight around a guide. Take it for animals.
+- `Streaks`: soft lines along the way the hair lies, with no single hairs: noise in three sizes, as terrain has it, drawn out
+  along the hair. The smoothest and the cheapest.
+- `Both`: such lines are the ground of the coat, and locks and strands stand on it with no dark holes between them.
+
+All but `Strands` need `comb` above 0. They go on hair that stands (`lying=0`) and on hair that a `coat` picture lays
+(`lying=1`). Hair that lies down the UVs keeps its strands.
+
+`Curves` and `Streaks` leave no gaps. So where the coat faces the eye one layer shows all of it and the shader drops the
+others first, and only at the silhouette do the layers and fins thin out into hairs. A dozen `layers` are enough. The rabbit
+of the Fur demo takes less than half the time of the same coat in `Strands`. The cut of a strand counts in neither.
+`Streaks` has no thickness and no `density` either: `strands` and `tufts` are its finest and its broadest lines, `smooth`
+goes from drawn lines to brushed ones, and `stray` and `curl` bend them.
+
+### Path
+
+These shape `Curves`. Every lock has a guide, and every guide is this one path, turned over, stretched and leaning by chance.
+Nothing is stored of a lock: the shader makes it from the number of its place.
+
+| Key | Slider | What it does | From, to | Starts at |
+|---|---|---|---|---|
+| `path1` | At a quarter | How far to the side the path lies there, in lengths of the hair. | -0.3, 0.3 | 0.006 |
+| `path2` | At a half | And at its middle. | -0.3, 0.3 | -0.008 |
+| `path3` | At three quarters | And there. | -0.3, 0.3 | 0.006 |
+| `path4` | At the tip | And at its end. | -0.3, 0.3 | 0.03 |
+| `mixed` | Thick and thin | How much hairs differ in thickness. | 0, 1 | 0.4 |
+
+- `comb` is how long the hairs are, `tufts` how many locks lie across one size, and `strands` with the three widths how thick
+  a hair is. A hair thinner than a pixel covers a share of it, so it does not sparkle.
+- `clump` above 0 draws the hairs of a lock to its guide, and below 0 they part from it. `loose` lets each go its own way.
+- `stray` turns whole patches of locks and leans each guide. `curl` waves the guides, `smooth` blends hairs that cross.
 
 ### Strand
 
@@ -77,7 +117,7 @@ log says why, and the coat falls back to the shader's numbers.
 
 | Key | Slider | What it does | From, to | Starts at |
 |---|---|---|---|---|
-| `strands` | Strands | Across one size. More stand closer and are thinner. | 2, 400 | 70 |
+| `strands` | Strands | Across one size. More stand closer and are thinner. | 2, 1200 | 70 |
 | `density` | Density | The share of places that hold a strand. | 0, 1 | 1 |
 | `scatter` | Scatter | 0 strands stand in rows, 1 anywhere. | 0, 1 | 0.7 |
 | `patches` | Thin patches | How bare the thin places get. | 0, 1 | 0 |
@@ -100,8 +140,8 @@ log says why, and the coat falls back to the shader's numbers.
 
 | Key | Slider | What it does | From, to | Starts at |
 |---|---|---|---|---|
-| `tufts` | Tufts | Across one size. | 0.5, 80 | 9 |
-| `clump` | Clumping | 0 strands stand alone, 1 each tuft closes to a point. | 0, 1 | 0.6 |
+| `tufts` | Tufts | Across one size. | 0.5, 400 | 9 |
+| `clump` | Clumping | 0 strands stand alone, 1 each tuft closes to a point. | -1, 1 | 0.6 |
 | `loose` | Free ends | How far ends come away from their tuft again. | 0, 1 | 0 |
 | `biomeSize` | Biome size | How wide the places are that differ, in sizes. | 0.05, 8 | 0.8 |
 | `biomeClump` | Biome clumping | How much they differ in clumping. | 0, 1 | 0 |
@@ -120,6 +160,13 @@ log says why, and the coat falls back to the shader's numbers.
 | `strandTint` | Strand contrast | How much strands differ in brightness. | 0, 1 | 0.35 |
 | `tuftTint` | Tuft contrast | How much tufts do. | 0, 1 | 0.25 |
 | `shine` | Shine | 0 dull wool, 1 wet hair. | 0, 1 | 0.3 |
+
+### Smoothness
+
+| Key | Slider | What it does | From, to | Starts at |
+|---|---|---|---|---|
+| `smooth` | Smoothness | How far strands run into their neighbours in colour, length and light: 0 coarse lines, 1 a brushed coat. | 0, 1 | 0 |
+| `smoothShare` | Smooth share | How many locks do, the others stay coarse. | 0, 1 | 1 |
 
 ### Layers
 

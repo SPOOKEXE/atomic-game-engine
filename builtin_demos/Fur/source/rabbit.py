@@ -13,6 +13,12 @@ Pieces are placed by where they are seen in a portrait of 900 by 1040 pixels: `A
 own plane `l` to the left of its middle that this pixel shows. `FurRabbit` stands the demo's camera at the same eye.
 One unit is 1000 pixels there. Y is up, the rabbit looks along -Z, and +X is its right.
 
+    rabbit.py --match PORTRAIT.png PICTURE.png
+
+compares a picture the demo made, `View=Rabbit` at 900 by 1040, with the portrait it was made after, and moves the colours
+in `tones.png` towards it. That file says by how much each place of the coat is lighter or redder than the paint below;
+make the rabbit again after it, and match again, until nothing changes.
+
 `--look` only draws a quick picture of the shape from that eye, with no fur.
 """
 import functools
@@ -418,6 +424,10 @@ CREAM, WHITE, GREY = rgb(226, 206, 182), rgb(238, 231, 220), rgb(176, 158, 140)
 
 # Where the portrait shows a coat of another colour: x, y, how far it goes in pixels, the colour, how much of it, and
 # whether the other side of the animal has it as well.
+TONES = Path(__file__).with_name("tones.png")
+# Pixels of the portrait to a pixel of the tones, and how many times lighter their whitest is.
+TONE_CELL, TONE_MOST = 20, 4.0
+
 PATCHES = [
     # The jaw, from the chin back under the cheek.
     *((x, y, 16, WHITE, 0.9, True) for x, y in ((238, 438), (252, 442), (268, 444), (284, 444), (300, 443), (316, 441), (332, 439), (348, 436), (364, 434), (380, 431))),
@@ -461,6 +471,8 @@ class Coat:
         self.ways = [piece[3] for piece in pieces()]
         self.hair = np.array([piece[4] for piece in pieces()])
         self.patches = []
+        # From -1 to 1, the exponents of `TONE_MOST`.
+        self.tones = np.asarray(Image.open(TONES).convert("RGB"), float) / 127.5 - 1 if TONES.exists() else np.zeros((HIGH // TONE_CELL, WIDE // TONE_CELL, 3))
         for x, y, wide, colour, much, both in PATCHES:
             # One just beside the animal is on its outline.
             at = portrait[tuple(on[np.argmin((on[:, 0] - y) ** 2 + (on[:, 1] - x) ** 2)])]
@@ -472,6 +484,22 @@ class Coat:
             return tuple(np.concatenate(q) for q in zip(*(self.some(*step) for step in steps)))
         with multiprocessing.get_context("fork").Pool(6) as pool:
             return tuple(np.concatenate(q) for q in zip(*pool.starmap(self.some, steps)))
+
+    def toned(self, p, n, colour):
+        """The colour with the tones over it. What the portrait does not show has those of the other side."""
+        def seen(q):
+            xy, _ = Seen(q)
+            at = np.clip(xy / TONE_CELL - 0.5, 0, np.array(self.tones.shape[1::-1]) - 1.001)
+            x, y = at.astype(int).T
+            u, v = (at % 1).T[:, :, None]
+            t = self.tones
+            return (t[y, x] * (1 - u) + t[y, x + 1] * u) * (1 - v) + (t[y + 1, x] * (1 - u) + t[y + 1, x + 1] * u) * v
+
+        own = np.where(p[:, 0] < 0, 1, smooth(-0.1, 0.3, n @ BACK))
+        tone = mix(seen(p * V(-1, 1, 1)), seen(p), own)
+        light = np.clip(colour, 0, 1) ** 2.2 * TONE_MOST ** tone
+        # All channels stop together: red alone would leave a green one.
+        return (light / np.maximum(light.max(-1, keepdims=True) / 0.8, 1)) ** (1 / 2.2)
 
     def some(self, p, n):
         """The colour as sRGB, how much of the longest hair grows and the way it lies: a share of its lean, along the skin."""
@@ -514,6 +542,7 @@ class Coat:
 
         lean = np.clip(0.24 + 0.95 * grown, 0, 1)
         colour, grown = self.ears(p, n, colour, grown, fine)
+        colour = self.toned(p, n, colour)
         colour, grown = self.face(p, colour, grown)
         # The pads and the seat are pressed on the ground.
         grown = grown * smooth(0.0, 0.012, p[:, 1] + 0.004)
@@ -565,6 +594,40 @@ class Coat:
         muzzle = 1 - smooth(0.02, 0.07, np.linalg.norm(p - NOSE, axis=1))
         grown = grown * (1 - 0.45 * muzzle) * (1 - bare)
         return colour, grown
+
+
+def match(points, faces, coat, portrait, picture):
+    """Moves the tones by how far the colours of a picture are from the portrait's, each seen as softly as a tone is."""
+    from scipy import ndimage
+    _, hit = shown(points, faces)
+    # The rims show paper through the hair, and so does the portrait where the shapes differ: it is the only blue thing
+    # there. And the eye has no hair.
+    red = np.asarray(Image.open(portrait).convert("RGB"), float)
+    fur = ndimage.gaussian_filter(red[..., 0] - red[..., 2], 3) > 5
+    inside = ndimage.binary_erosion(hit, iterations=7) & ndimage.binary_erosion(fur, iterations=7)
+    y, x = np.ogrid[:HIGH, :WIDE]
+    (eye,), _ = Seen(EYES[1][None])
+    inside &= (x - eye[0]) ** 2 + (y - eye[1]) ** 2 > 27**2
+
+    def soft(path):
+        light = (np.asarray(Image.open(path).convert("RGB"), float) / 255) ** 2.2
+        total = np.stack([ndimage.gaussian_filter(light[..., k] * inside, 11) for k in range(3)], -1)
+        return total / np.maximum(ndimage.gaussian_filter(inside.astype(float), 11), 1e-4)[..., None]
+
+    apart = np.log((soft(portrait) + 0.004) / (soft(picture) + 0.004)) / math.log(TONE_MOST)
+    # Cells with no hair in them have what is nearest.
+    cells = apart[TONE_CELL // 2 :: TONE_CELL, TONE_CELL // 2 :: TONE_CELL]
+    _, near = ndimage.distance_transform_edt(~inside[TONE_CELL // 2 :: TONE_CELL, TONE_CELL // 2 :: TONE_CELL], return_indices=True)
+    cells = cells[tuple(near)]
+    print(f"apart by {np.abs(np.exp(apart[inside] * math.log(TONE_MOST)) - 1).mean():.1%} of the light")
+    tones = np.clip(coat.tones + 0.8 * cells, -0.8, 0.8)
+    # Where the shapes differ it would put another part's colour here, so the light may move far and the hue only a little.
+    # Fur is never green or pink, so green stays between the two others. Sand that is made much cooler is green too.
+    tones[..., 1] = np.clip(tones[..., 1], tones[..., ::2].min(-1), tones[..., ::2].max(-1))
+    light = tones.mean(-1, keepdims=True)
+    cool = tones[..., :1] < tones[..., 2:]
+    tones = light + np.clip(tones - light, -0.12, 0.12) * np.where(cool, 0.3, 1.0)
+    Image.fromarray(np.round((tones + 1) * 127.5).astype(np.uint8)).save(TONES, optimize=True)
 
 
 def look(points, normals, faces, path, coat):
@@ -684,6 +747,8 @@ def main():
     coat = Coat(points, faces)
     if len(sys.argv) > 2 and sys.argv[1] == "--look":
         return look(points, normals, faces, sys.argv[2], coat)
+    if len(sys.argv) > 3 and sys.argv[1] == "--match":
+        return match(points, faces, coat, *sys.argv[2:4])
 
     atlas = xatlas.Atlas()
     atlas.add_mesh(points.astype(np.float32), faces.astype(np.uint32), normals.astype(np.float32))
@@ -711,7 +776,10 @@ def main():
     texels = np.zeros((PICTURE, PICTURE, 6))
     texels[hit] = np.concatenate([colour, grown[:, None], np.clip(lie, -1, 1) * 0.5 + 0.5], 1)
     texels = spread(texels, hit, 8)
-    bytes_ = (np.clip(texels, 0, 1) * 255 + 0.5).astype(np.uint8)
+    # The way is rounded up or down by chance, so the mean of a few texels is finer than one of them can be.
+    chance = np.full(texels.shape, 0.5)
+    chance[..., 4:] = np.random.default_rng(1).random(texels.shape[:2] + (2,))
+    bytes_ = (np.clip(texels, 0, 1) * 255 + chance).astype(np.uint8)
     pictures = DEMO / "assets/image"
     pictures.mkdir(parents=True, exist_ok=True)
     Image.fromarray(bytes_[..., :3]).save(pictures / "rabbit.jpg", quality=92, subsampling=0)

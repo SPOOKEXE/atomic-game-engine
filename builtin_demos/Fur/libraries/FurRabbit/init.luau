@@ -14,10 +14,10 @@ local TALL = 1.6
 local HOME = "demoassets/Fur/"
 
 -- Fine hair in locks that lie the way the coat's picture says. docs/engine/SHELLS.md has every key.
-local STRANDS = "strand:lying=1;strands=390;tufts=36;clump=0.75;loose=0.5;comb=4;stray=0.45;uneven=0.75;scatter=1;"
-	.. "fill=0.12;rootWidth=1.5;middleWidth=1.1;tipWidth=0.2;middleAt=0.6;biomeSize=0.18;biomeClump=0.3;biomeLength=0.25;"
-	.. "root=0.7,0.6,0.52;middle=1,0.98,0.96;tip=1.14,1.14,1.14;colourAt=0.45;shade=0.44;strandTint=1;tuftTint=0.14;shine=0.3;"
-	.. "layers=40;fins=1;accent=0.2;accentShare=0.06"
+local STRANDS = "strand:drawn=Curves;lying=1;strands=800;tufts=230;clump=0.5;loose=0.7;comb=2.6;stray=0.42;uneven=0.7;"
+	.. "scatter=1;fill=0.12;rootWidth=1.1;middleWidth=0.95;tipWidth=0.1;middleAt=0.6;mixed=0.5;smooth=0.3;"
+	.. "biomeSize=0.18;biomeClump=0.3;biomeLength=0.25;root=0.85,0.8,0.75;middle=1,0.98,0.96;tip=1.14,1.14,1.14;"
+	.. "colourAt=0.45;shade=0.6;strandTint=1;tuftTint=0.45;shine=0.3;layers=14;fins=1;accent=0.2;accentShare=0.06"
 -- What the lengths of the coat are shares of, in metres.
 local SIZE = TALL / 2
 
