@@ -236,9 +236,18 @@ TEST_CASE(
 		CHECK(over.Pixels > plain.Pixels * 98 / 100);
 		CHECK(over.Pixels < plain.Pixels * 102 / 100);
 		CHECK(glm::length(over.Middle - plain.Middle) < 0.5f);
+		// What stands before both hides it, in a picture of a size that no depth is made in.
+		stage.Rows.push_back(Block(4, {0.3f, 2.1f, 4.8f}, {0.8f, 0.8f, 0.05f}));
+		CHECK(look(before, what + " behind a board").Pixels == 0);
+		stage.Rows.pop_back();
 
+		// A ball shows it smaller, and one that is too small there to read is not drawn.
+		if (mouth == scene::WormholeShape::Sphere) {
+			CHECK(look(beyond, what + " too small").Pixels == 0);
+			wide = 5.0f;
+		}
 		const Seen through = look(beyond, what + " beyond");
-		CHECK(through.Pixels > (mouth == scene::WormholeShape::Box ? 200 : 25));
+		CHECK(through.Pixels > 200);
 		// It stands still in frame after frame.
 		for (int again = 0; again < 4; ++again) {
 			const Seen next = look(beyond);

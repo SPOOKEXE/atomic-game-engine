@@ -1518,6 +1518,29 @@ namespace engine::render {
 		return true;
 	}
 
+	bool Renderer::Impl::EnsureDepthFit(SDL_GPUTextureFormat depth) {
+		if (DepthFitPipeline) return true;
+		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		auto *fragment = LoadShader("depth-fit.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		if (vertex && fragment) {
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.target_info.has_depth_stencil_target = true;
+			info.target_info.depth_stencil_format = depth;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = true;
+			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+			DepthFitPipeline = Graphics.Create(info);
+		}
+		Graphics.ReleaseShader(vertex);
+		Graphics.ReleaseShader(fragment);
+		return bool(DepthFitPipeline);
+	}
+
 	bool Renderer::Impl::EnsureFullscreen(
 		TargetPipeline &pipeline,
 		std::string_view shader,

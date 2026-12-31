@@ -2642,16 +2642,33 @@ namespace engine::render {
 			hidden.store_op = SDL_GPU_STOREOP_STORE;
 			hidden.cycle = false;
 			SDL_GPUTextureFormat depthFormat = Live.DepthFormat;
-			// A frame whose mouths are of another size than its scene has no depth that fits, and
-			// no wall hides these signs in it.
-			if (sceneDepth.Width != output.Width || sceneDepth.Height != output.Height) {
-				if (!EnsureLayer(
+			// The scene's depth is made in steps of size and may be of a smaller scene than this picture,
+			// and what a pass draws into has to be of one size.
+			if (sceneDepth.Width != output.Width || sceneDepth.Height != output.Height ||
+				Prepared.SceneWidth != output.Width || Prepared.SceneHeight != output.Height) {
+				if (!State->EnsureDepthFit(State->DepthFormat) ||
+					!EnsureLayer(
 						resources, resources.FarWorld, output.Width, output.Height, State->DepthFormat
 					))
 					return false;
+				const SDL_GPUTextureSamplerBinding scene{sceneDepth.Texture, resources.Nearest};
 				hidden.texture = resources.FarWorld.Depth;
-				hidden.clear_depth = SceneDepth::EMPTY;
-				hidden.load_op = SDL_GPU_LOADOP_CLEAR;
+				hidden.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				SDL_GPURenderPass *fit = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &hidden);
+				if (!fit) return false;
+				State->Graphics.Bind(fit, State->DepthFitPipeline, PackDepthFormat(State->DepthFormat));
+				SDL_SetGPUViewport(fit, &viewportRect);
+				SDL_BindGPUFragmentSamplers(fit, 0, &scene, 1);
+				const glm::vec4 step(
+					float(Prepared.SceneWidth) / float(output.Width),
+					float(Prepared.SceneHeight) / float(output.Height),
+					0.0f,
+					0.0f
+				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &step, sizeof(step));
+				SDL_DrawGPUPrimitives(fit, 3, 1, 0, 0);
+				SDL_EndGPURenderPass(fit);
+				hidden.load_op = SDL_GPU_LOADOP_LOAD;
 				depthFormat = State->DepthFormat;
 			}
 			SDL_GPURenderPass *over = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &hidden);

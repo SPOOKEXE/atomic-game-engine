@@ -867,6 +867,9 @@ namespace engine::render {
 		TargetPipeline InterfaceLayerPipeline;
 		TargetPipeline InterfaceLayerColourPipeline;
 		bool EnsureInterfaceLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth);
+		// Fills a depth of one size from one of another (`depth-fit.frag`).
+		TargetPipeline DepthFitPipeline;
+		bool EnsureDepthFit(SDL_GPUTextureFormat depth);
 		TargetPipeline SsaoPipeline;
 		TargetPipeline SsaoUpsamplePipeline;
 		TargetPipeline PackChannelsPipeline;
