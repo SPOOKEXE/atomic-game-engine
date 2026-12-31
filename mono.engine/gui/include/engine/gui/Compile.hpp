@@ -199,6 +199,33 @@ namespace engine::gui {
 			// One for every step of the table. They outlive a new plan, but not the store.
 			std::vector<SignatureSum> Sums;
 		};
+
+		// What one step of the scan of the collectors added up for each of them, in the
+		// order of `CollectorSums::Collectors`, with what they share at the end.
+		struct CollectorSum {
+			uint64_t Written = 0;
+			std::vector<uint64_t> Sums;
+			std::vector<uint8_t> Moving;
+			bool Known = false;
+		};
+
+		// The sums of the last scan of the collectors, good for the same ones in the same store.
+		struct CollectorSums {
+			uint64_t Store = 0;
+			std::vector<ecs::Entity> Collectors;
+			std::vector<CollectorSum> Steps;
+		};
+
+		// The sums of the last scan of what layout reads, one for every step of it.
+		struct LayoutSums {
+			struct Step {
+				uint64_t Written = 0;
+				uint64_t Sum = 0;
+				bool Known = false;
+			};
+			uint64_t Store = 0;
+			std::vector<Step> Steps;
+		};
 	}
 
 	// A compiled draw list and the signature that says whether it is still
@@ -230,6 +257,8 @@ namespace engine::gui {
 			// Steps of a signature scan that walked rows, where the others took the
 			// sum they had.
 			size_t SignaturePasses = 0;
+			// Steps of the scan of what layout reads that walked rows.
+			size_t LayoutPasses = 0;
 			// Collectors walked into draw commands by `Rebuild`, and collectors
 			// whose commands it kept because nothing they read had changed.
 			size_t CollectorsWalked = 0;
@@ -400,6 +429,8 @@ namespace engine::gui {
 		size_t Asked = 0;
 		WorkCounters WorkDone;
 		detail::SignaturePlan Plan;
+		detail::CollectorSums CollectorSteps;
+		detail::LayoutSums LayoutSteps;
 		// The steps of this scan and of the one the list was built from.
 		std::vector<detail::SignatureMark> Marks;
 		std::vector<detail::SignatureMark> LastMarks;

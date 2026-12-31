@@ -47,8 +47,8 @@ replicates it.
   changes it on each frame. Add a pass that reads something else to `SCAN_PASSES`,
   not to `AddCanvases`. Rows are added to a stamp as a sum, so that their order in a
   table does not count.
-- The stamp of the whole world keeps the sum of each pass while the components in
-  `ScanPass::Written` have no new write. A pass that reads one more component names it
+- The stamps of the whole world, of the collectors and of the layout keep the sum of
+  each pass while the components in its `Written` have no new write. A pass that reads one more component names it
   there also, or its edits are not seen.
 - A production caller sets `CompileRequest::ScreenGuis`. The default admits
   templates and live copies together. `PlayerGui` also needs `Viewer`, and a null

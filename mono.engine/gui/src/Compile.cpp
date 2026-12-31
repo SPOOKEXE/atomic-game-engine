@@ -1036,7 +1036,7 @@ namespace engine::gui {
 			return Fold(row, node.NextSibling);
 		}
 
-		uint64_t FoldLayoutRows(Store &store, uint64_t running) {
+		uint64_t SumLayoutLabels(Store &store) {
 			uint64_t rows = 0;
 			store.Each<const Label, const Hierarchy>(
 				[&](Entity entity, const Label &label, const Hierarchy &node) {
@@ -1044,7 +1044,7 @@ namespace engine::gui {
 					rows += RowTerm(FoldLayout(FoldPlace(entity, node), label));
 				}
 			);
-			return Fold(running, rows);
+			return rows;
 		}
 
 		uint64_t FoldLayout(uint64_t running, const PresentationState &value) {
@@ -1059,7 +1059,7 @@ namespace engine::gui {
 			return running;
 		}
 
-		uint64_t FoldLayoutPresentationRows(Store &store, uint64_t running) {
+		uint64_t SumLayoutPresentation(Store &store) {
 			uint64_t rows = 0;
 			store.Each<const PresentationState, const Hierarchy>(
 				[&](Entity entity, const PresentationState &state, const Hierarchy &node) {
@@ -1067,7 +1067,7 @@ namespace engine::gui {
 					rows += RowTerm(FoldLayout(FoldPlace(entity, node), state));
 				}
 			);
-			return Fold(running, rows);
+			return rows;
 		}
 
 		bool LayoutMoving(Store &store) {
@@ -1092,7 +1092,7 @@ namespace engine::gui {
 			return moving;
 		}
 
-		uint64_t FoldLayoutVirtualAnchorRows(Store &store, uint64_t running) {
+		uint64_t SumLayoutAnchors(Store &store) {
 			uint64_t rows = 0;
 			store.Each<const VirtualAnchorState, const Hierarchy>(
 				[&](Entity entity, const VirtualAnchorState &anchor, const Hierarchy &node) {
@@ -1103,7 +1103,7 @@ namespace engine::gui {
 					rows += RowTerm(Fold(row, anchor.OffsetY));
 				}
 			);
-			return Fold(running, rows);
+			return rows;
 		}
 
 		// Whether `T` is a component collectors carry.
@@ -1133,7 +1133,7 @@ namespace engine::gui {
 			return Fold(running, component);
 		}
 
-		template <class T> uint64_t FoldRows(Store &store, uint64_t running) {
+		template <class T> uint64_t SumRows(Store &store) {
 			uint64_t rows = 0;
 			store.Each<const T, const Hierarchy>(
 				[&](Entity entity, const T &component, const Hierarchy &node) {
@@ -1141,7 +1141,7 @@ namespace engine::gui {
 					rows += RowTerm(FoldRow(0, entity, component, node));
 				}
 			);
-			return Fold(running, rows);
+			return rows;
 		}
 
 		// Which collector each instance was found under. Open addressing in one
@@ -3343,10 +3343,8 @@ namespace engine::gui {
 
 		// The steps with what they read. `Hierarchy` and `PlayerGuiSource` are in each,
 		// since `SourceRow` asks both which rows are hidden.
-		template <class T>
-		constexpr ScanPass ROWS{ScanRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
-		template <class T>
-		constexpr ScanPass MOTION{ScanMotion<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+		template <class T> constexpr ScanPass ROWS{ScanRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+		template <class T> constexpr ScanPass MOTION{ScanMotion<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
 
 		// Every pass, in fold order. `ScanCanvases` comes after them, see `ScanSignatures`.
 		constexpr ScanPass SCAN_PASSES[] = {
@@ -3438,13 +3436,18 @@ namespace engine::gui {
 		// pass reads was written since. A place with thousands of labels read each of
 		// them every frame to learn that none had changed.
 		//
+		// A scan of the collectors does the same with a sum for each of them: a clock
+		// that ticks in one label has the labels read again and no other family.
+		//
 		// @param plan Which passes can meet a row, kept by the caller between
 		//             scans and refreshed here when the store's rows moved.
+		// @param kept The sums of the last scan of collectors, for a scan of several.
 		void ScanSignatures(
 			CollectorStamps &stamps,
 			const CompileRequest &request,
 			detail::SignaturePlan &plan,
-			Compiled::WorkCounters &work
+			Compiled::WorkCounters &work,
+			detail::CollectorSums *kept = nullptr
 		) {
 			Store &store = stamps.Source;
 			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
@@ -3458,31 +3461,69 @@ namespace engine::gui {
 
 			if (plan.Store != store.Identity()) plan.Sums.clear();
 			plan.Sums.resize(std::size(SCAN_PASSES));
+			if (kept != nullptr) {
+				// Whose a row is hangs on `Hierarchy`, which each step names, and on these.
+				if (kept->Store != store.Identity() ||
+					!std::ranges::equal(kept->Collectors, stamps.Collectors)) {
+					kept->Steps.clear();
+					kept->Store = store.Identity();
+					kept->Collectors.assign(stamps.Collectors.begin(), stamps.Collectors.end());
+				}
+				kept->Steps.resize(std::size(SCAN_PASSES));
+			}
+			const auto scanCollectors =
+				[&](const ScanPass &step, detail::CollectorSum &sum, uint64_t written) {
+					if (!sum.Known || sum.Written != written) {
+						sum.Known = false;
+						sum.Sums.assign(stamps.Values.size(), 0);
+						sum.Moving.assign(stamps.Moving.size(), 0);
+						std::swap(sum.Sums, stamps.Values);
+						std::swap(sum.Moving, stamps.Moving);
+						step.Scan(stamps);
+						std::swap(sum.Sums, stamps.Values);
+						std::swap(sum.Moving, stamps.Moving);
+						work.SignaturePasses++;
+						sum.Written = written;
+						sum.Known = true;
+					}
+					for (size_t index = 0; index < stamps.Values.size(); index++) {
+						stamps.Values[index] += sum.Sums[index];
+						stamps.Moving[index] |= sum.Moving[index];
+					}
+					// Not known here, and a step named for nothing costs one question.
+					stamps.Met = true;
+				};
 			const auto scan = [&](size_t pass) {
 				const ScanPass &step = SCAN_PASSES[pass];
 				const std::optional<uint64_t> written =
-					stamps.OfTheWorld() ? step.Written(store) : std::nullopt;
+					stamps.OfTheWorld() || kept != nullptr ? step.Written(store) : std::nullopt;
+				if (written && kept != nullptr) {
+					scanCollectors(step, kept->Steps[pass], *written);
+					return;
+				}
 				if (!written) {
 					step.Scan(stamps);
 					work.SignaturePasses++;
 					return;
 				}
-				detail::SignatureSum &kept = plan.Sums[pass];
-				if (!kept.Known || kept.Written != *written) {
+				detail::SignatureSum &held = plan.Sums[pass];
+				if (!held.Known || held.Written != *written) {
 					const uint64_t value = std::exchange(stamps.Values[0], 0);
 					const uint8_t moving = std::exchange(stamps.Moving[0], 0);
 					const bool met = std::exchange(stamps.Met, false);
 					step.Scan(stamps);
 					work.SignaturePasses++;
-					kept = {*written, stamps.Values[0], stamps.Reading, stamps.Met, stamps.Moving[0] != 0, true};
+					held = {
+						*written, stamps.Values[0], stamps.Reading, stamps.Met, stamps.Moving[0] != 0, true
+					};
 					stamps.Values[0] = value;
 					stamps.Moving[0] = moving;
 					stamps.Met = met;
 				}
-				stamps.Values[0] += kept.Sum;
-				stamps.Moving[0] |= static_cast<uint8_t>(kept.Moving);
-				stamps.Met |= kept.Met;
-				stamps.Reading = kept.Component;
+				stamps.Values[0] += held.Sum;
+				stamps.Moving[0] |= static_cast<uint8_t>(held.Moving);
+				stamps.Met |= held.Met;
+				stamps.Reading = held.Component;
 			};
 
 			// Most families have no row in most worlds, and asking the store about
@@ -3570,8 +3611,65 @@ namespace engine::gui {
 			return core::Name(now.size() < last.size() ? "gui rebuilt by removal" : "gui rebuilt by motion");
 		}
 
-		// What layout reads of everything but the canvases.
-		uint64_t ScanLayoutSignature(Store &store, const CompileRequest &request) {
+		uint64_t SumLayoutNames(Store &store) {
+			uint64_t names = 0;
+			store.Each<const Element, const InstanceName>(
+				[&](Entity entity, const Element &, const InstanceName &label) {
+					if (SourceRow(store, entity)) return;
+					names += RowTerm(Fold(Fold(uint64_t{0}, entity), label.Value));
+				}
+			);
+			return names;
+		}
+
+		// One step of `ScanLayoutSignature`: what its rows add up to, and `ScanPass::Written`.
+		struct LayoutStep {
+			uint64_t (*Sum)(Store &);
+			std::optional<uint64_t> (*Written)(const Store &);
+		};
+		template <class T>
+		constexpr LayoutStep LAYOUT_ROWS{SumRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+
+		constexpr LayoutStep LAYOUT_STEPS[] = {
+			{SumLayoutNames, WrittenOf<Element, InstanceName, Hierarchy, PlayerGuiSource>},
+			LAYOUT_ROWS<Element>,
+			{SumLayoutLabels, WrittenOf<Label, Hierarchy, PlayerGuiSource>},
+			LAYOUT_ROWS<LabelPresentation>,
+			LAYOUT_ROWS<LabelShaping>,
+			LAYOUT_ROWS<LabelLocalizationArguments>,
+			LAYOUT_ROWS<LocalizationScope>,
+			LAYOUT_ROWS<BindingOutput>,
+			LAYOUT_ROWS<TextCompositionState>,
+			LAYOUT_ROWS<Scrolling>,
+			LAYOUT_ROWS<VirtualCollection>,
+			{SumLayoutAnchors, WrittenOf<VirtualAnchorState, Hierarchy, PlayerGuiSource>},
+			LAYOUT_ROWS<Layer>,
+			LAYOUT_ROWS<Surface>,
+			LAYOUT_ROWS<Billboard>,
+			LAYOUT_ROWS<Padding>,
+			LAYOUT_ROWS<ListLayout>,
+			LAYOUT_ROWS<GridLayout>,
+			LAYOUT_ROWS<TableLayout>,
+			LAYOUT_ROWS<PageLayout>,
+			LAYOUT_ROWS<PageMotion>,
+			LAYOUT_ROWS<ScrollMotion>,
+			{SumLayoutPresentation, WrittenOf<PresentationState, Hierarchy, PlayerGuiSource>},
+			LAYOUT_ROWS<AspectRatio>,
+			LAYOUT_ROWS<SizeLimits>,
+			LAYOUT_ROWS<TextSizeLimits>,
+			LAYOUT_ROWS<Scale>,
+			LAYOUT_ROWS<ElementModifiers>,
+			LAYOUT_ROWS<FlexItem>,
+		};
+
+		// What layout reads of everything but the canvases. A step of it is walked again
+		// when a row it reads was written, as in `ScanSignatures`.
+		uint64_t ScanLayoutSignature(
+			Store &store,
+			const CompileRequest &request,
+			detail::LayoutSums &kept,
+			Compiled::WorkCounters &work
+		) {
 			ENGINE_PROFILE_CAT("gui layout signature", engine::core::ProfileCategory::Interface);
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, request.Display.Width);
@@ -3595,42 +3693,19 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.PluginOverlays);
 			stamp = Fold(stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : uint64_t{0});
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
-			uint64_t names = 0;
-			store.Each<const Element, const InstanceName>(
-				[&](Entity entity, const Element &, const InstanceName &label) {
-					if (SourceRow(store, entity)) return;
-					names += RowTerm(Fold(Fold(uint64_t{0}, entity), label.Value));
+			if (kept.Store != store.Identity()) kept.Steps.clear();
+			kept.Store = store.Identity();
+			kept.Steps.resize(std::size(LAYOUT_STEPS));
+			for (size_t index = 0; index < std::size(LAYOUT_STEPS); index++) {
+				const LayoutStep &pass = LAYOUT_STEPS[index];
+				detail::LayoutSums::Step &step = kept.Steps[index];
+				const std::optional<uint64_t> written = pass.Written(store);
+				if (!written || !step.Known || step.Written != *written) {
+					step = {written.value_or(0), pass.Sum(store), written.has_value()};
+					work.LayoutPasses++;
 				}
-			);
-			stamp = Fold(stamp, names);
-			stamp = FoldRows<Element>(store, stamp);
-			stamp = FoldLayoutRows(store, stamp);
-			stamp = FoldRows<LabelPresentation>(store, stamp);
-			stamp = FoldRows<LabelShaping>(store, stamp);
-			stamp = FoldRows<LabelLocalizationArguments>(store, stamp);
-			stamp = FoldRows<LocalizationScope>(store, stamp);
-			stamp = FoldRows<BindingOutput>(store, stamp);
-			stamp = FoldRows<TextCompositionState>(store, stamp);
-			stamp = FoldRows<Scrolling>(store, stamp);
-			stamp = FoldRows<VirtualCollection>(store, stamp);
-			stamp = FoldLayoutVirtualAnchorRows(store, stamp);
-			stamp = FoldRows<Layer>(store, stamp);
-			stamp = FoldRows<Surface>(store, stamp);
-			stamp = FoldRows<Billboard>(store, stamp);
-			stamp = FoldRows<Padding>(store, stamp);
-			stamp = FoldRows<ListLayout>(store, stamp);
-			stamp = FoldRows<GridLayout>(store, stamp);
-			stamp = FoldRows<TableLayout>(store, stamp);
-			stamp = FoldRows<PageLayout>(store, stamp);
-			stamp = FoldRows<PageMotion>(store, stamp);
-			stamp = FoldRows<ScrollMotion>(store, stamp);
-			stamp = FoldLayoutPresentationRows(store, stamp);
-			stamp = FoldRows<AspectRatio>(store, stamp);
-			stamp = FoldRows<SizeLimits>(store, stamp);
-			stamp = FoldRows<TextSizeLimits>(store, stamp);
-			stamp = FoldRows<Scale>(store, stamp);
-			stamp = FoldRows<ElementModifiers>(store, stamp);
-			stamp = FoldRows<FlexItem>(store, stamp);
+				stamp = Fold(stamp, step.Sum);
+			}
 			if (LayoutMoving(store)) {
 				stamp = Fold(stamp, request.Seconds);
 			}
@@ -3820,7 +3895,7 @@ namespace engine::gui {
 		const bool onlyCanvases = Fresh && RestKnown && halves.Rest == Rest;
 		Rest = halves.Rest;
 		RestKnown = true;
-		if (!onlyCanvases) LayoutRest = ScanLayoutSignature(store, request);
+		if (!onlyCanvases) LayoutRest = ScanLayoutSignature(store, request, LayoutSteps, WorkDone);
 		const uint64_t layoutStamp = Fold(LayoutRest, halves.Canvases);
 
 		// --- the compile, which is what the scan exists to skip ---------------
@@ -3858,7 +3933,7 @@ namespace engine::gui {
 					AddCanvases(stamps);
 					WorkDone.CanvasRebuilds++;
 				} else {
-					ScanSignatures(stamps, request, Plan, WorkDone);
+					ScanSignatures(stamps, request, Plan, WorkDone, &CollectorSteps);
 				}
 				std::vector<uint8_t> changed(layers.size());
 				for (size_t index = 0; index < layers.size(); index++) {

@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.gui.compilecollectors")
@@ -217,6 +218,50 @@ TEST_CASE("only the collector that changed is walked again", "[gui][compile]") {
 	CHECK(side.List.Commands().CollectorRanges.size() >= SMALL.Screens);
 }
 
+TEST_CASE("a clock that ticks in one label has only the labels read again", "[gui][compile]") {
+	Side side("gui_collectors.clock");
+	Store &store = *side.World.Data;
+	REQUIRE(side.Rebuild());
+	const auto write = [&](std::string text) {
+		Label label = *store.Get<Label>(side.World.HudLabel);
+		label.Text = std::move(text);
+		store.Set(side.World.HudLabel, label);
+	};
+	const auto walked = [&](const auto &edit) {
+		const Compiled::WorkCounters before = side.List.Work();
+		edit();
+		side.Rebuild();
+		const Compiled::WorkCounters &after = side.List.Work();
+		return std::pair{
+			after.SignaturePasses - before.SignaturePasses, after.LayoutPasses - before.LayoutPasses
+		};
+	};
+	write("Coins 1");
+	side.Rebuild();
+	const auto still = walked([] {});
+	CHECK(still.second == 0);
+
+	// A colour is nothing to the layout, so its scan walks only what can be written unseen.
+	const auto colour = walked([&] {
+		Background background = *store.Get<Background>(side.World.HudLabel);
+		background.Transparency = 0.5f;
+		store.Set(side.World.HudLabel, background);
+	});
+	// The scans of the world, of the collectors and of the layout, a step more in each.
+	const auto clock = walked([&] { write("Coins 2"); });
+	CHECK(clock.first <= 2 * still.first + 2);
+	CHECK(clock.second <= colour.second + 1);
+
+	// A label that goes to another screen changes whose every row is.
+	const size_t before = side.List.Work().CollectorsWalked;
+	store.SetParent(side.World.HudLabel, side.World.Screens[1]);
+	REQUIRE(side.Rebuild());
+	CHECK(side.List.Work().CollectorsWalked == before + 2);
+	write("Coins 3");
+	REQUIRE(side.Rebuild());
+	CHECK(side.List.Work().CollectorsWalked == before + 3);
+}
+
 TEST_CASE("an eye that flies past signs has only their canvases read again", "[gui][compile]") {
 	Side side("gui_collectors.flight");
 	Store &store = *side.World.Data;
@@ -285,7 +330,8 @@ TEST_CASE("keeping unchanged collectors matches a compile from nothing", "[gui][
 		Edit(kept, kind, pick, value, step);
 		Edit(fresh, kind, pick, value, step);
 		kept.Rebuild();
-		fresh.List.Invalidate();
+		// Not `Invalidate`, which leaves the sums of the scans.
+		fresh.List = {};
 		fresh.Rebuild();
 		CheckSame(kept, fresh);
 	}
