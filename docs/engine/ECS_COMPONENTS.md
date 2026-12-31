@@ -60,10 +60,10 @@ state until v0.19.
 | `effects.FaceImages` | 608 | 8 | yes | . | . | . | yes | Per-world singleton of the quads made from every Decal and Texture, kept until the image, its part or its place changes. |
 | `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
 | `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
-| `effects.InterfaceParticles` | 680 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
+| `effects.InterfaceParticles` | 736 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
 | `effects.ParticleEmitter` | 1336 | 8 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
-| `effects.ParticleSystem` | 584 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
+| `effects.ParticleSystem` | 640 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.ProjectedDecal` | 152 | 4 | yes | . | . | . | . | A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows. |
 | `effects.RibbonBuffer` | 112 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
@@ -238,6 +238,7 @@ state until v0.19.
 | `scene.AuroraEffect` | 44 | 4 | yes | yes | . | . | . | On a child of `Lighting`: the curtains of aurora the sky pass draws behind the clouds, with brightness, cover, speed, seed and the colours of foot and top. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
 | `scene.AutomationState` | 200 | 8 | yes | . | . | . | yes | Resource: the emulated input a world's scripts asked for and have not been fed yet, and what it holds down. The host feeds it to its input adapter. Never saved or sent. |
+| `scene.AwaitsGround` | 0 | 1 | . | . | . | . | . | Tag on a body or character that is held, with `scene.Suspended`, because a planet beside it still waits for its map. Never sent. |
 | `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
 | `scene.BakedShader` | 4 | 4 | yes | . | . | . | . | Optional row on a `MaterialGraph`: the `.ashader` asset its used shaders were baked into. A client asks for the asset and installs its words where the text still matches, and compiles where it does not. |
 | `scene.BloomEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold and spread radius. |
@@ -255,6 +256,7 @@ state until v0.19.
 | `scene.Camera` | 80 | 8 | yes | . | . | . | . | The lens: its projection, how much it sees, near and far planes, and the tags it shows and hides. It deliberately holds no aspect ratio, because that is a fact about a window and not about the world; plain Camera instances are local to their viewer. |
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
 | `scene.CameraCharacterHold` | 88 | 8 | yes | yes | . | . | yes | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending. |
+| `scene.CameraGround` | 16 | 4 | yes | . | . | . | yes | On a camera a host has drawn: how much of the smooth ground its last picture shows, and whether that is all of it. Answers `Camera.GroundReady` and `Camera.GroundFineWithin`. Never saved or sent. |
 | `scene.CameraSubject` | 16 | 8 | yes | yes | . | . | . | The camera's follow target, chosen explicitly or automatically from the local player's Humanoid. Each camera keeps its own selection before and after becoming current. |
 | `scene.CarriedCamera` | 40 | 4 | . | . | . | . | yes | A camera carried in from another world that keeps its place behind its body until its own script moves it. |
 | `scene.CellActivities` | 104 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
@@ -317,6 +319,7 @@ state until v0.19.
 | `scene.FaceSpeech` | 40 | 8 | yes | . | . | . | . | The line a `FaceController` is saying: timed mouth shapes from a tick. |
 | `scene.FallHeight` | 4 | 4 | yes | yes | . | . | yes | Resource: the height below which moving bodies are removed and characters die. Set through the `workspace.FallenPartsDestroyHeight` property. |
 | `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
+| `scene.FarWoodsShown` | 32 | 8 | yes | . | . | . | yes | Resource: how the woods of round ground go on past the last tree that stands, from the layer of plants that reaches furthest. Never saved or sent. |
 | `scene.FittedShapes` | 352 | 8 | yes | . | . | . | yes | Resource: the baked collision geometry of each part that draws its mesh centred or stretched, placed the same way. Derived from the colliders, the parts and `CollisionShapes`. Never saved or sent. |
 | `scene.FogEffect` | 28 | 4 | yes | . | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour, the start and end distances of its linear fade, and the distance of the haze that can take its place. |
 | `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
@@ -405,7 +408,7 @@ state until v0.19.
 | `scene.PhysicsRootMember` | 8 | 8 | yes | yes | . | . | yes | The physics-enabled `ViewportFrame` an instance below it simulates in. Workspace's bodies never carry it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.Pivot` | 28 | 4 | yes | yes | . | . | . | The handle an instance is posed about, stored in its own frame and composed as `Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it. |
 | `scene.PlacementCut` | 4 | 4 | yes | . | . | . | yes | On something `CutTo` put elsewhere: how many times. A view that finds another count forgets where it drew the thing before, so motion blur and temporal passes see no jump. |
-| `scene.PlanetMaps` | 24 | 8 | yes | . | . | . | yes | Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its host, never saved or sent. |
+| `scene.PlanetMaps` | 80 | 8 | yes | . | . | . | yes | Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its host, never saved or sent. |
 | `scene.PlayerCameraSettings` | 12 | 4 | yes | yes | . | . | . | On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and whether shift lock is allowed. Stored only; the default camera script reads them. |
 | `scene.PlayerCharacters` | 80 | 8 | yes | yes | . | . | . | On a `Player`: the bounded roster of character models it keeps, the active one it possesses and the possession revision moves are stamped with. It backs `Player.Character` and the roster methods. |
 | `scene.PlayerIdentity` | 16 | 8 | yes | . | . | . | . | On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead of the instance name, and this player's own respawn delay. |
@@ -514,14 +517,15 @@ state until v0.19.
 | `scene.Tension` | 32 | 4 | yes | yes | . | . | . | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory. |
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
 | `scene.TerrainChunk` | 24 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
-| `scene.TerrainGathered` | 112 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
-| `scene.TerrainHeights` | 136 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
+| `scene.TerrainGathered` | 16 | 8 | yes | . | . | . | yes | Resource: what of the ground was edited, as one sorted volume and by place, kept in step with the regions and packs. Never saved or sent. |
+| `scene.TerrainHeights` | 160 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
 | `scene.TerrainIsland` | 52 | 4 | yes | yes | . | . | . | On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind of land and shore it has. |
-| `scene.TerrainLayer` | 100 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
+| `scene.TerrainLayer` | 132 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
+| `scene.TerrainPack` | 64 | 8 | yes | . | . | . | . | On a `TerrainPack`: the edited ground of one patch of a planet that nobody is near, 128 voxels a side, packed. Saved with the world and never sent. |
 | `scene.TerrainPad` | 44 | 4 | yes | . | yes | . | . | On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it. |
-| `scene.TerrainPlanet` | 56 | 4 | yes | . | . | . | . | On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map is made from. |
+| `scene.TerrainPlanet` | 60 | 4 | yes | . | . | . | . | On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map is made from. |
 | `scene.TerrainRegion` | 224 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the water painted in it. Everywhere else the ground is what the recipe makes. |
-| `scene.TerrainRivers` | 96 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
+| `scene.TerrainRivers` | 176 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TerrainRoad` | 48 | 8 | yes | . | . | . | . | On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
@@ -634,7 +638,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `vegetation.VegetationClearings` | 24 | 8 | yes | . | . | . | . | The spheres a layer's plants were removed from, by a harvest or an explosion. |
-| `vegetation.VegetationLayer` | 176 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
+| `vegetation.VegetationLayer` | 184 | 8 | yes | . | . | . | . | What grows on one painted mask: biome or species, seed, density, climate, season, wind and view distances. Every machine grows the plants from it. |
 | `vegetation.VegetationLog` | 32 | 8 | yes | . | . | . | yes | Per-world singleton: the last things that happened to layers, for script signals. Local derived state. |
 | `vegetation.VegetationOnlookers` | 24 | 8 | yes | . | . | . | yes | Per-world singleton an editor sets on a server it plays: the eyes outside the world that plants are drawn for. Local derived state. |
 | `vegetation.VegetationRow` | 16 | 8 | yes | . | . | . | yes | Marks an instance vegetation streaming made, and which layer it belongs to. Local derived state. |
@@ -647,7 +651,7 @@ state until v0.19.
 |---|---|---|---|---|---|---|---|---|
 | `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
 | `water.Shores` | 56 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
-| `water.State` | 224 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
+| `water.State` | 240 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
 
 ## `weather`
 
@@ -680,4 +684,4 @@ state until v0.19.
 
 ---
 
-576 components registered by the engine, 0 without a description.
+580 components registered by the engine, 0 without a description.

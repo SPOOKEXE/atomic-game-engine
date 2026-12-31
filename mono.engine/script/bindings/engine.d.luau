@@ -782,6 +782,12 @@ declare extern type OriginMovedSignal with
 	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
 end
 
+-- `Terrain.RegionChanged`, called with the key of the region.
+declare extern type TerrainRegionSignal with
+	function Connect(self, handler: (key: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (key: string) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellSuspended`, called with the cell.
 declare extern type CellSignal with
 	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
@@ -3603,6 +3609,10 @@ declare extern type Camera extends PVInstance with
 	CameraType: Enum_CameraType
 	FarPlaneZ: number
 	FieldOfView: number
+	read GroundChunks: number
+	read GroundChunksWaiting: number
+	read GroundFineWithin: number
+	read GroundReady: boolean
 	read HideTags: string
 	write HideTags: string?
 	ImageHeight: number
@@ -6204,6 +6214,7 @@ declare extern type VegetationLayer extends Instance with
 	Fertility: number
 	FertilityVariation: number
 	GroundDistance: number
+	Invented: number
 	LapseRate: number
 	LushColor: Color3
 	read Mask: string
@@ -6214,6 +6225,7 @@ declare extern type VegetationLayer extends Instance with
 	Season: number
 	Seed: number
 	Species: string
+	Strangeness: number
 	Temperature: number
 	TemperatureVariation: number
 	TrailSeconds: number
@@ -6611,9 +6623,16 @@ declare extern type Terrain extends Instance with
 	function PaintBall(self, centre: Vector3, radius: number, layer: number?): boolean
 	function Clear(self): boolean
 	-- Metres to the ground, negative inside it.
-	function GetDistance(self, position: Vector3): number
+	function GetDistance(self, position: Vector3): number?
 	-- Where a line as long as `direction` meets the ground, with no chunk needed.
 	function FindGround(self, origin: Vector3, direction: Vector3): Vector3?
+	-- The keys of all regions that were edited, each 32 voxels a side. Server only.
+	function GetEditedRegions(self): { string }
+	-- The edits of a region to keep somewhere, or nil where there are none.
+	function ReadRegion(self, key: string): buffer?
+	-- Puts them back, or takes them away for an empty buffer. Raises for damaged bytes.
+	function WriteRegion(self, key: string, data: buffer): ()
+	RegionChanged: TerrainRegionSignal
 	-- float32 metres over Y zero, `spacing` apart along X, then row after row along Z: the ground with its rivers, roads and pads, without what was dug or filled.
 	function ReadHeights(self, corner: Vector3, spacing: number, columns: number, rows: number): buffer
 	-- Metres from the edge of the nearest river or pond, below zero in it and 6 further off.
@@ -6792,6 +6811,7 @@ end
 
 declare extern type TerrainPlanet extends Instance with
 	Age: number
+	Craters: number
 	Gravity: number
 	HasAir: boolean
 	HasSea: boolean
@@ -6811,9 +6831,14 @@ declare extern type TerrainPlanet extends Instance with
 	function PointAt(self, latitude: number, longitude: number, altitude: number?): Vector3
 	-- Nil while its `Map` is not loaded.
 	function GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: number, Rock: number }?
+	-- The biomes of the ground there by name, whose shares add up to one. Nil likewise.
+	function GetBiomeAt(self, position: Vector3): { [string]: number }?
 end
 
 declare extern type TerrainRegion extends Instance with
+end
+
+declare extern type TerrainPack extends Instance with
 end
 
 declare extern type TerrainLayer extends Instance with
@@ -6827,13 +6852,21 @@ declare extern type TerrainLayer extends Instance with
 	read MaterialId: string
 	write MaterialId: string?
 	MaximumHeight: number
+	MaximumMoisture: number
+	MaximumRock: number
 	MaximumSlope: number
+	MaximumTemperature: number
 	MinimumHeight: number
+	MinimumMoisture: number
+	MinimumRock: number
 	MinimumSlope: number
+	MinimumTemperature: number
+	MoistureBlend: number
 	NearWater: number
 	PatchSize: number
 	Roughness: number
 	SlopeBlend: number
+	TemperatureBlend: number
 	TileSize: number
 	TurfColor: Color3
 	TurfFrom: number
@@ -7471,8 +7504,8 @@ export type VegetationPlant = { Layer: Instance, Species: string, Position: Vect
 export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
 	WaterDistance: number }
 export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
-export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, Trees: number, GroundPlants: number,
-	Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
+export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, NearestMissing: number, Trees: number,
+	GroundPlants: number, Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
 	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
 
 -- Node graphs a script builds, runs and draws. The service works on handles;

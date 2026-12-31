@@ -3292,6 +3292,10 @@ declare interface Camera extends PVInstance {
 	CameraType: Enum.CameraType;
 	FarPlaneZ: number;
 	FieldOfView: number;
+	readonly GroundChunks: number;
+	readonly GroundChunksWaiting: number;
+	readonly GroundFineWithin: number;
+	readonly GroundReady: boolean;
 	HideTags: string;
 	ImageHeight: number;
 	ImageWidth: number;
@@ -5776,6 +5780,7 @@ declare interface VegetationLayer extends Instance {
 	Fertility: number;
 	FertilityVariation: number;
 	GroundDistance: number;
+	Invented: number;
 	LapseRate: number;
 	LushColor: Color3;
 	Mask: string;
@@ -5785,6 +5790,7 @@ declare interface VegetationLayer extends Instance {
 	Season: number;
 	Seed: number;
 	Species: string;
+	Strangeness: number;
 	Temperature: number;
 	TemperatureVariation: number;
 	TrailSeconds: number;
@@ -6140,9 +6146,16 @@ declare interface Terrain extends Instance {
 	PaintBall(centre: Vector3, radius: number, layer?: number): boolean;
 	Clear(): boolean;
 	// Metres to the ground, negative inside it.
-	GetDistance(position: Vector3): number;
+	GetDistance(position: Vector3): number | null;
 	// Where a line as long as `direction` meets the ground, with no chunk needed.
 	FindGround(origin: Vector3, direction: Vector3): Vector3 | null;
+	// The keys of all regions that were edited, each 32 voxels a side. Server only.
+	GetEditedRegions(): string[];
+	// The edits of a region to keep somewhere, or null where there are none.
+	ReadRegion(key: string): ArrayBuffer | null;
+	// Puts them back, or takes them away for an empty buffer. Raises for damaged bytes.
+	WriteRegion(key: string, data: ArrayBuffer): void;
+	readonly RegionChanged: TerrainRegionSignal;
 	// float32 metres over Y zero, `spacing` apart along X, then row after row along Z: the ground with its rivers, roads and pads, without what was dug or filled.
 	ReadHeights(corner: Vector3, spacing: number, columns: number, rows: number): ArrayBuffer;
 	// Metres from the edge of the nearest river or pond, below zero in it and 6 further off.
@@ -6317,6 +6330,7 @@ declare interface TerrainRoad extends Instance {
 
 declare interface TerrainPlanet extends Instance {
 	Age: number;
+	Craters: number;
 	Gravity: number;
 	HasAir: boolean;
 	HasSea: boolean;
@@ -6335,9 +6349,14 @@ declare interface TerrainPlanet extends Instance {
 	PointAt(latitude: number, longitude: number, altitude?: number): Vector3;
 	// Null while its `Map` is not loaded.
 	GetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: number } | null;
+	// The biomes of the ground there by name, whose shares add up to one. Null likewise.
+	GetBiomeAt(position: Vector3): Record<string, number> | null;
 }
 
 declare interface TerrainRegion extends Instance {
+}
+
+declare interface TerrainPack extends Instance {
 }
 
 declare interface TerrainLayer extends Instance {
@@ -6350,13 +6369,21 @@ declare interface TerrainLayer extends Instance {
 	Index: number;
 	MaterialId: string;
 	MaximumHeight: number;
+	MaximumMoisture: number;
+	MaximumRock: number;
 	MaximumSlope: number;
+	MaximumTemperature: number;
 	MinimumHeight: number;
+	MinimumMoisture: number;
+	MinimumRock: number;
 	MinimumSlope: number;
+	MinimumTemperature: number;
+	MoistureBlend: number;
 	NearWater: number;
 	PatchSize: number;
 	Roughness: number;
 	SlopeBlend: number;
+	TemperatureBlend: number;
 	TileSize: number;
 	TurfColor: Color3;
 	TurfFrom: number;
@@ -6972,8 +6999,8 @@ interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3;
 interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
 	WaterDistance: number; }
 interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
-interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; Trees: number; GroundPlants: number;
-	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; NearestMissing: number; Trees: number;
+	GroundPlants: number; Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
 	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
 
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
@@ -7756,6 +7783,11 @@ declare interface CellRevisionSignal {
 declare interface OriginMovedSignal {
 	Connect(handler: (shift: Vector3) => void): RBXScriptConnection;
 	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
+}
+
+declare interface TerrainRegionSignal {
+	Connect(handler: (key: string) => void): RBXScriptConnection;
+	Once(handler: (key: string) => void): RBXScriptConnection;
 }
 
 declare interface CellSignal {

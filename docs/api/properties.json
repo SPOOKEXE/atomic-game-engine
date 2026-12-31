@@ -711,6 +711,22 @@
 					"description": "Vertical view angle, in degrees. Perspective cameras only.",
 					"default": "69.90085"
 				},
+				"GroundChunks": {
+					"description": "Chunks of smooth ground in the last picture.",
+					"default": "0"
+				},
+				"GroundChunksWaiting": {
+					"description": "Chunks of smooth ground still on their way when the last picture was drawn.",
+					"default": "0"
+				},
+				"GroundFineWithin": {
+					"description": "Metres round the camera within which the smooth ground in its last picture is as fine as it gets. Reaches 200 on a planet well before `GroundReady`.",
+					"default": "0"
+				},
+				"GroundReady": {
+					"description": "Whether all smooth ground in the last picture was there, as fine as the camera asks for.",
+					"default": "false"
+				},
 				"HideTags": {
 					"description": "Tags this camera leaves out, separated by commas; they win over ShowTags."
 				},
@@ -3247,7 +3263,8 @@
 					"default": "0"
 				},
 				"RenderingProfile": {
-					"description": "Frame this world is drawn with, such as RayTracedQuality; WorldSetting uses the world's own. The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes first."
+					"description": "Frame this world is drawn with, such as RayTracedQuality; WorldSetting uses the world's own. The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes first.",
+					"default": "WorldSetting"
 				},
 				"ScreenSpaceReflections": {
 					"description": "Screen-space reflection quality: Off, Half or Full.",
@@ -6724,20 +6741,48 @@
 					"description": "Published material whose maps cover it; empty for a plain colour."
 				},
 				"MaximumHeight": {
-					"description": "Highest ground it grows on, in metres above the world's zero.",
+					"description": "Highest ground it grows on, in metres above the world's zero or a planet's Radius.",
 					"default": "1e+06"
+				},
+				"MaximumMoisture": {
+					"description": "Wettest ground of a planet it grows on: 0 is a desert, 1 a rain forest. Flat ground has no climate.",
+					"default": "1"
+				},
+				"MaximumRock": {
+					"description": "Hardest rock of a planet it lies on, 0 to 1. It fades out over a fifth. Not for flat ground.",
+					"default": "1"
 				},
 				"MaximumSlope": {
 					"description": "Steepest ground it grows on, in degrees from level; past 90 is an overhang.",
 					"default": "90"
 				},
+				"MaximumTemperature": {
+					"description": "Warmest ground of a planet it grows on, in mean degrees Celsius. Flat ground has no climate.",
+					"default": "1000"
+				},
 				"MinimumHeight": {
-					"description": "Lowest ground it grows on, in metres above the world's zero.",
+					"description": "Lowest ground it grows on, in metres above the world's zero or a planet's Radius.",
 					"default": "-1e+06"
+				},
+				"MinimumMoisture": {
+					"description": "Driest ground of a planet it grows on: 0 is a desert, 1 a rain forest. Flat ground has no climate.",
+					"default": "0"
+				},
+				"MinimumRock": {
+					"description": "Softest rock of a planet it lies on, 0 to 1. It fades out over a fifth. Not for flat ground.",
+					"default": "0"
 				},
 				"MinimumSlope": {
 					"description": "Flattest ground it grows on, in degrees from level.",
 					"default": "0"
+				},
+				"MinimumTemperature": {
+					"description": "Coldest ground of a planet it grows on, in mean degrees Celsius. Flat ground has no climate.",
+					"default": "-1000"
+				},
+				"MoistureBlend": {
+					"description": "How much moisture it takes to fade out at the ends of its range.",
+					"default": "0.15"
 				},
 				"NearWater": {
 					"description": "Metres from the edge of a river or pond of the ground that it covers, with the bed; 0 is everywhere.",
@@ -6753,6 +6798,10 @@
 				},
 				"SlopeBlend": {
 					"description": "Degrees over which it fades out at the ends of its slopes.",
+					"default": "6"
+				},
+				"TemperatureBlend": {
+					"description": "Degrees over which it fades out at the ends of its temperatures.",
 					"default": "6"
 				},
 				"TileSize": {
@@ -6780,6 +6829,9 @@
 					"default": "0"
 				}
 			}
+		},
+		"TerrainPack": {
+			"properties": {}
 		},
 		"TerrainPad": {
 			"properties": {
@@ -6823,6 +6875,10 @@
 					"description": "For how many million years a bake moves its plates.",
 					"default": "250"
 				},
+				"Craters": {
+					"description": "How thick craters lie on a body without a map, 0 to 1. With any it is the ground of a moon, and a small body is a lump and no ball.",
+					"default": "0"
+				},
 				"Gravity": {
 					"description": "Its pull at Radius in metres per second squared. Falls with the square of the distance.",
 					"default": "9.81"
@@ -6832,7 +6888,7 @@
 					"default": "true"
 				},
 				"HasSea": {
-					"description": "Whether it has a sea and lakes.",
+					"description": "Whether it has a sea at `SeaLevel`. Lakes and rivers come with the `Map`.",
 					"default": "true"
 				},
 				"LandShare": {
@@ -7957,7 +8013,7 @@
 					"default": "1"
 				},
 				"Biome": {
-					"description": "The built-in set of species it grows. Empty is Temperate Forest."
+					"description": "The built-in set of species it grows. Empty is Temperate Forest. Planet grows every biome of a planet where the planet has it."
 				},
 				"Clearings": {
 					"description": "The places plants were taken from, as [[x,y,z,radius],...]. VegetationService writes it."
@@ -8010,6 +8066,10 @@
 					"description": "How far from a viewer grass and flowers are grown, in metres.",
 					"default": "56"
 				},
+				"Invented": {
+					"description": "How much of a biome's wood is of species that are made up for this world, 0 to 1. They come from the planet's Seed, on flat ground from the layer's.",
+					"default": "0"
+				},
 				"LapseRate": {
 					"description": "Degrees Celsius lost for each 100 metres climbed.",
 					"default": "0.65"
@@ -8042,7 +8102,11 @@
 					"default": "1"
 				},
 				"Species": {
-					"description": "Species names separated by commas, grown in place of the biome's."
+					"description": "Species names separated by commas, grown in place of the biome's. On a planet each biome may have a list: Savanna: Acacia, Sedge; Desert: Agave."
+				},
+				"Strangeness": {
+					"description": "How far invented species may be from those of Earth, 0 to 1. At 1 leaves have any colour.",
+					"default": "0"
 				},
 				"Temperature": {
 					"description": "Temperature of level ground at height zero, in degrees Celsius.",

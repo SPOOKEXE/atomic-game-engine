@@ -539,6 +539,10 @@
 				{"kind":"property","name":"CameraType","type":"Enum.CameraType","writable":true,"valueType":"Enum.CameraType","storage":"computed"},
 				{"kind":"property","name":"FarPlaneZ","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"FieldOfView","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"GroundChunks","type":"number","writable":false,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"GroundChunksWaiting","type":"number","writable":false,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"GroundFineWithin","type":"number","writable":false,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"GroundReady","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"HideTags","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"ImageHeight","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"ImageWidth","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -3814,6 +3818,7 @@
 				{"kind":"property","name":"Fertility","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"FertilityVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"GroundDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Invented","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LapseRate","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LushColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Mask","type":"string","writable":true,"valueType":"Name","storage":"field"},
@@ -3823,6 +3828,7 @@
 				{"kind":"property","name":"Season","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Species","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Strangeness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Temperature","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TemperatureVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TrailSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -4260,12 +4266,15 @@
 				{"kind":"method","name":"FindGround","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"Vector3?"},
 				{"kind":"method","name":"FlattenBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
 				{"kind":"property","name":"Generator","type":"string","writable":true,"valueType":"Name","storage":"field"},
-				{"kind":"method","name":"GetDistance","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
+				{"kind":"method","name":"GetDistance","parameters":[{"name":"position","type":"Vector3"}],"returns":"number?"},
+				{"kind":"method","name":"GetEditedRegions","parameters":[],"returns":"{string}"},
 				{"kind":"property","name":"Horizon","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"method","name":"PaintBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"ReadHeights","parameters":[{"name":"corner","type":"Vector3"},{"name":"spacing","type":"number"},{"name":"columns","type":"number"},{"name":"rows","type":"number"}],"returns":"buffer"},
+				{"kind":"method","name":"ReadRegion","parameters":[{"name":"key","type":"string"}],"returns":"buffer?"},
 				{"kind":"method","name":"ReadWater","parameters":[{"name":"corner","type":"Vector3"},{"name":"spacing","type":"number"},{"name":"columns","type":"number"},{"name":"rows","type":"number"}],"returns":"buffer"},
+				{"kind":"event","name":"RegionChanged","type":"TerrainRegionSignal","parameters":[{"name":"key","type":"string"}]},
 				{"kind":"property","name":"RiverCatchment","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int64","storage":"field"},
 				{"kind":"property","name":"Smooth","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
@@ -4273,7 +4282,8 @@
 				{"kind":"property","name":"SurfaceMaskNames","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"VerticalExtent","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"computed"},
-				{"kind":"property","name":"VoxelSize","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"VoxelSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"WriteRegion","parameters":[{"name":"key","type":"string"},{"name":"data","type":"buffer"}],"returns":"()"}
 			]
 		},
 		{
@@ -4494,7 +4504,9 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"Age","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Craters","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"GetAltitudeAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
+				{"kind":"method","name":"GetBiomeAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"{ [string]: number }?"},
 				{"kind":"method","name":"GetClimateAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"{ Moisture: number, Rock: number, Temperature: number }?"},
 				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"HasAir","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
@@ -4518,6 +4530,12 @@
 			"members": []
 		},
 		{
+			"name": "TerrainPack",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": []
+		},
+		{
 			"name": "TerrainLayer",
 			"superclass": "Instance",
 			"tags": [],
@@ -4531,13 +4549,21 @@
 				{"kind":"property","name":"Index","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"MaterialId","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaximumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaximumMoisture","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaximumRock","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaximumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaximumTemperature","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MinimumMoisture","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MinimumRock","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MinimumTemperature","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MoistureBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"NearWater","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PatchSize","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TemperatureBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TurfColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"TurfFrom","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -5818,6 +5844,14 @@
 				{"kind":"method","name":"TeleportToSpawnByName","parameters":[{"name":"place","type":"string"},{"name":"spawnName","type":"string"},{"name":"player","type":"Instance?"},{"name":"data","type":"any?"},{"name":"loadingGui","type":"Instance?"}],"returns":"()"}
 			],
 			"tags": ["Service"]
+		},
+		{
+			"name": "TerrainRegionSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(key: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(key: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "TouchLongPressSignal",
@@ -10597,6 +10631,7 @@
 				{"name":"GrowMilliseconds","type":"number"},
 				{"name":"Individuals","type":"number"},
 				{"name":"MeshBytes","type":"number"},
+				{"name":"NearestMissing","type":"number"},
 				{"name":"PlaceMilliseconds","type":"number"},
 				{"name":"PlantBytes","type":"number"},
 				{"name":"Tiles","type":"number"},
