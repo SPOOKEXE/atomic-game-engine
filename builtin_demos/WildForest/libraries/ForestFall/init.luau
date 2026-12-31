@@ -357,7 +357,7 @@ local function risen(x: number, z: number): (number, number)
 end
 
 -- The heaps of rubble under the stones of the pool, whose bed lies far below them. A stone sinks into its heap by two fifths,
--- and the heap stays under the water.
+-- and the heap stays under the water. Its sides are steep, or the bed would shine through where the pool is deep and dark.
 local HEAPS = {} :: { { X: number, Z: number, Top: number, Flat: number } }
 for _, stone in STONES do
 	local size = PIECES[stone[1]].Size * stone[6]
@@ -369,7 +369,7 @@ local function heaped(x: number, z: number): number
 	local height = -math.huge
 	for _, heap in HEAPS do
 		local away = math.sqrt((x - heap.X) ^ 2 + (z - heap.Z) ^ 2)
-		height = math.max(height, heap.Top - 0.9 * math.max(away - heap.Flat, 0))
+		height = math.max(height, heap.Top - 2.5 * math.max(away - heap.Flat, 0))
 	end
 	return height
 end
