@@ -84,7 +84,7 @@ Times are ms a frame on the frame thread of the optimised client, before and aft
 - [x] **F3** Strands: no lever found. Solving the sets side by side took 0.63 and not 0.55, so it was taken out.
 - [x] **F4** Meshes sent again: those that moved are written into the mesh table side by side (26d84d751). `editable meshes` 5.2 to 3.5 in ClothBench, for about 5 ms of worker time. Splitting `mesh deform poll` gained nothing.
 - [_] **F5** `soft body solve` waits for one item, the trampoline. An eight wide form of two of its loops may save 0.5 ms (estimate), and needs code chosen by the kind of processor.
-- [_] **F6** `mesh deform record` and `device cloth`: SDL sets a barrier for every buffer that a pass binds, also when it is read before and after. A patch exists and saves 0.4 to 1.0 ms; it is not landed, since all that includes SDL compiles again.
+- [x] **F6** `mesh deform record` and `device cloth`: SDL sets a barrier for every buffer that a pass binds, also when it is read before and after. A patch leaves those out and saves 0.4 to 1.0 ms of these bars, but four rounds in turns of ClothBench and of SurvivalIsles show no frame that is shorter, so it was not landed.
 - [_] **F7** `editable mesh convert`, 0.9 ms: it is the Ladder of ClothBench, 12,600 vertices whose tint shows the stress and changes in each tick. Colours decide the runs a mesh is drawn in, so it is never a patch of vertices. Patching colours alone would leave the rays with old runs, and rounding the tint changes the picture a little. Not built.
 - [_] **F8** Recording the deform passes on a worker with its own command buffer: 2 to 4 ms of the frame thread in ClothBench (estimate).
 
@@ -154,4 +154,4 @@ Counted with 20,366 still parts, 60 bodies that move and 200 that sleep, on a cl
 - [x] **K4** Read by the code and counted: a new `Color` builds no geometry for the rays anew, mirrors, water and trampled plants start on no property, and a property of a light touches the lamps only.
 - [x] **K11** The server keeps the bytes it signed and signs only the rows that differ: 600 to 100 us a tick with 23,842 still entities (one run after). It still reads the rows of `Transform` each tick, for about 20 places hand it out to be written.
 - [_] **K12** The draw list and the mesh of a whole `ScreenGui` are built again for a new `Name` or another look, and not one byte of the mesh may differ.
-- [_] **K13** `Anchored = true` fires no `.Changed` on the server, and clients are never told of `Anchored`. Older than this work.
+- [x] **K13** `Anchored` fired no `.Changed` when a part was fixed, and none at all on clients, for it shows whether a component is there and only written ones were listened to. Told once a change now, on both sides, and `Mass` with it (d6c63c0b4).
