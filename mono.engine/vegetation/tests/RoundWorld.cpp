@@ -1147,7 +1147,7 @@ TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says
 				++band->Under;
 				band->Leaves = band->Leaves + SeenLeaves(species.Recipes[top->Species]) * top->Tint;
 				band->Steep =
-					band->Steep + LeavesFromAfar(*far, land, here, height, scene::FarWoods::PAGES - 1);
+					band->Steep + LeavesFromAfar(*far, land, here, height, scene::FarWoods::PAGES - 2);
 				band->All = band->All + LeavesFromAfar(*far, land, here, height, 1);
 			}
 	}
@@ -1751,7 +1751,7 @@ TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to wh
 	ice[size_t(scene::PlanetBiome::Ice)] = 1.0f;
 	for (const Stratum stratum : {Stratum::Understory, Stratum::Ground})
 		for (const float warmth : {-40.0f, -18.0f, -5.0f}) {
-			const LowStand told = low.At(stratum, ice, {warmth, 0.5f, 0.5f});
+			const LowStand told = low.At(stratum, ice, {warmth, 0.5f, 0.5f}, 100.0f);
 			CHECK(told.Cover == 0.0f);
 			CHECK(told.Hides == 0.0f);
 		}
@@ -1762,18 +1762,24 @@ TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to wh
 		// Crowns of the next square would hang in at the rim.
 		const int rim = cover ? 1 : 10;
 		const auto demands = DemandOf(species.Recipes, settings.Density, cover);
-		std::array<Seen, scene::PLANET_BIOMES> biomes{};
-		for (uint64_t draw = 0; draw < 40000; ++draw) {
+		// Ground cover also at the edge of the water, where only reeds and sedge stand.
+		constexpr size_t EDGE = scene::PLANET_BIOMES;
+		std::array<Seen, EDGE + 1> biomes{};
+		for (uint64_t draw = 0; draw < 200000; ++draw) {
 			const auto axis = [&](uint64_t which) {
 				return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
 			};
 			const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
 			const double high = land.HeightAt(way);
-			if (high < 4.0) continue;
+			const bool wet = high < 4.0;
+			if (wet && (!cover || std::abs(high) > 0.35)) continue;
 			const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
 			const size_t biome = size_t(std::ranges::max_element(shares) - shares.begin());
-			Seen &seen = biomes[biome];
-			if (shares[biome] < 0.6f || seen.Places >= places) continue;
+			Seen &seen = biomes[wet ? EDGE : biome];
+			if (seen.Places >= places ||
+				(wet ? low.At(stratum, shares, land.ClimateAt(way, high), 0.2f).Hides < 0.05f
+					 : shares[biome] < 0.6f))
+				continue;
 			++seen.Places;
 			const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
 			const double side = double(cells.Side({}) >> squares);
@@ -1827,12 +1833,14 @@ TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to wh
 					};
 					const scene::PlanetBiomeShares there = scene::PlanetBiomesAt(land, here, height);
 					const double sand = there[size_t(scene::PlanetBiome::Desert)] * (1.0 - thicket(0.125));
-					const LowStand told = low.At(stratum, there, land.ClimateAt(here, height));
+					const float water = scene::PlanetOverWaterAt(land, here, height);
+					const float strand = woods.StrandAt(there, foot, water);
+					if (wet && std::abs(water) > 0.4f) continue;
+					const LowStand told = low.At(stratum, there, land.ClimateAt(here, height), water);
 					const double group =
-						woods.StrandAt(there, foot, scene::PlanetOverWaterAt(land, here, height)) *
-						(cover ? 1.0 - 0.88 * sand
-							   : (0.1 + 0.9 * thicket(1.0)) / 0.55 * (1.0 - sand) *
-									 (1.0 - told.Bushes + told.Bushes * thicket(12.0) / 0.5));
+						strand * (cover ? 1.0 - 0.88 * sand
+										: (0.1 + 0.9 * thicket(1.0)) / 0.55 * (1.0 - sand) *
+											  (1.0 - told.Bushes + told.Bushes * thicket(12.0) / 0.5));
 					// Fewer tufts lie less over each other.
 					const double stood = cover ? 1.0 - std::pow(1.0 - told.Cover, group) : told.Cover * group;
 					++seen.Points;
@@ -1845,10 +1853,11 @@ TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to wh
 			if (seen.Places < places || seen.Points < 1000.0) continue;
 			const double stands = seen.Under / seen.Points, told = seen.Told / seen.Points;
 			INFO(
-				scene::PlanetBiomeTable()[biome].Name << (cover ? ", ground cover: " : ", shrubs: ") << stands
-													  << " of the ground, told " << told
+				(biome == EDGE ? "Water's edge" : scene::PlanetBiomeTable()[biome].Name)
+				<< (cover ? ", ground cover: " : ", shrubs: ") << stands << " of the ground, told " << told
 			);
 			CHECK(std::abs(stands - told) < 0.05);
 		}
+		if (cover) CHECK(biomes[EDGE].Places == places);
 	}
 }

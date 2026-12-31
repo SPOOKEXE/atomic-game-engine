@@ -1,5 +1,7 @@
 #include "LowPlants.hpp"
 
+#include "ClimateRules.hpp"
+
 #include <engine/scene/planets/FarWoods.hpp>
 #include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Growth.hpp>
@@ -101,13 +103,16 @@ namespace engine::vegetation {
 	}
 
 	LowStand LowPlants::At(
-		Stratum stratum, const scene::PlanetBiomeShares &shares, const scene::PlanetClimate &climate
+		Stratum stratum,
+		const scene::PlanetBiomeShares &shares,
+		const scene::PlanetClimate &climate,
+		float water
 	) const {
 		ClimateSample sample;
 		sample.Temperature = climate.Temperature;
-		sample.Moisture = climate.Moisture;
+		sample.Moisture = MoistureBy(water, climate.Moisture);
 		sample.Fertility = std::clamp(Settings.Climate.Fertility - (climate.Rock - 0.5f) * 0.3f, 0.0f, 1.0f);
-		sample.WaterDistance = 100.0f;
+		sample.WaterDistance = water;
 		const core::Color3 ground = GroundColour(Settings.Palette, sample, 1.0f, 0.0f);
 		const auto layer = static_cast<size_t>(stratum);
 		const scene::PlanetBiomeShares mine =
@@ -126,10 +131,10 @@ namespace engine::vegetation {
 				if ((kind.Biomes >> biome & 1) != 0) share += mine[biome];
 			if (share <= 0.0f) continue;
 			const SpeciesRecipe &recipe = *kind.Recipe;
-			const float health = Suitability(recipe.Light, 1.0f) *
+			const float health = Suitability(recipe.Light, 1.0f) * Suitability(recipe.WaterDistance, water) *
 								 Suitability(recipe.Fertility, sample.Fertility) *
 								 (0.25f + 0.75f * Suitability(recipe.Temperature, climate.Temperature) *
-											  Suitability(recipe.Moisture, climate.Moisture));
+											  Suitability(recipe.Moisture, sample.Moisture));
 			const float weight =
 				share * health * recipe.Abundance * (1.0f - (1.0f - PATCHES) * recipe.PatchStrength);
 			if (weight <= 0.0f) continue;

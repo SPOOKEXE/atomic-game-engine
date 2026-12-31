@@ -234,6 +234,7 @@ void main() {
 				{90, 110, 60, 30},
 				{part(told.Desert), part(told.Beach), part(told.Bushes), 0},
 				{128, 128, 128, 255},
+				{90, 110, 60, part(told.Grass)},
 			}};
 			for (const std::array<uint8_t, 4> &texel : texels)
 				pages.insert(pages.end(), FarWoods::PAGE, texel);

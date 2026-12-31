@@ -48,6 +48,9 @@ guide for someone using it.
 - Trees of one kind stand in groves on a planet. `scene::GroveAt` and `scene::GroveShare` say which kinds a place
   has, by the order of `GrovePlaceOf`. The table of `MakeFarWoods` and `terrain-woods.glsl` go by the same three, so a
   grove keeps its colour where the last tree ends. Change them together.
+- `LowPlants` tells grass and shrubs from afar by the same rules as `Placement.cpp`, the damp soil by the water
+  (`MoistureBy`) included. What stands only within a metre of the water has a page of its own in the table, for its
+  rows are 14 m apart.
 - `MakeFarWoods` takes some 50 ms for each planet. A worker makes the tables of all of them at once and no
   tick may make one. Each body is drawn by its own table, or without woods until that is there.
 - A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much

@@ -33,7 +33,7 @@ const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`
 const float SHRUB_TALLEST = 5.0, SHRUB_WIDEST = 8.0, GRASS_TALLEST = 2.0;
 const vec3 WOOD_TEXELS = vec3(64.0, 32.0, 8.0);
 // How many pages it has, and how many of them are the kinds of trees. After those come the low plants.
-const float WOOD_KINDS = 6.0, WOOD_PAGES = 8.0 + WOOD_KINDS, WOOD_LOW = 2.0 + WOOD_KINDS;
+const float WOOD_KINDS = 6.0, WOOD_PAGES = 9.0 + WOOD_KINDS, WOOD_LOW = 2.0 + WOOD_KINDS;
 // The top of a giant, by the height of its wood.
 const float WOOD_GIANT = 1.25;
 

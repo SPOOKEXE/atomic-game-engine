@@ -550,11 +550,9 @@ namespace engine::vegetation {
 			const float sunny = SunnyOf(site);
 			sample.Temperature = site.Climate.Temperature + sunny * SUN_WARMS;
 			sample.WaterDistance = std::clamp(site.OverWater, -10000.0f, 10000.0f);
-			float moisture = site.Climate.Moisture - sunny * SUN_DRIES - steep * STEEP_DRIES +
-							 site.Hollow * GATHERED_WATER;
-			const float shore = std::clamp(1.0f - sample.WaterDistance * (1.0f / SHORE), 0.0f, 1.0f);
-			moisture = moisture + (1.0f - moisture) * shore * shore;
-			sample.Moisture = std::clamp(moisture, 0.0f, 1.0f);
+			const float moisture = site.Climate.Moisture - sunny * SUN_DRIES - steep * STEEP_DRIES +
+								   site.Hollow * GATHERED_WATER;
+			sample.Moisture = MoistureBy(sample.WaterDistance, moisture);
 			sample.Fertility = std::clamp(
 				settings.Climate.Fertility +
 					std::clamp(soil * 1.7f, -1.0f, 1.0f) * settings.Climate.FertilityVariation -

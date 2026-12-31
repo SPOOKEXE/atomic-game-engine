@@ -48,14 +48,16 @@ namespace engine::vegetation {
 		);
 
 		// The shrubs of a place, or its ground cover, out of the shade of trees, where nothing was painted
-		// and the land is even and dry.
+		// and the land is even.
 		//
 		// @param stratum `Stratum::Understory` or `Stratum::Ground`.
+		// @param water   Metres over the water.
 		// @threadsafe
 		LowStand
 		At(Stratum stratum,
 		   const scene::PlanetBiomeShares &shares,
-		   const scene::PlanetClimate &climate) const;
+		   const scene::PlanetClimate &climate,
+		   float water) const;
 
 	  private:
 		// What of a species is the same in every climate.

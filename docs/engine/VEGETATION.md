@@ -270,6 +270,29 @@ What differs from flat ground:
   may take in three biomes. The trees of a biome have 11 between them, no species fewer than 3 or more
   than 6. A shrub has 2.
 
+### From afar
+
+Where the last plant of a layer ends, the ground of the planet draws on what stands there. Nothing has to be
+switched on, and a flat world does not have it: there a `TerrainLayer` with a `From` and a `CrownSize` is the wood
+behind the last tree, see [Smooth terrain](SMOOTH_TERRAIN.md).
+
+- Past `FarDistance` a wood is crowns of the same size, colour and number as the trees near by, in the same
+  copses and groves. Some kilometres off, where a crown is less than two pixels high, they melt into a colour on the
+  ground, and that goes on into space.
+- Past `GroundDistance` and `ViewDistance` the ground shows tufts of grass and shrubs. Reeds and sedge stand
+  at the edge of the sea alone.
+- Land steeper than 33 degrees has fewer trees and from 55 degrees on none. From 40 degrees on a far wood has the
+  colours of the few kinds that hold on there. Grass and shrubs end between 25 and 40 degrees.
+- It follows from the climate and the shape of the ground alone. A tree that somebody felled is back once you
+  are past the last real one. Painted ground has none of it.
+- Pictures in mirrors, doorways and wormholes show the ground without it, and rays do not see it either.
+- With the sun ahead some woods are too bright between 800 and 1400 metres: Dry Tropical Forest by up to 17 of 255,
+  Dry Scrub by up to 18.
+
+Measured on 2026-12-31 on an RTX 4090 that other work shared, as time of the `terrain` pass at
+1280x720. Low plants added 0.37 ms over a Meadow and 0.22 ms over a Savanna from 60 metres up, 0.14 ms in a Desert
+from 12 metres, and 0.55 to 0.65 ms over a Tundra, whose shrubs are everywhere.
+
 ## Walking through it
 
 Grass, ferns and flowers bend away from every character that walks through them and

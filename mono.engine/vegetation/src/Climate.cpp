@@ -76,11 +76,9 @@ namespace engine::vegetation {
 		sample.Temperature = settings.Temperature + map(maps.Temperature) * settings.TemperatureVariation -
 							 height * 0.01f * settings.LapseRate + sunny * SUN_WARMS;
 		sample.WaterDistance = std::clamp(height - std::max(settings.WaterLevel, water), -10000.0f, 10000.0f);
-		float moisture = settings.Moisture + map(maps.Moisture) * settings.MoistureVariation -
-						 sunny * SUN_DRIES - steep * STEEP_DRIES + hollow * GATHERED_WATER;
-		const float shore = std::clamp(1.0f - sample.WaterDistance * (1.0f / SHORE), 0.0f, 1.0f);
-		moisture = moisture + (1.0f - moisture) * shore * shore;
-		sample.Moisture = std::clamp(moisture, 0.0f, 1.0f);
+		const float moisture = settings.Moisture + map(maps.Moisture) * settings.MoistureVariation -
+							   sunny * SUN_DRIES - steep * STEEP_DRIES + hollow * GATHERED_WATER;
+		sample.Moisture = MoistureBy(sample.WaterDistance, moisture);
 		sample.Fertility = std::clamp(
 			settings.Fertility + map(maps.Fertility) * settings.FertilityVariation - steep * STEEP_BARES +
 				hollow * GATHERED_SOIL,

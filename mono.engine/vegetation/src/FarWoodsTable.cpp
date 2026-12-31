@@ -1,5 +1,6 @@
 #include "FarWoodsTable.hpp"
 
+#include "ClimateRules.hpp"
 #include "LowPlants.hpp"
 #include "RoundPlacement.hpp"
 #include "Seeds.hpp"
@@ -207,6 +208,9 @@ namespace engine::vegetation {
 			// Where the pages of the low plants begin.
 			constexpr size_t LOWS = FarWoods::PAGE * (2 + FarWoods::KINDS);
 			const LowPlants low(species, biomes, settings);
+			// Metres over the water: where reeds stand, and where none do any more. Rows of the table are
+			// further apart than that, so the edge has a page of its own.
+			constexpr float EDGE = 0.2f, DRY = SHORE;
 			size_t at = 0;
 			for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
 				for (uint32_t damp = 0; damp < FarWoods::DAMPS; ++damp)
@@ -219,8 +223,15 @@ namespace engine::vegetation {
 						};
 						const float over = FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1);
 						const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(climate, over);
-						const LowStand shrubs = low.At(Stratum::Understory, shares, climate),
-									   grass = low.At(Stratum::Ground, shares, climate);
+						const float dry = std::max(over, DRY);
+						const LowStand shrubs = low.At(Stratum::Understory, shares, climate, dry),
+									   grass = low.At(Stratum::Ground, shares, climate, dry),
+									   edge = low.At(
+										   Stratum::Ground,
+										   scene::PlanetBiomesOf(climate, EDGE),
+										   climate,
+										   EDGE
+									   );
 						pages[at + LOWS] = {
 							Part(shrubs.Cover),
 							Part(shrubs.Height / FarWoods::SHRUB_TALLEST),
@@ -233,10 +244,11 @@ namespace engine::vegetation {
 							Texel(grass.Colour, grass.Height / FarWoods::GRASS_TALLEST);
 						pages[at + LOWS + FarWoods::PAGE * 4] = {
 							Part(shares[size_t(scene::PlanetBiome::Desert)]),
-							Part(2.0f * shares[size_t(scene::PlanetBiome::TropicalShore)]),
+							Part(shares[size_t(scene::PlanetBiome::TropicalShore)]),
 							Part(shrubs.Bushes),
 							0
 						};
+						pages[at + LOWS + FarWoods::PAGE * 6] = Texel(edge.Colour, edge.Hides);
 						const scene::PlanetBiomeShares woody = PlanetWoods::WoodySharesOf(shares);
 						float whole = 0.0f, open = 0.0f;
 						WoodSample wood;

@@ -147,6 +147,8 @@ float WoodGroveAt(vec3 foot) {
 // well plants root there.
 vec3 woodSought = vec3(0.0), woodFoot = vec3(0.0);
 float woodRooted = 0.0;
+// How much of a full stand is there of what grows on dry land, and of what grows at the edge of the sea.
+float woodDry = 1.0, woodEdge = 0.0;
 // How much of what grows by the water stands there, `PlanetWoods::StrandAt`, and how far a place is out on the bare
 // sand of a desert, `OpenSand` of `Placement.cpp`.
 float woodStrand = 1.0, woodSand = 0.0;
@@ -161,8 +163,8 @@ float WoodThicket(vec3 foot, float width) {
 	return mix(smoothstep(0.44, 0.56, noise), WOOD_THICKETS, smoothstep(4.0, 24.0, width));
 }
 
-// Metres over the sea between which the reeds of a warm shore begin.
-const vec2 WOOD_REEDS = vec2(-0.3, 0.1);
+// Metres over the sea between which reeds and sedge begin, and between which they end.
+const vec4 WOOD_REEDS = vec4(-0.8, -0.5, 0.4, 1.0);
 
 // The kind of tree at one point of the row of all trees of the place that `WoodAt` was asked for, whose ends are
 // folded back: the root of its colour, and how many are cones.
@@ -200,13 +202,14 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	if (bare.x + bare.y > 0.004) {
 		// Told from the whole body, since these maps are drawn larger.
 		vec3 whole = TerrainUp(at) * TERRAIN_BODY(body).w;
-		float beach = bare.y * (1.0 - smoothstep(1.5, 3.5, over));
+		float beach = min(2.0 * bare.y, 1.0) * (1.0 - smoothstep(1.5, 3.5, over));
 		if (beach > 0.0) woodStrand = 1.0 - beach * (1.0 - WoodThicket(whole * 0.25, width * 0.25));
 		if (bare.x > 0.0) woodSand = bare.x * (1.0 - WoodThicket(whole * 0.125, width * 0.125));
 	}
-	float dry = sea ? smoothstep(0.2, 1.0, over) : 1.0;
-	woodRooted = LowRoots(level) * (sea ? mix(dry, smoothstep(WOOD_REEDS.x, WOOD_REEDS.y, over), bare.y) : 1.0);
-	roots *= dry;
+	woodDry = sea ? smoothstep(0.2, 1.0, over) : 1.0;
+	woodEdge = sea ? smoothstep(WOOD_REEDS.x, WOOD_REEDS.y, over) * (1.0 - smoothstep(WOOD_REEDS.z, WOOD_REEDS.w, over)) : 0.0;
+	woodRooted = LowRoots(level);
+	roots *= woodDry;
 	if (stands.x < 0.004 || roots <= 0.0) return WOOD_NONE;
 	vec4 looks = WoodPage(seek, 1.0);
 	vec3 up = TerrainUp(at), foot = woodFoot;
@@ -684,16 +687,23 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 	float slant = min(sqrt(max(1.0 - facing * facing, 0.0)) / facing, 12.0);
 	vec2 stands = vec2(LowStands(away, terrainWoods.Low.x, GRASS_ENDS), LowStands(away, terrainWoods.Low.y, SHRUBS_END));
 	if (away < max(terrainWoods.Low.x, terrainWoods.Low.y)) stands *= 1.0 - LowBare(place);
-	float grasses = free * (1.0 - stands.x), shrubs = free * (1.0 - stands.y);
+	float grasses = free * (1.0 - stands.x), shrubs = free * (1.0 - stands.y) * woodDry;
 	vec4 mean = WoodPage(woodSought, WOOD_LOW + 1.0);
 	if (grasses > 0.0) {
 		vec4 grass = WoodPage(woodSought, WOOD_LOW + 3.0);
+		float full = mean.a * woodDry, reeds = 0.0;
+		if (woodEdge > 0.0) {
+			vec4 edge = WoodPage(woodSought, WOOD_LOW + 6.0);
+			reeds = edge.a * woodEdge / max(full + edge.a * woodEdge, 1e-4);
+			full += edge.a * woodEdge;
+			grass.rgb = mix(grass.rgb, edge.rgb, reeds);
+		}
 		float left = woodStrand * mix(1.0, GRASS_ON_SAND, woodSand);
-		float above = 1.0 - pow(1.0 - min(mean.a, 0.99), left);
+		float above = 1.0 - pow(1.0 - min(full, 0.99), left);
 		// Where next to nothing grows, what does is large, stands in patches, and is seen by its height.
 		float few = 1.0 - smoothstep(0.015, 0.06, above);
 		// Tufts of a pixel or two, and from further off each is many: then one is more like the next.
-		float octave = max(log2(width * sqrt(facing) * 1.1 / GRASS_GRAIN), 2.5 * few), whole = floor(octave), part = octave - whole;
+		float octave = max(log2(width * sqrt(facing) * 1.1 / GRASS_GRAIN), 2.5 * max(few, reeds)), whole = floor(octave), part = octave - whole;
 		float grain = GRASS_GRAIN * exp2(whole);
 		float clear = 1.0 / (1.0 + 0.3 * max(octave - 1.0, 0.0) + 0.1 * slant);
 		// Sparse and dense patches, and slow ones of lighter and of darker grass.
@@ -725,7 +735,7 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		seen.Hides = mix(hides, 1.0 - open, clear) * grasses * smoothstep(0.0, 0.01, above);
 		// In a closed sward one sees the lit tips from the side, and from above the shade between them. Tufts that stand
 		// alone are lit all over.
-		vec2 lone = mix(vec2(0.9, 0.08), vec2(0.3, 0.2), smoothstep(0.1, 0.6, mean.a));
+		vec2 lone = mix(vec2(0.9, 0.08), vec2(0.3, 0.2), smoothstep(0.1, 0.6, full));
 		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (lone.x + lone.y * min(slant, 3.0)) * (1.0 - 0.35 * few) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
 		seen.Floor = 1.0 - GRASS_SHADE * grasses;
 	}
