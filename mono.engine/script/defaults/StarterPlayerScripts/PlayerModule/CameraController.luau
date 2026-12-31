@@ -449,11 +449,7 @@ end
 -- hardly over the ground, so its own margin does not do that.
 local function overGround(eye: Vector3, up: Vector3, character: Instance?): Vector3
 	local margin = GROUND_MARGIN * scale
-<<<<<<< /home/declan/.cache/planets/lanes/eye/src/mono.engine/script/defaults/StarterPlayerScripts/PlayerModule/CameraController.luau
 	local hit = workspace:Raycast(eye, up * (-margin / STEEPEST_GROUND), past(character))
-=======
-	local hit = workspace:Raycast(eye, up * (-margin / STEEPEST_GROUND))
->>>>>>> /home/declan/.cache/planets/lanes/eye/tmp/theirs
 	if hit == nil or isIgnored(hit.Instance, character) then
 		return eye
 	end

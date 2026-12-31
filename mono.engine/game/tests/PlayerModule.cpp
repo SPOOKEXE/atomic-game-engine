@@ -416,7 +416,6 @@ TEST_CASE("an eye turned low goes along the ground a hand over it, without a jum
 	}
 }
 
-<<<<<<< /home/declan/.cache/planets/lanes/eye/src/mono.engine/game/tests/PlayerModule.cpp
 TEST_CASE(
 	"an eye that looks up from right below stays over the ground its character stands in",
 	"[game][playermodule]"
@@ -439,8 +438,6 @@ TEST_CASE(
 	CHECK(least > 0.2f);
 }
 
-=======
->>>>>>> /home/declan/.cache/planets/lanes/eye/tmp/theirs
 TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;
