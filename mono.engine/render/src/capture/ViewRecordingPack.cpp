@@ -813,6 +813,14 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("prepare skin palettes", core::ProfileCategory::Bones);
 			if (!target.SkinOffsetsPlain) target.SkinOffsets.clear();
 			target.SkinOffsets.resize(std::max<uint32_t>(residency.SlotCount(), 1), UINT32_MAX);
+			// The offsets that are set, whatever order the slots come in.
+			uint64_t placed = 0;
+			size_t skinned = 0;
+			const auto place = [&](uint32_t residentSlot, uint32_t word) {
+				target.SkinOffsets[residentSlot] = word;
+				placed += scene::MixSignature(scene::MixSignature(3, residentSlot), word);
+				skinned++;
+			};
 			const auto assignSkin = [&](uint32_t drawSlot, const scene::DrawInstance &instance) {
 				const uint32_t residentSlot = target.InstanceIndices[drawSlot];
 				const MeshEntry *mesh = State->SlotMesh[drawSlot];
@@ -825,7 +833,7 @@ namespace engine::render {
 						*mesh
 					);
 					if (word != UINT32_MAX) {
-						target.SkinOffsets[residentSlot] = word;
+						place(residentSlot, word);
 						return;
 					}
 				}
@@ -835,7 +843,7 @@ namespace engine::render {
 				// slots its weights reach.
 				if (residentSlot < target.SkinOffsets.size() && mesh != nullptr && mesh->JointCount != 0 &&
 					mesh->JointCount <= instance.SkinCount && end <= State->SceneJointFrames.size()) {
-					target.SkinOffsets[residentSlot] = instance.SkinFirst;
+					place(residentSlot, instance.SkinFirst);
 				}
 			};
 			// With no skinned row and no deformed part every offset stays empty,
@@ -846,18 +854,22 @@ namespace engine::render {
 			uint64_t skinOffsetSignature = scene::MixSignature(2, target.SkinOffsets.size());
 			if (anySkin) {
 				const bool deformed = State->MeshDeform && State->MeshDeform->HasDeformed();
-				for (uint32_t drawSlot = 0; drawSlot < sceneCount; drawSlot++) {
-					const scene::DrawInstance &row = State->SceneInstances[State->SceneOrder[drawSlot]];
+				const scene::RowFacts *const facts = State->SceneLooks;
+				const bool known = facts != nullptr && facts->Count() == State->SceneInstances.size();
+				const uint8_t *const has = known ? facts->AllFacts().data() : nullptr;
+				const bool none = known && !deformed && !facts->Any(scene::RowFacts::SKINNED);
+				for (uint32_t drawSlot = 0; drawSlot < (none ? 0 : sceneCount); drawSlot++) {
+					const uint32_t index = State->SceneOrder[drawSlot];
+					if (known && !deformed && (has[index] & scene::RowFacts::SKINNED) == 0) continue;
+					const scene::DrawInstance &row = State->SceneInstances[index];
 					if (deformed || row.SkinCount != 0) assignSkin(drawSlot, row);
 				}
-				skinOffsetSignature = scene::MixSignature(1, target.SkinOffsets.size());
-				for (const uint32_t offset : target.SkinOffsets) {
-					skinOffsetSignature = scene::MixSignature(skinOffsetSignature, offset);
-				}
+				skinOffsetSignature =
+					scene::MixSignature(scene::MixSignature(1, target.SkinOffsets.size()), placed);
 				ENGINE_DELTA_ROWS(
 					"render.instances.skins.place",
-					sceneCount + target.SkinOffsets.size(),
-					target.SkinOffsetSignature != skinOffsetSignature ? target.SkinOffsets.size() : 0
+					skinned,
+					target.SkinOffsetSignature != skinOffsetSignature ? skinned : 0
 				);
 			}
 			target.SkinOffsetsDirty = target.SkinOffsetsDirty || !target.SkinOffsetsReady ||

@@ -627,7 +627,8 @@ namespace engine::render {
 		std::span<const scene::DrawInstance> instances,
 		const graph::Frustum &frustum,
 		uint64_t revision,
-		const graph::SmallestSeen &smallest
+		const graph::SmallestSeen &smallest,
+		const WrittenRows *written
 	) {
 		Boxes.clear();
 		Answers = false;
@@ -641,7 +642,9 @@ namespace engine::render {
 			return {};
 		}
 		core::AABB all;
-		Bounds.CullAndBound(instances, frustum, Visible, all, revision, smallest);
+		graph::RowsWritten told;
+		if (written != nullptr && written->Tells(revision)) told = {written->From, written->Listed()};
+		Bounds.CullAndBound(instances, frustum, Visible, all, revision, smallest, told);
 		const std::span<const core::AABB> kept = Bounds.Boxes();
 		Rows = instances;
 		Promise = revision;

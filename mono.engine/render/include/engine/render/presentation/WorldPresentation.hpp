@@ -500,6 +500,7 @@ namespace engine::render {
 		// @param frustum What it sees.
 		// @param revision The rows' `View::InstanceRevision`.
 		// @param smallest What looks smaller asks for no light.
+		// @param written The rows' `View::Written`.
 		// @return A box for each visible row, valid until the next call. None when the world
 		//         has no more lights than fit, as their order then says nothing, and none
 		//         when `Nearest` answers.
@@ -508,7 +509,8 @@ namespace engine::render {
 			std::span<const scene::DrawInstance> instances,
 			const graph::Frustum &frustum,
 			uint64_t revision = 0,
-			const graph::SmallestSeen &smallest = {}
+			const graph::SmallestSeen &smallest = {},
+			const WrittenRows *written = nullptr
 		);
 
 		// The tree, when it is what answers for the last `Collect`, or null. The rows have to be

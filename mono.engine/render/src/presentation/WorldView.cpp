@@ -720,7 +720,8 @@ namespace engine::render {
 				view.Instances,
 				*frustum,
 				view.InstanceRevision,
-				graph::SmallestSeen::Of(matrices.ViewProjection, extent.Y, graph::SMALLEST_PIXELS)
+				graph::SmallestSeen::Of(matrices.ViewProjection, extent.Y, graph::SMALLEST_PIXELS),
+				view.Written
 			);
 		}
 		const core::Vector3 eye = view.SeenFrom().Position;

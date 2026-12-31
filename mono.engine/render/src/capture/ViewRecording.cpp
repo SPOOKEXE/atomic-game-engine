@@ -762,12 +762,31 @@ namespace engine::render {
 			const bool kept = key != 0 && key == filter.Key && filter.Rows == all.data() &&
 							  filter.Count == all.size() &&
 							  (filter.Complete || std::ranges::equal(filter.HiddenOf, source.EyeHiddenRows));
+			Prepared.Written = {};
+			if (source.Written != nullptr && source.Written->Tells(source.InstanceRevision)) {
+				Prepared.Written = *source.Written;
+				Prepared.Written.From = RowFilterKey(source, source.Written->From, State->Meshes.Edition());
+				Prepared.Written.To = key;
+			}
 			if (!kept) {
+				// Where all rows stayed, only a written one can be a row that does not.
+				const bool told = Prepared.Written.Tells(key) && Prepared.Written.From == filter.Key &&
+								  filter.Rows == all.data() && filter.Count == all.size() &&
+								  filter.Complete && !filter.Hiders;
 				filter.Rows = all.data();
 				filter.Count = all.size();
 				filter.Key = key;
-				ENGINE_DELTA("render.view.rows.filter");
-				const uint8_t found = InspectDrawable(all, meshHeld);
+				ENGINE_DELTA_ROWS(
+					"render.view.rows.filter",
+					told ? Prepared.Written.Listed().size() : all.size(),
+					Prepared.Written.Listed().size()
+				);
+				uint8_t found = 0;
+				if (told) {
+					for (const uint32_t row : Prepared.Written.Listed())
+						if (row < all.size()) found |= InspectDrawable(all.subspan(row, 1), meshHeld);
+				} else
+					found = InspectDrawable(all, meshHeld);
 				filter.Complete = (found & ROWS_MISS_MESH) == 0;
 				filter.Hiders = (found & ROWS_HIDE_AFAR) != 0;
 				filter.HiddenOf.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
@@ -785,17 +804,13 @@ namespace engine::render {
 				}
 			}
 			Prepared.InstanceRevision = key;
-			Prepared.Written = {};
-			if (source.Written != nullptr && source.Written->Tells(source.InstanceRevision)) {
-				Prepared.Written = *source.Written;
-				Prepared.Written.From = RowFilterKey(source, source.Written->From, State->Meshes.Edition());
-				Prepared.Written.To = key;
-			}
 			if (filter.Complete) {
 				// No row was removed, so source indices remain the drawable indices.
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
 			} else {
 				Prepared.Instances = State->Drawable;
+				// The written rows are named by their places in the whole list.
+				Prepared.Written = {};
 				State->DrawableHidden.assign(filter.Hidden.begin(), filter.Hidden.end());
 			}
 
@@ -1088,7 +1103,11 @@ namespace engine::render {
 				}
 		}
 		(void)RowsObserved();
-		Facts = State->SlotAt(Input.TargetSlot).Facts.Read(Prepared.Instances, Prepared.InstanceRevision);
+		graph::RowsWritten written;
+		if (Prepared.Written.Tells(Prepared.InstanceRevision))
+			written = {Prepared.Written.From, Prepared.Written.Listed()};
+		Facts = State->SlotAt(Input.TargetSlot)
+					.Facts.Read(Prepared.Instances, Prepared.InstanceRevision, written.From, written.Rows);
 
 		// **The whole CPU half of the pipeline.** Frustum culling, distance
 		// culling, tag filtering and the draw-order sort all run here, before a
@@ -1126,7 +1145,8 @@ namespace engine::render {
 					viewpoints,
 					&State->SlotAt(Input.TargetSlot).Bounds,
 					Prepared.InstanceRevision,
-					Facts
+					Facts,
+					&written
 				);
 				if (!run.Handled) {
 					continue;
@@ -1920,8 +1940,17 @@ namespace engine::render {
 			const bool known =
 				Prepared.InstanceRevision != 0 && inspected.Revision == Prepared.InstanceRevision &&
 				inspected.Rows == source.data() && inspected.Count == rows && inspected.Joints == joints;
-			if (!known) ENGINE_DELTA("render.scene.rows.inspect");
-			State->SceneRangeFlags.assign(known ? 0 : ranges, 0);
+			// A flag of a row that lost it since stays until all rows are read, which costs a
+			// walk that finds nothing. Not that one for which the rows are copied.
+			const bool told = !known && Prepared.Written.Tells(Prepared.InstanceRevision) &&
+							  inspected.Revision == Prepared.Written.From &&
+							  inspected.Rows == source.data() && inspected.Count == rows &&
+							  inspected.Joints == joints && (inspected.Flags & SCENE_ROWS_NEED_CLEARING) == 0;
+			const std::span<const uint32_t> listed =
+				told ? Prepared.Written.Listed() : std::span<const uint32_t>{};
+			if (!known)
+				ENGINE_DELTA_ROWS("render.scene.rows.inspect", told ? listed.size() : rows, listed.size());
+			State->SceneRangeFlags.assign(known || told ? 0 : ranges, 0);
 			parallel::Jobs::For(
 				State->SceneRangeFlags.size(),
 				1,
@@ -1935,7 +1964,9 @@ namespace engine::render {
 				},
 				serial
 			);
-			uint8_t flags = known ? inspected.Flags : 0;
+			uint8_t flags = known || told ? inspected.Flags : 0;
+			for (const uint32_t row : listed)
+				if (row < rows) flags |= InspectSceneRows(source.subspan(row, 1), joints);
 			for (const uint8_t range : State->SceneRangeFlags) {
 				flags |= range;
 			}

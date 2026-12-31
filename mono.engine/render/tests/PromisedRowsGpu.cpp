@@ -3,6 +3,7 @@
 #include "RenderFixture.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -16,6 +17,7 @@
 #include <capture/SceneRowWatch.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <utility>
 #include <vector>
@@ -69,6 +71,15 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		// One number for each state of either list, as `DrawList::RowsRevision` gives them.
 		uint64_t last = 0;
 		uint64_t wallRevision = ++last, otherRevision = ++last;
+		render::WrittenRows written;
+		// Says that only these rows of the wall were written since its last revision.
+		const auto tell = [&](std::initializer_list<uint32_t> rows) {
+			written = {};
+			written.From = wallRevision;
+			written.To = wallRevision = ++last;
+			for (const uint32_t row : rows)
+				written.Add(row);
+		};
 		std::vector<Shot> shots;
 		const auto shoot = [&](const std::vector<scene::DrawInstance> &rows,
 							   uint64_t revision,
@@ -80,6 +91,7 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 			view.WorldName = core::Name("promised-rows");
 			view.Instances = rows;
 			view.InstanceRevision = promised ? revision : 0;
+			view.Written = &written;
 			view.EyeHiddenRows = hidden;
 			view.Camera.FarPlane = 500;
 			view.CameraFrame = core::CFrame::FromAxisAngle({0, 1, 0}, turn);
@@ -127,6 +139,41 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		wall[15'152].Transparency = 0.6f;
 		wall[15'156].Mesh = LATE;
 		wallRevision = ++last;
+		twice(0.0f);
+
+		// The same told by row, one after the other: moves, a look, glass and a mesh. Then one
+		// whose mesh is gone, and moves in a list that such rows were left out of.
+		const auto step = [&](float along) {
+			wall[15'158].Frame.Position.Z = along;
+			wall[15'160].Frame.Position.X += 1.0f;
+			tell({15'160, 15'158});
+			twice(0.0f);
+		};
+		step(-16.0f);
+		step(-14.0f);
+		wall[15'158].SpecularFactor = 0.3f;
+		wall[15'154].Transparency = 0.7f;
+		tell({15'154, 15'158});
+		twice(0.0f);
+		wall[15'154].Transparency = 0.0f;
+		wall[15'158].Mesh = core::Name("promised-rows.never");
+		tell({15'158, 15'154});
+		twice(0.0f);
+		step(-12.0f);
+		wall[15'158].Mesh = {};
+		tell({15'158});
+		twice(0.0f);
+		REQUIRE(fixture.Render.DropMesh(LATE));
+		step(-15.0f);
+		step(-10.0f);
+		REQUIRE(fixture.Render.AddMesh(LATE, assets::MakeBuiltin(assets::BuiltinMesh::Sphere)));
+		step(-13.0f);
+		// One that goes with the distance by itself.
+		wall[15'158].LodHideDistance = 5.0f;
+		tell({15'158});
+		twice(0.0f);
+		wall[15'158].LodHideDistance = 0.0f;
+		tell({15'158});
 		twice(0.0f);
 
 		// Boxes that go with the distance, measured from each eye anew.
@@ -189,7 +236,7 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		CHECK(submitted > 50);
 		CHECK(behind > 1900);
 		// Pictures that never change would agree about nothing.
-		CHECK(different >= 14);
+		CHECK(different >= 24);
 	}
 }
 
