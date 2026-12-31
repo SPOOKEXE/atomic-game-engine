@@ -93,6 +93,7 @@ RENDERING:
 - [x] wet surfaces: sand that waves leave shines until it is dry, and `SurfaceWetness` splashes, wipes and dries water or oil that ages on parts ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] light through things: what you see through any stack of glass, water, fog, doorways and wormholes is the mix of all of it, in drawn and in traced frames ([plan](docs/system-plans/light-through-things.md))
 - [x] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
+- [_] a `Fur` instance for a part or a whole model: every number of the coat as a typed property, a dropdown for what it is drawn as (strands, streaks, both or fine curves), in scripts and in Studio, with the old strand styles still working ([guide](docs/engine/SHELLS.md))
 - [x] imagecomposer improvements
 - [x] luau global libraries caller improvements
 - [x] shader compilation improvements
@@ -211,7 +212,8 @@ EXTREME FOLIAGE AND PACKED MATERIALS ([foliage plan](docs/system-plans/extreme_f
 - [_] Trees built from a small pool of shared limbs, a level of detail for each branch: 2 MB a species where an oak holds 24.6.
 - [_] Leaf pictures with colour, normal, roughness and height, sun through them, wetness as a mix, sharp leaf shadows, no dark blobs under plants.
 - [_] The same for bushes, flowers with many stems, ferns, palms, grass, coral and sea plants. Then motion in one drawing and three rounds of optimisation.
-- [_] Packed PBR: small stored maps that shaders build up again, measured against block textures of equal size, and used by leaves first.
+- [_] Packed PBR: block textures for every baked picture, each map in the size and bits it needs. 962 MiB of demo pictures come to about 240, a material of 4096 to a set of 2048 at 8.75 MiB in place of 48.
+- [_] Packed PBR: sand, cloth and other even materials from a 256 picture and a shared tile of detail, chosen by the author. Leaf sheets for 16 kinds in 8 MB. Materials that ship as their image graph alone.
 
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
