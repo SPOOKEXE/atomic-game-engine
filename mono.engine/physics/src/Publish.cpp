@@ -220,17 +220,38 @@ namespace engine::physics {
 			// A body that stands where the tick found it did not move: a crowd that waits
 			// would else be news to every reader in each tick. The frame it is compared with
 			// is captured before anything moves, and who writes both claims the row itself.
-			const auto stood = [&store](ecs::Entity entity) {
+			const auto moved = [&store](ecs::Entity entity, const scene::Transform &transform) {
 				const auto *previous = store.Get<scene::PreviousTransform>(entity);
-				const auto *transform = store.Get<scene::Transform>(entity);
-				return previous != nullptr && transform != nullptr &&
-					   std::memcmp(&previous->Frame, &transform->Frame, sizeof(transform->Frame)) == 0;
+				return previous == nullptr ||
+					   std::memcmp(&previous->Frame, &transform.Frame, sizeof(transform.Frame)) != 0;
 			};
-			// A parked body was not integrated, so its transform did not move.
-			const PhysicsWorkBudget *window = scope.Budget;
 			if (scope.Primary) {
+				// Told on workers, marked here: only the owner may write the marks. Both
+				// walks visit the same rows in table order, so a row is found by its place.
+				static thread_local std::vector<uint8_t> ownerNews;
+				std::vector<uint8_t> &news = ownerNews;
+				auto rows =
+					store.Query<const scene::Transform, const scene::Motion>().Without<scene::OutsideWorld>();
+				news.resize(rows.Count());
+				// A parked body was not integrated, so its transform did not move.
+				const PhysicsWorkBudget *window = scope.Budget;
+				rows.EachBatchEntitiesParallel(
+					[&](size_t first,
+						size_t count,
+						const ecs::Entity *entities,
+						const scene::Transform *transforms,
+						const scene::Motion *) {
+						for (size_t row = 0; row < count; row++)
+							news[first + row] = !PhysicsBodyParked(window, entities[row]) &&
+														moved(entities[row], transforms[row])
+													? 1
+													: 0;
+					},
+					PUBLISH_TRANSFORM_GRAIN
+				);
+				size_t next = 0;
 				store.MarkChangedWhere<scene::Transform, scene::Motion, scene::OutsideWorld>(
-					[&](ecs::Entity entity) { return !PhysicsBodyParked(window, entity) && !stood(entity); }
+					[&](ecs::Entity) { return news[next++] != 0; }
 				);
 			} else {
 				// A ViewportFrame's contents are never `Unpresented`, so the
@@ -238,7 +259,7 @@ namespace engine::physics {
 				store.MarkChangedWhere<scene::Transform, scene::PhysicsRootMember, scene::Unpresented>(
 					[&](ecs::Entity entity) {
 						return store.Has<scene::Motion>(entity) && InScopeRow(store, entity, scope) &&
-							   !stood(entity);
+							   moved(entity, *store.Get<scene::Transform>(entity));
 					}
 				);
 			}
