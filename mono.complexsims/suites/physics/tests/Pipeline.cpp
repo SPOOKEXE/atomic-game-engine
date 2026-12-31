@@ -833,8 +833,8 @@ TEST_CASE("many still parts written at once come out alike on any number of work
 TEST_CASE("a crowd of fast bodies steps alike on any number of workers", "[physics][pipeline]") {
 	constexpr size_t LUMPS = 96, SIDE = 3;
 	struct Seen {
-		std::vector<std::array<float, 7>> Frames;
-		std::vector<uint64_t> Marked;
+		std::vector<std::array<float, 13>> Frames;
+		std::vector<uint64_t> Marked, Moving;
 		size_t Contacts = 0;
 		uint64_t Work = 0;
 		bool operator==(const Seen &) const = default;
@@ -844,6 +844,8 @@ TEST_CASE("a crowd of fast bodies steps alike on any number of workers", "[physi
 		if (workers != 0) engine::parallel::Jobs::Start(workers);
 		Store store("physics.pipeline.fast-crowd");
 		PreparePhysicsWorld(store);
+		// Published to clients, so a server watches it.
+		store.Observe<Motion>();
 		const auto place = [&](const Vector3 &at, const Vector3 &half) {
 			const Entity entity = store.Create();
 			store.Set<Transform>(entity, Transform{CFrame{at}});
@@ -875,6 +877,7 @@ TEST_CASE("a crowd of fast bodies steps alike on any number of workers", "[physi
 				store.Set<Motion>(
 					body, Motion{speed == 0.0f ? Vector3{} : toward, Vector3{0.0f, speed * 0.1f, 0.0f}}
 				);
+				store.Set<RigidBody>(body, RigidBody{});
 				store.Set(body, Simulated{});
 				bodies.push_back(body);
 			}
@@ -889,12 +892,28 @@ TEST_CASE("a crowd of fast bodies steps alike on any number of workers", "[physi
 			for (const Entity body : bodies) {
 				const CFrame &frame = store.Get<Transform>(body)->Frame;
 				const auto turn = frame.Rotation();
+				const Motion &motion = *store.Get<Motion>(body);
 				seen.Frames.push_back(
-					{frame.Position.X, frame.Position.Y, frame.Position.Z, turn.x, turn.y, turn.z, turn.w}
+					{frame.Position.X,
+					 frame.Position.Y,
+					 frame.Position.Z,
+					 turn.x,
+					 turn.y,
+					 turn.z,
+					 turn.w,
+					 motion.Linear.X,
+					 motion.Linear.Y,
+					 motion.Linear.Z,
+					 motion.Angular.X,
+					 motion.Angular.Y,
+					 motion.Angular.Z}
 				);
 			}
 			store.EachChanged<const Transform>([&](Entity entity, const Transform &) {
 				seen.Marked.push_back(entity.Id);
+			});
+			store.EachChanged<const Motion>([&](Entity entity, const Motion &) {
+				seen.Moving.push_back(entity.Id);
 			});
 			seen.Contacts = PreparedWorld(store)->Manifolds().size();
 			seen.Work = engine::physics::PhysicsWorkBudgetOf(store)->Used;
@@ -905,6 +924,7 @@ TEST_CASE("a crowd of fast bodies steps alike on any number of workers", "[physi
 	const unsigned before = engine::parallel::Jobs::WorkerCount();
 	const std::vector<Seen> alone = run(0);
 	CHECK(alone.back().Contacts > 1'000);
+	CHECK(alone.back().Moving.size() > LUMPS);
 	for (const unsigned workers : {1u, 5u}) {
 		const std::vector<Seen> together = run(workers);
 		for (size_t tick = 0; tick < alone.size(); tick++) {

@@ -33,22 +33,6 @@
 namespace engine::physics {
 
 	namespace {
-		// The body at `entity`, or nothing.
-		//
-		// The index is lookup-only. Contact and solver order remains the sorted
-		// body array, while publication avoids searching it for every dynamic row.
-		const SolverBody *BodyOf(
-			std::span<const SolverBody> bodies,
-			std::span<const ecs::Entity> owners,
-			const OwnerIndex &index,
-			ecs::Entity entity
-		) {
-			const uint32_t found = index.Find(owners, entity);
-			return found < bodies.size() ? &bodies[found] : nullptr;
-		}
-	}
-
-	namespace {
 		// Where the step puts a body, given where it was integrated to at `spent`
 		// radians per second. The turn is undone and made again at the rate the
 		// solve settled on: two turns one after the other end somewhere else, and
@@ -70,6 +54,17 @@ namespace engine::physics {
 				centre + core::Vector3{turned.x, turned.y, turned.z},
 				glm::normalize(change * frame.Rotation())
 			};
+		}
+
+		// The velocity a step leaves a body with, which stands at `frame` now.
+		scene::Motion Settled(const SolverBody &body, const core::CFrame &frame, float seconds) {
+			scene::Motion motion{body.LinearVelocity, body.AngularVelocity};
+			if (body.Assembly) {
+				// Motion is kept at the root's own origin.
+				const core::Vector3 centre = body.Centre + body.CorrectionLinear * seconds;
+				motion.Linear = motion.Linear + motion.Angular.Cross(frame.Position - centre);
+			}
+			return motion;
 		}
 
 		// Rows per worker for the correction write. A hash lookup per row puts
@@ -119,25 +114,46 @@ namespace engine::physics {
 		const std::span<const SolverBody> bodies = world->Bodies();
 		const std::span<const ecs::Entity> owners = PipelineInternals::BodyOwners(*world);
 		const OwnerIndex &bodyIndex = PipelineInternals::Solver(*world).BodyIndex;
+		// By row and by body, whether the velocity was written beside the transform.
+		static thread_local std::vector<uint8_t> ownerSettled, ownerPlaced;
+		std::vector<uint8_t> &settled = ownerSettled, &placed = ownerPlaced;
+		settled.clear();
+		placed.assign(bodies.size(), 0);
 		{
 			ENGINE_PROFILE_CAT("physics.publish-transform", core::ProfileCategory::Physics);
 			if (!bodies.empty() && delta > 0.0f) {
 				// Each row reads the solver's arrays and writes only its own
-				// Transform, so rows run on workers.
+				// components, so rows run on workers.
 				// Rows of another root are not in this world's body index.
-				Scoped(store.Query<scene::Transform, const scene::Motion>(), scope)
-					.EachParallel(
-						[bodies, owners, &bodyIndex, delta](
-							ecs::Entity entity, scene::Transform &transform, const scene::Motion &motion
-						) {
-							const SolverBody *body = BodyOf(bodies, owners, bodyIndex, entity);
-							if (body == nullptr || !body->Movable) {
-								return;
-							}
-							transform.Frame = Corrected(transform.Frame, *body, motion.Angular, delta);
-						},
-						PUBLISH_TRANSFORM_GRAIN
-					);
+				auto rows = store.Query<scene::Transform, scene::Motion>();
+				if (scope.Primary)
+					rows.Without<scene::OutsideWorld>();
+				else
+					rows.With<scene::PhysicsRootMember>();
+				// The marks need a walk of the same rows, which there is for the world alone.
+				const bool settles = scope.Primary;
+				if (settles) settled.resize(rows.Count());
+				rows.EachBatchEntitiesParallel(
+					[&](size_t first,
+						size_t count,
+						const ecs::Entity *entities,
+						scene::Transform *transforms,
+						scene::Motion *motions) {
+						for (size_t row = 0; row < count; row++) {
+							if (settles) settled[first + row] = 0;
+							const uint32_t at = bodyIndex.Find(owners, entities[row]);
+							if (at >= bodies.size() || !bodies[at].Movable) continue;
+							const SolverBody &body = bodies[at];
+							core::CFrame &frame = transforms[row].Frame;
+							frame = Corrected(frame, body, motions[row].Angular, delta);
+							if (!settles || body.Asleep) continue;
+							motions[row] = Settled(body, frame, delta);
+							settled[first + row] = 1;
+							placed[at] = 1;
+						}
+					},
+					PUBLISH_TRANSFORM_GRAIN
+				);
 			}
 		}
 
@@ -150,7 +166,16 @@ namespace engine::physics {
 		// only the last one is true.
 		{
 			ENGINE_PROFILE_CAT("physics.publish-velocity", core::ProfileCategory::Physics);
-			for (const SolverBody &body : bodies) {
+			// The marks of what the workers wrote, while its rows stand where they stood.
+			if (!settled.empty()) {
+				size_t next = 0;
+				store.MarkChangedWhere<scene::Motion, scene::Transform, scene::OutsideWorld>(
+					[&](ecs::Entity) { return settled[next++] != 0; }
+				);
+			}
+			for (size_t at = 0; at < bodies.size(); at++) {
+				if (placed[at] != 0) continue;
+				const SolverBody &body = bodies[at];
 				if (body.Asleep) {
 					// **The archetype move.** Losing `scene::Motion` takes the row
 					// out of `IntegrateMotion`'s query and out of the dynamic half
@@ -174,14 +199,10 @@ namespace engine::physics {
 				// `Set` rather than `GetMutable`, because a body that has just
 				// woken has no `scene::Motion` at all and this is the write that
 				// gives it one back.
-				scene::Motion motion{body.LinearVelocity, body.AngularVelocity};
-				if (body.Assembly) {
-					// Motion is kept at the root's own origin.
-					const scene::Transform *transform = store.Get<scene::Transform>(body.Owner);
-					const core::Vector3 centre = body.Centre + body.CorrectionLinear * delta;
-					motion.Linear = motion.Linear + motion.Angular.Cross(transform->Frame.Position - centre);
-				}
-				store.Set<scene::Motion>(body.Owner, motion);
+				const scene::Transform *transform = store.Get<scene::Transform>(body.Owner);
+				store.Set<scene::Motion>(
+					body.Owner, Settled(body, transform == nullptr ? core::CFrame{} : transform->Frame, delta)
+				);
 			}
 			PlaceAssemblies(store, scope, true);
 		}
