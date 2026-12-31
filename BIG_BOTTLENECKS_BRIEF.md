@@ -140,12 +140,12 @@ Times are ms a frame on the frame thread of the optimised client, before and aft
 
 ## I. The profilers and Studio itself
 
-- [_] **I1** The frame graph costs 1.3 to 5.3 ms each time it draws itself, and shows in every reading it takes.
-  - GPU: `overlay` 0.03 (space-demo)
-  - CPU: `profiler panel` 3.51 (interface), `flame graph` 2.61 (interface), `flame bars` 2.07 (interface), `overlay clear` 1.33 (interface), `overlay clear pixels` 1.33 (interface), `frame statistic` 1.14 (stressmirrors), `panel background` 1.08 (interface), `overlay fill rows` 1.06 (interface), `flame glyphs` 0.55 (lighting.courtyard)
-- [_] **I2** Studio stands still for 1108 ms at the first `biome preview` and 693 ms at the first `strand preview`: a shader is compiled on the frame.
-- [_] **I3** Studio, playing Island: `replication links` 0.57 ms, `present views`, `build interface` 0.39 ms, `sample frame` 3.0 ms once.
-- [_] **I4** Studio, `water.rivers` 24 ms when a world starts: check that no frame waits for it.
+- [x] **I1** The frame graph showed in every reading because `--profile-seconds` opened it. A timed run without a window draws it only with `--graph` (870297319), and drawing it takes 1.2 ms and not 1.75 (1a5cfa7ee).
+- [x] **I2** Studio stood still at the first `biome preview` and `strand preview`: their shaders were compiled on the frame. They are made in the background now (3013ee8d4). Longest frame with an empty driver cache 8372 to 207 ms, with a warm one 364 to 28 ms, one run each.
+- [x] **I3** Studio, playing Island: thumbnails are read and decoded off the frame, longest 14.4 to 0.07 ms (70a02cfe2). `sample frame` waited for the lock of the folded stacks, only in runs with `--profile-folded`: longest 5.6 to 0.04 ms (5495dc928, whose message names the client too, which is wrong). `present views` and `build interface` are many places of 0.1 ms or less.
+- [x] **I4** `water.rivers` when a world starts: no frame of a client waits for it. The world that owns the simulation waits once on purpose, 22 ms, so that things that float do not sink.
+- [_] **I5** The Vegetation and Material previews compile their shaders on the frame too. Not measured yet.
+- [_] **I6** `replication links`: one `GetMutable` marks a type as changed out of sight for good, so five types are compared row by row in each pass. The cure is `GetMutableImmediate` in about 77 places, for 0.15 to 0.19 ms a frame at most in Island (estimate).
 
 ## J. The unoptimised build
 
@@ -158,4 +158,4 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [_] **J5** Particles: `emitters.claim` 6.4 / 0.64, `particles.draw plan` 4.4 / 1.5, `particles.stage` 4.1 / 1.1 (stressparticles)
 - [_] **J6** Script calls: `BulkMoveTo` 7.3 / 0.74 (stressmirrors), `GetPlantsNear` 6.2 / 0.48 (wildforest), `scene.StepCellSimulation` 3.8 / 0.33 (streamedtown), `SetVertexPosition` 3.1 / 0.2 (clothbench), `__newindex` 6.5 / 0.06 (survivalisles, loading)
 - [_] **J7** Plants: `build authored lod` 2.1 / 0.07 (wildforest), `foliage gather` 1.0 / 0.01 (survivalisles, loading)
-- [_] **J8** SurvivalIsles is still loading after 35 s in this build. The most worker time a frame goes to `terrain.mesh` 390 ms, `vegetation.place` 287, `vegetation.place-far` 278, `water.shore-bake` 237 and `ground.ahead` 82. No helper has this one.
+- [_] **J8** SurvivalIsles is still loading after 35 s in this build. The most worker time a frame goes to `terrain.mesh` 390 ms, `vegetation.place` 287, `vegetation.place-far` 278, `water.shore-bake` 237 and `ground.ahead` 82.
