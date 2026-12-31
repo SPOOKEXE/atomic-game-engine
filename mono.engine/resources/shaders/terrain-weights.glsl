@@ -343,69 +343,68 @@ void TerrainWeightsWide(
 	}
 #endif
 	int count = int(TERRAIN_ANCHOR.w);
-	float shares[16];
-	float grown = 1.0;
+	float grown = 1.0, fifth = 0.0, bare = (1.0 - works.Shares.x) * (1.0 - works.Shares.y);
+	for (int index = 0; index < count; ++index)
+		if (TERRAIN_RULE(index).Height.w <= 0.0) grown -= painted[index >> 2][index & 3];
+	grown = max(grown, 0.0);
 	farId = 0u;
 	farShare = 0.0;
-	for (int index = 0; index < count; ++index) {
+	ids = uvec4(0u);
+	weights = vec4(0.0);
+	// From the top layer down, with what those above leave open: under one that covers all no other is
+	// looked for, and no array holds the shares, which costs a third of the whole pass.
+	float open = 1.0;
+	for (int index = count - 1; index >= 0; --index) {
 		TerrainRule rule = TERRAIN_RULE(index);
 		float paint = painted[index >> 2][index & 3];
-		float cover = min(rule.Slope.w, 1.0) *
-			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
-			TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
+		// The first layer is under all the others, so bare ground is that.
+		bool far = rule.Height.w > 0.0, first = index == 0 && !far;
+		float cover = first ? 1.0 : 0.0;
+		if (!first && (open > 0.0 || far))
+			cover = min(rule.Slope.w, 1.0) *
+				TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
+				TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
 #ifndef TERRAIN_FLAT
-		if (onBody)
+		if (onBody && !first)
 			cover *= TerrainRange(climate.x, rule.Warmth.x, rule.Warmth.y, rule.Warmth.z, drift) *
 				TerrainRange(climate.y, rule.Damp.x, rule.Damp.y, rule.Damp.z, drift) *
 				TerrainRange(climate.z, rule.Warmth.w, rule.Damp.w, 0.2, drift);
 #endif
-		if (rule.Height.w < 0.0) {
+		if (!first && cover > 0.0 && rule.Height.w < 0.0) {
 			// Less than half as wide in one place and twice in another, as gravel lies. No
 			// wider than the 6 metres from a river for which `shore` is known.
 			float reach = 1.0 - rule.Height.w, bank = wander;
 			if (shore > 0.0 && shore < 6.0) bank += (TerrainNoise(place, 4.0, width) + TerrainNoise(place, 1.0, width) - 1.0) * 1.6;
 			cover *= TerrainEnd(reach - max(shore, 0.0) * max(exp2(bank), reach / 6.0), bank);
 		}
-		if (cover > 0.0) {
+		if (!first && cover > 0.0) {
 			float patches = TerrainPatches(place, rule.Patch, index, width);
 			// The bed under the water is gravel all over, whatever there is of it on the banks.
 			if (rule.Height.w < 0.0) patches = mix(1.0, patches, smoothstep(-0.2, 0.2, shore));
 			cover *= patches * TerrainUnderTrees(at, place, rule.Patch.w, width);
 		}
-		shares[index] = 0.0;
-		if (rule.Height.w > 0.0) {
+		if (far) {
 			// In patches, as woods are, but for a layer that draws its own trees.
 			if (cover > 0.0 && rule.Slope.w < 1.5)
 				cover *= smoothstep(
 					0.35, 0.6, TerrainNoise(place, 128.0, width) * 0.6 + TerrainNoise(place, 32.0, width) * 0.4
 				);
 			cover = max(cover, paint);
-			if (cover > farShare) {
+			if (cover > 0.0 && cover >= farShare) {
 				farShare = cover;
 				farId = uint(index);
 			}
 			continue;
 		}
-		// The first layer is under all the others, so bare ground is that.
-		if (index == 0) cover = 1.0;
-		for (int under = 0; under < index; ++under)
-			shares[under] *= 1.0 - cover;
-		shares[index] = cover;
-		grown -= paint;
-	}
-	ids = uvec4(0u);
-	weights = vec4(0.0);
-	float fifth = 0.0, bare = (1.0 - works.Shares.x) * (1.0 - works.Shares.y);
-	farShare *= bare;
-	for (int index = 0; index < count; ++index) {
-		if (TERRAIN_RULE(index).Height.w > 0.0) continue;
-		float share = shares[index] * max(grown, 0.0) + painted[index >> 2][index & 3];
+		float share = cover * open * grown + paint;
+		open *= 1.0 - cover;
 		uint id = uint(index);
 		share = share * bare + (id == works.Ids.x ? works.Shares.x : 0.0) +
 			(id == works.Ids.y ? works.Shares.y * (1.0 - works.Shares.x) : 0.0);
+		if (share <= 0.0) continue;
 		// Each of the four hands down what the new one pushes out.
 		for (int rank = 0; rank < 4; ++rank)
-			if (share > weights[rank]) {
+			if (share >= weights[rank]) {
 				float lower = weights[rank];
 				uint other = ids[rank];
 				weights[rank] = share;
@@ -415,6 +414,7 @@ void TerrainWeightsWide(
 			}
 		fifth = max(fifth, share);
 	}
+	farShare *= bare;
 	weights = max(weights - fifth, 0.0);
 	// Five that are equal would leave nothing.
 	weights.x += 1e-4;

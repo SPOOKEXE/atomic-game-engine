@@ -25,10 +25,12 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <random>
 #include <span>
@@ -207,12 +209,13 @@ void main() {
 )";
 	}
 
-	SDL_GPUComputePipeline *ProbePipeline(SDL_GPUDevice *device) {
+	SDL_GPUComputePipeline *
+	ProbePipeline(SDL_GPUDevice *device, const std::string &source, uint32_t samplers) {
 		const auto formats = SDL_GetGPUShaderFormats(device);
 		if (!(formats & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)))
 			SKIP("the probe needs SPIR-V or translated MSL");
 		ShaderCompiler compiler;
-		const auto compiled = compiler.Compile(ProbeSource(), ShaderStage::Compute, "planet-probe.comp");
+		const auto compiled = compiler.Compile(source, ShaderStage::Compute, "planet-probe.comp");
 		INFO(compiled.Error);
 		REQUIRE_FALSE(compiled.Failed);
 		SDL_GPUComputePipelineCreateInfo info{};
@@ -232,7 +235,7 @@ void main() {
 			info.entrypoint = msl::ENTRY_POINT;
 			info.format = SDL_GPU_SHADERFORMAT_MSL;
 		}
-		info.num_samplers = 1;
+		info.num_samplers = samplers;
 		info.num_readwrite_storage_buffers = 1;
 		info.num_uniform_buffers = 2;
 		info.threadcount_x = 64;
@@ -240,14 +243,16 @@ void main() {
 		return SDL_CreateGPUComputePipeline(device, &info);
 	}
 
-	std::vector<ProbeRow> Probe(
+	// @param climates Null for a kernel that reads none.
+	template <class Row>
+	std::vector<Row> Probe(
 		SDL_GPUDevice *device,
 		SDL_GPUComputePipeline *pipeline,
-		const SDL_GPUTextureSamplerBinding &climates,
+		const SDL_GPUTextureSamplerBinding *climates,
 		const TerrainRulesUniforms &rules,
 		const ProbeInputs &inputs
 	) {
-		constexpr uint32_t BYTES = PLACES * sizeof(ProbeRow);
+		constexpr uint32_t BYTES = PLACES * sizeof(Row);
 		SDL_GPUBufferCreateInfo bufferInfo{};
 		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 		bufferInfo.size = BYTES;
@@ -262,7 +267,7 @@ void main() {
 		SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, &written, 1);
 		REQUIRE(pass != nullptr);
 		SDL_BindGPUComputePipeline(pass, pipeline);
-		SDL_BindGPUComputeSamplers(pass, 0, &climates, 1);
+		if (climates != nullptr) SDL_BindGPUComputeSamplers(pass, 0, climates, 1);
 		SDL_PushGPUComputeUniformData(command, 0, &rules, sizeof(rules));
 		SDL_PushGPUComputeUniformData(command, 1, &inputs, sizeof(inputs));
 		SDL_DispatchGPUCompute(pass, PLACES / 64, 1, 1);
@@ -277,7 +282,7 @@ void main() {
 		REQUIRE(fence != nullptr);
 		REQUIRE(SDL_WaitForGPUFences(device, true, &fence, 1));
 		SDL_ReleaseGPUFence(device, fence);
-		std::vector<ProbeRow> found(PLACES);
+		std::vector<Row> found(PLACES);
 		const void *const mapped = SDL_MapGPUTransferBuffer(device, download, false);
 		REQUIRE(mapped != nullptr);
 		std::memcpy(found.data(), mapped, BYTES);
@@ -322,7 +327,7 @@ TEST_CASE(
 	fixture.Initialise();
 	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
 	auto *const device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
-	SDL_GPUComputePipeline *const pipeline = ProbePipeline(device);
+	SDL_GPUComputePipeline *const pipeline = ProbePipeline(device, ProbeSource(), 1);
 	INFO(SDL_GetError());
 	REQUIRE(pipeline != nullptr);
 	SDL_GPUSamplerCreateInfo smooth{};
@@ -384,10 +389,11 @@ TEST_CASE(
 		const TerrainRulesUniforms rules =
 			TerrainRulesFor(layers, {eye.x, eye.y, eye.z}, round.get(), bound.Side);
 		const float apart = std::array{3.0f, 97.0f, 1'300.0f}[size_t(spot % 3)];
-		const std::vector<ProbeRow> rows = Probe(
+		const SDL_GPUTextureSamplerBinding cubes{bound.Cubes, sampler};
+		const std::vector<ProbeRow> rows = Probe<ProbeRow>(
 			device,
 			pipeline,
-			{bound.Cubes, sampler},
+			&cubes,
 			rules,
 			{{over, apart, 0.0f, 0.0f}, glm::vec4(glm::vec3(side), 0.0f), glm::vec4(glm::vec3(on), 0.0f)}
 		);
@@ -463,4 +469,134 @@ TEST_CASE(
 	// Of the layers for level ground most were seen, and much of it where they go over into others.
 	CHECK(std::ranges::count_if(shown, [](uint32_t count) { return count != 0; }) >= 8);
 	CHECK(tiled > places / 10);
+}
+
+namespace {
+	struct StackRow {
+		glm::uvec4 Ids{};
+		glm::vec4 Weights{};
+		// Of the paint and of two roads the layer and how much of it, then the far layer and its share.
+		glm::vec4 Paint{}, Works{}, Far{};
+	};
+
+	// Level flat ground with some paint and two roads, other ones at each place.
+	std::string StackSource() {
+		const std::string rules = Replaced(
+			ShaderText("terrain-weights.glsl"),
+			"#include \"engine-round.glsl\"",
+			ShaderText("engine-round.glsl")
+		);
+		return R"(#version 450
+layout(local_size_x = 64) in;
+#define TERRAIN_UNIFORM_SET 2
+#define TERRAIN_SAMPLER_SET 0
+#define TERRAIN_RULES 0
+)" + rules + R"(
+vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width) { return vec3(0.0); }
+struct Stack { uvec4 Ids; vec4 Weights; vec4 Paint; vec4 Works; vec4 Far; };
+layout(std430, set = 1, binding = 0) writeonly buffer Results { Stack Values[]; } results;
+layout(set = 2, binding = 1) uniform Inputs { vec4 Setup; vec4 Right; vec4 On; } inputs;
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	float luck[6];
+	for (int each = 0; each < 6; ++each) luck[each] = TerrainHash(ivec2(int(index), each + int(inputs.Setup.x) * 8));
+	float count = TERRAIN_ANCHOR.w;
+	int layer = min(int(luck[0] * count), int(count) - 1);
+	// None, some or all of the place.
+	float amount = clamp(luck[1] * 3.0 - 1.0, 0.0, 1.0);
+	vec4 painted[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+	painted[layer >> 2][layer & 3] = amount;
+	TerrainWorkCover works;
+	works.Ids = min(uvec2(vec2(luck[2], luck[3]) * count), uvec2(uint(count) - 1u));
+	works.Shares = max(vec2(luck[4], luck[5]) * 2.0 - 1.0, 0.0);
+	uvec4 ids;
+	vec4 weights;
+	uint farId;
+	float farShare;
+	TerrainWeightsWide(vec3(0.0), vec3(0.0, 1.0, 0.0), painted, works, 1e9, 0.0, ids, weights, farId, farShare);
+	results.Values[index] =
+		Stack(ids, weights, vec4(float(layer), amount, 0.0, 0.0), vec4(vec2(works.Ids), works.Shares), vec4(float(farId), farShare, 0.0, 0.0));
+}
+)";
+	}
+}
+
+TEST_CASE("layers of ground lie over each other in their order", "[render][gpu][terrain]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto *const device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	SDL_GPUComputePipeline *const pipeline = ProbePipeline(device, StackSource(), 0);
+	INFO(SDL_GetError());
+	REQUIRE(pipeline != nullptr);
+
+	std::mt19937 random(41);
+	const auto luck = [&] { return std::uniform_real_distribution<float>()(random); };
+	double off = 0.0;
+	size_t otherFar = 0, shut = 0, crowded = 0;
+	for (int spot = 0; spot < 32; ++spot) {
+		TerrainRulesUniforms rules;
+		const size_t count = 1 + size_t(spot) % scene::MAXIMUM_TERRAIN_LAYERS;
+		rules.Anchor.w = float(count);
+		for (size_t index = 0; index < count; ++index) {
+			TerrainRuleRow &row = rules.Rows[index];
+			// Ranges that hold everywhere, so that a layer covers what `Slope.w` says.
+			const float cover = std::clamp(luck() * 1.6f - 0.3f, 0.0f, 1.0f);
+			const bool far = luck() < 0.15f;
+			row.Slope = {-1000.0f, 1000.0f, 1.0f, far ? 2.0f : cover};
+			row.Height = {-1000.0f, 1000.0f, 1.0f, far ? 500.0f : 0.0f};
+		}
+		const std::vector<StackRow> rows =
+			Probe<StackRow>(device, pipeline, nullptr, rules, {{float(spot), 0.0f, 0.0f, 0.0f}});
+		for (const StackRow &row : rows) {
+			// One layer after the other, each over all before it.
+			const size_t layer = size_t(row.Paint.x);
+			std::array<double, scene::MAXIMUM_TERRAIN_LAYERS> shares{};
+			double grown = 1.0, farShare = 0.0;
+			size_t farId = 0;
+			const auto isFar = [&](size_t index) { return rules.Rows[index].Height.w > 0.0f; };
+			for (size_t index = 0; index < count; ++index) {
+				const double paint = index == layer ? double(row.Paint.y) : 0.0;
+				if (isFar(index)) {
+					if (farShare < 1.0) farShare = 1.0, farId = index;
+					continue;
+				}
+				const double cover = index == 0 ? 1.0 : double(rules.Rows[index].Slope.w);
+				for (size_t under = 0; under < index; ++under)
+					shares[under] *= 1.0 - cover;
+				shares[index] = cover;
+				grown -= paint;
+				shut += cover == 1.0 && index != 0 ? 1 : 0;
+			}
+			if (!isFar(layer))
+				for (size_t index = 0; index < count; ++index)
+					shares[index] = shares[index] * grown + (index == layer ? double(row.Paint.y) : 0.0);
+			const double bare = (1.0 - double(row.Works.z)) * (1.0 - double(row.Works.w));
+			for (size_t index = 0; index < count; ++index) {
+				shares[index] *= bare;
+				if (isFar(index)) continue;
+				if (index == size_t(row.Works.x)) shares[index] += double(row.Works.z);
+				if (index == size_t(row.Works.y))
+					shares[index] += double(row.Works.w) * (1.0 - double(row.Works.z));
+			}
+			otherFar += size_t(row.Far.x) != farId ? 1 : 0;
+			off = std::max(off, std::abs(double(row.Far.y) - farShare * bare));
+
+			std::array<double, scene::MAXIMUM_TERRAIN_LAYERS> sorted = shares;
+			std::ranges::sort(sorted, std::greater<>());
+			crowded += sorted[4] > 0.0 ? 1 : 0;
+			for (size_t index = 0; index < count; ++index) {
+				double held = 0.0;
+				for (int rank = 0; rank < 4; ++rank)
+					if (row.Ids[rank] == index) held += double(row.Weights[rank]);
+				off = std::max(off, std::abs(held - std::max(shares[index] - sorted[4], 0.0)));
+			}
+		}
+	}
+	SDL_ReleaseGPUComputePipeline(device, pipeline);
+	CHECK(off < 2e-4);
+	CHECK(otherFar == 0);
+	// Of both there were many: ground under a layer that covers all, and more layers than are kept.
+	CHECK(shut > 10'000);
+	CHECK(crowded > 10'000);
 }
