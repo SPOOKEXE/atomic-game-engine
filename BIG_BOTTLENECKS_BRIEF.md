@@ -150,6 +150,8 @@ Counted with 20,366 still parts, 60 bodies that move and 200 that sleep, on a cl
 - [x] **K7** Too little was woken, too: a new grip or density of a still part left the bodies asleep on it asleep (d918df76b).
 - [_] **K8** A new `Transparency`, `CastShadow`, `AlphaMode` or `Shape` of one part writes all 20,367 slots of instances again.
 - [_] **K9** A new `Visible` or `LODHideDistance` of one part builds all 20,366 rows again.
-- [_] **K10** `Name` wakes the search for scripts and the weather, and a whole layout in an interface. `Locked`, `OutlineColor3`, `CornerSize` and `Active` do more than they need.
-- [_] **K4** Not judged yet for each property: ray tracing, mirrors and wormholes, shadow maps of lamps, water, trampled plants, and the properties of lights.
-- [_] **K11** The server compares the rows of `Transform` one by one, for the queries of bodies hand it out to be written.
+- [x] **K10** A new `Name`, `OutlineColor3`, `OutlineThickness`, `CornerSize`, `Active`, `TextXAlignment` or `ZIndex` in an interface runs no layout any more, where one write took 6,002 rows of it. `Name` no longer has the weather compiled in a world without a storm (cf1f49c6b to 6c71c1d5a). `Locked` ends at the row the picture would write.
+- [x] **K4** Read by the code and counted: a new `Color` builds no geometry for the rays anew, mirrors, water and trampled plants start on no property, and a property of a light touches the lamps only.
+- [x] **K11** The server keeps the bytes it signed and signs only the rows that differ: 600 to 100 us a tick with 23,842 still entities (one run after). It still reads the rows of `Transform` each tick, for about 20 places hand it out to be written.
+- [_] **K12** The draw list and the mesh of a whole `ScreenGui` are built again for a new `Name` or another look, and not one byte of the mesh may differ.
+- [_] **K13** `Anchored = true` fires no `.Changed` on the server, and clients are never told of `Anchored`. Older than this work.
