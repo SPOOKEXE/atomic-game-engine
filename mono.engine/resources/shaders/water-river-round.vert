@@ -64,7 +64,7 @@ void main() {
 	float away = max(length(toEye), 1e-3);
 	float climbs = abs(dot(toEye, place.Up)) / away;
 	float nearer = max(WaterRibbonNearer(outWorld, outNormal, climbs),
-		WaterBankStands(away * rows.Rows.Reach.w) / max(climbs, 0.03));
+		WaterBedStands(away * rows.Rows.Reach.w, outNormal.y) / max(climbs, 0.03));
 	if (nearer > 0.0) {
 		vec4 moved = view.Row.ViewProjection * vec4(there + toEye * min(nearer / away, 0.5), 1.0);
 		gl_Position.z = moved.z / moved.w * gl_Position.w;

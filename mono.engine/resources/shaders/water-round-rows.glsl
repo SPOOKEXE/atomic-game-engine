@@ -75,6 +75,13 @@ float WaterBankStands(float cell) {
 	return clamp(0.07 * cell, 0.02, 0.5);
 }
 
+// The same where the surface has a normal with this Y. Where a steep river bends, the triangles of its bed go
+// straight on and lie over its water.
+float WaterBedStands(float cell, float up) {
+	float steep = sqrt(max(1.0 - up * up, 0.0)) / max(up, 0.3);
+	return WaterBankStands(cell) + min(0.6 * cell * smoothstep(0.1, 0.5, steep) * steep, 6.0);
+}
+
 // The wave of flat water that goes as one of the ball does round a place.
 //
 // @param rest The place in the pattern.

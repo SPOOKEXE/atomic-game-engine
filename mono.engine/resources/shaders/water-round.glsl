@@ -167,7 +167,7 @@ float WaterClearsGround(float ground, float axial) {
 	float over = (ground - axial) / max(axial, 1e-3) * abs(ray.y);
 #ifdef WATER_ROUND_RIVER
 	// Over what stands out a little it thins out, as `WaterRiverShown` says.
-	return over > -WaterBankStands(cell) ? 1.0 : 0.0;
+	return over > -WaterBedStands(cell, inNormal.y) ? 1.0 : 0.0;
 #endif
 	return ground < axial ? 0.0 : hangs < 1e-3 ? 1.0 : smoothstep(hangs, 1.5 * hangs, over);
 }
@@ -178,9 +178,9 @@ float WaterClearsGround(float ground, float axial) {
 // @param depth Metres of it over the ground, below zero where that stands out.
 // @param film  Metres that show in full.
 float WaterRiverShown(float depth, float film) {
-	float stands = WaterBankStands(distance(inWorld, view.Row.Eye.xyz) * rows.Rows.Reach.w);
+	float cell = distance(inWorld, view.Row.Eye.xyz) * rows.Rows.Reach.w, stands = WaterBankStands(cell);
 	float half_ = 0.5 * abs(inWidth), inside = half_ - abs(inChannel.y);
-	return smoothstep(-stands, max(film, stands), depth) * smoothstep(0.0, clamp(0.12 * half_, 0.1, 3.0), inside) *
+	return smoothstep(-WaterBedStands(cell, inNormal.y), max(film, stands), depth) * smoothstep(0.0, clamp(0.12 * half_, 0.1, 3.0), inside) *
 		inCarries.y;
 }
 #endif
