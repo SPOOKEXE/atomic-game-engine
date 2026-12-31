@@ -1147,6 +1147,7 @@ namespace studio {
 		friend struct FactoryPluginProbe;
 		friend struct RobloxImportProbe;
 		friend struct ViewportGuiControlsProbe;
+		friend struct ThumbnailProbe;
 
 		// --- the frame ------------------------------------------------------
 
@@ -2761,7 +2762,7 @@ namespace studio {
 		// @return The backend handle to draw, or nullptr when there is none.
 		void *ThumbnailFor(const std::string &name, PreviewState &state);
 
-		// Builds a bounded number of queued thumbnails and evicts old ones.
+		// Uploads the thumbnails that were read, has more of the queue read, and evicts old ones.
 		void PumpThumbnails();
 
 		// Drives the preview slot for a rendered row nobody is pointing at.
@@ -2797,8 +2798,8 @@ namespace studio {
 		static std::string ThumbnailTextureName(const std::string &name);
 
 	  private:
-		// Decodes, scales and uploads one. Null when there is nothing to show.
-		void *BuildThumbnail(const std::string &name, PreviewState &state);
+		// Uploads what the background tasks have read.
+		void LandThumbnails();
 
 		// One asset's preview, and when its row was last drawn.
 		struct Entry {
@@ -2815,7 +2816,7 @@ namespace studio {
 
 		std::unordered_map<std::string, Entry> Thumbnails;
 
-		// Asked for while drawing, built by `PumpThumbnails`.
+		// Asked for while drawing, read for `PumpThumbnails`.
 		std::vector<std::string> ThumbnailQueue;
 
 		// Frames, for the eviction order. Not a clock - nothing here needs one.

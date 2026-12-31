@@ -73,7 +73,7 @@ namespace studio {
 	// **A preview is not worth an arbitrary allocation.** The decoders bound
 	// what they will *produce*; this bounds what is read off disk to feed one,
 	// so a hundred-megabyte source dropped in the store does not become a
-	// hundred-megabyte read on the frame its row scrolled past.
+	// hundred-megabyte read because its row scrolled past.
 	constexpr uint64_t PREVIEW_MAXIMUM_SOURCE_BYTES = 64ull * 1024u * 1024u;
 
 	// The largest mesh a preview will upload, in triangles.

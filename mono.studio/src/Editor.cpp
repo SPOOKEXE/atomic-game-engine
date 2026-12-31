@@ -1271,6 +1271,7 @@ namespace studio {
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 		State->CellWait.reset();
+		State->ThumbnailWork.reset();
 		State->Imports.Cancel();
 
 		// **First, and before the universe goes.** A socket thread parked on a

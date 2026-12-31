@@ -42,12 +42,16 @@
 //
 // - **only rows imgui actually drew** get one, which for a clipped table is a
 //   screenful rather than a store,
-// - **a few a frame**, because decoding a 4K PNG is milliseconds and doing forty
-//   in one frame is a visible stall on the frame somebody scrolls,
+// - **a few at a time, on background tasks**, because decoding a 4K PNG is many
+//   milliseconds: a frame only uploads what is ready,
 // - **a ceiling**, past which the least recently drawn are released.
 //
 // The three together mean scrolling a large store costs a steady trickle rather
 // than a cliff, and stopping costs nothing.
+
+#include "Thumbnails.hpp"
+
+#include "EditorState.hpp"
 
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -84,13 +88,12 @@ namespace studio {
 		// and is far more than fits on a screen.
 		constexpr size_t THUMBNAIL_CEILING = 256;
 
-		// How many to decode in one frame.
+		// How many files are read at once.
 		//
-		// **One, because the cost is a decode and not an upload.** A 4096-wide
-		// PNG is milliseconds of Huffman and unfiltering; forty of them on the
-		// frame somebody scrolls is a stall they can see. One a frame fills a
-		// screenful in well under a second and never drops a frame.
-		constexpr size_t THUMBNAILS_PER_FRAME = 1;
+		// **Two, because the cost is a decode and not an upload.** A 4096-wide
+		// PNG is milliseconds of Huffman and unfiltering and sixty megabytes
+		// while it lasts, so a few background tasks take turns.
+		constexpr size_t THUMBNAIL_READERS = 2;
 
 		// Why a read did not produce bytes. The two are answered differently -
 		// `Preview.hpp` carries the argument.
@@ -204,7 +207,7 @@ namespace studio {
 		// **Requested, not built.** Building here would decode inside whichever
 		// row imgui happened to be drawing, so a screenful of new rows would be
 		// a screenful of decodes in one frame - the stall this file exists to
-		// avoid. `PumpThumbnails` does a bounded number of them between frames.
+		// avoid. `PumpThumbnails` has a bounded number of them read behind the frames.
 		if (std::find(ThumbnailQueue.begin(), ThumbnailQueue.end(), name) == ThumbnailQueue.end()) {
 			ThumbnailQueue.push_back(name);
 		}
@@ -214,27 +217,27 @@ namespace studio {
 	void Editor::PumpThumbnails() {
 		ThumbnailClock++;
 
-		for (size_t built = 0; built < THUMBNAILS_PER_FRAME && !ThumbnailQueue.empty();) {
-			const std::string name = ThumbnailQueue.front();
+		LandThumbnails();
+		while (State->ThumbnailReadings.size() < THUMBNAIL_READERS && !ThumbnailQueue.empty()) {
+			std::string name = std::move(ThumbnailQueue.front());
 			ThumbnailQueue.erase(ThumbnailQueue.begin());
 
-			if (Thumbnails.find(name) != Thumbnails.end()) {
-				// Asked for twice before it was built. Not a failure and not
-				// work.
-				continue;
-			}
+			// **Recorded before it is read, and whether or not that works.** A file that cannot be
+			// decoded must be remembered, or its row would ask again on every frame it is drawn.
+			// One that was asked for twice is here already.
+			if (!Thumbnails.try_emplace(name, Entry{.LastSeen = ThumbnailClock}).second) continue;
 
-			// **Recorded whether or not it worked, and *why* it did not.** A
-			// file that cannot be decoded must be remembered, or its row would
-			// queue a decode on every frame it is drawn - and remembering the
-			// reason is what lets the empty box say something useful instead of
-			// being one blank square for four different situations.
-			Entry entry;
-			entry.LastSeen = ThumbnailClock;
-			entry.Handle = BuildThumbnail(name, entry.State);
-			Thumbnails.emplace(name, entry);
-
-			built++;
+			if (State->ThumbnailWork == nullptr)
+				State->ThumbnailWork = std::make_unique<engine::parallel::TaskScope>(
+					"studio.thumbnails",
+					engine::parallel::TaskLane::Background,
+					engine::core::ProfileCategory::Assets
+				);
+			auto picture = State->ThumbnailWork->Start(
+				"studio.thumbnail",
+				[paths = engine::assets::DefaultLocalPaths(), name] { return ReadThumbnail(paths, name); }
+			);
+			State->ThumbnailReadings.push_back({std::move(name), std::move(picture)});
 		}
 
 		if (Thumbnails.size() <= THUMBNAIL_CEILING) {
@@ -243,8 +246,7 @@ namespace studio {
 
 		// **Least recently drawn goes first.** Somebody scrolling downward
 		// evicts what is above them, which is what they are least likely to
-		// scroll back to in the next second - and if they do, it costs one
-		// frame's decode.
+		// scroll back to in the next second - and if they do, it is read again.
 		std::vector<std::pair<uint64_t, std::string>> byAge;
 		byAge.reserve(Thumbnails.size());
 		for (const auto &[key, value] : Thumbnails) {
@@ -274,21 +276,19 @@ namespace studio {
 		return "studio.thumbnail/" + name;
 	}
 
-	void *Editor::BuildThumbnail(const std::string &name, PreviewState &state) {
+	ThumbnailPicture ReadThumbnail(const engine::assets::LocalPaths &paths, const std::string &name) {
 		// `raw/<name>`, which is the same file the publisher read - see the
 		// header on why that identity holds.
 		// **`engine::assets::FindInStore` and not a folder spelled here.** This read
 		// `raw/<name>` and was right for as long as the publisher walked `raw/`;
 		// the day it walked `baked/`, every preview in the editor resolved to a
 		// missing file and turned into "no local pixels" with nothing said.
-		const std::filesystem::path source =
-			engine::assets::FindInStore(engine::assets::DefaultLocalPaths(), name);
+		const std::filesystem::path source = engine::assets::FindInStore(paths, name);
 
 		std::error_code failure;
 		if (!std::filesystem::is_regular_file(source, failure)) {
 			// Published from another machine, so there are no local pixels.
-			state = PreviewState::Unavailable;
-			return nullptr;
+			return {};
 		}
 
 		std::vector<std::byte> bytes;
@@ -296,11 +296,9 @@ namespace studio {
 		case ReadOutcome::TooLarge:
 			// **The one refusal a person can act on.** Named rather than folded
 			// into "unavailable" - `Preview.hpp` carries why.
-			state = PreviewState::TooLarge;
-			return nullptr;
+			return {.State = PreviewState::TooLarge, .Pixels = {}};
 		case ReadOutcome::Unreadable:
-			state = PreviewState::Unavailable;
-			return nullptr;
+			return {};
 		case ReadOutcome::Ok:
 			break;
 		}
@@ -327,8 +325,7 @@ namespace studio {
 				// Not an image, or not one this reads - a mesh, an archive, a
 				// script. **Silent**: a store holds all three, and warning about
 				// each one every time its row is drawn would bury the log.
-				state = PreviewState::Unavailable;
-				return nullptr;
+				return {};
 			}
 		}
 
@@ -338,19 +335,29 @@ namespace studio {
 			engine::assets::DecodeBlocks(decoded, plain))
 			decoded = std::move(plain);
 
-		engine::assets::TextureData thumbnail;
-		if (!Letterbox(decoded, thumbnail)) {
-			state = PreviewState::Unavailable;
-			return nullptr;
-		}
+		ThumbnailPicture picture;
+		if (Letterbox(decoded, picture.Pixels)) picture.State = PreviewState::Ready;
+		return picture;
+	}
 
-		const engine::core::Name key(ThumbnailTextureName(name));
-		if (!Renderer.AddTexture(key, thumbnail)) {
-			state = PreviewState::Unavailable;
-			return nullptr;
-		}
-
-		state = PreviewState::Ready;
-		return Renderer.TextureHandle(key);
+	void Editor::LandThumbnails() {
+		if (State->ThumbnailWork == nullptr) return;
+		State->ThumbnailWork->Poll();
+		std::erase_if(State->ThumbnailReadings, [&](ThumbnailReading &reading) {
+			if (!reading.Picture.Ready()) return false;
+			// Nobody looks at its row any more, or a render of the asset came first.
+			const auto found = Thumbnails.find(reading.Name);
+			if (found == Thumbnails.end() || found->second.State != PreviewState::Pending) return true;
+			Entry &entry = found->second;
+			entry.State = PreviewState::Unavailable;
+			if (reading.Picture.Failed()) return true;
+			const ThumbnailPicture &picture = reading.Picture.Value();
+			entry.State = picture.State;
+			if (picture.State != PreviewState::Ready) return true;
+			const engine::core::Name key(ThumbnailTextureName(reading.Name));
+			if (Renderer.AddTexture(key, picture.Pixels)) entry.Handle = Renderer.TextureHandle(key);
+			if (entry.Handle == nullptr) entry.State = PreviewState::Unavailable;
+			return true;
+		});
 	}
 }

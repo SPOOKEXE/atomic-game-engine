@@ -42,6 +42,7 @@
 #include "StreamingPanel.hpp"
 #include "SurfaceMaskBrush.hpp"
 #include "TerrainBrush.hpp"
+#include "Thumbnails.hpp"
 #include "UpdatesPanel.hpp"
 #include "VegetationPanel.hpp"
 
@@ -335,6 +336,11 @@ namespace studio {
 		};
 		// Reset by Shutdown, like the import.
 		std::unique_ptr<CellWaitTask> CellWait;
+		// Files the list of assets shows a picture of, while they are read. Reset by Shutdown.
+		//@{
+		std::vector<ThumbnailReading> ThumbnailReadings;
+		std::unique_ptr<engine::parallel::TaskScope> ThumbnailWork;
+		//@}
 		engine::game::GameInfo PendingUniverseOpenInfo;
 		engine::render::ShaderCompiler MaterialPreviewCompiler;
 		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each
