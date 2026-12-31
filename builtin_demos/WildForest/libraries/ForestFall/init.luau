@@ -113,6 +113,14 @@ local STONES: { { any } } = {
 	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
 }
 
+-- What bears those of the pool, whose bed lies far below them: boulders that stand on it and end just under the water, in
+-- the same terms. Raised ground would shine up through the dark water.
+local BEARERS: { { any } } = {
+	{ "block_3", -10.1, -1.42, -2.87, 26, 1.6, 4 }, { "block_3", -6.5, -1.42, -6.34, 26, 1.6, 4 }, { "block_3", 3.56, -1.53, -8.96, 188, 1.55, -3 },
+	{ "block_3", -3.25, -1.45, -9.32, 23, 1.58, -1 }, { "block_3", 10.4, -1.49, -3.43, 187, 1.5, -4 }, { "block_3", 5.62, -1.47, -10.72, 137, 1.62, 0 },
+	{ "block_3", 5.35, -1.57, -9.02, 175, 1.5, 1 }, { "block_3", 6.71, -1.47, -3.1, 8, 1.57, 2 },
+}
+
 -- Where bushes stand on the edge between the falls: the angle on the wall and metres in front of the edge.
 local BUSHES: { { number } } = {
 	{ -80, -1 }, { -72, -1.4 }, { -67, -0.5 }, { -52, -1.6 }, { -48, -0.4 }, { -45, -1.7 }, { -29, -1.2 }, { -22, -1.3 }, { -19.5, -0.4 },
@@ -356,24 +364,6 @@ local function risen(x: number, z: number): (number, number)
 	return height, smooth(0.5, 1.4 + 0.12 * math.max(turn - 25, 0), behind) * (1 - smooth(30, 76, turn)) * (1 - smooth(14, 25, behind))
 end
 
--- The heaps of rubble under the stones of the pool, whose bed lies far below them. A stone sinks into its heap by two fifths,
--- and the heap stays under the water. Its sides are steep, or the bed would shine through where the pool is deep and dark.
-local HEAPS = {} :: { { X: number, Z: number, Top: number, Flat: number } }
-for _, stone in STONES do
-	local size = PIECES[stone[1]].Size * stone[6]
-	if stone[3] < 1 then
-		table.insert(HEAPS, { X = stone[2], Z = stone[4], Top = math.min(stone[3] - 0.1 * size.Y, -0.25), Flat = 0.45 * math.min(size.X, size.Z) })
-	end
-end
-local function heaped(x: number, z: number): number
-	local height = -math.huge
-	for _, heap in HEAPS do
-		local away = math.sqrt((x - heap.X) ^ 2 + (z - heap.Z) ^ 2)
-		height = math.max(height, heap.Top - 2.5 * math.max(away - heap.Flat, 0))
-	end
-	return height
-end
-
 -- The height of the ground of the glade, before it goes over into the land.
 local function laid(x: number, z: number): number
 	local away = math.sqrt(x * x + z * z)
@@ -391,7 +381,7 @@ local function laid(x: number, z: number): number
 	local height = high
 	if away < edge then
 		-- Deep under the falls and shallow to the bank the viewer stands on.
-		local floor = math.max(-2.8 + 2.6 * smooth(2, 13.5, away) * smooth(80, 130, off), heaped(x, z))
+		local floor = -2.8 + 2.6 * smooth(2, 13.5, away) * smooth(80, 130, off)
 		local shore = smooth(edge - 3.5, edge, away) * smooth(88, 116, off)
 		height = floor + (high - floor) * shore
 	end
@@ -733,6 +723,9 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 				warn(`ForestFall: the mesh of {name} never came, so nothing grows on it`)
 			end)
 		end
+	end
+	for _, stone in BEARERS do
+		lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7]), math.rad(stone[5]), 0), stone[6]).MaterialInstance = drenched
 	end
 	for _, stone in STONES do
 		local part = lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7]), math.rad(stone[5]), 0), stone[6])
