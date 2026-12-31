@@ -343,7 +343,8 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 		water::WaveConditions conditions;
 		conditions.Depth = DEPTH;
 		conditions.Seconds = 731.25;
-		water::ShoreBake bake(ground, {30.0f, 1.2f, DEPTH, 0.0f, 25.0f, headings});
+		// Waves so long that the box has room for them to turn toward the cliff.
+		water::ShoreBake bake(ground, {20.0f, 1.2f, DEPTH, 0.0f, 25.0f, headings});
 		while (!bake.Step(4096)) {}
 		return Coast{water::MakeWaves(settings, conditions), bake.Map()};
 	};
