@@ -2214,10 +2214,6 @@ namespace engine::render {
 		views.clear();
 		OrderedSurfaceViews().clear();
 		static thread_local std::vector<scene::SurfaceSlot> requestSlots;
-		if (viewer != nullptr && slots.empty()) {
-			scene::GatherSurfaceSlots(store, requestSlots);
-			slots = requestSlots;
-		}
 
 		// **The panes, measured once for the whole walk.** A mirror's camera is a
 		// function of its pane and whoever is looking at it, so the renderer needs
@@ -2229,6 +2225,10 @@ namespace engine::render {
 
 		static thread_local std::vector<scene::SurfacePane> panes;
 		(void)scene::GatherSurfacePanes(store, panes);
+		if (viewer != nullptr && slots.empty()) {
+			scene::GatherSurfaceSlots(panes, requestSlots);
+			slots = requestSlots;
+		}
 
 		// The slot and the pane of each camera, looked up by entity: a mirror
 		// ball has a thousand of each, and the first match in list order wins.

@@ -636,6 +636,13 @@ namespace engine::scene {
 			out.HalfExtent = bounds->HalfExtent;
 			return true;
 		}
+
+		// Gives surface cameras their slots, in the order of their entities.
+		void NumberSlots(std::vector<SurfaceSlot> &slots) {
+			std::ranges::sort(slots, {}, [](const SurfaceSlot &slot) { return slot.Camera.Id; });
+			for (size_t index = 0; index < slots.size(); ++index)
+				slots[index].Index = index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
+		}
 	}
 
 	size_t FrustumCorners(const CFrame &frame, float fieldOfViewRadians, float aspect, Vector3 (&out)[4]) {
@@ -825,13 +832,16 @@ namespace engine::scene {
 				}
 			}
 		);
-		std::sort(slots.begin(), slots.end(), [](const SurfaceSlot &left, const SurfaceSlot &right) {
-			return left.Camera.Id < right.Camera.Id;
-		});
-		for (size_t index = 0; index < slots.size(); ++index) {
-			slots[index].Index = index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
-		}
+		surface_camera_detail::NumberSlots(slots);
 		if (!slots.empty()) ENGINE_DELTA("scene.surfaces.slots.gather");
+		return slots.size();
+	}
+
+	size_t GatherSurfaceSlots(std::span<const SurfacePane> panes, std::vector<SurfaceSlot> &slots) {
+		slots.clear();
+		for (const SurfacePane &pane : panes)
+			slots.push_back({.Camera = pane.Camera, .Part = pane.Part});
+		surface_camera_detail::NumberSlots(slots);
 		return slots.size();
 	}
 
@@ -961,22 +971,13 @@ namespace engine::scene {
 			}
 		);
 
-		// A request camera and the simulation camera use the same numbering.
+		// A request camera and the simulation camera use the same numbering: the walk above
+		// skipped the rows that `GatherSurfaceSlots` skips.
 		// Non-rendering aims keep their position so other panes never swap slots.
-		static thread_local std::vector<SurfaceSlot> slots;
-		GatherSurfaceSlots(store, slots);
-		std::sort(pending.begin(), pending.end(), [](const Aim &left, const Aim &right) {
-			return left.Camera.Id < right.Camera.Id;
-		});
-		size_t slot = 0;
-		for (Aim &aim : pending) {
-			while (slot < slots.size() && slots[slot].Camera.Id < aim.Camera.Id) {
-				++slot;
-			}
-			aim.Surface = aim.Renders && slot < slots.size() && slots[slot].Camera == aim.Camera
-							  ? slots[slot].Index
-							  : int16_t{-1};
-		}
+		std::ranges::sort(pending, {}, [](const Aim &aim) { return aim.Camera.Id; });
+		for (size_t index = 0; index < pending.size(); ++index)
+			pending[index].Surface =
+				pending[index].Renders && index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
 
 		// **Every write is guarded on the value actually differing, and that is
 		// not a micro-optimisation.** `Set` marks the row dirty and `GetMutable`

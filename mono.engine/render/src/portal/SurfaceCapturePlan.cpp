@@ -607,7 +607,6 @@ namespace engine::render {
 			const auto index = uint16_t(plan.Entries.size());
 			const int16_t rootSlot = root ? slot : plan.Entries[level.Capture].RootSlot;
 			SurfaceCaptureEntry &entry = plan.Entries.emplace_back();
-			entry.Children.fill(NO_SURFACE_CAPTURE);
 			entry.Frame = reflected->Frame;
 			entry.Matrices = matrices;
 			entry.Width = width;
@@ -621,7 +620,7 @@ namespace engine::render {
 			if (root) {
 				plan.Roots[slot] = index;
 			} else {
-				plan.Entries[level.Capture].Children[slot] = index;
+				entry.Sibling = std::exchange(plan.Entries[level.Capture].Child, index);
 			}
 			if (level.Depth == 1) {
 				plan.Postorder.push_back(index);

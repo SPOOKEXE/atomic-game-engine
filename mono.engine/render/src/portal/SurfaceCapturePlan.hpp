@@ -28,7 +28,6 @@ namespace engine::render {
 	struct SurfaceCaptureEntry {
 		core::CFrame Frame;
 		scene::CameraMatrices Matrices;
-		std::array<uint16_t, scene::MAX_SURFACES> Children;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 		uint32_t Depth = 0;
@@ -38,6 +37,9 @@ namespace engine::render {
 		int16_t RootSlot = -1;
 		// The capture whose picture shows this one, or NO_SURFACE_CAPTURE for a root.
 		uint16_t Parent = NO_SURFACE_CAPTURE;
+		// One of the captures this one's picture shows, and another that its parent's shows.
+		uint16_t Child = NO_SURFACE_CAPTURE;
+		uint16_t Sibling = NO_SURFACE_CAPTURE;
 	};
 
 	// Every capture one view owes, in the order they were found. `Postorder`
@@ -47,6 +49,15 @@ namespace engine::render {
 		std::vector<uint16_t> Postorder;
 		std::array<uint16_t, scene::MAX_SURFACES> Roots;
 		uint64_t Pixels = 0;
+
+		// The capture that the mirror in `slot` shows inside the picture `entry`, or
+		// NO_SURFACE_CAPTURE.
+		uint16_t ChildOf(const SurfaceCaptureEntry &entry, size_t slot) const {
+			uint16_t child = entry.Child;
+			while (child != NO_SURFACE_CAPTURE && size_t(Entries[child].Slot) != slot)
+				child = Entries[child].Sibling;
+			return child;
+		}
 	};
 
 	struct SurfaceCaptureRequest {

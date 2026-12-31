@@ -213,11 +213,11 @@ TEST_CASE(
 	CHECK(plan.Roots[1] == NO_SURFACE_CAPTURE);
 	const auto &outer = plan.Entries[0];
 	const auto &inner = plan.Entries[1];
-	CHECK(outer.Children[1] == 1);
+	CHECK(plan.ChildOf(outer, 1) == 1);
 	CHECK(outer.Arrival == 0);
 	CHECK(inner.Arrival == 1);
 	CHECK(inner.Depth == 2);
-	CHECK(inner.Children[0] == NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(inner, 0) == NO_SURFACE_CAPTURE);
 	CHECK(outer.Frame.Position.Z == Catch::Approx(-6));
 	CHECK(inner.Frame.Position.Z == Catch::Approx(8));
 	CHECK(plan.Pixels == uint64_t(outer.Width) * outer.Height + uint64_t(inner.Width) * inner.Height);
@@ -246,7 +246,7 @@ TEST_CASE("facing mirrors nest to the full path bound and no further", "[render]
 		CHECK(entry.RootSlot == 0);
 		CHECK(plan.Postorder[index] == MAX_CAPTURE_DEPTH - 1 - index);
 		if (index + 1 < MAX_CAPTURE_DEPTH) {
-			CHECK(entry.Children[(index + 1) % 2] == index + 1);
+			CHECK(plan.ChildOf(entry, (index + 1) % 2) == index + 1);
 		}
 	}
 
@@ -284,7 +284,7 @@ TEST_CASE("a root limit keeps the mirrors that cover most of the view", "[render
 	// The two nearest tie, and the lower slot wins.
 	CHECK(roots(1) == std::vector<int16_t>{1});
 	// The limit counts the view's own mirrors, not the ones inside a picture.
-	CHECK(plan.Entries[plan.Roots[1]].Children[4] != NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(plan.Entries[plan.Roots[1]], 4) != NO_SURFACE_CAPTURE);
 	CHECK(roots(0).empty());
 }
 
@@ -319,11 +319,11 @@ TEST_CASE(
 	SurfaceCapturePlan plan;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 1);
-	CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(plan.Entries[0], 1) == NO_SURFACE_CAPTURE);
 	scene.Request.MirrorDepth = 2;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 2);
-	CHECK(plan.Entries[0].Children[1] == 1);
+	CHECK(plan.ChildOf(plan.Entries[0], 1) == 1);
 
 	// A requested recursion bound permits an explicit terminal surface.
 	scene.Request.MirrorDepth = defaultMirrorDepth;
@@ -331,7 +331,7 @@ TEST_CASE(
 	scene.Request.PixelBudget = 128;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 1);
-	CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(plan.Entries[0], 1) == NO_SURFACE_CAPTURE);
 	CHECK(plan.Pixels == 128);
 }
 
@@ -629,7 +629,7 @@ TEST_CASE(
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	CHECK(plan.Roots[1] == NO_SURFACE_CAPTURE);
 	REQUIRE(plan.Roots[0] != NO_SURFACE_CAPTURE);
-	const uint16_t child = plan.Entries[plan.Roots[0]].Children[1];
+	const uint16_t child = plan.ChildOf(plan.Entries[plan.Roots[0]], 1);
 	REQUIRE(child != NO_SURFACE_CAPTURE);
 	CHECK(plan.Entries[child].Depth == 2);
 	CHECK(plan.Entries[child].Slot == 1);

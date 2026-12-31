@@ -478,10 +478,9 @@ namespace engine::render {
 					!graph::VisiblePane(entry.Matrices.ViewProjection, centre, first, second)) {
 					return;
 				}
+				const uint16_t child = captures.ChildOf(entry, slot);
 				const uint16_t childIndex =
-					entry.Children[slot] != NO_SURFACE_CAPTURE && unseen[entry.Children[slot]] == 0u
-						? entry.Children[slot]
-						: NO_SURFACE_CAPTURE;
+					child != NO_SURFACE_CAPTURE && unseen[child] == 0u ? child : NO_SURFACE_CAPTURE;
 				if (batch && childIndex == NO_SURFACE_CAPTURE) {
 					terminalPanes.push_back({firstSlot, count, float(surface->Effect)});
 					return;

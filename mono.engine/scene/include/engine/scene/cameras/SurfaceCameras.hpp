@@ -391,6 +391,8 @@ namespace engine::scene {
 	// Enumerates valid part-parented cameras in entity order without ECS writes.
 	// Cameras in storage (`OutsideWorld`) take no slot.
 	size_t GatherSurfaceSlots(ecs::Store &store, std::vector<SurfaceSlot> &slots);
+	// The same from all panes of the world, for who has them already.
+	size_t GatherSurfaceSlots(std::span<const SurfacePane> panes, std::vector<SurfaceSlot> &slots);
 
 	// What a world says when it has no opinion on how deep its mirrors go: the
 	// renderer's own capture depth.
