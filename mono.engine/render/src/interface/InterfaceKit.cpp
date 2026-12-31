@@ -224,7 +224,7 @@ namespace engine::render {
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(commands);
 		bool sent = copy != nullptr;
 		for (const uint16_t page : pages)
-			sent = sent && SendShapedPage(copy, page);
+			sent = sent && SendShapedPage(copy, page, bytes);
 		if (copy != nullptr) SDL_EndGPUCopyPass(copy);
 		timing.End();
 		if (!SDL_SubmitGPUCommandBuffer(commands) || !sent) {
@@ -234,11 +234,10 @@ namespace engine::render {
 				page.Revision = 0;
 			return false;
 		}
-		bytes += pages.size() * size_t(ShapedGlyphAtlas::PAGE_EXTENT) * ShapedGlyphAtlas::PAGE_EXTENT * 4;
 		return true;
 	}
 
-	bool InterfaceKit::SendShapedPage(SDL_GPUCopyPass *copy, uint16_t page) {
+	bool InterfaceKit::SendShapedPage(SDL_GPUCopyPass *copy, uint16_t page, uint64_t &bytes) {
 		constexpr uint32_t EXTENT = ShapedGlyphAtlas::PAGE_EXTENT;
 		if (page >= ShapedPages.size()) ShapedPages.resize(page + 1u);
 		SentPage &sent = ShapedPages[page];
@@ -254,10 +253,18 @@ namespace engine::render {
 			sent.Texture = gpu::CreateTexture(Device, &texture);
 			if (sent.Texture == nullptr) return false;
 		}
-		const std::vector<uint8_t> &coverage = Shaped.Coverage(page);
+		// A letter that is new to a page is a row or two of it, and not its four megabytes.
+		const ShapedGlyphAtlas::Rows rows = Shaped.WrittenSince(page, sent.Revision);
+		const uint32_t height = rows.End - rows.First;
+		if (height == 0) {
+			sent.Revision = Shaped.Revision(page);
+			return true;
+		}
+		const std::span<const uint8_t> coverage =
+			std::span(Shaped.Coverage(page)).subspan(size_t(rows.First) * EXTENT, size_t(height) * EXTENT);
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		info.size = EXTENT * EXTENT * 4;
+		info.size = EXTENT * height * 4;
 		SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(Device, &info);
 		if (staging == nullptr) return false;
 		auto *const pixels = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, staging, false));
@@ -272,14 +279,16 @@ namespace engine::render {
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = staging;
 			source.pixels_per_row = EXTENT;
-			source.rows_per_layer = EXTENT;
+			source.rows_per_layer = height;
 			SDL_GPUTextureRegion target{};
 			target.texture = sent.Texture;
+			target.y = rows.First;
 			target.w = EXTENT;
-			target.h = EXTENT;
+			target.h = height;
 			target.d = 1;
 			gpu::UploadTexture(copy, &source, &target, false, info.size, "shaped glyph atlas");
 			sent.Revision = Shaped.Revision(page);
+			bytes += info.size;
 		}
 		// The device keeps it until the copy is done.
 		gpu::ReleaseTransferBuffer(Device, staging);

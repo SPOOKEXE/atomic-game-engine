@@ -1157,6 +1157,10 @@ TEST_CASE(
 	CHECK(first.LastUploadedBytes() >= PAGE);
 	CHECK(draw(second, {kept}, window) == foreign);
 	CHECK(second.LastUploadedBytes() < PAGE);
+	// A letter that is new to a page sent before takes its own rows with it alone.
+	CHECK(draw(second, {shaped("\u25a0", 62)}, window)[0] > .5f);
+	CHECK(second.LastUploadedBytes() > 0);
+	CHECK(second.LastUploadedBytes() < PAGE / 4);
 
 	// What a pass draws in a frame stays for that frame, however much another wants.
 	const auto crowd = [&](float smallest) {
@@ -1182,7 +1186,7 @@ TEST_CASE(
 	crowd(660);
 	(void)fixture.Render.Render(std::span<const View>{}, overlay, nullptr, false);
 	CHECK(drawSign() == foreign);
-	CHECK(first.LastUploadedBytes() >= PAGE);
+	CHECK(first.LastUploadedBytes() > 0);
 
 	// An authored shader is built once for all, and goes with the last that uses it.
 	const core::Name shader("interface.shared-shader"), world1("one"), world2("two");

@@ -113,7 +113,7 @@ namespace engine::render {
 			SDL_GPUTexture *Texture = nullptr;
 			uint64_t Revision = 0;
 		};
-		bool SendShapedPage(SDL_GPUCopyPass *copy, uint16_t page);
+		bool SendShapedPage(SDL_GPUCopyPass *copy, uint16_t page, uint64_t &bytes);
 
 		bool Open(SDL_GPUDevice *device, SDL_GPUTextureFormat format, float pixelSize);
 		bool UploadAtlas();
