@@ -198,6 +198,10 @@ BETTER LIGHT ([what the videos about Nanite, Lumen and path tracing show, and wh
 - [_] Shadow pages: the sun's shadows in 11 levels, sharp near and far, drawn again only where something moved, soft by the sun's true width ([plan](docs/system-plans/shadow-pages.md)).
 - [_] Shadow pages: lamp shadows that are kept, cast by plants and ground too, and small maps for 1,024 far lamps.
 - [_] Shadow pages: shafts of sun in fog, and shade on water at every distance.
+- [_] Stars: a `Star` instance with a place in the world gives the sunlight, its way and its shadows; worlds without one look as before ([plan](docs/system-plans/star-light.md)).
+- [_] Stars: day and night for each body, eclipses, and light that spreads from a near star.
+- [_] Stars: up to four at once, each with shadows, sky, clouds and glitter, in drawn and traced frames.
+- [_] Planet demo with one star that stands in the world, and a view with two suns.
 - [_] One table of a world's lamps for rays, in place of the 16 a view ([plan](docs/system-plans/many-lights.md), M1).
 - [_] Live light, the custom version of Lumen: light off other surfaces kept once for a world, with no bake, as levels of `Lighting.BouncedLight` ([plan](docs/system-plans/live-light.md)).
 - [_] Live light: fog, particles, water and glass take it, and rough reflections see beyond the screen.
