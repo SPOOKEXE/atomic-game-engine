@@ -29,7 +29,8 @@ mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
 	vec2 uvY = dFdy(uv);
 	vec3 tangent = positionX * uvY.y - positionY * uvX.y;
 	vec3 bitangent = -positionX * uvY.x + positionY * uvX.x;
-	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-8));
+	// Both are metres times UV across one pixel, squared: far under a millionth close by. Only zero is kept out.
+	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-36));
 	return mat3(tangent * scale, bitangent * scale, normal);
 }
 
