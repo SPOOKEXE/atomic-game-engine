@@ -60,16 +60,17 @@ void main() {
 	if (view.Row.Sun.w > 0.5)
 		sunlight *= SunTint(sunTintImage, (view.Row.LightViewProjection * vec4(place, 1.0)).xyz, view.Row.Sun.w > 1.5);
 	vec3 net = WaterCaustics(place, depth, toSun);
-	vec3 matte = vec3(1.0), own = vec3(0.0), normal = facing;
+	vec3 matte = vec3(1.0), own = vec3(0.0);
+	float lambert = dot(facing, toSun);
 	ivec2 texel = ivec2(gl_FragCoord.xy * view.Row.Wind.w);
 	vec4 packed_ = view.Row.Wind.w > 0.0 ? texelFetch(normalImage, texel, 0) : vec4(0.0);
 	if (packed_.a >= 0.5) {
 		matte = (1.0 - SurfaceMetalness(packed_.a, texelFetch(materialImage, texel, 0).g)) *
 				texelFetch(albedoImage, texel, 0).rgb;
 		own = texelFetch(emissiveImage, texel, 0).rgb;
-		normal = normalize(packed_.xyz * 2.0 - 1.0);
+		lambert = dot(normalize(packed_.xyz * 2.0 - 1.0), -normalize(view.Row.WorldSun.xyz));
 	}
-	vec3 direct = matte * sunlight * max(dot(normal, toSun), 0.0);
+	vec3 direct = matte * sunlight * max(lambert, 0.0);
 	vec3 rest = matte * view.Row.Ambient.rgb + own;
 	float haze = FogShare(view.Row.Fog.xy, distance(place, view.Row.Eye.xyz));
 	rest = mix(direct + rest, view.Row.FogColour.rgb, haze) - direct * (1.0 - haze);

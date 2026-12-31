@@ -40,6 +40,9 @@ struct WaterView {
 	// xyz the way sunlight travels, w 1 with the colour clear things give it and 2 where that
 	// fades at the side of its map.
 	vec4 Sun;
+	// xyz that way as the world has it, for the normals of the images of what the scene is made of.
+	// Round water turns all the rest into a frame of its own.
+	vec4 WorldSun;
 	vec4 SunColour;
 	vec4 Ambient;
 	// As the lighting pass has them.

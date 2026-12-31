@@ -828,6 +828,65 @@ TEST_CASE("sunlight falls through the waves in a net", "[render][gpu][water][.]"
 	}
 }
 
+// The water of a planet is drawn as if up were Y, and the ground under it is not.
+TEST_CASE("the net of a round sea is as strong wherever on its planet", "[render][gpu][water][planets][.]") {
+	Scene scene;
+	const ecs::Entity planet =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
+	auto *ball = scene.Store.GetMutable<scene::TerrainPlanet>(planet);
+	ball->Radius = 20'000;
+	ball->HasSea = true;
+	REQUIRE(scene.Store.SetParent(planet, scene::TerrainInstanceOf(scene.Store)));
+	const ecs::Entity sea = scene.Add(scene::WaterShape::Ocean, {1, 50, 1});
+	scene.Store.GetMutable<scene::WaterWaves>(sea)->Height = 0.0f;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(sea);
+	look->Foam = look->Turbidity = look->Refraction = look->Roughness = 0.0f;
+	look->Absorption = {0.0f, 0.0f, 0.0f};
+	scene.Seen.Lighting.Direct = {0.4f, 0.4f, 0.4f};
+
+	const std::array<std::pair<const char *, core::CFrame>, 5> places{{
+		{"top", core::CFrame()},
+		{"far side", core::CFrame::Angles(3.1f, 0.0f, 0.0f)},
+		{"flank", core::CFrame::Angles(0.0f, 0.0f, 1.57f)},
+		{"other flank", core::CFrame::Angles(-1.4f, 0.0f, 0.3f)},
+		{"between", core::CFrame::Angles(0.9f, 0.4f, -2.1f)},
+	}};
+	const std::array<std::pair<const char *, core::CFrame>, 2> eyes{{
+		{"over", core::CFrame::LookAt({0, 4, 0}, {0, 0, -0.5f})},
+		{"under", core::CFrame::LookAt({0, -0.4f, 0}, {0, -1.5f, -1.5f})},
+	}};
+	std::array<double, 2> top{};
+	for (const auto &[place, turn] : places) {
+		INFO(place);
+		// The still water is at the world's zero, with the bed 1.5 m under it.
+		ball->Position = turn.VectorToWorldSpace({0, -ball->Radius, 0});
+		scene.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(scene.Store);
+		scene.Seen.Lighting.Direction = turn.VectorToWorldSpace(Vector3{0.2f, -1.0f, 0.1f}.Unit());
+		scene.Rows[0].Frame = turn * core::CFrame(Vector3{0, -2.0f, 0});
+		scene.Rows[1].Frame = turn * core::CFrame(Vector3{0, 0, 500});
+		for (size_t eye = 0; eye < eyes.size(); ++eye) {
+			INFO(eyes[eye].first);
+			scene.Seen.CameraFrame = turn * eyes[eye].second;
+			const auto draw = [&](float caustics) {
+				look->Caustics = caustics;
+				scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+				return scene.Draw(
+					(std::string("round net ") + place + " " + eyes[eye].first + (caustics > 0.0f ? "" : " off"))
+						.c_str()
+				);
+			};
+			const double net = Apart(draw(1.0f), draw(0.0f));
+			CAPTURE(net, top[eye]);
+			if (place == places[0].first) {
+				top[eye] = net;
+				CHECK(net > 1.0);
+			}
+			CHECK(net > 0.7 * top[eye]);
+			CHECK(net < 1.4 * top[eye]);
+		}
+	}
+}
+
 TEST_CASE(
 	"sunlight falls through the waves in a picture, or in lines under them", "[render][gpu][water][.]"
 ) {
@@ -1557,17 +1616,20 @@ TEST_CASE(
 	scene.Store.DestroyInstance(river);
 	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
 	const test::CapturedImage dry = scene.Draw("no water");
-	// Rows of pixels from the top to the first that the water changed.
+	// Rows of pixels from the top to the first that the water changed. Clear water changes few, so a
+	// strip of columns is asked.
 	const auto topOf = [&](double column) {
 		const auto x = static_cast<uint32_t>(column * WIDTH);
 		for (uint32_t y = 0; y < HEIGHT; y++) {
-			int apart = 0;
-			for (uint32_t channel = 0; channel < 3; channel++)
-				apart += std::abs(
-					std::to_integer<int>(hung.Bytes[y * hung.RowStrideBytes + x * 4 + channel]) -
-					std::to_integer<int>(dry.Bytes[y * dry.RowStrideBytes + x * 4 + channel])
-				);
-			if (apart > 9) return static_cast<double>(y);
+			for (uint32_t beside = x - 4; beside <= x + 4; beside++) {
+				int apart = 0;
+				for (uint32_t channel = 0; channel < 3; channel++)
+					apart += std::abs(
+						std::to_integer<int>(hung.Bytes[y * hung.RowStrideBytes + beside * 4 + channel]) -
+						std::to_integer<int>(dry.Bytes[y * dry.RowStrideBytes + beside * 4 + channel])
+					);
+				if (apart > 9) return static_cast<double>(y);
+			}
 		}
 		return static_cast<double>(HEIGHT);
 	};

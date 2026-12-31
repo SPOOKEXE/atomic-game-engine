@@ -139,7 +139,7 @@ vec3 SunShareOf(vec2 seen, vec3 shown, vec3 bed, vec3 facing, vec3 sunlight, vec
 		if (packed_.a >= 0.5) {
 			float metalness = SurfaceMetalness(packed_.a, texelFetch(materialImage, texel, 0).g);
 			vec3 matte = 0.96 * (1.0 - metalness) * texelFetch(albedoImage, texel, 0).rgb;
-			float lambert = max(dot(normalize(packed_.xyz * 2.0 - 1.0), toSun), 0.0);
+			float lambert = max(dot(normalize(packed_.xyz * 2.0 - 1.0), -normalize(view.Row.WorldSun.xyz)), 0.0);
 			vec3 direct = matte * lambert * sunlight * (1.0 - WaterHaze(distance(bed, view.Row.Eye.xyz)));
 			return min(direct / max(shown, vec3(1e-5)), vec3(1.0));
 		}

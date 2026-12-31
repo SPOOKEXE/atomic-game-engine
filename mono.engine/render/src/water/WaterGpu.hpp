@@ -69,6 +69,7 @@ namespace engine::render {
 		glm::vec4 Screen{};
 		glm::vec4 Images{};
 		glm::vec4 Sun{};
+		glm::vec4 WorldSun{};
 		glm::vec4 SunColour{};
 		glm::vec4 Ambient{};
 		glm::vec4 Shadow{};
