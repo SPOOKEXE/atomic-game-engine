@@ -1012,10 +1012,15 @@ namespace engine::deform {
 		const float grow = settings.Thickness;
 		const FrameMath start = Standing(collider, SubstepTurns, c, from);
 		const float reach = detail::ShapeReach(collider.Shape, collider.Size, grow);
+		// Most particles are far from a shape, and turning one into its frame
+		// keeps its distance but for the rounding this leaves room for.
+		const float far = reach * reach * 1.01f;
 		float deepest = 0.0f;
 		for (size_t i = 0; i < Positions.size(); ++i) {
 			if (i < Collides.size() && !Collides[i]) continue;
-			const Vector3 local = start.PointToObjectSpace(Positions[i] - SubstepShoves[c]);
+			const Vector3 at = Positions[i] - SubstepShoves[c];
+			if ((at - start.Position).MagnitudeSquared() > far) continue;
+			const Vector3 local = start.PointToObjectSpace(at);
 			if (local.MagnitudeSquared() > reach * reach) continue;
 			Vector3 surface, normal;
 			float depth = 0.0f;
@@ -1130,11 +1135,15 @@ namespace engine::deform {
 			// substep, before the limit put any of it back.
 			const FrameMath end = Standing(collider, ColliderTurns, c, to);
 			const float reach = detail::ShapeReach(collider.Shape, collider.Size, grow * 1.5f);
+			// As in `Overlap`.
+			const float far = reach * reach * 1.01f;
 			float cloth = 0.0f;
 			uint32_t touching = 0;
 			for (size_t i = 0; i < Positions.size(); ++i) {
 				if (i < Collides.size() && !Collides[i]) continue;
-				const Vector3 local = end.PointToObjectSpace(Positions[i] - ColliderShoves[c]);
+				const Vector3 at = Positions[i] - ColliderShoves[c];
+				if ((at - end.Position).MagnitudeSquared() > far) continue;
+				const Vector3 local = end.PointToObjectSpace(at);
 				if (local.MagnitudeSquared() > reach * reach) continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
