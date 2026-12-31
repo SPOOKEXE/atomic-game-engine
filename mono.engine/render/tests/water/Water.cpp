@@ -1515,6 +1515,27 @@ TEST_CASE("two falls beside each other have streaks of their own", "[render][gpu
 	CAPTURE(same, apart);
 	CHECK(apart > 4.0);
 	CHECK(apart > 8.0 * same);
+
+	// Each strand is round: the sun from the left lights other sides of it than the sun from the right does.
+	// The sheet as a whole is round too, so a column of pixels is held against the two beside it.
+	const auto sunFrom = [&](const char *name, float x) {
+		scene.Seen.Lighting.Ambient = scene.Seen.Lighting.OutdoorAmbient = {.05f, .05f, .05f};
+		scene.Seen.Lighting.Direct = {.8f, .8f, .8f};
+		scene.Seen.Lighting.Direction = Vector3{-x, -0.5f, -0.5f}.Unit();
+		return draw(name, 0.0f);
+	};
+	const test::CapturedImage left = sunFrom("sun from the left", -1.0f),
+							  right = sunFrom("sun from the right", 1.0f);
+	const auto turns = [&](uint32_t column) {
+		const double from = double(column) / WIDTH, to = double(column + 1) / WIDTH;
+		return MeanOf(left, from, .5, to, .65).Blue - MeanOf(right, from, .5, to, .65).Blue;
+	};
+	double sides = 0.0;
+	const uint32_t first = WIDTH * 35 / 100, last = WIDTH * 65 / 100;
+	for (uint32_t column = first; column < last; column++)
+		sides += std::fabs(turns(column) - 0.5 * (turns(column - 1) + turns(column + 1))) / (last - first);
+	CAPTURE(sides);
+	CHECK(sides > 5.0);
 }
 
 TEST_CASE(
