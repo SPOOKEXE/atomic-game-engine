@@ -117,19 +117,14 @@ Times are ms a frame on the frame thread of the optimised client, before and aft
 
 ## H. Scripts, interface and stalls
 
-- [_] **H1** Script time in the beat and in render steps, and the bindings below it.
-  - CPU: `script beat` 3.15 (clothbench), `binding.luau.__index` 1.24 (streamedtown), `script-render-stepped` 1.05 (space-demo), `script render stepped` 1.05 (space-demo), `binding.luau.GetPlantsNear` 0.61 (survivalisles), `binding.luau.BulkMoveTo` 0.53 (stressmirrors), `Rally.Car` 0.52 (rally), `binding.luau.__newindex` 0.41 (concert), `IceThroneQueen` 0.37 (icethrone), `Rally.Body.Step` 0.33 (rally), `script remote events` 0.26 (survivalisles), `Rally.Cockpit.Draw` 0.22 (rally), `binding.luau.SetMaterialParameter`
-- [_] **H2** Spikes of scripts: `script tasks` 19 ms once in Tuft, `GetChildren` in StreamedTown.
-  - CPU: `script tasks` 3.04 (streamedtown), `binding.luau.GetChildren` 1.37 (streamedtown), `binding.luau.FindFirstChild` 0.58 (streamedtown)
-- [_] **H3** Cells of a streamed world.
-  - CPU: `scene.cellSimulation` 1.12 (streamedtown), `scene.StepCellSimulation` 1.12 (streamedtown), `content` 0.42 (survivalisles), `content.demand` 0.41 (survivalisles), `content.demand.references` 0.41 (survivalisles)
-- [_] **H4** Interface that is compiled again.
-  - GPU: `interface` 0.03 (survivalisles), `interface-upload` 0.00 (interface)
-  - CPU: `world camera collect` 1.03 (interface), `gui compile` 0.98 (interface), `gui rebuilt by gui.Label` 0.93 (interface), `prepare shadow map and interface` 0.60 (interface), `upload interface` 0.58 (interface), `gui layout` 0.30 (interface), `gui walk` 0.29 (interface), `gui collector signatures` 0.26 (interface)
-- [_] **H5** Pictures and textures sent within a frame.
-  - CPU: `editable images` 0.94 (space-demo), `editable image upload` 0.94 (space-demo), `texture upload` 0.90 (space-demo)
-- [_] **H6** Handing a frame to the driver blocks for 2 to 9 ms now and then.
-  - CPU: `submit.scene SDL handoff` 2.66 (interface)
+- [x] **H1** Script time and the bindings below it. `GetChildren`, `Name` and `FindFirstChild` asked for each child again who may see it: 1.9 to 1.1 ms for one pass over 2,900 children (0f3dbcb3b). The script of ClothBench is native code now, about 40 % less script time on a server (5d81099b1).
+- [x] **H2** Spikes of scripts. StreamedTown counted all its houses again and again, the longest step of a second goes from 1.97 to 0.17 ms (54bf613a4). Five modules of Tuft are native code, `script tasks` 1.61 to 1.07 ms in two rounds (0f6684056).
+- [x] **H3** Cells of a streamed world. The step that follows bodies ran for all of them, 0.4 to 0.09 ms a look (27fc8f69b), and the search for a spawn walked the whole tree, 1.4 to 0.3 ms a look (4904c01bb). `content.demand.references` reads only what changed already.
+- [x] **H4** Interface that is compiled again. One changed label takes 17.1 million instructions and not 23.4 (58b82780e). The list of the world camera is copied only when it was made anew, 0.056 to 0.035 ms a frame (ca5458757).
+- [x] **H5** Pictures sent within a frame. A page of glyphs sends the rows that were written, 1.4 to 0.46 ms each time (384ad40b8). Images that are edited keep their buffer and texture, 1.08 to 0.33 ms an edit in the Space Demo (a13fcec4b, e3afca587).
+- [_] **H6** Handing a frame to the driver: the NVIDIA driver works 2 to 3 ms on every 1,024th submit, in an empty Vulkan program too. The other slow ones were threads without a core. Only fewer submits, or submits off the main thread, would help, and that needs a plan of its own.
+- [_] **H7** The long steps left in Tuft are its plants, country, coat and the upload of its meshes. More pauses make them shorter and the building longer.
+- [_] **H8** `interface groups` in `InterfacePass` was not looked at: another session had the file.
 
 ## I. The profilers and Studio itself
 
@@ -149,7 +144,8 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [x] **J3** Mirrors, before and after C1, with all that is below each bar: `capture surfaces` 46 to 17, `compose capture opaque panes` 12.5 to 5.7, `gather surface slots` 3.8 to 1.7, `world camera scene` 5.5 to 4.1. `aim surface cameras` 4.6, `plan surface captures` 4.4 and `gather surface panes` 2.0 are matrix work and thin accessors, no lever found (stressmirrors).
 - [_] **J4** Rows on their way to the card: `draw slots` 71 / 5.7, `order scene` 9.6 / 2.8, `resident.scene.parallel finish` 4.8 / 2.3, `ensure instance capacity` 3.1 / 0.45 (stressphysics)
 - [_] **J5** Particles: `emitters.claim` 6.4 / 0.64, `particles.draw plan` 4.4 / 1.5, `particles.stage` 4.1 / 1.1 (stressparticles)
-- [_] **J6** Script calls: `BulkMoveTo` 7.3 / 0.74 (stressmirrors), `GetPlantsNear` 6.2 / 0.48 (wildforest), `scene.StepCellSimulation` 3.8 / 0.33 (streamedtown), `SetVertexPosition` 3.1 / 0.2 (clothbench), `__newindex` 6.5 / 0.06 (survivalisles, loading)
+- [x] **J6** Script calls. The column of a component was found by a search in each call: `IsA` 25 % fewer cycles and 8 % in the optimised build, `BulkMoveTo` 22 % and none (afd63c27f). Arguments of a vector made a value with room for two whole sequences: `SetVertexPosition` 11 % fewer instructions (722d92c09). `scene.StepCellSimulation` 21 times fewer for players without a character (4904c01bb). What is left in these calls is thin accessors. The numbers of SurvivalIsles compared loading with play.
+- [_] **J10** `GetPlantsNear` 6.2 / 0.48 (wildforest) is the search for the plants itself. With `Standing` it was not measured, nor was `vegetation.sites-generated` 1.3 / 0.08.
 - [_] **J7** Plants: `build authored lod` 2.1 / 0.07 (wildforest), `foliage gather` 1.0 / 0.01 (survivalisles, loading)
 - [_] **J8** SurvivalIsles is still loading after 35 s in this build. The most worker time a frame goes to `terrain.mesh` 390 ms, `vegetation.place` 287, `vegetation.place-far` 278, `water.shore-bake` 237 and `ground.ahead` 82.
 - [_] **J9** Skins: `build skin palettes` 2.1 / 0.2, `scene resolve bones` 0.39 / 0.10 (concert)
