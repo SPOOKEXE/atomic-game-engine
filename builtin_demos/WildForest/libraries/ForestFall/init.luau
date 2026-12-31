@@ -18,6 +18,8 @@ local VegetationService = game:GetService("VegetationService")
 
 local GroundCover = require((script :: any).Parent.GroundCover)
 local WildScout = require((script :: any).Parent.WildScout)
+-- The meshes of its rock: the middle and the size of each, in metres.
+local PIECES = require((script :: any).Rocks) :: { [string]: { Mesh: string, Middle: Vector3, Size: Vector3 } }
 
 local ForestFall = {}
 
@@ -78,11 +80,11 @@ local STONES: { { any } } = {
 	{ "block_3", 3.9, -0.1, -8.9, 200, 1.05, -6 }, { "block_3", -5.2, 0.05, -9.9, 75, 0.95, 0 },
 	{ "block_2", -3.3, -0.1, -9.2, 215, 0.95, 5 }, { "block_4", 3.3, 0, -8.7, 60, 1.5, 0 }, { "block_3", 10.2, -0.35, -3.4, 140, 1.15, -7 },
 	-- On the ledges, beside the water and never in its way: it has to be seen to go over the lip.
-	{ "block_3", 10.75, 5.05, -6.5, 30, 0.62, 4 }, { "block_4", 7.61, 5.15, -8.8, 120, 1.15, 0 }, { "block_1", 6.45, 2.35, -8.35, 15, 0.95, 5 }, { "block_1", 10, 2.15, -5.45, 250, 0.8, -8 },
-	{ "block_1", -7.8, 3.4, -7.05, 60, 0.95, 6 }, { "block_4", -4.95, 3.35, -9.55, 210, 1.3, 0 },
+	{ "block_1", 11.27, 5.02, -7.79, 93, 0.64, 10 }, { "block_4", 9.23, 5.03, -9.89, 13, 0.8, 13 }, { "block_1", 7.33, 2.39, -8.13, 221, 0.78, -15 }, { "block_1", 10.01, 2.39, -6.79, 155, 0.68, 7 },
+	{ "block_1", -7.69, 3.49, -7.4, 272, 0.6, 6 }, { "block_4", -6.28, 3.39, -9.71, 56, 1.1, 12 },
 	-- On the edge, between one lip and the next, sunk in its ground.
-	{ "block_3", -12.3, 6.4, -8.2, 20, 0.95, 6 }, { "block_2", -9.6, 7.45, -10.3, 75, 1.15, -8 }, { "block_3", -5.6, 7.6, -12.8, 150, 0.9, 5 },
-	{ "block_1", -7, 7.7, -13.6, 60, 1.2, 0 }, { "block_3", 7.1, 7.55, -12.6, 200, 0.85, -6 }, { "block_3", 9.2, 7.4, -11.7, 150, 0.8, 7 },
+	{ "block_3", -12.3, 6.4, -8.2, 20, 0.95, 6 }, { "block_2", -10.28, 6.9, -10.6, 81, 1.12, -2 }, { "block_3", -5.6, 7.6, -12.8, 150, 0.9, 5 },
+	{ "block_1", -7, 7.7, -13.6, 60, 1.2, 0 }, { "block_3", 7.32, 7.94, -13.37, 39, 0.61, -3 }, { "block_3", 9.4, 7.15, -12, 150, 0.8, 7 },
 	{ "block_1", 7.9, 7.9, -13.6, 130, 1.3, 0 },
 	-- Broken off the wall and lying where it fell.
 	{ "block_3", -4.7, -0.2, -10.7, 260, 1.45, 9 }, { "block_3", 6.1, 0.1, -10.2, 130, 1.35, -12 }, { "block_2", 5.2, 0, -8.9, 300, 0.9, 6 },
@@ -90,23 +92,23 @@ local STONES: { { any } } = {
 	{ "block_3", -12.6, 15.3, -34.2, 40, 1.1, 6 }, { "block_2", -5.7, 15.3, -34, 200, 1.4, -5 }, { "block_1", -11.2, 15.5, -36.5, 90, 1.4, 0 },
 	{ "block_2", -5.6, 15.7, -39.5, 310, 1.1, 5 }, { "block_3", -12, 15.8, -43.5, 160, 0.9, 0 }, { "block_3", -6.8, 16.3, -53, 70, 1.3, 8 }, { "block_2", -4.3, 16.1, -50.4, 20, 1.2, 0 },
 	{ "block_2", -12.2, 7.7, -29, 50, 1.3, 6 }, { "block_3", -5.4, 7.6, -29.4, 240, 0.9, 0 },
-	{ "block_3", -0.9, 8.7, -28.9, 200, 1.9, 14 }, { "block_3", 3.4, 7.9, -29.6, 80, 1.5, -8 },
+	{ "block_3", -0.9, 8.3, -29.1, 200, 1.9, 14 }, { "block_3", 3.4, 7.9, -29.6, 80, 1.5, -8 },
 	-- Broken off the hill beside the upper rock, one on the other, where the slope is too steep for earth.
 	{ "block_3", 1.3, 11.1, -31.9, 35, 1.7, 10 }, { "block_3", 3.9, 10.6, -31.8, 125, 1.6, -8 }, { "block_2", -0.7, 12.4, -32.7, 70, 1.6, 6 }, { "block_2", 2.6, 13.2, -33.8, 200, 1.7, 5 },
 	{ "block_3", -0.6, 14.3, -33.8, 160, 1.1, -6 }, { "block_1", 4.7, 12.9, -34, 20, 1.7, 0 }, { "block_4", 0.7, 14.5, -34.2, 80, 1.8, 0 }, { "block_1", 0.2, 9.6, -30.3, 110, 1.5, 4 },
 	-- In the lips, so that water parts there and does not go over a straight edge.
-	{ "block_4", -6.35, 6.45, -9.1, 40, 0.8, 0 }, { "block_4", -7.35, 6.5, -8.45, 100, 0.65, 0 }, { "block_4", -0.5, 7.6, -14.75, 15, 1, 0 }, { "block_4", 2.1, 7.62, -14.6, 80, 0.7, 0 }, { "block_4", 3.2, 7.6, -14.3, 140, 0.9, 0 },
-	{ "block_4", -9.5, 15.4, -33, 30, 0.9, 0 },
+	{ "block_4", -6.65, 6.25, -9.7, 40, 1.3, 0 }, { "block_4", -7.6, 6.18, -8.75, 100, 1.1, 0 }, { "block_4", -0.5, 7.5, -14.95, 15, 1.35, 0 }, { "block_4", 2.1, 7.45, -14.85, 80, 1.15, 0 }, { "block_4", 3.2, 7.45, -14.6, 140, 1.25, 0 },
+	{ "block_4", -9.5, 15.25, -33.15, 30, 1.1, 0 },
 	-- They hold the water of the stepped fall in its bed.
-	{ "block_1", 9.4, 4.6, -6.3, 75, 0.85, 8 }, { "block_1", 7.2, 4.85, -8.3, 190, 0.7, -6 }, { "block_2", 8.05, 1.95, -5.35, 30, 0.75, 9 }, { "block_3", 6.3, -0.15, -3.6, 65, 0.6, 6 },
+	{ "block_3", 10.96, 4.89, -7.37, 109, 0.45, -6 }, { "block_1", 8.19, 4.27, -9.13, 208, 0.5, -7 }, { "block_2", 9.64, 2.46, -6.92, 246, 0.46, 1 }, { "block_3", 6.3, -0.15, -3.6, 65, 0.6, 6 },
 	-- Along the near bank, half sunk, so it has no straight edge.
 	{ "block_2", 1.2, -0.05, 11, 35, 0.95, 4 }, { "block_4", 2.6, -0.05, 10.5, 110, 1.3, 0 }, { "block_1", 4.3, 0, 10.3, 200, 0.9, 3 }, { "block_4", 5.6, 0, 9.5, 20, 1.1, 0 },
 	{ "block_1", -1.3, -0.05, 11.2, 80, 0.8, 0 }, { "block_3", 6.9, -0.1, 9, 300, 0.6, 0 },
 	-- In the pool and on its banks, as the last flood left them.
-	{ "block_3", -11.4, 0, 5.2, 15, 1.4, 11 }, { "block_2", -9.2, 0.1, 7.6, 160, 1.2, 0 }, { "block_4", -7.6, 0, 6.3, 70, 1.6, 0 },
+	{ "block_3", -11.4, 0, 5.2, 15, 1.4, 11 }, { "block_2", -9.2, 0.1, 7.6, 160, 1.2, 0 }, { "block_4", -7.6, -0.1, 6.3, 70, 1.6, 0 },
 	{ "block_2", 11.4, -0.25, 2.4, 25, 1.9, 4 }, { "block_3", 12.6, 0.3, 4.6, 80, 1.25, 4 }, { "block_3", 10.3, 0, 7.6, 230, 1.0, -5 }, { "block_4", 8.6, 0.05, 7.7, 130, 1.7, 0 },
 	{ "block_2", 3.4, 0.35, 11.9, 45, 1.15, 0 }, { "block_4", 5.2, 0.2, 11.2, 10, 1.5, 0 }, { "slab_2", 0.2, 0.2, 12, 80, 1.1, 3 },
-	{ "block_1", -1.9, 0.3, 12.2, 200, 1.3, 0 }, { "block_3", 13.6, 0.9, 9.4, 300, 0.9, 6 },
+	{ "block_1", -1.9, 0.3, 12.2, 200, 1.3, 0 }, { "block_3", 13.6, 0.75, 9.4, 300, 0.9, 6 },
 	-- Steps in the mouth of the creek.
 	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
 }
@@ -354,6 +356,24 @@ local function risen(x: number, z: number): (number, number)
 	return height, smooth(0.5, 1.4 + 0.12 * math.max(turn - 25, 0), behind) * (1 - smooth(30, 76, turn)) * (1 - smooth(14, 25, behind))
 end
 
+-- The heaps of rubble under the stones of the pool, whose bed lies far below them. A stone sinks into its heap by two fifths,
+-- and the heap stays under the water.
+local HEAPS = {} :: { { X: number, Z: number, Top: number, Flat: number } }
+for _, stone in STONES do
+	local size = PIECES[stone[1]].Size * stone[6]
+	if stone[3] < 1 then
+		table.insert(HEAPS, { X = stone[2], Z = stone[4], Top = math.min(stone[3] - 0.1 * size.Y, -0.25), Flat = 0.45 * math.min(size.X, size.Z) })
+	end
+end
+local function heaped(x: number, z: number): number
+	local height = -math.huge
+	for _, heap in HEAPS do
+		local away = math.sqrt((x - heap.X) ^ 2 + (z - heap.Z) ^ 2)
+		height = math.max(height, heap.Top - 0.9 * math.max(away - heap.Flat, 0))
+	end
+	return height
+end
+
 -- The height of the ground of the glade, before it goes over into the land.
 local function laid(x: number, z: number): number
 	local away = math.sqrt(x * x + z * z)
@@ -371,7 +391,7 @@ local function laid(x: number, z: number): number
 	local height = high
 	if away < edge then
 		-- Deep under the falls and shallow to the bank the viewer stands on.
-		local floor = -2.8 + 2.6 * smooth(2, 13.5, away) * smooth(80, 130, off)
+		local floor = math.max(-2.8 + 2.6 * smooth(2, 13.5, away) * smooth(80, 130, off), heaped(x, z))
 		local shore = smooth(edge - 3.5, edge, away) * smooth(88, 116, off)
 		height = floor + (high - floor) * shore
 	end
@@ -680,9 +700,8 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	drenched.Parent = ReplicatedStorage
 	drenched:SetMaterialParameter("soak", 0.85)
 	drenched:SetMaterialParameter("moss", 0.02)
-	local pieces = require((script :: any).Rocks) :: { [string]: { Mesh: string, Middle: Vector3, Size: Vector3 } }
 	local function lay(name: string, at: CFrame, scale: number): MeshPart
-		local piece = pieces[name]
+		local piece = PIECES[name]
 		local part = Instance.new("MeshPart")
 		part.Name = name
 		part.MeshId = `demoassets/WildForest/mesh/fall/{piece.Mesh}.amesh`
@@ -697,7 +716,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		return part
 	end
 	local walls = {} :: { BasePart }
-	for name in pieces do
+	for name in PIECES do
 		if string.sub(name, 1, 4) == "wall" then
 			-- Ferns and small green on its ledges, where the water leaves them alone. Until its mesh has been read a part
 			-- is a box, and paint would lie on that.
@@ -960,7 +979,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		return glade * CFrame.fromMatrix(here, if right.Magnitude > 0.1 then right.Unit else Vector3.xAxis, up)
 	end
 	for _, stone in STONES do
-		local size = pieces[stone[1]].Size * stone[6]
+		local size = PIECES[stone[1]].Size * stone[6]
 		cover(home, stone[2], stone[4], stone[3] + 3, 1.1 * math.max(size.X, size.Z) + 0.7, 0.62, 0.3 + 0.18 * size.Y, 1)
 	end
 	-- Along the line where the wall goes into the turf behind it, which only its meshes know.
