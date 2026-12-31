@@ -20,10 +20,12 @@
 #include <engine/wormhole/Traverse.hpp>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -301,6 +303,16 @@ namespace engine::render {
 	// mouth in another world has w 0 in its last column: what its cube saw is
 	// not in this world, so the lens never looks for it in the view's frame.
 	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side);
+
+	// Tells `eye`, which rides a throat, from the chart of the side it is on by now, if that is not the
+	// one it came in by. The camera's row stands at the other mouth from the middle on and keeps the
+	// rotation it came in with until it leaves. Turned by what this gives, it looks where the picture
+	// does, so the scene drawn from it is the one the throat shows on that side. Every ray of the turned
+	// camera starts as the same ray did before.
+	//
+	// @return What to turn the camera's rotation by in the world, or empty where it is right, or where
+	//         the other mouth stands for one in another world.
+	std::optional<glm::quat> TurnToOwnSide(const scene::WormholeState &pair, scene::WormholeEyeState &eye);
 
 	// Who looks through a ball, for `CubeStands`.
 	struct CubeStandRequest {

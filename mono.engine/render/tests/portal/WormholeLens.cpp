@@ -10,8 +10,12 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <array>
+#include <cmath>
+#include <optional>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.wormholelens")
@@ -526,6 +530,104 @@ TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wor
 	sphere.Size = {3.0f, 3.0f, 3.0f};
 	std::vector<uint8_t> round;
 	CHECK(MarkDoorwayBodies(rows, order, slots, sphere, 1, round) == 0);
+}
+
+TEST_CASE("an eye past the middle of a throat is turned the way it will look outside", "[render][wormhole]") {
+	const auto kind = GENERATE(scene::WormholeShape::Sphere, scene::WormholeShape::Box);
+	const uint8_t entry = GENERATE(uint8_t(0), uint8_t(1));
+	const uint8_t other = 1 - entry;
+	CAPTURE(int(kind), int(entry));
+	const wormhole::WormholeShape shape = wormhole::Sanitized(
+		{.Kind = static_cast<wormhole::ShapeKind>(kind),
+		 .Size = {2.0, 2.0, 2.0},
+		 .Depth = 0.6,
+		 .Softness = 0.4}
+	);
+	scene::WormholeState pair;
+	pair.Shape = kind;
+	pair.FrameA =
+		core::CFrame(core::Vector3{10, 2, -4}, glm::angleAxis(0.9f, glm::normalize(glm::vec3(1, 2, 0))));
+	pair.FrameB =
+		core::CFrame(core::Vector3{-90, 3, 7}, glm::angleAxis(-1.7f, glm::normalize(glm::vec3(0, 1, 1))));
+	const auto toChart = [&](uint8_t side) {
+		return glm::mat3(WorldToChart(side == 1 ? pair.FrameB : pair.FrameA, side == 1, shape.Kind));
+	};
+
+	const wormhole::Double3 heading = wormhole::Double3{0.12, -0.08, -1.0}.Unit();
+	auto rider = wormhole::EnterRider(
+		shape, entry == 0 ? wormhole::MouthSide::A : wormhole::MouthSide::B, {0.1, 0.05, 2.3}, heading
+	);
+	REQUIRE(rider);
+	rider->Speed = 1.0;
+	wormhole::RiderAxes axes;
+	wormhole::TransportAxes(shape, rider->State, axes);
+	const glm::vec3 enteredWay =
+		glm::transpose(toChart(entry)) * glm::vec3(float(heading.X), float(heading.Y), float(heading.Z));
+
+	size_t before = 0, past = 0;
+	std::optional<glm::quat> last;
+	wormhole::RiderStep step;
+	for (int frame = 0; frame < 4000 && !step.Left; ++frame) {
+		scene::WormholeEyeState eye;
+		eye.Inside = true;
+		eye.EntrySide = entry;
+		const wormhole::Double4 &at = rider->State.Position;
+		const std::array<double, 4> place{at.X, at.Y, at.Z, at.W};
+		for (size_t part = 0; part < 4; ++part)
+			eye.Position[part] = float(place[part]);
+		for (size_t axis = 0; axis < 3; ++axis) {
+			const wormhole::Double4 &along = axes.Axes[axis];
+			const std::array<double, 4> parts{along.X, along.Y, along.Z, along.W};
+			for (size_t part = 0; part < 4; ++part)
+				eye.Axes[4 * axis + part] = float(parts[part]);
+		}
+		// Where a ray of the world starts on the surface.
+		const auto starts = [&](const scene::WormholeEyeState &from, const glm::vec3 &ray) {
+			const glm::vec3 chart = toChart(from.EntrySide) * ray;
+			glm::vec4 start(0.0f);
+			for (int axis = 0; axis < 3; ++axis)
+				for (int part = 0; part < 4; ++part)
+					start[part] += chart[axis] * from.Axes[4 * axis + part];
+			return start;
+		};
+		const scene::WormholeEyeState entered = eye;
+		const auto turn = TurnToOwnSide(pair, eye);
+		CAPTURE(at.W);
+		if ((at.W < 0.0) == (entry == 0)) {
+			CHECK_FALSE(turn);
+			CHECK(eye.EntrySide == entry);
+			++before;
+		} else {
+			REQUIRE(turn);
+			CHECK(eye.EntrySide == other);
+			for (const glm::vec3 ray : {glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1)})
+				CHECK(glm::distance(starts(entered, ray), starts(eye, *turn * ray)) < 1e-4f);
+			// It turns no more once it is right, and never by a jump.
+			CHECK_FALSE(TurnToOwnSide(pair, eye));
+			if (last) CHECK(std::abs(glm::dot(*last, *turn)) > std::cos(0.5f * 0.05f));
+			last = turn;
+			++past;
+		}
+		step = wormhole::AdvanceOrientedRider(shape, *rider, axes, 0.01, wormhole::RiderSettings(shape));
+		REQUIRE_FALSE(step.Lost);
+	}
+	REQUIRE(step.Left);
+	REQUIRE(before > 10);
+	REQUIRE(past > 10);
+	// It leaves looking along its way, as it came in.
+	const wormhole::Double3 left = step.Velocity.Unit();
+	const glm::vec3 leftWay =
+		glm::transpose(toChart(other)) * glm::vec3(float(left.X), float(left.Y), float(left.Z));
+	CHECK(glm::dot(*last * enteredWay, leftWay) > 0.995f);
+
+	// Another world's surroundings are not in this one.
+	scene::WormholeEyeState far;
+	far.Inside = true;
+	far.EntrySide = entry;
+	far.Position[3] = entry == 0 ? 0.5f : -0.5f;
+	far.Axes[0] = far.Axes[5] = far.Axes[10] = 1.0f;
+	pair.RemoteSide = other;
+	CHECK_FALSE(TurnToOwnSide(pair, far));
 }
 
 TEST_CASE("the cubes of a ball are seen from where the view's rays leave it", "[render][wormhole]") {

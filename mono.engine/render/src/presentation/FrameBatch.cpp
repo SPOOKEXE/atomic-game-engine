@@ -4,6 +4,7 @@
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "portal/WormholeLens.hpp"
 #include "presentation/FramePreparation.hpp"
 #include "weather/DomeCloudShadows.hpp"
 
@@ -473,11 +474,31 @@ namespace engine::render {
 					active = &mutated;
 					restorations.push_back(identity);
 				}
+				// An eye past the middle of a throat looks out of the other mouth.
+				const scene::WorldLighting &lit =
+					active->OverrideLighting ? active->Lighting : previousLighting;
+				std::optional<View> turned;
+				std::optional<scene::WormholeEyeState> riding;
+				if (lit.WormholeEye.Inside && lit.WormholeEye.Pair < lit.WormholeCount) {
+					scene::WormholeEyeState eye = lit.WormholeEye;
+					if (const auto turn = TurnToOwnSide(lit.Wormholes[eye.Pair], eye)) {
+						turned = *active;
+						const auto apply = [&](core::CFrame &frame) {
+							frame = core::CFrame(frame.Position, glm::normalize(*turn * frame.Rotation()));
+						};
+						apply(turned->CameraFrame);
+						if (turned->VisibilityFrame) apply(*turned->VisibilityFrame);
+						turned->Lighting.WormholeEye = eye;
+						riding = eye;
+						active = &*turned;
+					}
+				}
 				const View &view = *active;
 				Render.State->ActiveDataCaptureSource = {
 					view.SnapshotId, view.WorldName, view.CameraFrame, view.Camera
 				};
 				Render.SetLighting(view.OverrideLighting ? view.Lighting : previousLighting);
+				if (riding) Render.State->WormholeEye = *riding;
 
 				Render.State->BatchFirst = position == 0;
 				Render.State->BatchFinal = position + 1 == order.size();

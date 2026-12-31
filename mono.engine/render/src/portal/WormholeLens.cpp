@@ -9,6 +9,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -289,6 +290,52 @@ namespace engine::render {
 				   glm::mat4(1.0f), glm::vec3(float(reflection.X), float(reflection.Y), float(reflection.Z))
 			   ) *
 			   inverse;
+	}
+
+	std::optional<glm::quat> TurnToOwnSide(const scene::WormholeState &pair, scene::WormholeEyeState &eye) {
+		const uint8_t side =
+			wormhole::SideOf({eye.Position[0], eye.Position[1], eye.Position[2], eye.Position[3]}) ==
+					wormhole::MouthSide::B
+				? 1
+				: 0;
+		if (!eye.Inside || side == eye.EntrySide || pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR)
+			return std::nullopt;
+		std::array<glm::dvec4, 3> axes;
+		for (size_t axis = 0; axis < axes.size(); ++axis)
+			axes[axis] = glm::make_vec4(&eye.Axes[4 * axis]);
+		// The way across all three axes is the surface's normal there. Taken in this order it points
+		// down along w on the sheet they came in on, and so up on the other one.
+		glm::dvec4 normal;
+		for (int part = 0; part < 4; ++part) {
+			glm::dmat3 minor;
+			for (int axis = 0; axis < 3; ++axis)
+				for (int row = 0, from = 0; from < 4; ++from)
+					if (from != part) minor[axis][row++] = axes[size_t(axis)][from];
+			normal[part] = (part % 2 == 0 ? 1.0 : -1.0) * glm::determinant(minor);
+		}
+		normal = glm::normalize(normal);
+		// The middle may be a straight piece, along which it leans neither way.
+		if (!(normal.w > -0.5)) return std::nullopt;
+		// The least turn that lays the surface flat there gives the axes in that side's chart.
+		const glm::dvec4 middle = (normal + glm::dvec4(0.0, 0.0, 0.0, 1.0)) / (1.0 + normal.w);
+		glm::dmat3 flat;
+		for (int axis = 0; axis < 3; ++axis)
+			flat[axis] = glm::dvec3(axes[size_t(axis)] - axes[size_t(axis)].w * middle);
+		for (int own = 0; own < 3; ++own) {
+			glm::dvec4 image(0.0);
+			for (int axis = 0; axis < 3; ++axis)
+				image += flat[axis][own] * axes[size_t(axis)];
+			for (int part = 0; part < 4; ++part)
+				eye.Axes[4 * own + part] = float(image[part]);
+		}
+		const auto toChart = [&](uint8_t of) {
+			return glm::dmat3(WorldToChart(
+				of == 1 ? pair.FrameB : pair.FrameA, of == 1, static_cast<wormhole::ShapeKind>(pair.Shape)
+			));
+		};
+		const glm::dmat3 turn = glm::transpose(toChart(side)) * flat * toChart(eye.EntrySide);
+		eye.EntrySide = side;
+		return glm::normalize(glm::quat(glm::quat_cast(turn)));
 	}
 
 	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side) {
