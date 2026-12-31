@@ -268,12 +268,13 @@ for _, slope in { 0.12, -0.12, 0 } do
 	check(`Landing on a slope of {slope}: {right} on the right, {left} on the left`, if slope == 0 then right >= 3 and left >= 3 else math.min(right, left) == 0)
 end
 
--- Told `Adrift`, a pier marks what floats and makes none of it, and all else of it stays as it was.
+-- Told `Adrift`, a pier marks what floats and makes none of it, and all else of it stays as it was. The hull of a boat that
+-- carries people is told in its mark, for whoever moves the boat has to move it too.
 do
 	local function bed(at: Vector3): number
 		return if at.Z > 6 then 0.6 else -4
 	end
-	local function count(adrift: boolean): (number, number, number, number)
+	local function count(adrift: boolean): (number, number, number, number, number)
 		local model = IsleKit.Build("Pier", CFrame.new(0, 1, 0), 11, workspace, { Length = 34, Depth = 5, Ground = bed, Adrift = adrift })
 		local parts, solid = 0, 0
 		for _, box in read(model, CFrame.new()) do
@@ -282,7 +283,9 @@ do
 		end
 		local floats, lines = marks(model, "Float"), marks(model, "Line")
 		local numbers: { [number]: boolean } = {}
+		local hulls = 0
 		for _, float in floats do
+			hulls += if float:GetAttribute("Hull") then 1 else 0
 			numbers[float:GetAttribute("Number") :: number] = true
 			check(`Pier adrift: {float:GetAttribute("Assets")} floats at the sea`, math.abs(float.WorldPosition.Y) < 0.7)
 		end
@@ -292,12 +295,12 @@ do
 		end
 		check("Pier adrift: it says how many float", (model:FindFirstChild("Anchor") :: Part):GetAttribute("Floating") == (if adrift then #floats else nil))
 		model:Destroy()
-		return parts, solid, #floats, #lines
+		return parts, solid, #floats, #lines, hulls
 	end
 	local parts, solid, floats, lines = count(false)
-	local fewer, same, marked, held = count(true)
+	local fewer, same, marked, held, hulls = count(true)
 	check(`Pier adrift: {marked} marks and {held} ropes, {floats} and {lines} without`, marked == 6 and held == 6 and floats == 0 and lines == 0)
-	check(`Pier adrift: {parts - fewer} parts less, {solid} and {same} that stop a body`, fewer < parts - 6 and solid == same)
+	check(`Pier adrift: {parts - fewer} parts less, {solid} and {same} that stop a body, {hulls} hulls`, fewer < parts - 6 and hulls > 0 and solid == same + hulls)
 end
 
 for _, name in IsleKit.Tools do

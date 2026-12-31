@@ -698,6 +698,12 @@
       "uri": "atomic://agents/unified_tests"
     },
     {
+      "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (scripts)",
+      "uri": "atomic://agents/scripts"
+    },
+    {
       "description": "Every class, property, enum and datatype a script may name, generated from the class table by `just bindings`. Large - a couple of hundred kilobytes.",
       "mimeType": "application/json",
       "name": "The scripting manifest",

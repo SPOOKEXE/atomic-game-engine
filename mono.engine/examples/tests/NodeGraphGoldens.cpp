@@ -82,13 +82,13 @@ namespace {
 		{"RenderFeaturesDemo/RenderFeatures.pipeline",
 		 135,
 		 0x3aa9c12e33ed24d8ull,
-		 244,
-		 0x134a15554f8c43edull},
-		{"RenderFeaturesDemo/CompositorDemo.pipeline", 163, 0xb5a742b76198fefdull, 262, 0x1a1c5af25202e11ull},
+		 250,
+		 0x2880fb3d6c0034d3ull},
+		{"RenderFeaturesDemo/CompositorDemo.pipeline", 163, 0xb5a742b76198fefdull, 268, 0x8a8643c65de7253bull},
 		{"RenderFeaturesDemo/RaytraceDemo.pipeline", 59, 0x3058f04bce4853f4ull, 44, 0x90a8e5d92b9d1d59ull},
 		{"RenderFeaturesDemo/PathtraceDemo.pipeline", 68, 0x784c35e8ec4a444bull, 50, 0x5d4309735188f0ddull},
 		{"Lighting/MirrorRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
-		{"BlockValley/BlockValley.pipeline", 156, 0x64c8df92773bafb2ull, 256, 0xee320b8d01d1a81dull},
+		{"BlockValley/BlockValley.pipeline", 156, 0x64c8df92773bafb2ull, 262, 0x6a09c24a91e65841ull},
 	};
 }
 
