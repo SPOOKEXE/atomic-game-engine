@@ -47,11 +47,16 @@ namespace engine::game {
 		constexpr float STRIKE_DROPS = 18.0f;
 		constexpr float STRIKE_MIST = 2.4f;
 		//@}
+		// Metres a second a strike throws water up at least, for each one the water rose at, and at
+		// most. A metre of swell on a cliff rises at about one.
+		//@{
+		constexpr float STRIKE_LIFT = 2.5f, STRIKE_LIFTS = 8.5f, STRIKE_LIFTS_MOST = 13.0f;
+		//@}
+		// Metres from the eye at which a strike is thrown with half as many particles.
+		constexpr float STRIKE_HALF_AT = 60.0f;
 		// Particles alive at a time for everything one machine shows, whatever sprays. The
-		// nearest sources take of it first. A sea on a cliff wants 3,400 when the most waves
-		// strike at once. All of them eight metres away take an RTX 4090 a quarter of a
-		// millisecond at 1920x1080, and a single strike a tenth of that.
-		constexpr uint32_t MOST_PARTICLES = 4096;
+		// nearest sources take of it first. A wave strikes a cliff along all of it.
+		constexpr uint32_t MOST_PARTICLES = 8192;
 
 		// Particles are lit as if they stood in the open, and white drops under a wood would glow. A
 		// fall that crowns stand over gets emitters as much darker as its water is there.
@@ -423,13 +428,22 @@ namespace engine::game {
 			}
 		}
 
+		// @param away Metres from the eye.
 		void ThrowStrike(
-			ecs::Store &store, WaterSpray &spray, const SprayCloud &cloud, const water::SpraySource &source
+			ecs::Store &store,
+			WaterSpray &spray,
+			const SprayCloud &cloud,
+			const water::SpraySource &source,
+			float away
 		) {
-			const float force = source.Struck * source.Shown;
+			const float thins = away / STRIKE_HALF_AT, force = source.Struck * source.Shown;
+			const float many = force / (1.0f + thins * thins);
 			const Vector3 side = source.Out.Cross(cloud.Up);
-			// The sheet stands highest at one place and falls off to both sides.
+			// The sheet stands highest at one place and falls off to both sides, and it is higher at
+			// one piece of the rock than at the next.
 			const float peak = Roll(spray) * 1.2f - 0.6f;
+			const float lift = std::min(STRIKE_LIFT + STRIKE_LIFTS * source.Rise, STRIKE_LIFTS_MOST) *
+							   std::min(force, 1.0f) * (0.65f + 0.45f * Roll(spray));
 			for (int place = 0; place < STRIKE_PLACES; place++) {
 				const float across = (static_cast<float>(place) + Roll(spray)) * 2.0f / STRIKE_PLACES - 1.0f;
 				const Vector3 at = source.Place + side * (across * source.HalfWidth) + source.Out * 0.4f;
@@ -437,13 +451,12 @@ namespace engine::game {
 				const float share = 0.3f + 0.7f * std::exp(-off * off);
 				// Up the face and back over the sea. The speeds of the emitters are added to it, so
 				// that there is water all the way from the foot to the tip.
-				const float rise =
-					(2.0f + 5.5f * std::min(force, 1.0f)) * share * (0.75f + 0.25f * Roll(spray));
+				const float rise = lift * share * (0.75f + 0.25f * Roll(spray));
 				const Vector3 velocity = cloud.Up * rise + source.Out * (rise * 0.2f);
-				Burst(store, spray, cloud.White, Whole(spray, STRIKE_WHITE * force), at, velocity * 0.8f);
+				Burst(store, spray, cloud.White, Whole(spray, STRIKE_WHITE * many), at, velocity * 0.8f);
 				// The finest are thrown furthest.
-				Burst(store, spray, cloud.Drops, Whole(spray, STRIKE_DROPS * force), at, velocity);
-				Burst(store, spray, cloud.Mist, Whole(spray, STRIKE_MIST * force), at, velocity * 0.45f);
+				Burst(store, spray, cloud.Drops, Whole(spray, STRIKE_DROPS * many), at, velocity);
+				Burst(store, spray, cloud.Mist, Whole(spray, STRIKE_MIST * many), at, velocity * 0.45f);
 			}
 		}
 
@@ -553,7 +566,7 @@ namespace engine::game {
 				if (source.Kind == water::SprayKind::Fall)
 					ThrowFall(store, spray, *cloud, source);
 				else
-					ThrowStrike(store, spray, *cloud, source);
+					ThrowStrike(store, spray, *cloud, source, (source.Place - eye.Place).Magnitude());
 			}
 		}
 		*store.ResourceMutable<WaterSpray>() = std::move(spray);

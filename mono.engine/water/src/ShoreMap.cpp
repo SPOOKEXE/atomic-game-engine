@@ -39,6 +39,22 @@ namespace engine::water {
 		// Metres of water over the ground from which up it is all the same to a wave.
 		constexpr float LEAST_FELT = -1.2f;
 		constexpr float NEVER = 1.0e9f;
+		// Land less than twice this wide, in metres, is a rock that waves go round. What is
+		// wider they turn to face.
+		constexpr float BROAD_LAND = 6.0f;
+		// Metres to each side of the line of the water at which its shore is looked at, the water
+		// there and the land that make it a wall, from none to all of one.
+		constexpr float WALL_REACH = 2.5f;
+		constexpr float WALL_DEEP_FROM = 0.6f, WALL_DEEP = 1.6f, WALL_HIGH_FROM = 0.4f, WALL_HIGH = 1.4f;
+		// The share of the shore round a place that is wall, from which on waves turn to it and
+		// from which on all do.
+		constexpr float WALLS_FROM = 0.45f, WALLS_ALL = 0.85f;
+		// Metres off the land up to which all long waves have turned, from which on none has, and
+		// where they start to, in lengths of the wave the map is made for.
+		constexpr float TURNED_AT = 1.2f, TURNS_FROM = 2.1f, FACING_FROM = 2.3f;
+		// Share of a wave that a wall throws back, and metres it goes until it is lost among
+		// those that come in.
+		constexpr float THROWN_BACK = 0.75f, THROWN_LASTS = 16.0f;
 
 		float Clamp01(float value) {
 			return std::min(std::max(value, 0.0f), 1.0f);
@@ -159,6 +175,8 @@ namespace engine::water {
 		std::vector<uint8_t> Inflow;
 		std::vector<uint32_t> Order;
 		std::vector<Arrival> Front;
+		// How fast the front that is under way crosses each cell. Null for a metre a second.
+		const Plane *Pace = &Speed;
 		// Of a heading.
 		Plane PlaceX, PlaceZ, Heights, RunUps, Stretch, Torn, Sideways;
 
@@ -288,7 +306,7 @@ namespace engine::water {
 			if (z > 0 && Reached[cell - across] != 0) alongZ = Seconds[cell - across];
 			if (z < CellsZ - 1 && Reached[cell + across] != 0)
 				alongZ = std::min(alongZ, Seconds[cell + across]);
-			const float cross = Cell / Speed[cell], apart = alongX - alongZ;
+			const float cross = Pace != nullptr ? Cell / (*Pace)[cell] : Cell, apart = alongX - alongZ;
 			if (std::fabs(apart) >= cross) return std::min(alongX, alongZ) + cross;
 			return 0.5f * (alongX + alongZ + std::sqrt(2.0f * cross * cross - apart * apart));
 		}
@@ -347,6 +365,29 @@ namespace engine::water {
 		void AddGround();
 		void AddTurn(std::array<float, 2> way, float share, bool isMiddle);
 		void AddWay(std::vector<ShoreWay> &ways);
+		void AddWalls();
+
+		// Whether a cell of water has land beside it.
+		bool IsWaterLine(int32_t x, int32_t z) const {
+			return Depth[At(x, z)] > 0.0f && ((x > 0 && Depth[At(x - 1, z)] <= 0.0f) ||
+											  (x < CellsX - 1 && Depth[At(x + 1, z)] <= 0.0f) ||
+											  (z > 0 && Depth[At(x, z - 1)] <= 0.0f) ||
+											  (z < CellsZ - 1 && Depth[At(x, z + 1)] <= 0.0f));
+		}
+
+		// Begins a front that every cell is still to be reached by.
+		void Clear(int32_t z, const Plane *pace) {
+			if (z == 0) {
+				Order.clear();
+				Front.clear();
+				Pace = pace;
+			}
+			for (size_t cell = At(0, z), end = At(0, z + 1); cell < end; cell++) {
+				Seconds[cell] = NEVER;
+				Reached[cell] = 0;
+				Inflow[cell] = 0;
+			}
+		}
 	};
 
 	void ShoreBake::Work::AddMemory() {
@@ -426,14 +467,9 @@ namespace engine::water {
 				   (static_cast<float>(z) + 0.5f) * Cell * way[1];
 		};
 		Add([this, way, planeOf](int32_t z) {
-			if (z == 0) {
-				Order.clear();
-				Front.clear();
-			}
+			Clear(z, &Speed);
 			for (int32_t x = 0; x < CellsX; x++) {
 				const size_t cell = At(x, z);
-				Seconds[cell] = NEVER;
-				Reached[cell] = 0;
 				Lateral[cell] = (static_cast<float>(z) + 0.5f) * Cell * way[0] -
 								(static_cast<float>(x) + 0.5f) * Cell * way[1];
 				// The sea comes in over the sides it runs toward.
@@ -550,8 +586,143 @@ namespace engine::water {
 		});
 	}
 
+	// What steep shores do to the long waves, see `ShoreWall`.
+	void ShoreBake::Work::AddWalls() {
+		// Metres off the broad land, along a line that small juts and rocks do not bend.
+		Plane &off = Energy, &steep = Crossed, &gentle = Climbs, &coming = PlaceX, &leaving = PlaceZ,
+			  &came = Lateral, &thrown = Over;
+		const float facing = FACING_FROM * Made->Sea.Length;
+
+		// How much of the shore round about is a wall.
+		Add([this, &steep, &gentle](int32_t z) {
+			const int32_t reach = Within(WALL_REACH), aslant = std::max(reach * 7 / 10, 1);
+			for (int32_t x = 0; x < CellsX; x++) {
+				const size_t cell = At(x, z);
+				steep[cell] = gentle[cell] = 0.0f;
+				if (!IsWaterLine(x, z)) continue;
+				float deepest = 0.0f, highest = 0.0f;
+				for (const auto &[stepX, stepZ] : std::array<std::array<int32_t, 2>, 8>{
+						 {{reach, 0},
+						  {-reach, 0},
+						  {0, reach},
+						  {0, -reach},
+						  {aslant, aslant},
+						  {-aslant, aslant},
+						  {aslant, -aslant},
+						  {-aslant, -aslant}}
+					 }) {
+					const float depth =
+						Depth[At(std::clamp(x + stepX, 0, CellsX - 1), std::clamp(z + stepZ, 0, CellsZ - 1))];
+					deepest = std::max(deepest, depth);
+					highest = std::max(highest, -depth);
+				}
+				steep[cell] = std::min(
+					Ramp(WALL_DEEP_FROM, WALL_DEEP, deepest), Ramp(WALL_HIGH_FROM, WALL_HIGH, highest)
+				);
+				gentle[cell] = 1.0f - steep[cell];
+			}
+		});
+		for (Plane *shore : {&steep, &gentle})
+			for (int time = 0; time < 2; time++)
+				AddSoften(*shore, 9.0f);
+		AddCells([&steep, &gentle](size_t cell) {
+			steep[cell] =
+				Ramp(WALLS_FROM, WALLS_ALL, steep[cell] / std::max(steep[cell] + gentle[cell], 1.0e-6f));
+		});
+
+		// How far off the broad land a place is, and what shore the nearest of it has.
+		AddCells([this](size_t cell) { Other[cell] = Depth[cell] <= 0.0f ? 1.0f : 0.0f; });
+		AddLeast(Other, BROAD_LAND);
+		AddMost(Other, BROAD_LAND);
+		Add([this](int32_t z) {
+			Clear(z, nullptr);
+			for (size_t cell = At(0, z), end = At(0, z + 1); cell < end; cell++)
+				if (Other[cell] > 0.5f) Offer(cell, 0.0f);
+		});
+		Add([this](int32_t) { March(); }, 30);
+		AddCells([this, &steep](size_t cell) { Share[cell] = steep[cell]; });
+		AddAlongWay(3, [this](size_t cell) {
+			if (Seconds[cell] > 0.0f) Share[cell] = From(cell).Of(Share);
+		});
+		AddCells([this, &off, facing](size_t cell) { off[cell] = std::min(Seconds[cell], 2.0f * facing); });
+		AddSoften(off, 4.0f);
+		AddSoften(Share, 5.0f);
+
+		// The wave on its way in: straight at the broad land from `facing` metres off, as fast
+		// as the ground lets it, and round what stands before it.
+		Add([this, &off, facing](int32_t z) {
+			Clear(z, &Speed);
+			for (size_t cell = At(0, z), end = At(0, z + 1); cell < end; cell++)
+				if (off[cell] >= facing) {
+					Seconds[cell] = Late[cell] = -off[cell] / SeaSpeed;
+					Reached[cell] = Inflow[cell] = 1;
+				}
+		});
+		Add([this](int32_t z) {
+			const auto isSea = [&](int32_t x, int32_t row) {
+				return x >= 0 && row >= 0 && x < CellsX && row < CellsZ && Inflow[At(x, row)] != 0;
+			};
+			for (int32_t x = 0; x < CellsX; x++)
+				if (!isSea(x, z) &&
+					(isSea(x - 1, z) || isSea(x + 1, z) || isSea(x, z - 1) || isSea(x, z + 1)))
+					Offer(At(x, z), ArrivalAt(At(x, z)));
+		});
+		Add([this](int32_t) { March(); }, 30);
+		AddAlongWay(4, [this](size_t cell) {
+			const Upwind from = From(cell);
+			Late[cell] = from.Of(Late) + (Seconds[cell] - from.Of(Seconds)) * Quick[cell];
+		});
+		AddCells([this, &off, &coming, &came, facing](size_t cell) {
+			const bool isReached = Seconds[cell] < 0.5f * NEVER;
+			came[cell] = isReached ? Late[cell] : 0.0f;
+			coming[cell] = came[cell] * SeaSpeed;
+			const float isNear =
+				1.0f - Ramp(TURNED_AT * Made->Sea.Length, TURNS_FROM * Made->Sea.Length, off[cell]);
+			Share[cell] = isReached && off[cell] < facing ? Share[cell] * isNear * Edge[cell] : 0.0f;
+		});
+
+		// And on its way out again, from the nearest shore, once it has struck there.
+		Add([this, &steep, &came, &thrown](int32_t z) {
+			Clear(z, nullptr);
+			for (int32_t x = 0; x < CellsX; x++) {
+				const size_t cell = At(x, z);
+				Late[cell] = came[cell];
+				thrown[cell] = THROWN_BACK * steep[cell];
+				if (IsWaterLine(x, z)) Offer(cell, 0.0f);
+			}
+		});
+		Add([this](int32_t) { March(); }, 30);
+		AddAlongWay(4, [this, &thrown](size_t cell) {
+			if (Seconds[cell] <= 0.0f || Depth[cell] <= 0.0f) return;
+			const Upwind from = From(cell);
+			const float metres = Seconds[cell] - from.Of(Seconds);
+			Late[cell] = from.Of(Late) + metres / Speed[cell];
+			thrown[cell] = from.Of(thrown) * std::max(1.0f - metres / THROWN_LASTS, 0.0f);
+		});
+		AddCells([this, &leaving](size_t cell) { leaving[cell] = Late[cell] * SeaSpeed; });
+		// Where the waves off two shores meet, the way back jumps, and nothing is to be seen of it.
+		Add([this, &leaving](int32_t z) {
+			for (int32_t x = 0; x < CellsX; x++) {
+				const auto slope = SlopeOf(leaving, x, z);
+				const float stretch = std::sqrt(slope[0] * slope[0] + slope[1] * slope[1]);
+				const size_t cell = At(x, z);
+				Torn[cell] = Depth[cell] > 0.0f ? Ramp(1.6f, 3.0f, stretch * Speed[cell] / SeaSpeed) : 0.0f;
+			}
+		});
+		AddMost(Torn, 1.0f);
+		AddSoften(Torn, 1.5f);
+		AddSoften(coming, 0.7f);
+		AddSoften(leaving, 0.7f);
+		AddSoften(thrown, 1.5f);
+		AddCells([this, &coming, &leaving, &thrown](size_t cell) {
+			Made->Walls.push_back(
+				{coming[cell], leaving[cell], Share[cell], thrown[cell] * (1.0f - Torn[cell])}
+			);
+		});
+	}
+
 	ShoreBake::ShoreBake(const ShoreGround &ground, const ShoreSea &sea) : State(std::make_unique<Work>()) {
-		Plan(ground, sea, 0, SHORE_HEADINGS);
+		Plan(ground, sea, 0, SHORE_HEADINGS + 1);
 	}
 
 	ShoreBake::ShoreBake(const ShoreGround &ground, const ShoreSea &sea, int32_t heading)
@@ -563,6 +734,8 @@ namespace engine::water {
 		std::shared_ptr<ShoreMap> map = std::move(parts.front()->State->Made);
 		for (size_t heading = 1; heading < parts.size(); heading++) {
 			const std::shared_ptr<ShoreMap> part = std::move(parts[heading]->State->Made);
+			if (!part->Walls.empty()) map->Walls = std::move(part->Walls);
+			if (heading >= map->Ways.size()) continue;
 			map->Ways[heading] = std::move(part->Ways[heading]);
 			// The one thing the headings share, and the least is the least in any order.
 			for (size_t cell = 0; cell < map->Cells.size(); cell++)
@@ -605,6 +778,8 @@ namespace engine::water {
 		work.Order.reserve(work.Count);
 		map.Cells.reserve(work.Count);
 		map.Ways.resize(static_cast<size_t>(map.Sea.Headings));
+		const bool hasWalls = last > map.Sea.Headings;
+		if (hasWalls) map.Walls.reserve(work.Count);
 		last = std::min(last, map.Sea.Headings);
 		for (int32_t heading = first; heading < last; heading++)
 			map.Ways[static_cast<size_t>(heading)].reserve(work.Count);
@@ -623,6 +798,8 @@ namespace engine::water {
 				);
 			work.AddWay(map.Ways[static_cast<size_t>(heading)]);
 		}
+		// Last, for it uses the planes of a heading.
+		if (hasWalls) work.AddWalls();
 	}
 
 	ShoreBake::~ShoreBake() = default;
@@ -713,6 +890,19 @@ namespace engine::water {
 		return result;
 	}
 
+	ShoreWall ShoreMap::WallAt(float x, float z) const {
+		if (Walls.empty()) return {};
+		ShoreWall result;
+		EachNear(*this, x, z, [&](size_t cell, float weight) {
+			const ShoreWall &wall = Walls[cell];
+			result.Coming += wall.Coming * weight;
+			result.Leaving += wall.Leaving * weight;
+			result.Share += wall.Share * weight;
+			result.Thrown += wall.Thrown * weight;
+		});
+		return result;
+	}
+
 	uint64_t ShoreMap::Signature() const {
 		uint64_t value = 14695981039346656037ull;
 		const auto mix = [&](float part) {
@@ -728,6 +918,9 @@ namespace engine::water {
 			for (const ShoreWay &way : ways)
 				for (const float part : {way.PlaceX, way.PlaceZ, way.Height, way.RunUp})
 					mix(part);
+		for (const ShoreWall &wall : Walls)
+			for (const float part : {wall.Coming, wall.Leaving, wall.Share, wall.Thrown})
+				mix(part);
 		return value;
 	}
 }

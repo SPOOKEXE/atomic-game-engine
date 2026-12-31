@@ -23,6 +23,7 @@ namespace engine::render {
 
 		static_assert(sizeof(water::ShoreCell) == sizeof(glm::vec4));
 		static_assert(sizeof(water::ShoreWay) == sizeof(glm::vec4));
+		static_assert(sizeof(water::ShoreWall) == sizeof(glm::vec4));
 
 		SDL_GPUTexture *MakeShoreImages(
 			SDL_GPUDevice *device,
@@ -108,7 +109,7 @@ namespace engine::render {
 						Device,
 						static_cast<uint32_t>(map->CellsX),
 						static_cast<uint32_t>(map->CellsZ),
-						static_cast<uint32_t>(map->Ways.size() + 1)
+						WaterShoreImage::Layers(*map)
 					);
 					if (rows == nullptr) {
 						// The sea goes on without it.
@@ -140,8 +141,9 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("water shore map", core::ProfileCategory::Render);
 		ENGINE_DELTA("render.water.shores.upload");
 		const water::ShoreMap &map = *next->Map;
-		const std::span<const std::byte> rows = next->Filled == 0
-													? std::as_bytes(std::span(map.Cells))
+		const std::span<const std::byte> rows = next->Filled == 0 ? std::as_bytes(std::span(map.Cells))
+												: next->Filled > map.Ways.size()
+													? std::as_bytes(std::span(map.Walls))
 													: std::as_bytes(std::span(map.Ways[next->Filled - 1]));
 		if (!FillShoreImage(
 				Device,
@@ -243,7 +245,10 @@ namespace engine::render {
 			 static_cast<float>(map.CellsZ),
 			 static_cast<float>(map.Ways.size()),
 			 shown.Last != nullptr ? static_cast<float>(shown.Last->Ways.size()) : 0.0f},
-			{shown.LastShift.X, shown.LastShift.Z, 0.0f, 0.0f}
+			{shown.LastShift.X,
+			 shown.LastShift.Z,
+			 map.Walls.empty() ? 0.0f : 1.0f,
+			 shown.Last == nullptr || shown.Last->Walls.empty() ? 0.0f : 1.0f}
 		};
 	}
 }

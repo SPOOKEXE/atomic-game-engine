@@ -21,11 +21,11 @@ namespace engine::ecs {
 
 namespace engine::water {
 	// The most sources there are at a time, falls and strikes together.
-	inline constexpr size_t MAX_SPRAY_SOURCES = 32;
+	inline constexpr size_t MAX_SPRAY_SOURCES = 48;
 	// Metres from an eye past which there are none. The foam is all one sees there.
 	inline constexpr float SPRAY_REACH = 150.0f;
 	// Metres of a rock face that throw spray as one.
-	inline constexpr float STRIKE_SPACING = 2.0f;
+	inline constexpr float STRIKE_SPACING = 3.0f;
 
 	// A piece of steep shore that waves run into.
 	struct StrikePoint {
@@ -83,6 +83,9 @@ namespace engine::water {
 		float Shown = 0.0f;
 		// Strength of the wave that struck in the last step, else 0.
 		float Struck = 0.0f;
+		// Metres a second the water rose at the rock as that wave came in. A higher wave throws
+		// its spray higher.
+		float Rise = 0.0f;
 	};
 
 	// Who looks.

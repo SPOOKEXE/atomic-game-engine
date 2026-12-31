@@ -98,7 +98,8 @@ namespace engine::render {
 		glm::vec4 Box{};
 		// xy cells, z headings of the map and w of the one before it. None is the open sea.
 		glm::vec4 Maps{};
-		// xy metres from that corner to the one of the map before it.
+		// xy metres from that corner to the one of the map before it, zw 1 where the map and
+		// the one before it have walls.
 		glm::vec4 Last{};
 	};
 
@@ -343,8 +344,8 @@ namespace engine::render {
 	// How high the first ocean of `set` lies at rest, or far below everything without one.
 	float SeaHeight(const WaterSet *set);
 
-	// One shore map on the device: an array of images, first its cells and then its ways
-	// for each heading.
+	// One shore map on the device: an array of images, first its cells, then its ways
+	// for each heading and then its walls.
 	struct WaterShoreImage {
 		std::shared_ptr<const water::ShoreMap> Map;
 		SDL_GPUTexture *Rows = nullptr;
@@ -354,8 +355,13 @@ namespace engine::render {
 		// Of the headings that have been filled.
 		ShoreReach Reach{};
 
+		// Its cells, a way for each heading, and its walls if it has any.
+		[[nodiscard]] static uint32_t Layers(const water::ShoreMap &map) {
+			return static_cast<uint32_t>(map.Ways.size()) + (map.Walls.empty() ? 1 : 2);
+		}
+
 		[[nodiscard]] bool IsWhole() const {
-			return Filled == Map->Ways.size() + 1;
+			return Filled == Layers(*Map);
 		}
 	};
 

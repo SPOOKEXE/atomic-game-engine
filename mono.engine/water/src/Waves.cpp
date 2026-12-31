@@ -70,11 +70,14 @@ namespace engine::water {
 		// Reduces the phase in double, where a day of seconds still has
 		// microradians left.
 		void SetPhase(Wave &wave, float start, const WaveConditions &conditions) {
-			const double phase =
-				static_cast<double>(wave.WaveNumber) *
-					(wave.DirectionX * conditions.OriginX + wave.DirectionZ * conditions.OriginZ) -
-				static_cast<double>(wave.AngularFrequency) * conditions.Seconds + start;
-			wave.Phase = static_cast<float>(std::remainder(phase, 2.0 * std::numbers::pi));
+			const auto phaseAlong = [&](float alongX, float alongZ) {
+				const double phase = static_cast<double>(wave.WaveNumber) *
+										 (alongX * conditions.OriginX + alongZ * conditions.OriginZ) -
+									 static_cast<double>(wave.AngularFrequency) * conditions.Seconds + start;
+				return static_cast<float>(std::remainder(phase, 2.0 * std::numbers::pi));
+			};
+			wave.Phase = phaseAlong(wave.DirectionX, wave.DirectionZ);
+			wave.FacedPhase = phaseAlong(FACED_LATER_X, FACED_LATER_Z);
 		}
 
 		void MakeSwell(WaveSet &set, const scene::WaterWaves &settings, const WaveConditions &conditions) {

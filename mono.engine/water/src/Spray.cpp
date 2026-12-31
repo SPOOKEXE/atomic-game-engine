@@ -49,7 +49,7 @@ namespace engine::water {
 
 		// Faces whose waves are followed at a time, the nearest first. Every other one is
 		// asked in a step, as a wave takes seconds to come in.
-		constexpr size_t MOST_FACES = 48;
+		constexpr size_t MOST_FACES = 64;
 		// Rows of blocks looked through in a step for the strike points of a new map.
 		constexpr int32_t ROWS_A_STEP = 8;
 		// Metres from the eye from which on spray gets less, to nothing at `SPRAY_REACH`.
@@ -179,6 +179,8 @@ namespace engine::water {
 			bool Ready = false;
 			// Of the last waves, so that a face the sea does not reach gives up its place.
 			float Vigour = 0.5f;
+			// `SpraySource::Rise` of the last wave.
+			float Rise = 0.0f;
 		};
 		struct Shore {
 			ecs::Entity Body;
@@ -320,6 +322,7 @@ namespace engine::water {
 			const Vector3 wave = at(WAVE_AHEAD).Velocity;
 			const bool strikes = wave.X * point.OutX + wave.Z * point.OutZ < 0.0f;
 			const float strength = strikes ? Ease(STRIKE_STARTS, STRIKE_FULL, face.Most) : 0.0f;
+			face.Rise = face.Most;
 			face.Vigour += (strength - face.Vigour) * 0.3f;
 			return strength;
 		}
@@ -352,7 +355,8 @@ namespace engine::water {
 					 .Out = {face.Point.OutX, 0.0f, face.Point.OutZ},
 					 .HalfWidth = STRIKE_SPACING * 0.5f,
 					 .Strength = far * amount,
-					 .Struck = struck * far * amount},
+					 .Struck = struck * far * amount,
+					 .Rise = face.Rise},
 					near.Away,
 					std::max(face.Vigour, 0.02f) * far
 				);

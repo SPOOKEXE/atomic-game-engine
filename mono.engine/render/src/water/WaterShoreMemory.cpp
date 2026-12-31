@@ -64,11 +64,55 @@ namespace engine::render {
 			return way.RunUp > 0.0f && ground.Ground < 2.0f * way.RunUp * seaHeight + 0.3f;
 		}
 
+		// Whether foam comes to a cell that a wall beside it threw out over deep water.
+		bool IsReached(const water::ShoreCell &ground, const water::ShoreWall &wall, float seaHeight) {
+			return ground.Ground < 0.0f && wall.Share * wall.Thrown > 0.15f && seaHeight > 0.02f;
+		}
+
 		// The first and the last piece that `cells` cells, moved on by `shift` of them, move
 		// `count` pieces by.
 		std::array<int64_t, 2> PiecesMoved(int64_t shift, int64_t count, int64_t cells) {
 			const int64_t whole = shift * count, down = whole / cells - (whole % cells < 0 ? 1 : 0);
 			return {down, whole % cells == 0 ? down : down + 1};
+		}
+
+		// Marks the pieces that the waves of one layer of a map reach.
+		template <typename Way>
+		void MarkReached(const water::ShoreMap &map, std::span<const Way> ways, ShoreReach &reach) {
+			ENGINE_PROFILE_CAT("water shore reach", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.water.shores.reach");
+			const size_t across = reach.Width / SHORE_PIECE, along = reach.Height / SHORE_PIECE;
+			const auto cellsX = static_cast<size_t>(map.CellsX), cellsZ = static_cast<size_t>(map.CellsZ);
+			// Each cell marks the pieces it lies in or touches, so that no foam ends in a line.
+			const auto first = [](size_t cell, size_t cells, size_t count) {
+				return (cell < 2 ? 0 : cell - 2) * count / cells;
+			};
+			const auto last = [](size_t cell, size_t cells, size_t count) {
+				return std::min(cell + 2, cells - 1) * count / cells;
+			};
+			const std::span<const water::ShoreCell> cells(map.Cells);
+			// A worker writes only its own rows of pieces, and reads the cells round them.
+			parallel::Jobs::For(
+				along,
+				REACH_GRAIN,
+				[&](size_t begin, size_t end) {
+					for (size_t z = 0; z < cellsZ; z++) {
+						const size_t low = std::max(first(z, cellsZ, along), begin);
+						const size_t high = std::min(last(z, cellsZ, along) + 1, end);
+						if (low >= high) continue;
+						const auto rowCells = cells.subspan(z * cellsX, cellsX);
+						const auto rowWays = ways.subspan(z * cellsX, cellsX);
+						for (size_t x = 0; x < cellsX; x++) {
+							if (!IsReached(rowCells[x], rowWays[x], map.Sea.Height)) continue;
+							const size_t left = first(x, cellsX, across), right = last(x, cellsX, across);
+							for (size_t row = low; row < high; row++)
+								for (size_t column = left; column <= right; column++)
+									reach.Pieces[row * across + column] = 1;
+						}
+					}
+				},
+				2
+			);
 		}
 	}
 
@@ -80,41 +124,10 @@ namespace engine::render {
 	}
 
 	void MarkReach(const water::ShoreMap &map, size_t heading, ShoreReach &reach) {
-		ENGINE_PROFILE_CAT("water shore reach", core::ProfileCategory::Render);
-		ENGINE_DELTA("render.water.shores.reach");
-		const size_t across = reach.Width / SHORE_PIECE, along = reach.Height / SHORE_PIECE;
-		const auto cellsX = static_cast<size_t>(map.CellsX), cellsZ = static_cast<size_t>(map.CellsZ);
-		// Each cell marks the pieces it lies in or touches, so that no foam ends in a line.
-		const auto first = [](size_t cell, size_t cells, size_t count) {
-			return (cell < 2 ? 0 : cell - 2) * count / cells;
-		};
-		const auto last = [](size_t cell, size_t cells, size_t count) {
-			return std::min(cell + 2, cells - 1) * count / cells;
-		};
-		const std::span<const water::ShoreCell> cells(map.Cells);
-		const std::span<const water::ShoreWay> ways(map.Ways[heading]);
-		// A worker writes only its own rows of pieces, and reads the cells round them.
-		parallel::Jobs::For(
-			along,
-			REACH_GRAIN,
-			[&](size_t begin, size_t end) {
-				for (size_t z = 0; z < cellsZ; z++) {
-					const size_t low = std::max(first(z, cellsZ, along), begin);
-					const size_t high = std::min(last(z, cellsZ, along) + 1, end);
-					if (low >= high) continue;
-					const auto rowCells = cells.subspan(z * cellsX, cellsX);
-					const auto rowWays = ways.subspan(z * cellsX, cellsX);
-					for (size_t x = 0; x < cellsX; x++) {
-						if (!IsReached(rowCells[x], rowWays[x], map.Sea.Height)) continue;
-						const size_t left = first(x, cellsX, across), right = last(x, cellsX, across);
-						for (size_t row = low; row < high; row++)
-							for (size_t column = left; column <= right; column++)
-								reach.Pieces[row * across + column] = 1;
-					}
-				}
-			},
-			2
-		);
+		if (heading < map.Ways.size())
+			MarkReached(map, std::span(map.Ways[heading]), reach);
+		else
+			MarkReached(map, std::span(map.Walls), reach);
 	}
 
 	size_t ShorePiecesOf(

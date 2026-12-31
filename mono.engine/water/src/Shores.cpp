@@ -203,7 +203,8 @@ namespace engine::water {
 				const unsigned workers = parallel::ForceSerialCompute() ? 0 : parallel::Jobs::WorkerCount();
 				IsBeside = workers > 0;
 				if (sea.Headings > 1 && workers >= WORKERS_TO_SPLIT)
-					for (int32_t heading = 0; heading < sea.Headings; heading++)
+					// The walls are the last.
+					for (int32_t heading = 0; heading <= sea.Headings; heading++)
 						Parts.push_back(std::make_unique<ShoreBake>(ground, sea, heading));
 				else
 					Parts.push_back(std::move(whole));

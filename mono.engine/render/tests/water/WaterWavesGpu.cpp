@@ -144,7 +144,7 @@ void main() {
 			const water::Wave &wave = set.Waves[index];
 			uniforms.Waves[index] = {
 				{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
-				{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
+				{wave.Sharpness, wave.AngularFrequency, wave.Phase, wave.FacedPhase}
 			};
 		}
 	}

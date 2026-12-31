@@ -14,7 +14,8 @@
 struct WaterWave {
 	// Direction over X and Z, radians per metre, metres of amplitude.
 	vec4 Shape;
-	// Sharpness, radians per second, phase, unused.
+	// Sharpness, radians per second, phase, phase once it faces a wall. Round a ball the last
+	// is another, see engine-water-round.glsl.
 	vec4 Motion;
 };
 

@@ -37,7 +37,16 @@ namespace engine::water {
 		float AngularFrequency = 0.0f;
 		// Radians at local zero now, from -pi to pi.
 		float Phase = 0.0f;
+		// The same for the wave turned to face a wall, whichever way that looks, see `ShoreWall`.
+		float FacedPhase = 0.0f;
 	};
+
+	// Metres a wave that faces a wall comes later for each metre along X and along Z, so that it
+	// runs along a straight cliff as it strikes and not all of it at once.
+	//@{
+	inline constexpr float FACED_LATER_X = 0.12f;
+	inline constexpr float FACED_LATER_Z = 0.09f;
+	//@}
 
 	// The waves of one body at one moment.
 	struct WaveSet {

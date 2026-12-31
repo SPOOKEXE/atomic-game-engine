@@ -46,6 +46,8 @@ layout(set = 2, binding = 2) uniform Step {
 
 // Seconds until foam is down to a third: over deep water, and in the wash on the shore.
 const float FOAM_LASTS = 1.7, WASH_LASTS = 1.5;
+// The same for what a wall threw back, which is still there as the next wave comes in.
+const float BEATEN_LASTS = 3.2;
 // The share of that time it stays on top of a rock, where it slides off on all sides.
 const float CREST_LASTS = 0.25;
 // Seconds until the pattern of the foam is back where the water rests, so that it is never
@@ -66,8 +68,8 @@ const float DRIES_DOWN = 0.825;
 // Metres a second at which water that climbs a wall starts to turn white, and is all white.
 const float BEATS_FROM = 0.12, BEATS_FULLY = 0.55;
 // Metres from a wall a strike whitens the water at the most, and metres a second at which
-// the water comes back off the wall.
-const float BEATS_FAR = 6.0, THROWN_BACK = 2.0;
+// foam runs off the wall while the water there falls, and up to it while it rises.
+const float BEATS_FAR = 6.0, THROWN_BACK = 3.4, DRAWN_IN = 0.8;
 
 // White water at the foot of a cliff and round a rock: there the water has nowhere to go
 // but up, foams as fast as it rises, and is thrown back. No wave strikes a wall evenly, so
@@ -75,9 +77,9 @@ const float BEATS_FAR = 6.0, THROWN_BACK = 2.0;
 //
 // @param over The waves there.
 // @param place Metres from the corner of the box.
-// @return The way off the rock in xy, as long as the water is thrown back, and in z how
-// much of it is white, 0 to 1.
-vec3 Beaten(WaterShoreSurface over, vec2 place) {
+// @return How foam runs there in xy, in metres a second, in z how much of the water is white,
+// 0 to 1, and in w how near the wall is, 0 to 1.
+vec4 Beaten(WaterShoreSurface over, vec2 place) {
 	ivec2 cells = ivec2(body.Row.Shore.Maps.xy), at = ivec2(place / body.Row.Shore.Box.z);
 	vec2 away = vec2(0.0);
 	float near = 0.0;
@@ -96,14 +98,16 @@ vec3 Beaten(WaterShoreSurface over, vec2 place) {
 			near = max(near, stands);
 		}
 	}
-	if (near <= 0.0) return vec3(0.0);
+	if (near <= 0.0) return vec4(0.0);
 	float strikes = smoothstep(BEATS_FROM, BEATS_FULLY, over.Wave.Velocity.y);
 	// Moved with the water, so the next strike is another one.
 	vec4 uneven = RippleNoise(place * 0.4 + over.Wave.Offset.xz * 1.5, 0x42454154u);
 	float torn = RippleNoise(place * 1.3 + uneven.zw, 0x544F524Eu).x;
 	float reaches = strikes * (0.3 + 1.1 * uneven.x + 0.5 * torn);
-	return vec3(away / max(length(away), 1e-3) * near * (0.5 + uneven.y),
-		smoothstep(0.0, 0.7, near - 1.0 + reaches));
+	float rises = over.Wave.Velocity.y;
+	float runs = THROWN_BACK * smoothstep(0.05, 0.45, -rises) - DRAWN_IN * smoothstep(0.05, 0.45, rises);
+	return vec4(away / max(length(away), 1e-3) * smoothstep(0.0, 0.3, near) * runs * (0.5 + uneven.y),
+		smoothstep(0.0, 0.7, near - 1.0 + reaches), smoothstep(0.0, 0.3, near));
 }
 
 // How far the ground at `place` stands out of the ground a metre round it, 0 for a beach
@@ -169,12 +173,12 @@ void main() {
 
 	// Out in the water most of its speed is the circle a wave moves it in, and only the
 	// broken crest carries it along.
-	vec3 beaten = isWet ? Beaten(over, place) : vec3(0.0);
-	vec2 drift = isWet ? over.Wave.Velocity.xz * mix(0.6 * over.Broken, 1.0, onLand) + beaten.xy * THROWN_BACK : vec2(0.0);
+	vec4 beaten = isWet ? Beaten(over, place) : vec4(0.0);
+	vec2 drift = isWet ? over.Wave.Velocity.xz * mix(0.6 * over.Broken, 1.0, onLand) + beaten.xy : vec2(0.0);
 	vec2 from = (place - drift * seconds) / size;
 	float foam = textureLod(before, from, 0.0).r;
 	float crest = onLand > 0.0 ? StandsOut(place, over.Ground) * onLand : 0.0;
-	foam *= exp(-seconds / (mix(FOAM_LASTS, WASH_LASTS, isWet ? onLand : 1.0) * mix(1.0, CREST_LASTS, crest)));
+	foam *= exp(-seconds / (mix(mix(FOAM_LASTS, BEATEN_LASTS, beaten.w), WASH_LASTS, isWet ? onLand : 1.0) * mix(1.0, CREST_LASTS, crest)));
 	float spills = WaterBreakerFoam(over) * WaterSpillShare(body.Row.Shore.Box.xy + place, over.Ground);
 	float fresh = isWet ? max(spills, beaten.z) * (1.0 - 0.7 * crest) : 0.0;
 	vec2 drifted = (DriftAt(from, size, seconds, foam) + drift * seconds) * exp(-seconds / DRIFT_LASTS);

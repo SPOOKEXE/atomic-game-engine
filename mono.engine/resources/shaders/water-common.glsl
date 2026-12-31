@@ -75,7 +75,8 @@ struct WaterShoreRow {
 	vec4 Box;
 	// xy cells, z headings of the map and w of the one before it. None is the open sea.
 	vec4 Maps;
-	// xy metres from that corner to the one of the map before it.
+	// xy metres from that corner to the one of the map before it, zw 1 where the map and the
+	// one before it have walls.
 	vec4 Last;
 };
 

@@ -136,6 +136,9 @@ namespace engine::water {
 		std::array<float, 4> RowOf(const ShoreWay &way) {
 			return {way.PlaceX, way.PlaceZ, way.Height, way.RunUp};
 		}
+		std::array<float, 4> RowOf(const ShoreWall &wall) {
+			return {wall.Coming, wall.Leaving, wall.Share, wall.Thrown};
+		}
 
 		template <typename Cell> Fields Read(const std::vector<Cell> &cells, const Near &near) {
 			Fields fields;
@@ -208,6 +211,7 @@ namespace engine::water {
 			ShoreFields(const ShoreView &shore, float x, float z) : Now(*shore.Map), Share(shore.Share) {
 				NowNear = NearOf(Now, x, z);
 				All = CellOf(Now, NowNear, x, z);
+				if (!Now.Walls.empty()) Walls[0] = Read(Now.Walls, NowNear);
 				if (Share >= 1.0f) return;
 				// The ground is the same for both, and only the one whose box it is in knows it.
 				const auto takeGround = [](Fields &fields, const Fields &from) {
@@ -222,6 +226,7 @@ namespace engine::water {
 					const float lastX = x - shore.LastShift.X, lastZ = z - shore.LastShift.Z;
 					LastNear = NearOf(*Last, lastX, lastZ);
 					before = CellOf(*Last, LastNear, lastX, lastZ);
+					if (!Last->Walls.empty()) Walls[1] = Read(Last->Walls, LastNear);
 					if (!Within(*Last, lastX, lastZ))
 						takeGround(before, All);
 					else if (!Within(Now, x, z))
@@ -245,6 +250,11 @@ namespace engine::water {
 				return side == 0 ? Share : 1.0f - Share;
 			}
 
+			// The `ShoreWall` there, by the map of a side.
+			const Fields &OfWall(size_t side) const {
+				return Walls[side];
+			}
+
 			const Fields &OfWave(size_t side, float directionX, float directionZ) {
 				static constexpr Fields OPEN{{0.0f, 0.0f, 1.0f, 0.0f}, {}, {}};
 				const ShoreMap *map = side == 0 ? &Now : Last;
@@ -263,6 +273,7 @@ namespace engine::water {
 			float Share = 1.0f;
 			Near NowNear, LastNear;
 			Fields All;
+			std::array<Fields, 2> Walls{};
 			std::array<std::array<Fields, static_cast<size_t>(SHORE_HEADINGS)>, 2> Ways{};
 			std::array<std::array<bool, static_cast<size_t>(SHORE_HEADINGS)>, 2> Known{};
 		};
@@ -301,15 +312,27 @@ namespace engine::water {
 
 		// The share of each wave that is left where the water is shallow. Short waves are
 		// gone before the shore.
-		using Shallows = std::array<float, scene::MAX_WATER_WAVES>;
+		struct Shallows {
+			std::array<float, scene::MAX_WATER_WAVES> Left{};
+			// At a wall, how high a wave is for each metre at sea and each square metre of its
+			// amplitude. The highest waves have the energy of all long ones there. Were all as
+			// high as at sea, some would cancel for many seconds and nothing would strike.
+			float Gathers = 0.0f;
+		};
 
 		Shallows ShallowsOf(const WaveSet &set) {
-			Shallows left{};
+			Shallows shallows;
+			float energy = 0.0f, gathered = 1.0e-20f;
 			for (int32_t index = 0; index < set.Count; index++) {
-				const float number = set.Waves[static_cast<size_t>(index)].WaveNumber;
-				left[static_cast<size_t>(index)] = std::exp(-2.2f * number * number);
+				const Wave &wave = set.Waves[static_cast<size_t>(index)];
+				const float left = std::exp(-2.2f * wave.WaveNumber * wave.WaveNumber);
+				const float amplitude = wave.Amplitude * left, square = wave.Amplitude * wave.Amplitude;
+				shallows.Left[static_cast<size_t>(index)] = left;
+				energy += amplitude * amplitude;
+				gathered += amplitude * amplitude * square * square;
 			}
-			return left;
+			shallows.Gathers = std::sqrt(energy / gathered);
+			return shallows;
 		}
 
 		// The waves at one rest point, before anything breaks.
@@ -351,40 +374,64 @@ namespace engine::water {
 				const Wave &part = set.Waves[static_cast<size_t>(index)];
 				const float waveX = part.WaveNumber * part.DirectionX,
 							waveZ = part.WaveNumber * part.DirectionZ;
-				const float stays = shallows[static_cast<size_t>(index)];
+				const float stays = shallows.Left[static_cast<size_t>(index)];
 				Swept::Moving &moving = swept.Waves[static_cast<size_t>(index)];
 				for (size_t side = 0; side < fields.Sides(); side++) {
 					const Fields &way = fields.OfWave(side, part.DirectionX, part.DirectionZ);
-					const Rate angle =
-						way[0] * waveX + way[1] * waveZ +
-						Rate{
-							waveX * restX + waveZ * restZ + part.Phase, waveX, waveZ, -part.AngularFrequency
-						};
-					const float up = std::sin(angle.Value), across = std::cos(angle.Value);
-					const Rate sine = Through(angle, up, across), cosine = Through(angle, across, -up);
 					const Rate rise =
 						(isLong * (1.0f - stays) + stays) * (part.Amplitude * fields.ShareOf(side));
-					const Rate atSea = rise * way[2];
-					swept.Sea.Add(atSea, sine, cosine);
-					if (nearLand) swept.Run.Add(rise * way[3], sine, cosine);
+					// Adds the share of the wave that has the phase `angle` here, to the sea and to
+					// what climbs the ground.
+					const auto add = [&](const Rate &angle, const Rate &share, bool climbs) {
+						const float up = std::sin(angle.Value), across = std::cos(angle.Value);
+						const Rate sine = Through(angle, up, across), cosine = Through(angle, across, -up);
+						const Rate atSea = rise * way[2] * share;
+						swept.Sea.Add(atSea, sine, cosine);
+						if (nearLand && climbs) swept.Run.Add(rise * way[3] * share, sine, cosine);
 
-					// It travels across its crests, which the ground has turned.
-					const float number = std::sqrt(angle.X * angle.X + angle.Z * angle.Z);
-					const float stretch = number / part.WaveNumber;
-					const bool turned = number > 1.0e-6f;
-					const float towardX = turned ? angle.X / number : part.DirectionX;
-					const float towardZ = turned ? angle.Z / number : part.DirectionZ;
-					const Rate moved = atSea * sideways * sine * part.Sharpness;
-					swept.MovedX = swept.MovedX - moved * towardX;
-					swept.MovedZ = swept.MovedZ - moved * towardZ;
-					const float turning = atSea.Value * part.AngularFrequency;
-					const float along = turning * part.Sharpness * stretch * across;
-					moving.X += towardX * along;
-					moving.Y += turning * up;
-					moving.Z += towardZ * along;
-					moving.Number += number * fields.ShareOf(side);
-					crowded += atSea.Value * stretch;
-					height += atSea.Value;
+						// It travels across its crests, which the ground has turned.
+						const float number = std::sqrt(angle.X * angle.X + angle.Z * angle.Z);
+						const float stretch = number / part.WaveNumber;
+						const bool turned = number > 1.0e-6f;
+						const float towardX = turned ? angle.X / number : part.DirectionX;
+						const float towardZ = turned ? angle.Z / number : part.DirectionZ;
+						const Rate moved = atSea * sideways * sine * part.Sharpness;
+						swept.MovedX = swept.MovedX - moved * towardX;
+						swept.MovedZ = swept.MovedZ - moved * towardZ;
+						const float turning = atSea.Value * part.AngularFrequency;
+						const float along = turning * part.Sharpness * stretch * across;
+						moving.X += towardX * along;
+						moving.Y += turning * up;
+						moving.Z += towardZ * along;
+						if (climbs) moving.Number += number * fields.ShareOf(side) * share.Value;
+						crowded += atSea.Value * stretch;
+						height += atSea.Value;
+					};
+					// Near a wall the long waves come square to it and are thrown back.
+					const Fields &wall = fields.OfWall(side);
+					const Rate faces = wall[2] * stays;
+					add(way[0] * waveX + way[1] * waveZ +
+							Rate{
+								waveX * restX + waveZ * restZ + part.Phase,
+								waveX,
+								waveZ,
+								-part.AngularFrequency
+							},
+						faces * -1.0f + 1.0f,
+						true);
+					if (faces.Value > 0.0f) {
+						const float laterX = part.WaveNumber * FACED_LATER_X,
+									laterZ = part.WaveNumber * FACED_LATER_Z;
+						const Rate there{
+							laterX * restX + laterZ * restZ + part.FacedPhase,
+							laterX,
+							laterZ,
+							-part.AngularFrequency
+						};
+						const Rate comes = faces * (shallows.Gathers * part.Amplitude * part.Amplitude);
+						add(wall[0] * part.WaveNumber + there, comes, true);
+						add(wall[1] * part.WaveNumber + there, comes * wall[3], false);
+					}
 					stands = stands + way[2] * rise.Value;
 					came += rise.Value;
 				}

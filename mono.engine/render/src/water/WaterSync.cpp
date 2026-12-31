@@ -1037,7 +1037,7 @@ namespace engine::render {
 			const water::Wave &wave = waves.Waves[static_cast<size_t>(index)];
 			rows[static_cast<size_t>(index)] = {
 				{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
-				{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
+				{wave.Sharpness, wave.AngularFrequency, wave.Phase, wave.FacedPhase}
 			};
 		}
 		return rows;

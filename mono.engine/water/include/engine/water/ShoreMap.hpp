@@ -93,6 +93,25 @@ namespace engine::water {
 		float RunUp = 0.0f;
 	};
 
+	// What a cell in front of a steep shore is for the long waves of every heading.
+	//
+	// A swell that runs past a cliff bends toward it, strikes it along a whole stretch, and
+	// runs back out. A place of the open sea cannot tell that, for its waves cross as they
+	// please. So near walls the long waves all come from square off the broad line of the
+	// land, go round each rock that stands before it, and are thrown back by what they strike.
+	struct ShoreWall {
+		// Metres of open sea the wave on its way in has behind it, counted from the line of the
+		// land, and the wave on its way back out. Alike where it strikes.
+		//@{
+		float Coming = 0.0f;
+		float Leaving = 0.0f;
+		//@}
+		// Share of the long waves that do this here, 0 at a beach and at sea.
+		float Share = 0.0f;
+		// How high they are on their way out, for each metre on their way in.
+		float Thrown = 0.0f;
+	};
+
 	// The map. Never changes once made, so any thread may read it.
 	struct ShoreMap {
 		int32_t CellsX = 0;
@@ -103,12 +122,15 @@ namespace engine::water {
 		// For each heading, a cell each. Heading `h` is turned `h` even shares of a circle
 		// from `Sea.Direction`.
 		std::vector<std::vector<ShoreWay>> Ways;
+		// A cell each. Empty in a map that knows no walls.
+		std::vector<ShoreWall> Walls;
 
 		// Between the cells, by the smooth curve through three of them each way that the
 		// shader uses. `x` and `z` are metres from the low corner; outside is the edge.
 		//@{
 		[[nodiscard]] ShoreCell CellAt(float x, float z) const;
 		[[nodiscard]] ShoreWay WayAt(int32_t heading, float x, float z) const;
+		[[nodiscard]] ShoreWall WallAt(float x, float z) const;
 		//@}
 
 		// A number of every bit in the map, for comparing two machines.
@@ -121,10 +143,11 @@ namespace engine::water {
 		// `ground.Steps` must hold a step for each cell. Settings that are no number, or
 		// out of range, are brought into it.
 		ShoreBake(const ShoreGround &ground, const ShoreSea &sea);
-		// Bakes one heading of the map alone, for a thread of its own. `Join` makes the map
-		// of the parts.
+		// Bakes one heading of the map alone, or its walls, for a thread of its own. `Join`
+		// makes the map of the parts.
 		//
-		// @param heading From zero to one less than the headings of the sea.
+		// @param heading From zero to one less than the headings of the sea, and that number
+		//                itself for the walls.
 		ShoreBake(const ShoreGround &ground, const ShoreSea &sea, int32_t heading);
 		~ShoreBake();
 		ShoreBake(const ShoreBake &) = delete;
@@ -145,8 +168,8 @@ namespace engine::water {
 		// The map, or null while it is not done.
 		[[nodiscard]] std::shared_ptr<const ShoreMap> Map() const;
 
-		// The map of parts that are all done, one for each heading in turn: the same bits as
-		// of one bake for all. Empties the parts.
+		// The map of parts that are all done, one for each heading in turn and then the walls:
+		// the same bits as of one bake for all. Empties the parts.
 		[[nodiscard]] static std::shared_ptr<const ShoreMap>
 		Join(std::span<const std::unique_ptr<ShoreBake>> parts);
 
@@ -154,7 +177,7 @@ namespace engine::water {
 		struct Work;
 		std::unique_ptr<Work> State;
 
-		// The headings from `first` to before `last`.
+		// The headings from `first` to before `last`, and the walls if that is past them all.
 		void Plan(const ShoreGround &ground, const ShoreSea &sea, int32_t first, int32_t last);
 	};
 }
