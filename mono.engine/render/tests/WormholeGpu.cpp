@@ -1628,7 +1628,7 @@ namespace {
 	void BallsSeenByBalls(WormholeDevice &device) {
 		constexpr uint32_t SIDE = 256;
 		const core::Vector3 elsewhere{0.0f, 0.0f, 400.0f};
-		const core::Vector3 mouthA{0.0f, 0.0f, 0.0f}, mouthB{8.0f, 0.0f, -14.0f}, green{8.5f, 0.0f, -24.0f};
+		const core::Vector3 mouthA{0.0f, 0.0f, 0.0f}, mouthB{8.0f, 0.0f, -14.0f}, green{8.5f, 0.0f, -26.0f};
 		std::vector<scene::DrawInstance> rows;
 		for (const bool there : {false, true}) {
 			scene::DrawInstance row;
@@ -1666,6 +1666,8 @@ namespace {
 		};
 		view.Lighting.Wormholes[0] = pairOf(mouthA, mouthB, 1);
 		view.Lighting.Wormholes[1] = pairOf(green, elsewhere, 3);
+		// Large, for the first ball shows it many times smaller.
+		view.Lighting.Wormholes[1].Size = {2.5f, 2.5f, 2.5f};
 		// Green pixels within `within` pixels of the middle.
 		const auto count = [&](core::Vector3 eye, size_t pairs, float within) {
 			view.CameraFrame = core::CFrame{eye};
@@ -1685,9 +1687,9 @@ namespace {
 				}
 			return found;
 		};
-		// Straight into the first ball, whose image is some 40 pixels wide to either side.
-		const size_t none = count({0.0f, 0.0f, 6.0f}, 1, 40.0f);
-		const size_t beyond = count({0.0f, 0.0f, 6.0f}, 2, 40.0f);
+		// Straight into the first ball, whose image reaches some 50 pixels to either side.
+		const size_t none = count({0.0f, 0.0f, 4.5f}, 1, 40.0f);
+		const size_t beyond = count({0.0f, 0.0f, 4.5f}, 2, 40.0f);
 		// From the green ball's side of the second mouth, inside its lens and out of it.
 		const auto lens = float(wormhole::DefaultLensRadius(
 			wormhole::Sanitized(

@@ -1249,6 +1249,8 @@ namespace engine::render {
 		// Sphere tables first: the upload is a copy pass, so it has to land
 		// before any render pass opens.
 		std::array<WormholeTable *, MAX_LIVE_WORMHOLE_PAIRS> tables{};
+		// Reserved, so the pointers kept in `tables` survive the tables that `TableFor` adds.
+		resources.Tables.reserve(resources.Tables.size() + planned);
 		for (size_t index = 0; index < planned; ++index) {
 			const scene::WormholeState &pair = pairs[plans[index].Pair];
 			if (pair.Shape != scene::WormholeShape::Sphere || (index >= live && !beyondDoorway[index]))
