@@ -1,4 +1,5 @@
 --!strict
+--!native
 -- How rock breaks: into blocks, each a flat face that stands in or out and leans its own way, and those into smaller
 -- ones. A cliff is a sum of a few sizes of these, with its beds across them. Nothing here is smooth noise, which is
 -- what makes stone look like dough.

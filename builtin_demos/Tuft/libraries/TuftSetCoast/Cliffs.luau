@@ -1,4 +1,5 @@
 --!strict
+--!native
 -- Sea cliffs as sheets of points: split into pillars and blocks, stepped by ledges, stained, mossy above and flat out
 -- under the water at their foot, where the sea turns white over the shallows.
 

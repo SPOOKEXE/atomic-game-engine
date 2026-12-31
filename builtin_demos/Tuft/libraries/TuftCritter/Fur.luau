@@ -1,4 +1,5 @@
 --!strict
+--!native
 --!optimize 2
 -- Tuft's coat: every hair is a bent ribbon of real triangles, skinned like the hide it grows on.
 --

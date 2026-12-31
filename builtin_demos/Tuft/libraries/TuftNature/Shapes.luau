@@ -1,4 +1,5 @@
 --!strict
+--!native
 --!optimize 2
 -- Meshes put together point by point in one buffer. Luau is slow per point here, so shapes stay at a few
 -- thousand points, are made once, and are shared by every copy.

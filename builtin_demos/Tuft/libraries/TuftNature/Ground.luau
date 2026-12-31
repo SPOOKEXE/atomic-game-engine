@@ -1,4 +1,5 @@
 --!strict
+--!native
 --!optimize 2
 -- Land: one mesh from a height function, a path cut in it, painted with four surfaces that say what grows
 -- where, and a skirt that hangs from its edge so that no picture looks under it.
