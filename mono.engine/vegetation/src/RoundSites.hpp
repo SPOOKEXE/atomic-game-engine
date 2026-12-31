@@ -68,6 +68,19 @@ namespace engine::vegetation {
 			uint64_t seed,
 			bool ground
 		);
+		// Appends the sites of one stratum in one chunk alone.
+		void GatherChunk(
+			ChunkKey key,
+			size_t stratum,
+			const StratumDemand &demand,
+			uint64_t seed,
+			std::vector<RoundSite> &out
+		);
+		// Turns to the body of a chunk, before `Settle` for a site that this did not gather.
+		void Enter(ChunkKey key);
+		const RoundCells &Squares() const {
+			return Cells;
+		}
 		// Metres between the sites of a stratum, in the middle of a face.
 		double SpacingOf(size_t stratum) const {
 			return Spacings[stratum];
@@ -109,6 +122,7 @@ namespace engine::vegetation {
 		Corner WorkCorner(ChunkKey key, int64_t across, int64_t down) const;
 		const Corner &CornerAt(ChunkKey key, int64_t across, int64_t down);
 		Square SquareOf(ChunkKey key, int64_t steps);
+		double SpacingIn(ChunkKey key, const StratumDemand &demand) const;
 		void Fill(Square &square, double across, double down, RoundSite &site);
 		void Spread(
 			ChunkKey key,
@@ -126,7 +140,7 @@ namespace engine::vegetation {
 		world::WorldPoint Zero;
 		bool Coarse = false;
 		bool Edited = false;
-		// The one that was gathered from last, whose sites `Settle` takes.
+		// The one that was turned to last, whose sites `Settle` takes.
 		const scene::RoundGround::Body *Body = nullptr;
 		std::array<double, STRATUM_COUNT> Spacings{};
 		std::unordered_map<uint64_t, double> Heights;

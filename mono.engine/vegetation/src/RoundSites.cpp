@@ -315,6 +315,26 @@ namespace engine::vegetation {
 			}
 	}
 
+	void RoundSoil::Enter(ChunkKey key) {
+		// Its lines are at other tangents.
+		if (std::exchange(Body, &Cells.BodyOf(key)) != &Cells.BodyOf(key)) Lines.clear();
+	}
+
+	void RoundSoil::GatherChunk(
+		ChunkKey key, size_t stratum, const StratumDemand &demand, uint64_t seed, std::vector<RoundSite> &out
+	) {
+		if (demand.Spacing <= 0.0f) return;
+		Enter(key);
+		Spacings[stratum] = SpacingIn(key, demand);
+		Spread(key, key, 0, stratum, 0.0, Combine(seed, stratum), out);
+	}
+
+	double RoundSoil::SpacingIn(ChunkKey key, const StratumDemand &demand) const {
+		// A whole number of sites on each side of a chunk.
+		const double extent = Cells.Extent(key, 0);
+		return extent / std::max(std::ceil(extent / static_cast<double>(demand.Spacing)), 1.0);
+	}
+
 	GatheredRoundSites RoundSoil::Gather(
 		ChunkKey key,
 		int shift,
@@ -325,16 +345,14 @@ namespace engine::vegetation {
 		ENGINE_PROFILE_CAT("vegetation.sites-round", core::ProfileCategory::Terrain);
 		GatheredRoundSites sites;
 		const PlanetPlace middle = Cells.MiddleOf(key, shift);
-		if (std::exchange(Body, &Cells.BodyOf(key)) != &Cells.BodyOf(key)) Lines.clear();
+		Enter(key);
 		const int32_t body = key.Face / static_cast<int32_t>(scene::PLANET_FACES);
-		const double extent = Cells.Extent(key, 0);
 		std::vector<ChunkKey> chunks;
 		for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum) {
 			const StratumDemand &demand = demands[stratum];
 			if (demand.Spacing <= 0.0f || (stratum == static_cast<size_t>(Stratum::Ground) && !ground))
 				continue;
-			// A whole number of sites on each side of a chunk.
-			Spacings[stratum] = extent / std::max(std::ceil(extent / double(demand.Spacing)), 1.0);
+			Spacings[stratum] = SpacingIn(key, demand);
 			chunks.clear();
 			Cells.Within(body, middle, Cells.HalfDiagonal(key, shift) + demand.Margin, 0, chunks);
 			for (const ChunkKey &chunk : chunks)
@@ -405,7 +423,7 @@ namespace engine::vegetation {
 					 down = place.Down * static_cast<double>(side);
 		key.X = std::min(static_cast<int64_t>(across), side - 1);
 		key.Z = std::min(static_cast<int64_t>(down), side - 1);
-		if (std::exchange(Body, &Cells.BodyOf(key)) != &Cells.BodyOf(key)) Lines.clear();
+		Enter(key);
 		Square square = SquareOf(key, WIDE_STEPS);
 		RoundSite site;
 		for (size_t axis = 0; axis < 3; ++axis)

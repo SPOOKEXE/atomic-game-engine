@@ -60,6 +60,8 @@ namespace engine::vegetation {
 	inline constexpr int64_t GROVE_TILES = int64_t{1} << GROVE_SHIFT;
 	static_assert(TILE_SHIFT + GROVE_SHIFT == ROUND_WIDEST_SHIFT);
 
+	class RoundStands;
+
 	// Everything that decides where a layer's plants stand. A layer edited while
 	// chunks are in work gets a new one; the old lives until its plants go.
 	struct Generation {
@@ -80,6 +82,8 @@ namespace engine::vegetation {
 		// `PlanetSpecies` does.
 		std::shared_ptr<const RoundCells> Cells;
 		std::vector<uint32_t> Biomes;
+		// What jobs on round ground share. The next generation has the same if its rules are.
+		std::shared_ptr<RoundStands> Stands;
 		// Names each individual by what it is grown from, at
 		// `species * PLANT_VARIANTS + variant`. Two generations share those that
 		// did not change.
@@ -120,7 +124,8 @@ namespace engine::vegetation {
 		std::optional<uint64_t> known = std::nullopt
 	);
 
-	// The same on round ground, whose sites are gathered here as well.
+	// The same on round ground, whose sites are gathered here as well. A single chunk takes what others
+	// have worked out already from `Generation::Stands`.
 	//
 	// @param ground What it is grown on, with what was dug.
 	// @param coarse Whether nobody is near enough to see how a trunk meets the ground.
@@ -660,6 +665,8 @@ namespace engine::vegetation {
 		// The tick the next of them has been without a plant for long enough.
 		static constexpr uint64_t NEVER = ~uint64_t{0};
 		uint64_t IdleUntil = NEVER;
+		// When `Generation::Stands` is let go of.
+		uint64_t StandsUntil = NEVER;
 		std::set<uint64_t> Growing;
 		// By the region of a chunk.
 		std::map<ChunkKey, Region> Regions;

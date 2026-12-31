@@ -2,6 +2,7 @@
 // the same on a server and its clients, and none in water or where somebody dug.
 
 #include "../src/FarWoodsTable.hpp"
+#include "../src/KeptPatches.hpp"
 #include "../src/LowPlants.hpp"
 #include "../src/PlanetWoods.hpp"
 #include "../src/PlantGeometry.hpp"
@@ -526,6 +527,128 @@ TEST_CASE("nothing of a planet grows in its sea or where somebody dug, and diggi
 	CHECK(taken >= 3);
 	for (const auto &[key, at] : left)
 		REQUIRE(trees.contains(key));
+}
+
+TEST_CASE("chunks that tell each other what stands around them grow what each would grow alone") {
+	const Workers workers(6);
+	VegetationLayer layer = Ball::Near();
+	Ball ball(layer);
+	const GeneratedGround ground{{}, ball.Ground()};
+	const RoundCells cells(ground.Smooth->Round);
+	const PlanetSpecies species = PlanetSpeciesOf(ball.World, layer);
+	PlacementSettings settings;
+	settings.Density = 1.5f;
+	const auto demands = DemandOf(species.Recipes, settings.Density, true);
+
+	// The middle of a face, where two of them meet and where three do.
+	const int64_t side = cells.Side({});
+	std::vector<ChunkKey> keys;
+	for (const ChunkKey &first :
+		 {ChunkKey{side / 2, side / 2, 1}, ChunkKey{0, side / 3, 4}, ChunkKey{side - 5, side - 5, 2}})
+		for (int64_t z = 0; z < 5; ++z)
+			for (int64_t x = 0; x < 5; ++x)
+				keys.push_back({first.X + x, first.Z + z, first.Face});
+
+	using Plants = std::vector<PlantInstance>;
+	RoundStands stands;
+	std::vector<std::array<Plants, 2>> shared(keys.size());
+	{
+		// All of them at once, so that several want the same neighbour at the same time.
+		engine::parallel::TaskScope scope("chunks", engine::parallel::TaskLane::Background);
+		for (size_t at = 0; at < keys.size(); ++at)
+			for (const bool cover : {true, false})
+				scope.Start("chunk", [&, at, cover] {
+					RoundSoil soil(ground, cells, settings.Zero);
+					float altitude = 0.0f;
+					PlaceRoundChunk(
+						species.Recipes,
+						species.Biomes,
+						settings,
+						soil,
+						stands,
+						demands,
+						keys[at],
+						cover,
+						shared[at][cover ? 1 : 0],
+						altitude
+					);
+				});
+		scope.Join();
+	}
+	std::array<size_t, STRATUM_COUNT> grown{};
+	for (size_t at = 0; at < keys.size(); ++at) {
+		CAPTURE(at);
+		RoundSoil soil(ground, cells, settings.Zero);
+		Plants alone;
+		float altitude = 0.0f;
+		PlaceRoundPlants(
+			species.Recipes, species.Biomes, settings, soil, demands, keys[at], 0, alone, altitude, true
+		);
+		Plants both = shared[at][0];
+		both.insert(both.end(), shared[at][1].begin(), shared[at][1].end());
+		REQUIRE(both.size() == alone.size());
+		size_t other = 0;
+		for (size_t plant = 0; plant < alone.size(); ++plant) {
+			const PlantInstance &a = alone[plant], &b = both[plant];
+			++grown[static_cast<size_t>(a.Layer)];
+			other += a.Key != b.Key || a.Species != b.Species || a.Variant != b.Variant ||
+					 a.Position != b.Position || a.Scale != b.Scale || a.Tint.G != b.Tint.G;
+		}
+		CHECK(other == 0);
+	}
+	CAPTURE(grown[0], grown[1], grown[2]);
+	CHECK(grown[0] > 50);
+	CHECK(grown[1] > 200);
+	CHECK(grown[2] > 20'000);
+}
+
+TEST_CASE("a patch that many jobs ask for is made once, and only the last ones are kept") {
+	const Workers workers(6);
+	struct Sum {
+		int64_t Of = 0;
+		size_t Weight() const {
+			return 10;
+		}
+	};
+	std::vector<ChunkKey> keys;
+	for (int64_t x = 0; x < 40; ++x)
+		keys.push_back({x, -x, 1});
+	std::atomic<int> made{0};
+	std::atomic<bool> wrong{false};
+	// Each of the second level is the sum of its neighbours on the first.
+	const auto ask = [&](KeptPatches<Sum> &patches) {
+		const auto sums = patches.Take(1, keys, [&](ChunkKey key, Sum &out) {
+			const std::array<ChunkKey, 2> of{key, ChunkKey{key.X + 1, key.Z - 1, key.Face}};
+			for (const auto &low : patches.Take(0, of, [&](ChunkKey at, Sum &one) {
+					 std::this_thread::sleep_for(std::chrono::microseconds(100));
+					 one.Of = at.X;
+					 ++made;
+				 }))
+				out.Of += low->Of;
+		});
+		for (size_t at = 0; at < keys.size(); ++at)
+			if (sums[at]->Of != 2 * keys[at].X + 1) wrong = true;
+	};
+	const auto askAtOnce = [&](KeptPatches<Sum> &patches) {
+		engine::parallel::TaskScope scope("askers", engine::parallel::TaskLane::Background);
+		for (int asker = 0; asker < 12; ++asker)
+			scope.Start("ask", [&] { ask(patches); });
+		scope.Join();
+	};
+	KeptPatches<Sum> all(1000);
+	askAtOnce(all);
+	CHECK(made.load() == 41);
+	CHECK(all.Weight() == 810);
+	all.Clear();
+	CHECK(all.Weight() == 0);
+	ask(all);
+	CHECK(made.load() == 82);
+
+	KeptPatches<Sum> few(100);
+	askAtOnce(few);
+	CHECK(made.load() > 82 + 41);
+	CHECK(few.Weight() <= 100);
+	CHECK_FALSE(wrong.load());
 }
 
 TEST_CASE("no tree of a planet stands in a river, and the woods go on to its banks") {

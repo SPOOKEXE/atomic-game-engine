@@ -101,6 +101,11 @@ guide for someone using it.
 - How far a chunk is comes from `LayerStream`'s `DistanceOf` alone, which also counts the way through the
   mouths of wormholes (`scene::ViewsThroughMouths`). A distance measured to an eye directly drops what is
   seen through a mouth, and it pops in when the eye is through.
+- On round ground the chunks of a layer share what stands around them: `RoundStands` keeps patches of sites and of
+  plants, and `PlaceRoundChunk` reads them. `PlaceRoundPlants` works a chunk out alone, and both must give the same
+  plants to the bit. A new thing one plant asks about another has to be in the reach of `StandReader::Around`, or it
+  hangs on which chunk was grown first. `KeptPatches` holds each patch once, however many workers want it, and
+  forgets the oldest: too small a limit costs more than having none.
 - A viewer's step measures only the chunks near it (`SurveyNear`). Chunks come and go in
   `Survey`, every `FAR_STEP`. Whatever trunks or cover are decided by must lie in the
   first `Close` places of `Order`.

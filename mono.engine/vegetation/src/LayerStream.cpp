@@ -75,6 +75,8 @@ namespace engine::vegetation {
 		// Ticks a grown individual without a plant is kept on a planet, where who travels leaves one
 		// biome's behind for the next.
 		constexpr uint64_t IDLE_TICKS = 1800;
+		// Ticks without work after which what chunks tell each other is let go of.
+		constexpr uint64_t STANDS_TICKS = 120;
 
 		uint64_t SignatureOf(const PlacementSettings &settings, uint64_t grown, const core::Name &mask) {
 			uint64_t hash = Combine(grown, mask.Id());
@@ -165,21 +167,34 @@ namespace engine::vegetation {
 		out.Same = known == out.Sites;
 		if (out.Same) return out;
 		std::vector<PlantInstance> plants;
-		PlaceRoundPlants(
-			from.Species,
-			from.Biomes,
-			from.Settings,
-			soil,
-			demands,
-			key,
-			shift,
-			plants,
-			out.Height,
-			cover,
-			&cancelled
-		);
-		if (cover)
-			std::erase_if(plants, [](const PlantInstance &plant) { return plant.Layer != Stratum::Ground; });
+		if (shift == 0)
+			PlaceRoundChunk(
+				from.Species,
+				from.Biomes,
+				from.Settings,
+				soil,
+				*from.Stands,
+				demands,
+				key,
+				cover,
+				plants,
+				out.Height,
+				&cancelled
+			);
+		else
+			PlaceRoundPlants(
+				from.Species,
+				from.Biomes,
+				from.Settings,
+				soil,
+				demands,
+				key,
+				shift,
+				plants,
+				out.Height,
+				cover,
+				&cancelled
+			);
 		out.Count = plants.size();
 		if (draws) out.Packed = PackPlants(plants, frame);
 		if (!cover) {
@@ -245,6 +260,10 @@ namespace engine::vegetation {
 		if (Dirty || Pending) {
 			Dirty = false;
 			Work(store, pool, role, budget);
+			StandsUntil = store.Time().Tick + STANDS_TICKS;
+		} else if (store.Time().Tick >= StandsUntil) {
+			StandsUntil = NEVER;
+			if (Now->Stands != nullptr) Now->Stands->Clear();
 		} else if (store.Time().Tick >= IdleUntil) {
 			DropUnused(store, pool, budget.IdleBytes);
 		}
@@ -552,6 +571,10 @@ namespace engine::vegetation {
 			next->Signature = Combine(next->Signature, std::bit_cast<uint64_t>(value));
 		if (Now != nullptr && Now->Signature == next->Signature) return true;
 		next->Species = std::move(recipes);
+		if (next->Cells != nullptr)
+			next->Stands = Now != nullptr && Now->Rules == next->Rules && Now->Stands != nullptr
+							   ? Now->Stands
+							   : std::make_shared<RoundStands>();
 		const std::shared_ptr<const Generation> before = std::exchange(Now, std::move(next));
 		if (before == nullptr || (before->Cells == nullptr && Now->Cells == nullptr) ||
 			(before->Cells != nullptr && Now->Cells != nullptr && before->Cells->SameAs(*Now->Cells))) {

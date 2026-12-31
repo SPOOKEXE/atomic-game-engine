@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -53,6 +54,56 @@ namespace engine::vegetation {
 		std::vector<PlantInstance> &out,
 		float &altitude,
 		bool ground = true,
+		const std::atomic<bool> *cancelled = nullptr
+	);
+
+	// The trees and shrubs of chunks that jobs under the same rules have worked out. A chunk of sixteen
+	// metres follows from what grows up to thirty around it, so without this each site is worked out for some
+	// twenty chunks, and again for the cover of as many. Digging and the origin of the world change none.
+	//
+	// Threadsafe. It keeps the last it was asked for, up to a bound.
+	class RoundStands {
+	  public:
+		RoundStands();
+		~RoundStands();
+
+		// Gives the memory back when nobody is about to place more.
+		void Clear();
+
+	  private:
+		struct Kept;
+		std::unique_ptr<Kept> All;
+
+		friend void PlaceRoundChunk(
+			std::span<const SpeciesRecipe>,
+			std::span<const uint32_t>,
+			const PlacementSettings &,
+			RoundSoil &,
+			RoundStands &,
+			const std::array<StratumDemand, STRATUM_COUNT> &,
+			ChunkKey,
+			bool,
+			std::vector<PlantInstance> &,
+			float &,
+			const std::atomic<bool> *
+		);
+	};
+
+	// The same plants as `PlaceRoundPlants` has for one chunk, with what stands around it from `stands`.
+	//
+	// @param stands Of these species, biomes and settings, but for `PlacementSettings::Zero`.
+	// @param cover  Whether to append the ground cover alone, or what is above it alone.
+	void PlaceRoundChunk(
+		std::span<const SpeciesRecipe> species,
+		std::span<const uint32_t> biomes,
+		const PlacementSettings &settings,
+		RoundSoil &soil,
+		RoundStands &stands,
+		const std::array<StratumDemand, STRATUM_COUNT> &demands,
+		ChunkKey key,
+		bool cover,
+		std::vector<PlantInstance> &out,
+		float &altitude,
 		const std::atomic<bool> *cancelled = nullptr
 	);
 
