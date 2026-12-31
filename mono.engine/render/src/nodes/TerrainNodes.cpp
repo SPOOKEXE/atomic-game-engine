@@ -41,6 +41,20 @@ namespace engine::render {
 		return true;
 	}
 
+	TerrainLook ViewRecording::TerrainPictureLook(
+		const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
+	) {
+		// Parallel rays have no eye that the way to the grass could be measured from.
+		const bool parallel =
+			viewProjection[0][3] == 0.0f && viewProjection[1][3] == 0.0f && viewProjection[2][3] == 0.0f;
+		return {
+			.Used = true,
+			.ViewProjection = viewProjection,
+			.Eye = eye,
+			.FocalPixels = parallel ? 0.0f : 0.5f * float(height) * std::abs(scale)
+		};
+	}
+
 	void ViewRecording::PrepareTerrainPictures(uint64_t whose, std::span<const TerrainLook> looks) {
 		if (State->PaintedWater != nullptr)
 			State->PaintedWater->PreparePictures(*State, Live.Command, whose, looks);

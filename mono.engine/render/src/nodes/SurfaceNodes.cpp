@@ -210,7 +210,14 @@ namespace engine::render {
 			static thread_local std::vector<TerrainLook> looks;
 			looks.assign(captures.Entries.size(), {});
 			for (size_t index = 0; index < looks.size(); ++index) {
-				looks[index] = {showsAll(index), captures.Entries[index].Matrices.ViewProjection};
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				looks[index] = TerrainPictureLook(
+					entry.Matrices.ViewProjection,
+					entry.Frame.Position,
+					entry.Matrices.Projection[1][1],
+					entry.Height
+				);
+				looks[index].Used = showsAll(index);
 			}
 			PrepareTerrainPictures(PictureOwner(core::Name("surfaces")), looks);
 		}

@@ -401,6 +401,13 @@ namespace engine::render {
 		// The same two steps for the smooth ground. See `nodes/TerrainNodes.cpp`.
 		//@{
 		void PrepareTerrainPictures(uint64_t whose, std::span<const TerrainLook> looks);
+		// The ground as a picture shows it from `eye`, with the far grass its size has pixels for.
+		//
+		// @param scale  The vertical scale of its projection.
+		// @param height Pixels it is high.
+		static TerrainLook TerrainPictureLook(
+			const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
+		);
 		void DrawTerrainPicture(
 			SDL_GPURenderPass *pass,
 			size_t picture,

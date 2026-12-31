@@ -1,5 +1,8 @@
 // What a slice of far grass is at a pixel, for `terrain-turf-depth.frag`, which finds where tufts
-// stand, and `terrain-turf.frag`, which colours what of them is seen. Both must find the same.
+// stand, and `terrain-turf.frag` and `terrain-turf-forward.frag`, which colour what of them is seen.
+// All must find the same.
+//
+// A program with other bindings than the first two names its own before it includes this.
 layout(location = 0) in vec3 inNormal;
 // On the ground under the slice.
 layout(location = 1) in vec3 inPlace;
@@ -10,16 +13,18 @@ layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 layout(location = 7) flat in float inAbove;
 
+#ifndef TERRAIN_TURF
 #define CROWN_ROWS_BINDING 4
-#include "crown-sky.glsl"
-#define TERRAIN_RULES 0
 #define TERRAIN_CLIMATES 3
-#include "terrain-weights.glsl"
-#define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 0
 #define TERRAIN_RIVERS 5
-#include "terrain-cover.glsl"
 #define TERRAIN_TURF 2
+#endif
+#include "crown-sky.glsl"
+#define TERRAIN_RULES 0
+#include "terrain-weights.glsl"
+#define TERRAIN_COLOURS 1
+#include "terrain-cover.glsl"
 #include "terrain-turf.glsl"
 
 // Along the ground a pixel is far longer than wide, and the slices over each other hide
@@ -35,4 +40,19 @@ TerrainCovers TurfCovers(vec3 normal, vec3 placeX, vec3 placeY) {
 
 TurfStand TurfStandOf(TerrainCovers covers) {
 	return TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
+}
+
+// The ground's own colours in the tufts, whose top is lit and whose foot is in their shade.
+TerrainSurface TurfSurface(vec3 normal, vec3 placeX, vec3 placeY) {
+	float width = TurfWidth(placeX, placeY);
+	CoverOn(CoverTiles(inPlace).First, inPlace);
+	vec2 metres = CoverMetres(inPlace);
+	TerrainCovers covers = TurfCovers(normal, placeX, placeY);
+	TurfStand stand = TurfStandOf(covers);
+	TerrainSurface surface = TerrainCovered(inPlace, normal, covers);
+	float share = inAbove / stand.Tall;
+	surface.Colour *= TurfLight(stand, share, TurfTuft(metres, stand.Size, width)) * TurfGrain(stand, metres, width);
+	surface.Normal = normal;
+	surface.Openness *= mix(1.0, 0.7 + 0.3 * share, stand.Contrast);
+	return surface;
 }

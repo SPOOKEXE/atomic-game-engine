@@ -3,7 +3,7 @@
 //
 // Include after `terrain-weights.glsl`, with TERRAIN_COLOURS a uniform binding of
 // the fragment stage, TERRAIN_MAPS the first of three of its samplers, and TERRAIN_RIVERS
-// a storage buffer. The anchor of the weights and of the maps is the eye.
+// a storage buffer. The anchor of the weights and of the maps is the camera's eye.
 #include "terrain-rivers.glsl"
 #include "terrain-works.glsl"
 #include "light-scatter.glsl"
@@ -53,7 +53,15 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// up and its Z go along, and in w how far that way the eye is from the middle of the body.
 	// `RiverClear.w` is the radius, zero on flat ground.
 	vec4 RiverWindow[3];
+	// xyz: the eye of the picture from the anchor, zero for the camera. What hangs on how far off
+	// the ground is, is measured from it.
+	vec4 Eye;
 } terrainColours;
+
+// From the eye of the picture to a place.
+vec3 TerrainFromEye(vec3 place) {
+	return place - terrainColours.Eye.xyz;
+}
 
 // The tile that is being read, and the eye from the middle of the body in its axes. Without a body
 // its index is below zero.
@@ -292,7 +300,7 @@ TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float sh
 // far enough to see it there, so `covers.FarShare` alone says nothing about what is drawn.
 float TerrainFarShown(vec3 place, TerrainCovers covers) {
 	float start = terrainRules.Rows[covers.FarId].Height.w;
-	return covers.FarShare * smoothstep(start * 0.75, start * 1.25, length(place));
+	return covers.FarShare * smoothstep(start * 0.75, start * 1.25, length(TerrainFromEye(place)));
 }
 
 TerrainSurface TerrainLaid(vec3 place, vec3 normal, TerrainCovers covers) {
@@ -354,7 +362,7 @@ TerrainSurface TerrainLaid(vec3 place, vec3 normal, TerrainCovers covers) {
 			// And some stand taller and darker than others.
 			far.rgb *= mix(0.65, 1.35, smoothstep(0.2, 0.8,
 				TerrainNoise(wrapped + 9216.0, 64.0, width) * 0.6 + TerrainNoise(wrapped + 5120.0, 32.0, width) * 0.4));
-			vec3 way = normalize(place);
+			vec3 way = normalize(TerrainFromEye(place));
 			float facing = -dot(way, normal);
 			// What a pixel covers of a crown, which stands up however flat the ground lies to
 			// the eye. Gone before a crown is as small as two pixels, so none shimmers, and on

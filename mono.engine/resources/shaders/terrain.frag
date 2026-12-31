@@ -28,19 +28,10 @@ void main() {
 	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
 	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore);
 	TerrainSurface surface = TerrainCovered(inPlace, normal, covers);
-	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
-	float width = sqrt(length(covers.PlaceX) * length(covers.PlaceY));
-	TerrainTiles tiles = CoverTiles(inPlace);
-	vec2 metres = CoverMetres(inPlace);
-	float grain = TurfGrain(stand, metres, width);
-	if (tiles.Share > 0.0) {
-		CoverOn(tiles.Second, inPlace);
-		grain = mix(grain, TurfGrain(stand, CoverMetres(inPlace), width), tiles.Share);
-	}
-	surface.Colour *= TurfFloor(stand) * grain;
+	surface.Colour *= TurfGround(inPlace, covers, inShore);
 	WriteFoliage(
 		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0, 0.0,
-		fract(metres)
+		fract(CoverMetres(inPlace))
 	);
 	outEmissive.a = PackScatter(surface.Scatter, ScatterNoise(gl_FragCoord.xy));
 	outMaterial.a = TERRAIN_SPECULAR - TERRAIN_SPECULAR * surface.Dullness;

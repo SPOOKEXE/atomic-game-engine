@@ -247,7 +247,9 @@ namespace engine::render {
 		const size_t woodsFragment = shader("terrain-woods.frag", ShaderStage::Fragment, 5, 4, 2);
 		const size_t shadowVertex = shader("terrain-shadow.vert", ShaderStage::Vertex, 0, 1, 0, false);
 		const size_t shadowFragment = shader("terrain-shadow.frag", ShaderStage::Fragment, 0, 0, 0, false);
-		const size_t pictureFragment = shader("terrain-forward.frag", ShaderStage::Fragment, 5, 3, 2);
+		const size_t pictureFragment = shader("terrain-forward.frag", ShaderStage::Fragment, 5, 4, 2);
+		const size_t pictureTurfFragment =
+			shader("terrain-turf-forward.frag", ShaderStage::Fragment, 5, 4, 2);
 		const size_t maskFragment = shader("terrain-mask.frag", ShaderStage::Fragment, 0, 1);
 		const size_t whole = shader("overlay.vert", ShaderStage::Vertex, 0, 0);
 		const size_t layerFragment =
@@ -272,7 +274,10 @@ namespace engine::render {
 		// A recipe's depth without its colours, and its colours where that depth is still the nearest.
 		const auto depthOf =
 			[&](TargetPipeline &slot, SDL_GPUGraphicsPipelineCreateInfo recipe, size_t before, size_t after) {
-				auto unwritten = state.VariantGBufferTargets;
+				const std::span written(
+					recipe.target_info.color_target_descriptions, recipe.target_info.num_color_targets
+				);
+				std::vector<SDL_GPUColorTargetDescription> unwritten(written.begin(), written.end());
 				for (SDL_GPUColorTargetDescription &target : unwritten) {
 					target.blend_state = {};
 					target.blend_state.enable_color_write_mask = true;
@@ -315,6 +320,12 @@ namespace engine::render {
 		picture.target_info.color_target_descriptions = &light;
 		picture.target_info.num_color_targets = 1;
 		Build.AddPipeline(Made.Picture, picture, vertex, pictureFragment);
+		SDL_GPUGraphicsPipelineCreateInfo slicedPicture = picture;
+		slicedPicture.vertex_input_state = sliced.vertex_input_state;
+		depthOf(Made.PictureDepth, picture, vertex, shadowFragment);
+		seenOf(Made.PictureSeen, picture, vertex, pictureFragment);
+		depthOf(Made.PictureTurfDepth, slicedPicture, turfVertex, turfDepthFragment);
+		seenOf(Made.PictureTurfSeen, slicedPicture, turfVertex, pictureTurfFragment);
 
 		// As `InstanceMask` draws rows: over the depth the ground itself wrote.
 		SDL_GPUColorTargetDescription marked{};
@@ -378,6 +389,9 @@ namespace engine::render {
 			SurfaceDepth != nullptr && SurfaceSeen != nullptr && TurfDepth != nullptr && TurfSeen != nullptr;
 		if (!Turfs) ENGINE_WARN("terrain: far grass is only the colour of its layer");
 		if (Picture == nullptr) ENGINE_WARN("terrain: mirrors and doorways show no ground");
+		PictureTurfs = Turfs && PictureDepth != nullptr && PictureSeen != nullptr &&
+					   PictureTurfDepth != nullptr && PictureTurfSeen != nullptr;
+		if (Turfs && !PictureTurfs) ENGINE_WARN("terrain: mirrors and doorways show no far grass");
 		if (Mask == nullptr) ENGINE_WARN("terrain: what asks for the ground by tag or name misses it");
 		if (Layer == nullptr || Relief == nullptr)
 			ENGINE_WARN("terrain: layers show their colour and no maps");
@@ -438,8 +452,15 @@ namespace engine::render {
 		for (Calls &calls : held.List.Own)
 			release(calls.Arguments);
 		for (const std::unique_ptr<Pictured> &pictures : held.Pictures)
-			release(pictures->Drawn.Arguments);
+			DropPictured(state, *pictures);
 		held.Pictures.clear();
+	}
+
+	void TerrainDevice::DropPictured(RendererAccess::Impl &state, Pictured &pictures) {
+		for (Buffer *const buffer :
+			 {&pictures.Drawn.Arguments, &pictures.Turf.Arguments, &pictures.TurfTable})
+			if (buffer->Handle != nullptr)
+				gpu::ReleaseBuffer(state.Device, std::exchange(buffer->Handle, nullptr));
 	}
 
 	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
@@ -1103,6 +1124,10 @@ namespace engine::render {
 		return glm::mat4(glm::translate(glm::dmat4(viewProjection), glm::dvec3(Eye)));
 	}
 
+	glm::vec3 TerrainDevice::EyeOf(const TerrainLook &look) const {
+		return TerrainVector(look.Eye) - Eye;
+	}
+
 	void TerrainDevice::ListChunks(std::span<const TerrainLook> looks, Calls &calls) {
 		ENGINE_PROFILE_CAT("list terrain chunks", core::ProfileCategory::Render);
 		ENGINE_DELTA("render.terrain.draws.list");
@@ -1376,7 +1401,12 @@ namespace engine::render {
 		}
 		constexpr size_t CAMERA = size_t(TerrainEye::Camera);
 		if (!placed || !stood || list.Looks[CAMERA] != frame.Looks[CAMERA] || !turfed) {
-			ListTurf(ground, list);
+			TurfRows.clear();
+			list.Turf.Rows.clear();
+			list.Turf.Runs.clear();
+			list.Turf.Looks.assign(1, {});
+			list.TurfTriangles =
+				ListTurf(list.Own[CAMERA], 0, Turf, glm::vec3(0.0f), ground.Ground.Works.get(), list.Turf);
 			ListWoods(list);
 			const auto wooded =
 				std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(list.Woods.Rows));
@@ -1415,49 +1445,54 @@ namespace engine::render {
 		return true;
 	}
 
-	void TerrainDevice::ListTurf(const TerrainView &ground, Listed &list) {
-		TurfRows.clear();
-		list.Turf.Rows.clear();
-		list.Turf.Runs.clear();
-		list.Turf.Looks.assign(1, {});
-		list.TurfTriangles = 0;
-		const TerrainTurfSlices slices(Turf);
-		const Calls &camera = list.Own[size_t(TerrainEye::Camera)];
-		if (slices.Tall <= 0.0f || !camera.Draws(0)) return;
+	uint32_t TerrainDevice::ListTurf(
+		const Calls &ground,
+		size_t look,
+		const TerrainTurfUniforms &turf,
+		const glm::vec3 &eye,
+		const scene::TerrainWorks *works,
+		Calls &calls
+	) {
+		Calls::Look &out = calls.Looks[look];
+		out = {.FirstRun = uint32_t(calls.Runs.size())};
+		const TerrainTurfSlices slices(turf);
+		if (slices.Tall <= 0.0f || !ground.Draws(look)) return 0;
 		ENGINE_PROFILE_CAT("list terrain turf", core::ProfileCategory::Render);
 		ENGINE_DELTA("render.terrain.turf.list");
-		Calls::Look &out = list.Turf.Looks.front();
+		out.View = ground.Looks[look].View;
+		const Listed &list = Shown->List;
 		const std::span<const TerrainChunks::Chunk *const> chunks = Shown->Chunks.Shown();
 		// The layers of roads and pads, which may go over any chunk.
 		uint32_t laid = 0;
-		const auto lay = [&](const auto &works) {
-			for (const auto &work : works)
+		const auto lay = [&](const auto &all) {
+			for (const auto &work : all)
 				if (work.Layer >= 0) laid |= 1u << work.Layer;
 		};
-		if (ground.Ground.Works != nullptr) {
-			lay(ground.Ground.Works->Roads());
-			lay(ground.Ground.Works->Pads());
+		if (works != nullptr) {
+			lay(works->Roads());
+			lay(works->Pads());
 		}
 		// Round a body a height is no Y.
 		constexpr double ANY = std::numeric_limits<double>::infinity();
-		const bool flat = ground.Ground.Round == nullptr;
-		for (const Run &run : camera.RunsOf(0)) {
-			const uint32_t first = uint32_t(list.Turf.Rows.size());
-			for (const auto &row : std::span(camera.Rows).subspan(run.First, run.Count)) {
+		const bool flat = Rules.Round.w <= 0.0f;
+		uint32_t triangles = 0;
+		for (const Run &run : ground.RunsOf(look)) {
+			const uint32_t first = uint32_t(calls.Rows.size());
+			for (const auto &row : std::span(ground.Rows).subspan(run.First, run.Count)) {
 				const TerrainSight::Box box = list.Sight.BoxOf(row.first_instance, Zero);
-				const uint32_t count = slices.CountOf(box[0], box[1]);
+				const uint32_t count = slices.CountOf(box[0] - eye, box[1] - eye);
 				if (count == 0 || !TerrainMayHaveTurf(
-									  Turf,
+									  turf,
 									  Rules,
 									  chunks[row.first_instance]->Painted | laid,
 									  flat ? Zero[1] + box[0].y : -ANY,
 									  flat ? Zero[1] + box[1].y : ANY
 								  ))
 					continue;
-				list.Turf.Rows.push_back(row);
-				list.Turf.Rows.back().num_instances = count;
-				list.Turf.Rows.back().first_instance = uint32_t(TurfRows.size());
-				list.TurfTriangles += row.num_indices / 3 * count;
+				calls.Rows.push_back(row);
+				calls.Rows.back().num_instances = count;
+				calls.Rows.back().first_instance = uint32_t(TurfRows.size());
+				triangles += row.num_indices / 3 * count;
 				const std::array<float, 4> place =
 					TerrainChunkRow(chunks[row.first_instance]->Key, list.Base);
 				for (uint32_t slice = 0; slice < count; ++slice)
@@ -1466,12 +1501,13 @@ namespace engine::render {
 						 {slices.AboveOf(slice, count), 0.0f, 0.0f, 0.0f}}
 					);
 			}
-			const uint32_t made = uint32_t(list.Turf.Rows.size()) - first;
+			const uint32_t made = uint32_t(calls.Rows.size()) - first;
 			if (made == 0) continue;
-			list.Turf.Runs.push_back({run.Block, first, made});
+			calls.Runs.push_back({run.Block, first, made});
 			out.Chunks += made;
 			++out.Runs;
 		}
+		return triangles;
 	}
 
 	void TerrainDevice::ListWoods(Listed &list) {
@@ -1531,8 +1567,7 @@ namespace engine::render {
 			// Those nobody asked for in a while go when others come.
 			std::erase_if(all, [&](const std::unique_ptr<Pictured> &old) {
 				if (old->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
-				if (old->Drawn.Arguments.Handle != nullptr)
-					gpu::ReleaseBuffer(state.Device, old->Drawn.Arguments.Handle);
+				DropPictured(state, *old);
 				return true;
 			});
 			all.push_back(std::make_unique<Pictured>());
@@ -1542,29 +1577,60 @@ namespace engine::render {
 		Pictured &own = **found;
 		own.Seen = Serial;
 		const Listed &list = Shown->List;
+		PictureTurf.assign(looks.size(), {});
+		for (size_t look = 0; PictureTurfs && look < looks.size(); ++look)
+			if (looks[look].Used && looks[look].FocalPixels > 0.0f && Turf.Eye.y > 0.0f) {
+				PictureTurf[look] = Turf;
+				PictureTurf[look].Eye.x = looks[look].FocalPixels;
+			}
 		if (own.Set == list.Set && own.OriginSteps == list.OriginSteps && own.OriginStep == list.OriginStep &&
-			std::ranges::equal(own.Looks, looks)) {
+			std::ranges::equal(own.Looks, looks) && own.TurfOf == PictureTurf && own.Base == list.Base &&
+			own.TurfLayers == list.TurfLayers && own.TurfWorks == list.TurfWorks) {
 			// The eye they are drawn from may have moved.
 			for (size_t look = 0; look < looks.size(); ++look)
 				own.Drawn.Looks[look].View = FromEye(looks[look].ViewProjection);
-			Inner = &own.Drawn;
+			Last.PictureTurfTriangles += own.TurfTriangles;
+			Inner = &own;
 			return;
 		}
 		own.Set = 0;
 		ENGINE_DELTA("render.terrain.pictures.list");
 		ListChunks(looks, own.Drawn);
-		const auto bytes = std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(own.Drawn.Rows));
-		if (!bytes.empty()) {
-			const std::pair<Buffer *, std::span<const std::byte>> upload{&own.Drawn.Arguments, bytes};
-			if (!Reserve(state.Device, own.Drawn.Arguments, bytes.size(), SDL_GPU_BUFFERUSAGE_INDIRECT) ||
-				!Send(state.Device, command, {&upload, 1}))
-				return;
-		}
+		own.Looks.assign(looks.begin(), looks.end());
+		own.TurfOf = PictureTurf;
+		TurfRows.clear();
+		own.Turf.Rows.clear();
+		own.Turf.Runs.clear();
+		own.Turf.Looks.assign(looks.size(), {});
+		own.TurfTriangles = 0;
+		for (size_t look = 0; look < looks.size(); ++look)
+			own.TurfTriangles += ListTurf(
+				own.Drawn, look, own.TurfOf[look], EyeOf(looks[look]), list.TurfWorks.get(), own.Turf
+			);
+		std::vector<std::pair<Buffer *, std::span<const std::byte>>> uploads;
+		const auto send =
+			[&](Buffer &buffer, std::span<const std::byte> bytes, SDL_GPUBufferUsageFlags usage) {
+				if (bytes.empty()) return true;
+				uploads.emplace_back(&buffer, bytes);
+				return Reserve(state.Device, buffer, bytes.size(), usage);
+			};
+		if (!send(
+				own.Drawn.Arguments, std::as_bytes(std::span(own.Drawn.Rows)), SDL_GPU_BUFFERUSAGE_INDIRECT
+			) ||
+			!send(
+				own.Turf.Arguments, std::as_bytes(std::span(own.Turf.Rows)), SDL_GPU_BUFFERUSAGE_INDIRECT
+			) ||
+			!send(own.TurfTable, std::as_bytes(std::span(TurfRows)), SDL_GPU_BUFFERUSAGE_VERTEX) ||
+			(!uploads.empty() && !Send(state.Device, command, uploads)))
+			return;
 		own.Set = list.Set;
 		own.OriginSteps = list.OriginSteps;
 		own.OriginStep = list.OriginStep;
-		own.Looks.assign(looks.begin(), looks.end());
-		Inner = &own.Drawn;
+		own.Base = list.Base;
+		own.TurfLayers = list.TurfLayers;
+		own.TurfWorks = list.TurfWorks;
+		Last.PictureTurfTriangles += own.TurfTriangles;
+		Inner = &own;
 	}
 
 	// --- Drawing --------------------------------------------------------------
@@ -1595,16 +1661,12 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const Calls &calls,
 		size_t look,
-		const PassClip &fromEye
+		const PassClip &fromEye,
+		const Buffer &rows
 	) {
 		PushDraw(command, fromEye, calls.Looks[look].Above);
 		for (const Run &run : calls.RunsOf(look)) {
-			BindBlock(
-				pass,
-				run.Block,
-				&calls == &Shown->List.Turf || &calls == &Shown->List.Woods ? Shown->List.TurfTable
-																			: Shown->List.Table
-			);
+			BindBlock(pass, run.Block, rows);
 			SDL_DrawGPUIndexedPrimitivesIndirect(
 				pass,
 				calls.Arguments.Handle,
@@ -1621,7 +1683,11 @@ namespace engine::render {
 	}
 
 	void TerrainDevice::BindCover(
-		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const TerrainColoursUniforms &colours,
+		const TerrainTurfUniforms &turf
 	) const {
 		const SDL_GPUTextureSamplerBinding maps[]{
 			{Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}, {ClimateCubes, Smooth}, {WoodTable, Smooth}
@@ -1630,11 +1696,8 @@ namespace engine::render {
 		const std::array rows = CoverRows(state);
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
-		// As far below its own size as materials are read. A mirror's picture has no upscaler.
-		TerrainColoursUniforms colours = Colours;
-		colours.Kind.y = std::exp2(state.MaterialMipBias);
 		SDL_PushGPUFragmentUniformData(command, 1, &colours, sizeof(colours));
-		SDL_PushGPUFragmentUniformData(command, 2, &Turf, sizeof(Turf));
+		SDL_PushGPUFragmentUniformData(command, 2, &turf, sizeof(turf));
 		if (WoodTable != nullptr) SDL_PushGPUFragmentUniformData(command, 3, &Woods, sizeof(Woods));
 	}
 
@@ -1652,17 +1715,22 @@ namespace engine::render {
 			eye == TerrainEye::Camera ? PassClip::OfScene(fromEye) : PassClip::OfOwnDepth(fromEye);
 		if (eye != TerrainEye::Camera) {
 			state.Graphics.Bind(pass, Shadow, formats);
-			return DrawCalls(command, pass, Shown->List.Own[size_t(eye)], 0, clip);
+			return DrawCalls(command, pass, Shown->List.Own[size_t(eye)], 0, clip, Shown->List.Table);
 		}
 		const Calls &ground = Shown->List.Own[size_t(eye)], &turf = Shown->List.Turf;
 		const bool wooded = WoodTable != nullptr, turfed = turf.Draws(0);
 		uint32_t calls = 0;
+		// As far below its own size as materials are read. A mirror's picture has no upscaler.
+		TerrainColoursUniforms colours = Colours;
+		colours.Kind.y = std::exp2(state.MaterialMipBias);
 		const auto draw = [&](const TargetPipeline &pipeline, const Calls &what, bool covered = true) {
 			state.Graphics.Bind(
 				pass, state.WireframeMode ? state.Graphics.Lines(pipeline) : pipeline, formats
 			);
-			if (covered) BindCover(state, command, pass);
-			calls += DrawCalls(command, pass, what, 0, clip);
+			if (covered) BindCover(state, command, pass, colours, Turf);
+			calls += DrawCalls(
+				command, pass, what, 0, clip, &what == &ground ? Shown->List.Table : Shown->List.TurfTable
+			);
 		};
 		// Before the ground, whose layers are dear and mostly lie under them.
 		if (wooded && Shown->List.Woods.Draws(0)) {
@@ -1701,13 +1769,21 @@ namespace engine::render {
 	) {
 		if (!(picture ? DrawsPicture(*picture) : Draws(TerrainEye::Camera))) return 0;
 		if (picture)
-			return DrawCalls(command, pass, *Inner, *picture, PassClip::OfScene(Inner->Looks[*picture].View));
+			return DrawCalls(
+				command,
+				pass,
+				Inner->Drawn,
+				*picture,
+				PassClip::OfScene(Inner->Drawn.Looks[*picture].View),
+				Shown->List.Table
+			);
 		return DrawCalls(
 			command,
 			pass,
 			Shown->List.Own[size_t(TerrainEye::Camera)],
 			0,
-			PassClip::OfScene(FromEye(viewProjection))
+			PassClip::OfScene(FromEye(viewProjection)),
+			Shown->List.Table
 		);
 	}
 
@@ -1722,13 +1798,10 @@ namespace engine::render {
 		TargetFormats formats
 	) {
 		if (!DrawsPicture(picture)) return 0;
-		state.Graphics.Bind(pass, Picture, formats);
-		const SDL_GPUTextureSamplerBinding maps[]{
-			sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}, {ClimateCubes, Smooth}
-		};
-		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
-		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
-		SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
+		TerrainColoursUniforms colours = Colours;
+		colours.Eye = glm::vec4(EyeOf(Inner->Looks[picture]), 0.0f);
+		const TerrainTurfUniforms &turf = Inner->TurfOf[picture];
+		const PassClip clip = PassClip::OfScene(Inner->Drawn.Looks[picture].View);
 		TerrainLightUniforms light;
 		light.Sun = FromEye(lightViewProjection);
 		light.Direction = glm::vec4(glm::vec3(lighting.Direction), lighting.Flags.x);
@@ -1740,10 +1813,30 @@ namespace engine::render {
 		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		light.Origin = glm::vec4(glm::vec3(Eye), state.ActiveCrowns != nullptr ? 1.0f : 0.0f);
 		light.Place = state.Place;
-		const std::array rows = CoverRows(state);
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
-		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
-		return DrawCalls(command, pass, *Inner, picture, PassClip::OfScene(Inner->Looks[picture].View));
+		// Its ground or its grass, with the light on it.
+		const auto draw = [&](const TargetPipeline &pipeline, const Calls &calls, const Buffer &instances) {
+			state.Graphics.Bind(pass, pipeline, formats);
+			const SDL_GPUTextureSamplerBinding maps[]{
+				sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}, {ClimateCubes, Smooth}
+			};
+			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
+			const std::array rows = CoverRows(state);
+			SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
+			SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
+			SDL_PushGPUFragmentUniformData(command, 1, &colours, sizeof(colours));
+			SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
+			SDL_PushGPUFragmentUniformData(command, 3, &turf, sizeof(turf));
+			return DrawCalls(command, pass, calls, picture, clip, instances);
+		};
+		if (!Inner->Turf.Draws(picture)) return draw(Picture, Inner->Drawn, Shown->List.Table);
+		// In the order of `Draw`.
+		state.Graphics.Bind(pass, PictureDepth, formats);
+		uint32_t calls = DrawCalls(command, pass, Inner->Drawn, picture, clip, Shown->List.Table);
+		state.Graphics.Bind(pass, PictureTurfDepth, formats);
+		BindCover(state, command, pass, colours, turf);
+		calls += DrawCalls(command, pass, Inner->Turf, picture, clip, Inner->TurfTable);
+		calls += draw(PictureSeen, Inner->Drawn, Shown->List.Table);
+		return calls + draw(PictureTurfSeen, Inner->Turf, Inner->TurfTable);
 	}
 
 	uint32_t TerrainDevice::DrawPictureDepth(
@@ -1755,7 +1848,14 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Shadow, formats);
-		return DrawCalls(command, pass, *Inner, picture, PassClip::OfOwnDepth(Inner->Looks[picture].View));
+		return DrawCalls(
+			command,
+			pass,
+			Inner->Drawn,
+			picture,
+			PassClip::OfOwnDepth(Inner->Drawn.Looks[picture].View),
+			Shown->List.Table
+		);
 	}
 
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
@@ -1783,10 +1883,10 @@ namespace engine::render {
 		state.Graphics.Bind(pass, Mask, formats);
 		const glm::vec4 value{float(mark) / 255.0f, 0.0f, 0.0f, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 0, &value, sizeof(value));
-		const Calls &calls = picture ? *Inner : Shown->List.Own[size_t(TerrainEye::Camera)];
+		const Calls &calls = picture ? Inner->Drawn : Shown->List.Own[size_t(TerrainEye::Camera)];
 		const size_t look = picture.value_or(0);
 		const PassClip fromEye =
-			PassClip::OfScene(picture ? Inner->Looks[look].View : FromEye(viewProjection));
+			PassClip::OfScene(picture ? Inner->Drawn.Looks[look].View : FromEye(viewProjection));
 		// Marks lie on a few chunks out of thousands. Those are drawn one by one, or all
 		// at once when they are many.
 		constexpr size_t MOST_ALONE = 64;
@@ -1798,7 +1898,8 @@ namespace engine::render {
 				const TerrainSight::Box box = Shown->List.Sight.BoxOf(row.first_instance, Zero);
 				if (glm::any(glm::greaterThan(box[0], high)) || glm::any(glm::lessThan(box[1], low)))
 					continue;
-				if (count == MOST_ALONE) return DrawCalls(command, pass, calls, look, fromEye);
+				if (count == MOST_ALONE)
+					return DrawCalls(command, pass, calls, look, fromEye, Shown->List.Table);
 				alone[count++] = {run.Block, &row};
 			}
 		PushDraw(command, fromEye, calls.Looks[look].Above);

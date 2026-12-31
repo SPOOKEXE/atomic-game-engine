@@ -1392,7 +1392,8 @@ namespace engine::render {
 				if (Input.Source->Terrain != nullptr) {
 					std::array<TerrainLook, CUBE_FACES> looks;
 					for (size_t place = 0; place < faceCount; ++place)
-						looks[place] = {true, cameras[place]};
+						looks[place] =
+							TerrainPictureLook(cameras[place], mouthFrame.Position, 1.0f, cube->Face);
 					PrepareTerrainPictures(whose, std::span(looks).first(faceCount));
 				}
 				const SDL_GPUViewport all{0, 0, float(width), float(cube->Face), 0, 1};
@@ -1734,7 +1735,9 @@ namespace engine::render {
 					PrepareFoliagePictures(whose, std::span(&look, 1));
 				}
 				if (!over && Input.Source->Terrain != nullptr) {
-					const TerrainLook look{true, viewProjection};
+					const TerrainLook look = TerrainPictureLook(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height
+					);
 					PrepareTerrainPictures(whose, std::span(&look, 1));
 				}
 				SDL_GPURenderPass *pass = OpenScenePass(

@@ -2,7 +2,7 @@
 // with only the tufts that reach there. How high it stands, where and how far apart are
 // `TurfHeight`, `TurfFrom` and `TurfSize` of a layer.
 //
-// Include after `terrain-weights.glsl` with TERRAIN_TURF a uniform binding of the fragment
+// Include after `terrain-cover.glsl` with TERRAIN_TURF a uniform binding of the fragment
 // stage.
 layout(set = 3, binding = TERRAIN_TURF) uniform TerrainTurf {
 	// x: metres tall. y: metres from the eye at which it is whole. z: between its tufts.
@@ -33,7 +33,7 @@ struct TurfStand {
 };
 
 TurfStand TurfStandAt(vec3 place, uvec4 ids, vec4 weights, float farShare, float shore) {
-	float away = length(place), all = 0.0, most = 0.0;
+	float away = length(TerrainFromEye(place)), all = 0.0, most = 0.0;
 	TurfStand stand = TurfStand(0.0, 1.0, 0.0, vec3(1.0), 0.0);
 	for (int rank = 0; rank < 4; ++rank) {
 		vec4 row = terrainTurf.Rows[ids[rank]];
@@ -90,7 +90,7 @@ float TurfTuft(vec2 place, float size, float width) {
 // Whether no layer's grass can reach `above` metres here, by its tuft and its distance alone. That
 // is next to nothing beside finding out which layers lie here, and true of most of a slice.
 bool TurfUnder(float above, vec3 place, vec2 metres, float width) {
-	float tall = terrainTurf.Eye.y * smoothstep(terrainTurf.Eye.z * TURF_START, max(terrainTurf.Eye.z, 1e-3), length(place));
+	float tall = terrainTurf.Eye.y * smoothstep(terrainTurf.Eye.z * TURF_START, max(terrainTurf.Eye.z, 1e-3), length(TerrainFromEye(place)));
 	if (terrainTurf.Eye.w > 0.0) tall *= TurfTuft(metres, terrainTurf.Eye.w, width);
 	return above > tall * 1.0001;
 }
@@ -121,4 +121,19 @@ vec3 TurfFloor(TurfStand stand) {
 vec3 TurfLight(TurfStand stand, float share, float random) {
 	float light = (0.45 + 1.0 * share) * (0.7 + 0.6 * random);
 	return mix(vec3(1.0), stand.Colour, TurfCover(stand)) * mix(1.0, light, stand.Contrast);
+}
+
+// What the ground under far grass, and in its colour past where a tuft shows, is multiplied by.
+vec3 TurfGround(vec3 place, TerrainCovers covers, float shore) {
+	TurfStand stand = TurfStandAt(place, covers.Ids, covers.Weights, TerrainFarShown(place, covers), shore);
+	float width = sqrt(length(covers.PlaceX) * length(covers.PlaceY));
+	TerrainTiles tiles = CoverTiles(place);
+	CoverOn(tiles.First, place);
+	float grain = TurfGrain(stand, CoverMetres(place), width);
+	if (tiles.Share > 0.0) {
+		CoverOn(tiles.Second, place);
+		grain = mix(grain, TurfGrain(stand, CoverMetres(place), width), tiles.Share);
+		CoverOn(tiles.First, place);
+	}
+	return TurfFloor(stand) * grain;
 }

@@ -104,6 +104,8 @@ namespace engine::render {
 		std::array<glm::vec4, TERRAIN_NEAR_TILES * scene::MAXIMUM_TERRAIN_LAYERS> TilePlaces{};
 		std::array<glm::vec4, TERRAIN_NEAR_TILES * scene::MAXIMUM_TERRAIN_LAYERS> TileWraps{};
 		std::array<glm::vec4, 3> RiverWindow{};
+		// xyz the eye of the picture from the anchor. Zero for the camera, which stands there.
+		glm::vec4 Eye{0.0f};
 	};
 	struct TerrainTurfUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -233,6 +235,12 @@ namespace engine::render {
 		// Draws every chunk in the shape of the level above, with about a quarter of its
 		// triangles. For a map whose texels are wider than what that moves.
 		bool Above = false;
+		// Whose picture it is, relative to the world's origin, and how many pixels a metre is one
+		// metre from it. `TerrainFrame` says it for the camera. Far grass stands and layers begin
+		// by the way to this eye, so that ground seen through a mouth is the ground behind it.
+		// Without a focal length there is no far grass.
+		core::Vector3 Eye{};
+		float FocalPixels = 0.0f;
 
 		bool operator==(const TerrainLook &) const = default;
 	};
@@ -256,6 +264,8 @@ namespace engine::render {
 		std::array<uint32_t, size_t(TerrainEye::Count)> DrawnTriangles{};
 		// Of the far grass, over all its slices.
 		uint32_t TurfTriangles = 0;
+		// The same in the pictures inside the view.
+		uint32_t PictureTurfTriangles = 0;
 		// Boxes that were looked at to tell which chunks are drawn, and the bytes that say
 		// it to the device. None while the ground, the eye and the sun are as they were.
 		uint32_t Looked = 0;
@@ -281,6 +291,8 @@ namespace engine::render {
 		TargetPipeline Surface, Shadow, Picture, Mask, WoodedSurface, WoodsSurface;
 		// For ground under far grass: the depth of both first, then the colours of what of them is seen.
 		TargetPipeline SurfaceDepth, SurfaceSeen, WoodedSeen, TurfDepth, TurfSeen;
+		// The same four for a picture that is lit where it is drawn.
+		TargetPipeline PictureDepth, PictureSeen, PictureTurfDepth, PictureTurfSeen;
 		// Those that write the maps of the layers.
 		TargetPipeline Layer, Relief, Scatter;
 	};
@@ -337,7 +349,7 @@ namespace engine::render {
 			return Draws(eye) ? ShownContent : 0;
 		}
 		bool DrawsPicture(size_t picture) const {
-			return Shown != nullptr && Inner != nullptr && Inner->Draws(picture);
+			return Shown != nullptr && Inner != nullptr && Inner->Drawn.Draws(picture);
 		}
 
 		// Draws the chunks one eye sees in the open pass.
@@ -520,6 +532,16 @@ namespace engine::render {
 			float OriginStep = 0.0f;
 			std::vector<TerrainLook> Looks;
 			Calls Drawn;
+			// Far grass over it, as `Listed` has it, and what the rows are counted from.
+			//@{
+			Calls Turf;
+			Buffer TurfTable;
+			std::vector<TerrainTurfUniforms> TurfOf;
+			std::array<double, 3> Base{};
+			uint64_t TurfLayers = 0;
+			std::shared_ptr<const scene::TerrainWorks> TurfWorks;
+			uint32_t TurfTriangles = 0;
+			//@}
 		};
 		struct Held {
 			explicit Held(TerrainChunkPool &pool) : Chunks(pool) {}
@@ -563,6 +585,7 @@ namespace engine::render {
 		void CloseBlocks(SDL_GPUDevice *device, bool all);
 		Held &HoldOf(const View &view, uint32_t slot);
 		void DropHeld(RendererAccess::Impl &state, Held &held);
+		static void DropPictured(RendererAccess::Impl &state, Pictured &pictures);
 		// Ends a ground without waiting for the work that is being done for it.
 		void LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held);
 		// Takes back the room of chunks no ground holds, and closes the blocks that empties.
@@ -583,6 +606,8 @@ namespace engine::render {
 		// A clip matrix of places relative to the world's origin, for ones relative to
 		// the eye.
 		glm::mat4 FromEye(const glm::mat4 &viewProjection) const;
+		// The eye of a picture from the anchor.
+		glm::vec3 EyeOf(const TerrainLook &look) const;
 		// Lists the chunks each look sees.
 		void ListChunks(std::span<const TerrainLook> looks, Calls &calls);
 		// Tells the device what the view draws, unless it knows. `false` when it was refused.
@@ -604,24 +629,43 @@ namespace engine::render {
 		// Tells the vertex stage of a ground pass where a look is.
 		void PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above);
 		void BindBlock(SDL_GPURenderPass *pass, uint32_t block, const Buffer &rows);
-		// Lists the slices of far grass over the chunks the camera sees.
-		void ListTurf(const TerrainView &ground, Listed &list);
+		// Lists the slices of far grass over the chunks a look sees, after those of the looks before
+		// it, and their rows in `TurfRows`.
+		//
+		// @param ground The chunks, and `look` whose they are.
+		// @param eye From the anchor.
+		// @return How many triangles they are.
+		uint32_t ListTurf(
+			const Calls &ground,
+			size_t look,
+			const TerrainTurfUniforms &turf,
+			const glm::vec3 &eye,
+			const scene::TerrainWorks *works,
+			Calls &calls
+		);
 		// Lists the shell of crowns over them, after the grass.
 		void ListWoods(Listed &list);
 		// Binds what the ground's own colours are read from.
-		void
-		BindCover(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) const;
+		void BindCover(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const TerrainColoursUniforms &colours,
+			const TerrainTurfUniforms &turf
+		) const;
 		// The rows the ground's shaders read: the view's crowns, then the rivers.
 		std::array<SDL_GPUBuffer *, 2> CoverRows(const RendererAccess::Impl &state) const;
 		// Draws what a look sees.
 		//
+		// @param rows Of the instances.
 		// @return How many draw calls that took.
 		uint32_t DrawCalls(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const Calls &calls,
 			size_t look,
-			const PassClip &fromEye
+			const PassClip &fromEye,
+			const Buffer &rows
 		);
 		// Fills `cover.Scatters` with the layers' maps of what they scatter, those that arrived, and
 		// tells the shaders which there are.
@@ -643,7 +687,8 @@ namespace engine::render {
 		bool Tried = false, Ready = false;
 		// What is being made behind the frames, which have no ground until then.
 		std::shared_ptr<TerrainBuild> Making;
-		bool Turfs = false;
+		// Whether there is far grass, and whether pictures have it too.
+		bool Turfs = false, PictureTurfs = false;
 		SDL_GPUSampler *Tiled = nullptr, *Smooth = nullptr;
 		// For ground without maps, which reads none.
 		SDL_GPUTexture *Blank = nullptr;
@@ -691,7 +736,9 @@ namespace engine::render {
 		TerrainTurfUniforms Turf;
 		TerrainWoodsUniforms Woods;
 		// Of the pictures prepared last, or null without any.
-		const Calls *Inner = nullptr;
+		const Pictured *Inner = nullptr;
+		// The far grass of those that are being prepared.
+		std::vector<TerrainTurfUniforms> PictureTurf;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		// What chunks go up through, while they arrive.
