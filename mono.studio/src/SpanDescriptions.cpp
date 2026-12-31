@@ -131,7 +131,6 @@ namespace studio {
 			{"physics.solve-descent",
 			 "The solver's own iterations. More contacts and joints make it longer."},
 			{"physics.solve-gather", "Collects the bodies that a contact or a joint names."},
-			{"physics.solve-link", "Links each body to its contacts, in the order they are solved."},
 			{"physics.solve-locate", "Looks up the two bodies of each contact."},
 			{"physics.solve-order", "Orders bodies so that threads never solve neighbours at once."},
 			{"physics.solve-prepare", "Readies contacts and joints for the solver's iterations."},

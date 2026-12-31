@@ -180,32 +180,39 @@ namespace engine::physics {
 		);
 	}
 
-	void LinkBlocks(const BlockOrder &order, RigidBlocks &blocks) {
+	void LinkBlocks(
+		std::span<const BlockEdge> contacts,
+		std::span<const BlockEdge> joints,
+		const BlockOrder &order,
+		RigidBlocks &blocks
+	) {
 		const uint32_t movable = order.MovableSlots;
-		blocks.TouchStart.assign(static_cast<size_t>(movable) + 1, 0);
-		const auto count = [&](const auto &list) {
-			for (const auto &block : list) {
-				if (block.A < movable) blocks.TouchStart[block.A + 1]++;
-				if (block.B < movable) blocks.TouchStart[block.B + 1]++;
+		// Calls `visit(at, slot, second)` for each movable end, in solving order.
+		const auto each = [&](std::span<const BlockEdge> edges,
+							  const std::vector<uint32_t> &list,
+							  auto &&visit) {
+			for (uint32_t at = 0; at < list.size(); at++) {
+				const uint32_t first = order.Slot[edges[list[at]].A], second = order.Slot[edges[list[at]].B];
+				if (first < movable) visit(at, first, uint32_t{0});
+				if (second < movable) visit(at, second, BlockTouch::SECOND);
 			}
 		};
-		count(blocks.Contacts);
-		count(blocks.Joints);
+		blocks.TouchStart.assign(static_cast<size_t>(movable) + 1, 0);
+		const auto count = [&](uint32_t, uint32_t slot, uint32_t) { blocks.TouchStart[slot + 1]++; };
+		each(contacts, order.Contacts, count);
+		each(joints, order.Joints, count);
 		for (uint32_t slot = 0; slot < movable; slot++)
 			blocks.TouchStart[slot + 1] += blocks.TouchStart[slot];
 		blocks.Touching.resize(blocks.TouchStart[movable]);
 		static thread_local std::vector<uint32_t> owned;
 		std::vector<uint32_t> &cursor = owned;
 		cursor.assign(blocks.TouchStart.begin(), blocks.TouchStart.end() - 1);
-		const auto fill = [&](const auto &list, uint32_t kind) {
-			for (uint32_t at = 0; at < list.size(); at++) {
-				const uint32_t code = (at << 2) | kind;
-				if (list[at].A < movable) blocks.Touching[cursor[list[at].A]++] = BlockTouch{code};
-				if (list[at].B < movable)
-					blocks.Touching[cursor[list[at].B]++] = BlockTouch{code | BlockTouch::SECOND};
-			}
+		const auto fill = [&](uint32_t kind) {
+			return [&blocks, &cursor, kind](uint32_t at, uint32_t slot, uint32_t second) {
+				blocks.Touching[cursor[slot]++] = BlockTouch{(at << 2) | kind | second};
+			};
 		};
-		fill(blocks.Contacts, 0);
-		fill(blocks.Joints, BlockTouch::JOINT);
+		each(contacts, order.Contacts, fill(0));
+		each(joints, order.Joints, fill(BlockTouch::JOINT));
 	}
 }

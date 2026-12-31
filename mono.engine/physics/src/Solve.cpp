@@ -1113,46 +1113,57 @@ namespace engine::physics {
 				joint.Source = pack;
 				joint.Shape = state.PackJoint[pack];
 			}
+			const auto prepareContacts = [&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++) {
+					const uint32_t solid = state.Order.Contacts[at];
+					const uint32_t source = state.Solid[solid];
+					const auto [first, second] = state.ContactEdges[solid];
+					const ContactManifold &manifold = manifolds[source];
+					ContactBlock &contact = blocks.Contacts[at];
+					contact = ContactBlock{};
+					contact.A = slots[first];
+					contact.B = slots[second];
+					contact.Source = solid;
+					// Islands do not keep pair order, so each manifold
+					// searches for its own run of the cache.
+					ImpulseCacheCursor cursor{cache};
+					PrepareContact(
+						manifold,
+						manifolds.Speculative(source),
+						bodies[first],
+						bodies[second],
+						manifolds.Speculative(source) || manifolds.Source(source) >= responses.size()
+							? plain
+							: responses[manifolds.Source(source)],
+						ShareOf(state, first),
+						ShareOf(state, second),
+						cursor.Pair(manifold.A, manifold.B),
+						impulseScale,
+						delta,
+						contact
+					);
+				}
+			};
+			// The first range links the bodies to their contacts, which one thread does
+			// while the others prepare them. It reads nothing they write.
+			const size_t ranges = (blocks.Contacts.size() + SOLVER_PREPARE_GRAIN - 1) / SOLVER_PREPARE_GRAIN;
 			parallel::Jobs::For(
-				blocks.Contacts.size(),
-				SOLVER_PREPARE_GRAIN,
-				[&](size_t begin, size_t end) {
-					for (size_t at = begin; at < end; at++) {
-						const uint32_t solid = state.Order.Contacts[at];
-						const uint32_t source = state.Solid[solid];
-						const auto [first, second] = state.ContactEdges[solid];
-						const ContactManifold &manifold = manifolds[source];
-						ContactBlock &contact = blocks.Contacts[at];
-						contact = ContactBlock{};
-						contact.A = slots[first];
-						contact.B = slots[second];
-						contact.Source = solid;
-						// Islands do not keep pair order, so each manifold
-						// searches for its own run of the cache.
-						ImpulseCacheCursor cursor{cache};
-						PrepareContact(
-							manifold,
-							manifolds.Speculative(source),
-							bodies[first],
-							bodies[second],
-							manifolds.Speculative(source) || manifolds.Source(source) >= responses.size()
-								? plain
-								: responses[manifolds.Source(source)],
-							ShareOf(state, first),
-							ShareOf(state, second),
-							cursor.Pair(manifold.A, manifold.B),
-							impulseScale,
-							delta,
-							contact
+				ranges + 1,
+				1,
+				[&](size_t first, size_t last) {
+					for (size_t range = first; range < last; range++) {
+						if (range == 0) {
+							LinkBlocks(state.ContactEdges, state.PackEdges, state.Order, blocks);
+							continue;
+						}
+						const size_t begin = (range - 1) * SOLVER_PREPARE_GRAIN;
+						prepareContacts(
+							begin, std::min(begin + SOLVER_PREPARE_GRAIN, blocks.Contacts.size())
 						);
 					}
 				},
-				SOLVER_PREPARE_GRAIN
+				3
 			);
-			{
-				ENGINE_PROFILE_CAT("physics.solve-link", core::ProfileCategory::Physics);
-				LinkBlocks(state.Order, blocks);
-			}
 		}
 
 		{

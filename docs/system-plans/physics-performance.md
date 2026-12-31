@@ -18,6 +18,78 @@ Release preset, 24-thread machine, other builds running at the same time
   seconds. Headless Studio also ticks its small demo worlds (MeshGrid, Rings,
   Hallway) and the client replica.
 
+## Sixth round: a server of the demo, and still parts that a script moves
+
+Measured on a machine that was never quiet (load 20 to 100, 24 threads), so with
+both binaries in turns: `stress-replay` at its churn moment (12 to 16 rounds of 4
+replays of 4 ticks), servers of 220 unpaced ticks (14 rounds), and user cycles.
+
+The replay hash is equal before and after at all six moments with 0, 1 and 5
+workers. The fingerprint a recording ends with is equal too: StressPhysics after 300
+ticks with 0, 6 and 23 workers, and twelve other scenes after 400 with 0 and 9. Short
+recordings are not enough here. One change (see the box with room ahead, below)
+passed at 60 ticks and differed from tick 145.
+
+On the server a tick of StressPhysics takes 4 to 8% less processor time: 377 to
+360 ms summed over all threads (13 of 14), user cycles 1848 to 1705 million (12 of
+14). The wall time of a whole tick could not be told apart: its median moved by more
+from round to round than the changes save (6 of 14 better, best tick 37.7 to 34.8 ms).
+
+The pool pins its workers to cores. When other pinned programs run beside it, a
+worker can wait 50 ms for its core and `jobs.join` holds half of the tick. The
+comparisons were run with a preloaded `pthread_setaffinity_np` that does nothing,
+which made them usable.
+
+### Changes kept
+
+23. **A box walk of the grid looks up its cells together** (`spatial`,
+    `GridInternals::WalkBox`). Cells beside each other lie far apart in the table, so
+    each lookup waited for memory. Up to 32 are fetched ahead now. An entry carries
+    whether its cell is the first of its proxy's range, so an entry reported from
+    another cell is dropped without a read of the range. The work charged is the
+    same. `physics.query` 4.58 to 3.58 ms (11 of 12), again -21% (11 of 16).
+24. **Moved rows are told on workers and marked by the owner**
+    (`Publish.cpp`). `physics.publish-structural` 1.24 to 0.45 ms (12 of 12).
+25. **Workers join the islands of fast bodies themselves** (`Continuous.cpp`), in
+    a union that keeps the lower root, in place of lists of pairs that one thread
+    joined. Bodies that were stopped are a list and not a flag per body.
+    `physics.continuous.islands` 2.68 to 2.17 ms (12 of 12).
+26. **Bodies are linked to their contacts while the contacts are prepared**
+    (`Solve.cpp`), as the first range of the same dispatch.
+    `physics.solve-prepare` 4.99 to 4.11 ms (10 of 12).
+27. **Whether still colliders still belong is asked on workers, and only the strays
+    are edited** (`StaticColliders.cpp`). In a world with parts of a viewer's own,
+    any write to the tree of instances asks every still collider whose it is, and one
+    that had gone made all of them be gathered and the grid be built again. Nearly
+    all of an answer was the lock of the class table, which `Classes::Describe` takes
+    at each step up the tree, and on workers that lock was as slow as one thread. A
+    part without a mark of its own is what its sibling of the same class is, so the
+    lock is taken once a family. `physics.sync-statics` with 20,000 still parts, one
+    of them a viewer's: 2.6 to 0.48 ms when something was relinked (5 of 5), 4.4 to
+    0.48 ms when six parts were replaced (5 of 5).
+
+### Tried and refused
+
+- **A box with room ahead for a still part that a script keeps moving**
+  (`ProxyTree`). It leaves its place in the tree less often, and
+  `physics.sync-statics` of StressMirrors went from 0.64 to 0.40 ms. But
+  StressPhysics ended in another state from tick 145 on. The likely way: a query is
+  charged for each node it visits, so the shape of the tree reaches the work budget.
+  Reverted.
+- **Writing the solver's order of manifolds on workers** (`NarrowPhase.cpp`):
+  `physics.contact-compact` -13% in one set of runs (11 of 12), and level in two
+  others (8 of 16, 6 of 10). Reverted.
+- **Copying the proxies and measuring the cell size on workers** as the grid is
+  built. The serial part went from 1.8 to 1.3 ms, and the whole build took as long
+  or longer: `physics.index-dynamic` p50 +21% (2 of 10 better). Reverted.
+- **Finding the solver's bodies on workers** (`solve-gather-owners`): 0.23 to
+  0.38 ms. The serial pass over consecutive names is already short. Reverted.
+- **Writing the still parts of a long change list on workers.** StressScripts moves
+  5,000 a tick and was level (-3% at best, more cycles): what is left is the tree,
+  which one thread edits. Reverted.
+- **Keeping the axes of a swept shape that does not turn.** No change in the cycles
+  of the sweeps (1 of 3). Reverted.
+
 ## Fifth round: the descent's threads (Studio Play)
 
 Target: `physics.contacts` in release Studio Play, 19.1 ms a frame in
