@@ -26,7 +26,7 @@ void ShowPlant(vec3 world, vec3 albedo, vec3 normal, float roughness, float open
 			? LeavesMirror(dot(normal, toEye), dot(normal, toSun)) * pass.Direct.rgb
 			: SunHighlight(normal, toEye, toSun, roughness, pass.Direct.rgb));
 	vec3 throughAir = SunThroughAir(world);
-	direct *= min(PictureSun(world, normal), 1.0 - shaded) * WeatherShadowFactor(world) * throughAir;
+	direct *= min(PictureSun(world, normal), 1.0 - shaded) * PictureHollows(normal, open) * WeatherShadowFactor(world) * throughAir;
 	vec3 around = LightAround(normal, world, pass.OutdoorAmbient.rgb, pass.Direct.rgb * throughAir) *
 		(through > 0.0 ? CrownSkyOnLeaf(world, open) : CrownSky(world));
 	vec3 lit = albedo * (pass.Ambient.rgb + around) * open + direct +

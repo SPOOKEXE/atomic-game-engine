@@ -12,14 +12,12 @@ layout(set = 2, binding = 0) uniform sampler2D shadowImage;
 #define WEATHER_SHADOW_SAMPLER_BINDING 6
 #define PICTURE_LIGHT_BINDING 2
 #include "picture-lighting.glsl"
-#include "micro-shadow.glsl"
 
 // The light of a surface at a place, as it goes into the picture.
 vec4 TerrainLit(TerrainSurface surface, vec3 place) {
 	vec3 world = place + pass.Ground.xyz, normal = surface.Normal;
 	vec3 view = normalize(pass.Eye.xyz - world), toSun = -normalize(pass.Direction.xyz);
-	float shade = PictureSun(world, normal);
-	if (pass.Ambient.w > 0.0) shade *= MicroLit(surface.Openness, dot(normal, toSun), pass.Ambient.w);
+	float shade = PictureSun(world, normal) * PictureHollows(normal, surface.Openness);
 	vec3 arriving = WeatherShadowFactor(world) * SunThroughAir(world);
 	float roughness = clamp(surface.Roughness, 0.045, 1.0);
 	vec3 lit = PictureLightIn(

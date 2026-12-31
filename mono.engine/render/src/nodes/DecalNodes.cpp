@@ -564,7 +564,8 @@ namespace engine::render {
 				 .Area = {float(area.x), float(area.y), float(area.w), float(area.h)},
 				 .Direction = lighting.Direction,
 				 .Direct = lighting.Direct,
-				 .Ambient = lighting.Ambient,
+				 // As the view has it: hollows take no more of the sun here than there.
+				 .Ambient = glm::vec4(glm::vec3(lighting.Ambient), Prepared.Uniforms.Ambient.w),
 				 .OutdoorAmbient = lighting.OutdoorAmbient,
 				 .FogColour = lighting.FogColour,
 				 .Fog = lighting.Fog,

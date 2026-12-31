@@ -37,7 +37,7 @@ layout(set = 3, binding = PICTURE_LIGHT_BINDING) uniform Pass {
 	// Where the picture is in its image: corner and size in pixels.
 	vec4 Area;
 	// The sun's direction and light, the two ambient terms, and the fog, as
-	// `LightingUniforms` has them.
+	// `LightingUniforms` has them. `Ambient.w` is `Lighting.MicroShadows`.
 	vec4 Direction;
 	vec4 Direct;
 	vec4 Ambient;
@@ -75,6 +75,14 @@ layout(set = 3, binding = PICTURE_LIGHT_BINDING) uniform Pass {
 #include "fog.glsl"
 #include "crown-sky.glsl"
 #include "highlight.glsl"
+#include "micro-shadow.glsl"
+
+// How much of the sun gets into the hollows of a surface its material knows.
+//
+// @param open How much of the light around it reaches it.
+float PictureHollows(vec3 normal, float open) {
+	return pass.Ambient.w > 0.0 ? MicroLit(open, abs(dot(normal, normalize(pass.Direction.xyz))), pass.Ambient.w) : 1.0;
+}
 
 // How much of the sun the scene's maps let through to a point, clouds apart.
 //
@@ -131,13 +139,14 @@ vec3 PictureLightIn(
 	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness, 0.0);
 }
 
-// The same with the shade of the scene and of the clouds.
+// The same with the shade of the scene, of the clouds and of its own hollows.
 //
 // @param ground The surface's normal without its detail, which is what shadows use.
 vec3 PictureLight(
 	vec3 world, vec3 normal, vec3 ground, vec3 view, vec3 colour, float roughness, float metalness, float open, float shine
 ) {
-	vec3 sunlit = PictureSun(world, ground) * WeatherShadowFactor(world) * SunThroughAir(world);
+	vec3 sunlit =
+		PictureSun(world, ground) * PictureHollows(normal, open) * WeatherShadowFactor(world) * SunThroughAir(world);
 	return PictureLightIn(sunlit, world, normal, view, colour, roughness, metalness, open, shine);
 }
 
