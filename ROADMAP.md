@@ -286,6 +286,12 @@ BETTER LIGHT ([shared page](docs/system-plans/light-features.md)):
 - [_] A trained finish with masks and strength in the author's hands, and authors' own networks, only if an experiment beats rays at equal cost.
 - [_] Frames in between, off by default, for the player alone.
 
+TOOLS:
+- [_] cinematography tooling (create cutscenes, create movies with deterministic videos, render them in higher quality, etc)
+- [_] create a demo anime/3d-cg animation like two wizards fighting it out?
+
+### v0.32
+
 DEMOS:
 - [_] project demos:
 * space engineers asteroids + planets full demo. maybe also add a mix of Star Citizen into the space engineer demo - orbital paths, stations can move (i.e. orbits) and stuff. plan heavily and deeply before implementing, thinking about what features we want, what engine provides, what some nice additions that are generalised for multi-use could be (that aren't game specific).
