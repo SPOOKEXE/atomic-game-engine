@@ -148,8 +148,10 @@ Counted with 20,366 still parts, 60 bodies that move and 200 that sleep, on a cl
 - [x] **K5** Tests with a table of properties and what each may wake: `PropertyWakes.cpp` (physics), `PropertyDamage.cpp` (render), `Changes.cpp` (script). The audit of properties names a setter that marks a value written again.
 - [x] **K6** `.Changed` told every property of a component: a new `Color` tells one name and not 8, a new `Size` one and not 9 (6eeaa7671).
 - [x] **K7** Too little was woken, too: a new grip or density of a still part left the bodies asleep on it asleep (d918df76b).
-- [_] **K8** A new `Transparency`, `CastShadow`, `AlphaMode` or `Shape` of one part writes all 20,367 slots of instances again.
-- [_] **K9** A new `Visible` or `LODHideDistance` of one part builds all 20,366 rows again.
+- [x] **K8** A new `Transparency`, `CastShadow`, `AlphaMode` or `Shape` of one part had all rows ordered again and every caster picked anew. One row moves now: 684 to 34 slots written, view preparation 1.23 to 0.90 ms for one part and 3.21 to 1.80 for 100, in a world of 20,366 (35c70fe93). For 1,000 parts at once no gain is proved.
+- [x] **K9** A new `Visible` or `LODHideDistance` of one part built all rows again. One row comes or goes now: 2.80 to 1.10 ms for one part, 5.12 to 1.86 for 100 (35c70fe93).
+- [_] **K14** With K8 and K9, which of two parts with faces in one plane shows can flip when another part comes, goes or fades. To be mended.
+- [_] **K15** `graph.rows.bound` still bounds all rows when a part comes or goes, 0.1 to 0.2 ms, and the receivers of lamps do not follow single rows.
 - [x] **K10** A new `Name`, `OutlineColor3`, `OutlineThickness`, `CornerSize`, `Active`, `TextXAlignment` or `ZIndex` in an interface runs no layout any more, where one write took 6,002 rows of it. `Name` no longer has the weather compiled in a world without a storm (cf1f49c6b to 6c71c1d5a). `Locked` ends at the row the picture would write.
 - [x] **K4** Read by the code and counted: a new `Color` builds no geometry for the rays anew, mirrors, water and trampled plants start on no property, and a property of a light touches the lamps only.
 - [x] **K11** The server keeps the bytes it signed and signs only the rows that differ: 600 to 100 us a tick with 23,842 still entities (one run after). It still reads the rows of `Transform` each tick, for about 20 places hand it out to be written.
