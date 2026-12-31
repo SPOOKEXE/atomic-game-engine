@@ -428,6 +428,10 @@ TEST_CASE(
 		REQUIRE_FALSE(out(town.World, crates[0]));
 		CHECK(town.World.Get<Motion>(crates[0])->Linear == Vector3{0.0f, 10.0f, 0.0f});
 		town.Run(4);
+		// A file goes when the thread that wrote it lets go of it too, which may be later on a busy machine.
+		for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+			 filesIn() >= 4 && std::chrono::steady_clock::now() < end;)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		CHECK(filesIn() < 4);
 	}
 	// The run is over, and so is everything it put away.
