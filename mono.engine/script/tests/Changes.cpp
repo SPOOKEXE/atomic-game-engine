@@ -101,6 +101,25 @@ TEST_CASE("a write tells the listeners of what it changed and no others", "[scri
 	}
 }
 
+TEST_CASE("a body that moves tells of its place and of nothing else", "[script][changes]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("changes_test");
+	const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
+	Write(store, part, "Anchored", false);
+	script::ChangeQueue changes;
+	changes.Watch(store, part);
+	(void)Take(store, changes);
+
+	store.Set(part, scene::Motion{core::Vector3(0.0f, -1.0f, 0.0f), core::Vector3()});
+	CHECK(Take(store, changes).empty());
+	store.Set(part, scene::Motion{core::Vector3(0.0f, -2.0f, 0.0f), core::Vector3()});
+	store.Set(part, scene::Transform{core::CFrame(core::Vector3(0.0f, 5.0f, 0.0f))});
+	CHECK(Take(store, changes) == Names{"CFrame", "Position"});
+	Write(store, part, "Kinematic", true);
+	CHECK(Take(store, changes).contains("Kinematic"));
+	changes.Detach(store);
+}
+
 TEST_CASE("a change queue keeps what a listener of one property needs to know", "[script][changes]") {
 	scene::RegisterSceneClasses();
 	ecs::Store store("changes_test");

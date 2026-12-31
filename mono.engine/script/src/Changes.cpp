@@ -284,8 +284,11 @@ namespace engine::script {
 			if (held->Listened && reads(property)) Await(store, instance, property);
 		}
 		if (moved) return;
+		// Somebody wrote it, and may have written back what it had, so its readers are told. Not one
+		// that asks whether the component is there and shows no value of it: `Kinematic` reads
+		// `Motion`, which each step of a moving body writes.
 		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (!reads(property)) continue;
+			if (!reads(property) || property.Kind == ecs::PropertyKind::Structural) continue;
 			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
 			if (held != watched.Readings.end() && held->Listened) tell(property);
 		}

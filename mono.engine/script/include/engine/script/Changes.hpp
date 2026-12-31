@@ -201,7 +201,7 @@ namespace engine::script {
 		// it, and of those to the ones whose value moved. One whose value cannot
 		// be compared is told each time. When no value moved, all of them are: a
 		// script may have set one and set it back, or the engine a field that no
-		// property shows.
+		// property shows. Not a structural one, which shows that a component is there.
 		void Fan(const ecs::Store &store, ecs::Entity instance, ecs::ComponentId component);
 
 		// The keys queued since the last drain. Open addressed over a power of
