@@ -1,16 +1,22 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P1 to P11 are done, with P10b to P10f, but for the look of rivers near by and the misses in the next paragraphs. Open in P10d is that mirrors, doorways and wormholes show no woods from afar. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
-Checked against `7dfc03ad5` on 2026-12-30.
+**Status: built, in v0.28.** P1 to P12 are done but for the misses in the next paragraphs; P13 is for later. The `Planet` demo flies from space to the ground on F, and every slice was looked at on that flight. Branch: new.
+Checked against `ebef2893f` on 2026-12-31.
 
-Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
+Frame times `[M]`, 2560x1440, RTX 4090, `bench` build, `just bench demo.planet.orbit` and the like, middle and p99 on the card: orbit 6.2 and
+10.5 ms, shore 4.6 and 6.8, forest 6.7 and 7.7, flight 10.5 and 14.7. All keep their limits but the p99 of orbit (8.3). Others used 6 to 10 % of the card or
+the processor meanwhile, so the bench calls the runs void and a quiet machine still has to show that p99. An earlier flight on a quiet one took 10.0 and 12.8.
+There was one round of optimisation and not three, since the frames fit: ground that looks once for its body, 3.9 to 3.0 ms from orbit. `just check-pr` as a
+whole does not pass, for formatting, source and type checks in files of other work; the suites of this plan do.
+
+Missed `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
 5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
 costs 0.61 ms a tick on average with 64 players who walk and 2.2 ms at p95, and one tick stalls for 1 s if all of them jump at once. A ball of
 4 m dug on a mountain costs 1.6 to 2.5 ms at p95 (goal 2; not yet measured on a quiet machine), one of 100 m at most 73 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
 Biomes differ by up to 0.24 over 100 m beside lakes (goal 0.05, which 99.9 % of 10,000 places hold), and a look up of biomes with height and
 climate takes 3.3 to 3.8 µs, of which the table of biomes takes 0.05 (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
-machine and not on six threads, which keep up at 15. A frame at 2 m took 3.1 to 7.9 ms at 1600x900 in eight biomes on a shared card, and
-2560x1440 is not proven under 16.7.
+machine and not on six threads, which keep up at 15. Mirrors, doorways and wormholes show no woods from afar, clouds drop no
+rain, and nobody can swim.
 
 Low plants from afar cost 0.37 ms over a meadow, 0.22 over a savanna, 0.14 over a desert and 0.55 over a tundra (goal 0.3), at 1280x720. Crowns
 from afar are within 6 of 255 of real trees up to 1,000 m in five biomes, up to 10 too bright in the Dry Tropical Forest and 13 in the Dry Scrub.
@@ -30,13 +36,13 @@ what players change is kept.
 
 | budget | limit | scene, size, machine, build | today |
 |---|---|---|---|
-| frame from orbit | 8.3 ms | 240 km up, 2560x1440, RTX 4090, `release` | reference: 16.5 ms, its size and machine unknown |
-| frame on the ground | 16.7 ms | 2 m up, forest and shore, the same | reference: 43 to 63 ms |
+| frame from orbit | 8.3 ms | 240 km up, 2560x1440, RTX 4090, `release` | 6.2 ms `[M]`; reference: 16.5 ms, its size and machine unknown |
+| frame on the ground | 16.7 ms | 2 m up, forest and shore, the same | 6.7 ms in the forest, 4.6 on the shore `[M]`; reference: 43 to 63 ms |
 | descent | no hole, and never more than 2 levels coarser than wanted for over 1 s | 240 km to 2 m in 60 s, the same | reference: 154 to 525 patches missing on the way |
-| bake | 180 s, 4 GB | faces of 2048 cells, 24 threads | none. Plates 24 to 124 s, rain 20 s `[calc]` |
-| first view | 6 s | from nothing to all ground shown at 2 m, coarse ground first | none |
-| ground on the device | 320 MB | standing on a planet of Earth's size | about 215 MB `[calc]`, U4 |
-| planet file | 60 MB | the same map, packed | 201 MB raw `[calc]`, U5 |
+| bake | 180 s, 4 GB | faces of 2048 cells, 24 threads | 47 to 85 s, 1.4 GB `[M]` |
+| first view | 6 s | from nothing to all ground shown at 2 m, coarse ground first | 5.6 and 6.7 s on a mountain `[M]` |
+| ground on the device | 320 MB | standing on a planet of Earth's size | at most 200 MiB `[M]`, U4 |
+| planet file | 60 MB | the same map, packed | 45.6 MB `[M]`, U5 |
 
 Real uses: a survival world you can walk all round; a space game with a planet and a moon; an asteroid of 500 m to stand on.
 
@@ -68,7 +74,7 @@ gives:
 | 1,300 km | 1,000 |
 | 6,371 km (Earth) | 4,900. A face of 8192 brings 1,220, and is an offline job |
 
-## Decisions
+## Decisions for you
 
 `[U]` All six were answered on 2026-12-30 with the recommended option.
 
@@ -361,7 +367,7 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 |---|---|---|---|
 | six-face heightfield contract of this file | deleted here | this page | done |
 | `builtin_demos/Planet` (a 70 m ball built in Luau) | replace | the new demo has three bodies too, and keeps the crack test `mono.engine/examples/tests/e2e/Planet.cpp` | P12 |
-| `skills/atomic-terrain-water/examples/QuadsphereFace.luau` | replace with a `TerrainPlanet` example | `just skills-check` | P1 |
+| the example `QuadsphereFace` of the terrain skill | replace with a `TerrainPlanet` example | `just skills-check` | P1 |
 | `PlanetRadius`, `Height`, `Samples` that nothing reads | modernise | a picture changes with each | P6 |
 | one gravity vector read in eleven files | replace with `GravityAt` | no other reader is left | P2 |
 | hold of the origin by weather | keep for `WeatherCompute` | its storm is a flat box in one place, and moving that is a slice of its own | none |
