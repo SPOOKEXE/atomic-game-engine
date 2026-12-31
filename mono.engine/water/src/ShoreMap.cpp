@@ -738,10 +738,21 @@ namespace engine::water {
 		AddSoften(coming, 0.7f);
 		AddSoften(leaving, 0.7f);
 		AddSoften(thrown, 1.5f);
-		AddCells([this, &coming, &leaving, &thrown](size_t cell) {
-			Made->Walls.push_back(
-				{coming[cell], leaving[cell], Share[cell], thrown[cell] * (1.0f - Torn[cell])}
-			);
+		Add([this, &coming, &leaving, &thrown](int32_t z) {
+			for (int32_t x = 0; x < CellsX; x++) {
+				const size_t cell = At(x, z);
+				float beside = Share[cell];
+				for (int32_t near = 0; near < 9 && beside <= 0.0f; near++)
+					beside = Share[At(
+						std::clamp(x + near % 3 - 1, 0, CellsX - 1),
+						std::clamp(z + near / 3 - 1, 0, CellsZ - 1)
+					)];
+				// Next to nothing, but not nothing, beside a cell that has some.
+				const float share = Share[cell] > 0.0f ? Share[cell] : beside > 0.0f ? 1.0e-6f : 0.0f;
+				Made->Walls.push_back(
+					{coming[cell], leaving[cell], share, thrown[cell] * (1.0f - Torn[cell])}
+				);
+			}
 		});
 	}
 

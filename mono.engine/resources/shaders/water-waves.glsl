@@ -18,7 +18,7 @@
 
 WaterShore WaterShoreOf(WaterShoreRow row) {
 	return WaterShore(row.Box.xy, ivec2(row.Maps.xy), row.Box.z, ivec2(row.Maps.zw), row.Box.w,
-		row.Last.xy, greaterThan(row.Last.zw, vec2(0.5)));
+		row.Last.xy, greaterThan(row.Last.zw, vec2(0.5)), body.Row.NetWay.z);
 }
 
 // The surface point of the body that rests at `rest` (world X and Z), `later` seconds

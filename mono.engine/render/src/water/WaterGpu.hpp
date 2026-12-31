@@ -132,7 +132,8 @@ namespace engine::render {
 		// x how far lines under the waves take the place of that net, y what makes the mean of
 		// `WaterDraw::Net` one, filled where it is drawn, z how many copies of it went by.
 		glm::vec4 Net{};
-		// xy the picture's left to right over X and Z, in copies a metre.
+		// xy the picture's left to right over X and Z, in copies a metre. z `water::ShoreGathering`
+		// of its waves, over a shore.
 		glm::vec4 NetWay{};
 		std::array<WaterJoin, 2> Joins{};
 		// Filled where it is drawn, by `ShoreRowOf`.

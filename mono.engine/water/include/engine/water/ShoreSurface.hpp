@@ -45,6 +45,11 @@ namespace engine::water {
 		//@}
 	};
 
+	// How high a wave is before a wall for each metre at sea, over the fourth power of its amplitude.
+	// The highest waves have the energy of all long ones there and a little more. Were all as high as
+	// at sea, some would cancel for many seconds and nothing would strike.
+	[[nodiscard]] float ShoreGathering(const WaveSet &set);
+
 	// Whether a place in the world is in the box of `shore`, or in that of a map that still
 	// counts, and so not open sea.
 	[[nodiscard]] bool OverShore(const ShoreView &shore, float x, float z);

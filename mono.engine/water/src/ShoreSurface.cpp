@@ -155,6 +155,12 @@ namespace engine::water {
 			return fields;
 		}
 
+		// The `ShoreWall` at a place. The cell in the middle tells whether there is any.
+		Fields ReadWall(const ShoreMap &map, const Near &near) {
+			if (map.Walls.empty() || map.Walls[near.Cell[4]].Share <= 0.0f) return {};
+			return Read(map.Walls, near);
+		}
+
 		Fields Mix(const Fields &a, const Fields &b, float share) {
 			Fields fields;
 			for (size_t field = 0; field < 4; field++) {
@@ -211,7 +217,7 @@ namespace engine::water {
 			ShoreFields(const ShoreView &shore, float x, float z) : Now(*shore.Map), Share(shore.Share) {
 				NowNear = NearOf(Now, x, z);
 				All = CellOf(Now, NowNear, x, z);
-				if (!Now.Walls.empty()) Walls[0] = Read(Now.Walls, NowNear);
+				Walls[0] = ReadWall(Now, NowNear);
 				if (Share >= 1.0f) return;
 				// The ground is the same for both, and only the one whose box it is in knows it.
 				const auto takeGround = [](Fields &fields, const Fields &from) {
@@ -226,7 +232,7 @@ namespace engine::water {
 					const float lastX = x - shore.LastShift.X, lastZ = z - shore.LastShift.Z;
 					LastNear = NearOf(*Last, lastX, lastZ);
 					before = CellOf(*Last, LastNear, lastX, lastZ);
-					if (!Last->Walls.empty()) Walls[1] = Read(Last->Walls, LastNear);
+					Walls[1] = ReadWall(*Last, LastNear);
 					if (!Within(*Last, lastX, lastZ))
 						takeGround(before, All);
 					else if (!Within(Now, x, z))
@@ -313,34 +319,28 @@ namespace engine::water {
 		// How high the waves that gather before a wall are for each metre of the waves at sea. They
 		// come as sets, and with the average sea a cliff would hardly be struck.
 		constexpr float GATHERED_HIGH = 1.35f;
+		// A wave that would be a smaller share than this of its height at sea is left out there.
+		constexpr float GATHERED_LEAST = 0.02f;
 
-		// The share of each wave that is left where the water is shallow. Short waves are
-		// gone before the shore.
+		// The share of a wave that is left where the water is shallow. Short waves are gone
+		// before the shore.
+		float LeftOf(const Wave &wave) {
+			return std::exp(-2.2f * wave.WaveNumber * wave.WaveNumber);
+		}
+
+		// What a set of waves is in shallow water.
 		struct Shallows {
+			// `LeftOf` each.
 			std::array<float, scene::MAX_WATER_WAVES> Left{};
-			// At a wall, how high a wave is for each metre at sea, times the fourth power of its share
-			// of the highest one, and one over the square of that one's amplitude. The highest waves have the
-			// energy of all long ones there and a little more. Were all as high as at sea, some would cancel
-			// for many seconds and nothing would strike.
-			float Gathers = 0.0f, Highest = 0.0f;
+			// `ShoreGathering`.
+			float Gathers = 0.0f;
 		};
 
 		Shallows ShallowsOf(const WaveSet &set) {
 			Shallows shallows;
-			float energy = 0.0f, gathered = 1.0e-20f, highest = 1.0e-6f;
 			for (int32_t index = 0; index < set.Count; index++)
-				highest = std::max(highest, set.Waves[static_cast<size_t>(index)].Amplitude);
-			shallows.Highest = 1.0f / (highest * highest);
-			for (int32_t index = 0; index < set.Count; index++) {
-				const Wave &wave = set.Waves[static_cast<size_t>(index)];
-				const float left = std::exp(-2.2f * wave.WaveNumber * wave.WaveNumber);
-				const float amplitude = wave.Amplitude * left;
-				const float square = wave.Amplitude * wave.Amplitude * shallows.Highest;
-				shallows.Left[static_cast<size_t>(index)] = left;
-				energy += amplitude * amplitude;
-				gathered += amplitude * amplitude * square * square * square * square;
-			}
-			shallows.Gathers = GATHERED_HIGH * std::sqrt(energy / gathered);
+				shallows.Left[static_cast<size_t>(index)] = LeftOf(set.Waves[static_cast<size_t>(index)]);
+			shallows.Gathers = ShoreGathering(set);
 			return shallows;
 		}
 
@@ -428,7 +428,9 @@ namespace engine::water {
 							},
 						faces * -1.0f + 1.0f,
 						true);
-					if (faces.Value > 0.0f) {
+					const float square = part.Amplitude * part.Amplitude;
+					const float gathers = shallows.Gathers * square * square;
+					if (faces.Value > 0.0f && gathers > GATHERED_LEAST) {
 						const float laterX = part.WaveNumber * FACED_LATER_X,
 									laterZ = part.WaveNumber * FACED_LATER_Z;
 						const Rate there{
@@ -437,8 +439,7 @@ namespace engine::water {
 							laterZ,
 							-part.AngularFrequency
 						};
-						const float square = part.Amplitude * part.Amplitude * shallows.Highest;
-						const Rate comes = faces * (shallows.Gathers * square * square);
+						const Rate comes = faces * gathers;
 						add(wall[0] * part.WaveNumber + there, comes, true);
 						add(wall[1] * part.WaveNumber + there, comes * wall[3], false);
 					}
@@ -546,6 +547,22 @@ namespace engine::water {
 			point.Velocity.Z = point.Velocity.Z * shaped.Left + shaped.SheetZ;
 			return point;
 		}
+	}
+
+	float ShoreGathering(const WaveSet &set) {
+		float highest = 1.0e-6f;
+		for (int32_t index = 0; index < set.Count; index++)
+			highest = std::max(highest, set.Waves[static_cast<size_t>(index)].Amplitude);
+		highest = 1.0f / (highest * highest);
+		float energy = 0.0f, gathered = 1.0e-20f;
+		for (int32_t index = 0; index < set.Count; index++) {
+			const Wave &wave = set.Waves[static_cast<size_t>(index)];
+			const float amplitude = wave.Amplitude * LeftOf(wave);
+			const float square = wave.Amplitude * wave.Amplitude * highest;
+			energy += amplitude * amplitude;
+			gathered += amplitude * amplitude * square * square * square * square;
+		}
+		return GATHERED_HIGH * std::sqrt(energy / gathered) * highest * highest;
 	}
 
 	bool OverShore(const ShoreView &shore, float x, float z) {

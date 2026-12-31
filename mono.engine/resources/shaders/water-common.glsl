@@ -132,7 +132,8 @@ struct WaterBodyRow {
 	// the mean of the body's own picture goes into 1, or 0 where it has none, z how far the
 	// picture has moved, in copies.
 	vec4 Net;
-	// xy the picture's left to right over X and Z, in copies a metre.
+	// xy the picture's left to right over X and Z, in copies a metre. z `ShoreGathering` of its
+	// waves.
 	vec4 NetWay;
 	// A river's first end and its last.
 	WaterJoin Joins[2];

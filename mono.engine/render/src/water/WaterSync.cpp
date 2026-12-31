@@ -16,6 +16,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/water/Water.hpp>
+#include <engine/water/ShoreSurface.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -115,7 +116,8 @@ namespace engine::render {
 			// A sea turns with its wind, and the picture would turn about the middle of the world.
 			const bool swell = raising != nullptr && raising->Model == scene::WaterWaveModel::Swell;
 			const float way = swell ? glm::radians(raising->Direction) : 0.0f;
-			row.NetWay = {std::cos(way) / size, std::sin(way) / size, 0.0f, 0.0f};
+			row.NetWay.x = std::cos(way) / size;
+			row.NetWay.y = std::sin(way) / size;
 		}
 
 		WaterDraw Pack(const water::CompiledWater &body, const WaterBodyRow &look) {
@@ -138,6 +140,7 @@ namespace engine::render {
 				body.Settings.Flow.Z,
 				static_cast<float>(body.Waves.Count)
 			};
+			if (body.Shore.Map != nullptr) row.NetWay.z = water::ShoreGathering(body.Waves);
 			if (draw.Kind == WaterKind::Cells) {
 				const water::WaterRegion &region = *body.Cells;
 				const float cell = region.Grid.CellMetres;

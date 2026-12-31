@@ -26,6 +26,8 @@ struct WaterShore {
 	vec2 LastShift;
 	// Whether the map and the one it takes over from have walls.
 	bvec2 Walls;
+	// `ShoreGathering` of the waves.
+	float Gathers;
 };
 
 struct WaterShoreSurface {
@@ -61,8 +63,8 @@ const float SHORE_FASTEST_SHEET = 5.0;
 const float SHORE_EDGE_SHARE = 0.14;
 // `FACED_LATER_X` and `FACED_LATER_Z` in Waves.hpp.
 const vec2 SHORE_FACED_LATER = vec2(0.12, 0.09);
-// As `GATHERED_HIGH`.
-const float SHORE_GATHERED_HIGH = 1.35;
+// As `GATHERED_LEAST`.
+const float SHORE_GATHERED_LEAST = 0.02;
 
 // A number in x and how it changes for a metre along X, a metre along Z and a second in
 // yzw. Sums and products with a plain number are those of the vector.
@@ -126,6 +128,17 @@ ShoreFields ShoreRead(sampler2DArray image, WaterShore shore, vec2 place, int la
 	for (int field = 0; field < 4; field++)
 		fields.Row[field] = vec4(value[field], alongX[field], alongZ[field], 0.0);
 	return fields;
+}
+
+// The same for a layer of `ShoreWall` rows. The one in the middle tells whether there is any.
+ShoreFields ShoreReadWall(sampler2DArray image, WaterShore shore, vec2 place, int layer) {
+	ivec2 middle = ivec2(clamp(place / shore.Cell - 0.5, vec2(0.0), vec2(shore.Cells - 1)) + 0.5);
+	if (texelFetch(image, ivec3(min(middle, shore.Cells - 1), layer), 0).z <= 0.0) {
+		ShoreFields none;
+		for (int field = 0; field < 4; field++) none.Row[field] = vec4(0.0);
+		return none;
+	}
+	return ShoreRead(image, shore, place, layer);
 }
 
 // Whether metres from the low corner are in the box.
@@ -212,17 +225,6 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	float crowded = 0.0, height = 0.0, came = 0.0, lost = 0.0;
 	vec4 kept = vec4(0.0);
 	vec4 isLong = ShoreStep(0.5, 4.0, depth);
-	// As `Shallows::Gathers`.
-	float energy = 0.0, gathered = 1e-20, highest = 1e-6;
-	for (int index = 0; index < count; index++) highest = max(highest, WATER_WAVE(index).Shape.w);
-	highest = 1.0 / (highest * highest);
-	for (int index = 0; index < count; index++) {
-		vec4 shape = WATER_WAVE(index).Shape;
-		float amplitude = shape.w * exp(-2.2 * shape.z * shape.z), square = shape.w * shape.w * highest;
-		energy += amplitude * amplitude;
-		gathered += amplitude * amplitude * square * square * square * square;
-	}
-	float gathers = SHORE_GATHERED_HIGH * sqrt(energy / gathered);
 	// The waves by the map that takes over are added to those by the one there was, or by the
 	// open sea. The places the two shift a wave to are never mixed: that would slide every
 	// crest across the sea.
@@ -236,8 +238,8 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 									  : ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + heading);
 		ShoreFields wall = ShoreOpen(vec4(0.0));
 		if (side == 0 ? shore.Walls.x : shore.Walls.y)
-			wall = side == 0 ? ShoreRead(WATER_SHORE_NOW, shore, place, 1 + headings)
-							 : ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + headings);
+			wall = side == 0 ? ShoreReadWall(WATER_SHORE_NOW, shore, place, 1 + headings)
+							 : ShoreReadWall(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + headings);
 		for (int index = 0; index < count; index++) {
 			WaterWave wave = WATER_WAVE(index);
 			vec2 direction = wave.Shape.xy;
@@ -251,7 +253,8 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 			vec4 rise = ShorePlus(isLong * (1.0 - stays), stays) * wave.Shape.w * share;
 			// Near a wall the long waves come square to it and are thrown back.
 			vec4 faces = wall.Row[2] * stays;
-			for (int turn = 0; turn < (faces.x > 0.0 ? 3 : 1); turn++) {
+			float square = wave.Shape.w * wave.Shape.w, gathers = shore.Gathers * square * square;
+			for (int turn = 0; turn < (faces.x > 0.0 && gathers > SHORE_GATHERED_LEAST ? 3 : 1); turn++) {
 				vec4 angle, part;
 				if (turn == 0) {
 					angle = (way.Row[0] * direction.x + way.Row[1] * direction.y) * waveNumber +
@@ -262,8 +265,7 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 					angle = wall.Row[turn - 1] * waveNumber +
 							vec4(waveNumber * dot(SHORE_FACED_LATER, rest) + wave.Motion.w + wave.Motion.y * -later,
 								waveNumber * SHORE_FACED_LATER, -wave.Motion.y);
-					float square = wave.Shape.w * wave.Shape.w * highest;
-					part = faces * (gathers * square * square);
+					part = faces * gathers;
 					if (turn == 2) part = ShoreTimes(part, wall.Row[3]);
 				}
 				vec4 sine = ShoreThrough(angle, sin(angle.x), cos(angle.x));

@@ -87,7 +87,7 @@ void main() {
 	vec2 rest = vec2(float(index % 64u), float(index / 64u)) * 16.25 - 511.875;
 	if (inputs.Maps.z > 0.0) {
 		WaterShore shore = WaterShore(inputs.Box.xy, ivec2(inputs.Maps.xy), inputs.Box.z,
-			ivec2(inputs.Maps.zw), inputs.Box.w, inputs.Last.xy);
+			ivec2(inputs.Maps.zw), inputs.Box.w, inputs.Last.xy, greaterThan(inputs.Last.zw, vec2(0.5)), inputs.Setup.w);
 		rest *= 0.125;
 		WaterShoreSurface over = WaterShoreWaves(shore, rest, int(inputs.Setup.x), vec4(0.0), 0.0);
 		if (!WaterOverShore(shore, rest)) over.Film = -1e9;
@@ -140,6 +140,7 @@ void main() {
 	// Fills `uniforms` with the waves of `set`.
 	void PackWaves(ProbeUniforms &uniforms, const water::WaveSet &set) {
 		uniforms.Setup.x = static_cast<float>(set.Count);
+		uniforms.Setup.w = water::ShoreGathering(set);
 		for (size_t index = 0; index < static_cast<size_t>(set.Count); index++) {
 			const water::Wave &wave = set.Waves[index];
 			uniforms.Waves[index] = {
@@ -318,7 +319,14 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 		const float x = static_cast<float>(cell % CELLS) - 54.5f,
 					z = static_cast<float>(cell / CELLS) - 54.5f;
 		const float inland = 25.0f - std::hypot(x, z);
-		const float height = std::clamp(inland > 0.0f && z < 0.0f ? 8.0f : inland * 0.2f, -DEPTH, 20.0f);
+		// One half has a beach and the other a cliff in deep water.
+		const float height = std::clamp(
+			z > 0.0f		? inland * 0.2f
+			: inland > 0.0f ? 8.0f
+							: inland * 1.5f,
+			-DEPTH,
+			20.0f
+		);
 		ground.Steps.push_back(static_cast<uint16_t>((height + DEPTH) / scene::WATER_TILE_STEP));
 	}
 	struct Coast {
@@ -374,7 +382,7 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 		PackWaves(uniforms, change.Now->Set);
 		const std::vector<ProbeRow> drawn = Probe(device, pipeline.get(), uniforms, sampler.get(), images);
 		float offset = 0.0f, normal = 0.0f, velocity = 0.0f, film = 0.0f, other = 0.0f;
-		int wet = 0, dry = 0;
+		int wet = 0, dry = 0, walled = 0;
 		for (uint32_t index = 0; index < PLACES; index++) {
 			const float x = (static_cast<float>(index % 64) * 16.25f - 511.875f) * 0.125f;
 			const float z = (static_cast<float>(index / 64) * 16.25f - 511.875f) * 0.125f;
@@ -383,6 +391,7 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 			if (!water::OverShore(view, x, z)) continue;
 			const water::ShorePoint point = water::EvaluateShore(view, change.Now->Set, x, z);
 			(point.Film > 0.0f ? wet : dry)++;
+			walled += change.Now->Map->WallAt(x - corner.X, z - corner.Z).Share > 0.3f;
 			offset = std::max(offset, apart(row.Offset, point.Offset));
 			normal = std::max(normal, apart(row.Normal, point.Normal));
 			velocity = std::max(velocity, apart(row.Velocity, point.Velocity));
@@ -395,6 +404,7 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 							 << " m/s, film " << film << " m, broken or crowding " << other
 		);
 		CHECK(wet > 1000);
+		CHECK(walled > 100);
 		// Land stands from the first of a change, also of one from the open sea.
 		CHECK(dry > 300);
 		CHECK(offset < 0.002f);

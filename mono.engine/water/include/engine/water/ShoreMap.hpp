@@ -106,7 +106,8 @@ namespace engine::water {
 		float Coming = 0.0f;
 		float Leaving = 0.0f;
 		//@}
-		// Share of the long waves that do this here, 0 at a beach and at sea.
+		// Share of the long waves that do this here, 0 at a beach and at sea. A cell of 0 has none
+		// beside it that is more, so a reader may ask that one and leave out the rest.
 		float Share = 0.0f;
 		// How high they are on their way out, for each metre on their way in.
 		float Thrown = 0.0f;
