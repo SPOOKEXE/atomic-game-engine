@@ -90,6 +90,11 @@ float SceneDepthAt(vec2 uv) {
 	return 1.0 / dot(vec4(back[0].w, back[1].w, back[2].w, back[3].w), at);
 }
 
+// The copy was made before the water.
+float GroundDepthAt(vec2 uv) {
+	return SceneDepthAt(uv);
+}
+
 // Nobody counted what is solid in a picture.
 bool OpenBetween(vec2 one, vec2 other) {
 	return false;
@@ -273,6 +278,9 @@ void main() {
 #endif
 			colour += sky * fresnel;
 			colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
+#ifndef WATER_ROUND
+			if (!MirrorsSkyOnly()) colour += LampGlitter(normal, eye, lit, roughness);
+#endif
 		}
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,

@@ -318,7 +318,7 @@ Trees keep the light of the sky from foam and from falls, as they do from the gr
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
 A ray that ends behind something no nearer than the water takes the colour of that and not the sky.
-Flat water seen through a doorway mirrors what stands there in the same way, so it does not change as the eye goes through. In
+Flat water seen through a doorway mirrors what stands there and the glint of its lamps in the same way, so it does not change as the eye goes through. In
 a mirror, in a wormhole ball and on a round world's water in any such picture only the sky is mirrored.
 Past the top and the sides of the picture it is taken to go on as it ends there, so a pond in a wood mirrors dark crowns and
 no pale sky, and what is off screen has no true image. A pool, a lake and a sea also mirror the falls of rivers. No other

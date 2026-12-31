@@ -113,6 +113,10 @@ float SceneDepthAt(vec2 uv) {
 	return textureLod(sceneDepth, uv, 0.0).r;
 }
 
+float GroundDepthAt(vec2 uv) {
+	return textureLod(groundDepth, uv, 0.0).r;
+}
+
 // The view may refuse reflections.
 bool MirrorsSkyOnly() {
 	return view.Row.Wind.x > 0.0;
@@ -175,28 +179,6 @@ vec3 TakesAt(vec2 seen) {
 // The sky along `way`, through the clear things that stand before it at `seen`.
 vec3 SkyBehind(vec2 seen, vec3 way) {
 	return SkyAlong(way) * exp(-TakesAt(seen));
-}
-
-// What lamps send to the eye off the water: a path under each, broken by the waves. How strong a lamp
-// is says how far it lights the ground, and its glint is seen from further. Only a lamp that is
-// seen has one, for what hides it from the eye mostly hides it from the water before the eye too.
-vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
-	// Metres of lantern round a flame, which do not hide it.
-	const float HOUSING = 1.5;
-	vec3 sent = vec3(0.0);
-	for (int index = 0; index < WATER_MAXIMUM_LAMPS && view.Row.LampPlace[index].w > 0.0; index++) {
-		vec4 lamp = view.Row.LampPlace[index];
-		vec4 seen = view.Row.ViewProjection * vec4(lamp.xyz, 1.0);
-		if (seen.w <= view.Row.Screen.w) continue;
-		vec2 at = vec2(seen.x, -seen.y) / seen.w * 0.5 + 0.5, edge = min(at, 1.0 - at);
-		float shows = smoothstep(0.0, 0.02, min(edge.x, edge.y));
-		if (shows <= 0.0 || textureLod(groundDepth, at, 0.0).r < AxialDepth(lamp.xyz) - HOUSING) continue;
-		vec3 way = lamp.xyz - inWorld;
-		float squared = dot(way, way);
-		sent += view.Row.LampColour[index].rgb * SunGlitter(normal, eye, way / sqrt(squared), lit, roughness) * shows /
-				(1.0 + squared);
-	}
-	return sent;
 }
 
 void main() {

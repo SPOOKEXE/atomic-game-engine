@@ -274,6 +274,36 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 		CHECK(wet > size_t{WIDTH} * 24);
 		CHECK(other < wet / 64);
 	}
+	SECTION("a lamp past a doorway glints on the water before it") {
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {3.0f, 1.9f, 0.01f};
+		pair.Depth = pair.Softness = 0.01f;
+		SceneLight lamp;
+		lamp.Position = {200, 3, -46};
+		lamp.Range = 60;
+		lamp.Colour = {60, 40, 15};
+		// What the lamp adds to the red of the water, which the sky mirrors none of.
+		const auto adds = [&](const std::string &name) {
+			view.Lights = {};
+			const Shown dark = show(rows, {200, 0, -22}, name + "-dark");
+			view.Lights = {&lamp, 1};
+			const Shown lit = show(rows, {200, 0, -22}, name + "-lit");
+			double added = 0;
+			for (size_t at = 0; at < lit.Picture.Mask.size(); ++at)
+				if (lit.Picture.Mask[at] != 0 && dark.Picture.Mask[at] != 0)
+					added += std::max(lit.Picture.Colours[at].x - dark.Picture.Colours[at].x, 0.0);
+			return added;
+		};
+		view.Lighting.Wormholes[0] = pair;
+		const double through = adds("lamp");
+		view.Lighting.WormholeCount = 0;
+		view.CameraFrame.Position.X += 200;
+		const double there = adds("lamp-there");
+		INFO("the lamp adds " << through << " through the doorway and " << there << " there");
+		CHECK(there > 5000);
+		CHECK(through > there * 0.7);
+		CHECK(through < there * 1.4);
+	}
 	SECTION("a doorway into deep water shows its surface from below") {
 		pair.Shape = scene::WormholeShape::Box;
 		pair.Size = {3.0f, 1.9f, 0.01f};

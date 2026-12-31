@@ -368,6 +368,18 @@ namespace engine::render {
 			return {pixel * 2.0f / (1.4f * glm::length(up)), 0.0f};
 		}
 
+		// The lamps that glint on the water of a view.
+		void PlaceLamps(WaterViewRow &view, const LightUniforms &lights) {
+			// A spot light shows its lamp to few places, and seldom to the water before the eye.
+			size_t lamps = 0;
+			for (size_t row = 0; row < static_cast<size_t>(lights.Count.x) && lamps < MAX_WATER_LAMPS;
+				 ++row) {
+				if (lights.Direction[row].w > -1.0f) continue;
+				view.LampPlace[lamps] = {glm::vec3{lights.Position[row]}, 1.0f};
+				view.LampColour[lamps++] = lights.Colour[row];
+			}
+		}
+
 		WaterViewRow ViewRow(
 			const PbrUniforms &uniforms,
 			const LightUniforms &lights,
@@ -390,14 +402,7 @@ namespace engine::render {
 			view.Fog = uniforms.Fog;
 			view.Wind = {0.0f, 0.0f, static_cast<float>(set.WakeCount), 0.0f};
 			if (terrain != nullptr) view.Paint = terrain->RiverSwitch();
-			// A spot light shows its lamp to few places, and seldom to the water before the eye.
-			size_t lamps = 0;
-			for (size_t row = 0; row < static_cast<size_t>(lights.Count.x) && lamps < MAX_WATER_LAMPS;
-				 ++row) {
-				if (lights.Direction[row].w > -1.0f) continue;
-				view.LampPlace[lamps] = {glm::vec3{lights.Position[row]}, 1.0f};
-				view.LampColour[lamps++] = lights.Colour[row];
-			}
+			PlaceLamps(view, lights);
 			return view;
 		}
 
@@ -2076,6 +2081,7 @@ namespace engine::render {
 				viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]
 			};
 			view.Screen = {0.0f, 0.0f, Prepared.Uniforms.Planes.y, Prepared.Uniforms.Planes.x};
+			PlaceLamps(view, Prepared.SceneLights);
 			stood[0].texture = before->Colour;
 			stood[1] = {before->Depth, State->Textures.PixelSampler()};
 		}
