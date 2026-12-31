@@ -299,6 +299,123 @@ namespace engine::render {
 		return toWorld;
 	}
 
+	std::array<glm::vec3, 2> CubeStands(const CubeStandRequest &request) {
+		// Of the lens radius, how far off an eye no longer moves the cubes.
+		constexpr float LEAVES = 2.0f;
+		// How much a line counts that the view does not have, by one that it has. They keep the
+		// place from jumping where the view begins to see out of a side.
+		constexpr double UNSEEN = 0.01;
+		// Of the lens radius, how far a line passes that counts half. Those that wind round the
+		// throat leave anywhere.
+		constexpr double STRAY = 0.1;
+		// How hard the middle pulls, by all the lines.
+		constexpr double MIDDLE = 0.01;
+		constexpr int ACROSS = 9, UP = 5;
+
+		std::array<glm::vec3, 2> stands{glm::vec3(0.0f), glm::vec3(0.0f)};
+		const scene::WormholeState &pair = *request.Pair;
+		const wormhole::LensTable &table = *request.Table;
+		const core::Vector3 &eye = request.Camera.Position;
+		const auto lens = float(table.LensRadius);
+		const float toA = (eye - pair.FrameA.Position).Magnitude();
+		const float toB = (eye - pair.FrameB.Position).Magnitude();
+		const bool throat = request.Throat != nullptr;
+		const bool sideB = throat ? request.Throat->EntrySide == 1 : toB < toA;
+		const float weight = throat ? 1.0f : 1.0f - glm::smoothstep(1.0f, LEAVES, std::min(toA, toB) / lens);
+		if (!(weight > 0.0f)) return stands;
+
+		const glm::dmat4 toChart(
+			WorldToChart(sideB ? pair.FrameB : pair.FrameA, sideB, wormhole::ShapeKind::Sphere)
+		);
+		const wormhole::Double3 turned = wormhole::ChartReflection(wormhole::ShapeKind::Sphere);
+		const glm::dvec3 reflection(turned.X, turned.Y, turned.Z);
+		const glm::dvec4 origin = toChart * glm::dvec4(eye.X, eye.Y, eye.Z, 1.0);
+		struct Line {
+			glm::dvec3 Point, Way;
+			double Weight;
+			bool OfB;
+		};
+		std::array<Line, ACROSS * UP + 27> lines;
+		size_t count = 0;
+		const auto follow = [&](const glm::dvec3 &ray, double counts) {
+			const glm::dvec3 way = glm::normalize(glm::dmat3(toChart) * ray);
+			wormhole::MarchExit exit;
+			if (throat) {
+				const float *const at = request.Throat->Position, *const axes = request.Throat->Axes;
+				std::array<double, 4> heading{};
+				for (int row = 0; row < 4; ++row)
+					for (int axis = 0; axis < 3; ++axis)
+						heading[row] += double(axes[4 * axis + row]) * way[axis];
+				exit = wormhole::LookupLensFrom(
+					table, {{at[0], at[1], at[2], at[3]}, {heading[0], heading[1], heading[2], heading[3]}}
+				);
+			} else {
+				exit = wormhole::LookupLens(
+					table,
+					{sideB ? wormhole::MouthSide::B : wormhole::MouthSide::A,
+					 {origin.x, origin.y, origin.z},
+					 {way.x, way.y, way.z}}
+				);
+			}
+			if (exit.Lost) return;
+			const bool ofB = exit.Side == wormhole::MouthSide::B;
+			const glm::dvec3 axes = ofB ? reflection : glm::dvec3(1.0);
+			lines[count++] = {
+				axes * glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z),
+				axes * glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z),
+				counts,
+				ofB
+			};
+		};
+		const glm::dmat3 camera(glm::mat3_cast(request.Camera.Rotation()));
+		for (int row = 0; row < UP; ++row)
+			for (int column = 0; column < ACROSS; ++column)
+				follow(
+					camera * glm::dvec3(
+								 (2.0 * column / (ACROSS - 1) - 1.0) * request.Half.x,
+								 (2.0 * row / (UP - 1) - 1.0) * request.Half.y,
+								 -1.0
+							 ),
+					1.0
+				);
+		for (int x = -1; x <= 1; ++x)
+			for (int y = -1; y <= 1; ++y)
+				for (int z = -1; z <= 1; ++z)
+					if (x != 0 || y != 0 || z != 0) follow(glm::dvec3(x, y, z), UNSEEN);
+
+		for (size_t side = 0; side < stands.size(); ++side) {
+			glm::dvec3 stand(0.0);
+			if (!throat && side == size_t(sideB)) {
+				// The world an eye stands in it sees straight, but for a rim of it in the ball.
+				stand = (sideB ? reflection : glm::dvec3(1.0)) * glm::dvec3(origin);
+				const double away = glm::length(stand);
+				stands[side] = weight * glm::vec3(away > lens ? stand * (lens / away) : stand);
+				continue;
+			}
+			// The second and third time without the strays of the one before.
+			for (int turn = 0; turn < 3; ++turn) {
+				glm::dmat3 left(0.0);
+				glm::dvec3 right(0.0);
+				double whole = 0.0;
+				for (const Line &line : std::span(lines).first(count)) {
+					if (line.OfB != (side == 1)) continue;
+					const glm::dmat3 across = glm::dmat3(1.0) - glm::outerProduct(line.Way, line.Way);
+					const double off = glm::length(across * (line.Point - stand)) / (STRAY * lens);
+					const double counts = turn == 0 ? line.Weight : line.Weight / (1.0 + off * off);
+					left += counts * across;
+					right += counts * (across * line.Point);
+					whole += counts;
+				}
+				if (!(whole > 0.0)) break;
+				stand = glm::inverse(left + glm::dmat3(MIDDLE * whole)) * right;
+			}
+			const double out = glm::length(stand);
+			if (out > lens) stand *= lens / out;
+			stands[side] = weight * glm::vec3(stand);
+		}
+		return stands;
+	}
+
 	void FillShapeUniforms(
 		WormholeUniforms &uniforms, const wormhole::WormholeShape &shape, double lensRadius, bool sideB
 	) {

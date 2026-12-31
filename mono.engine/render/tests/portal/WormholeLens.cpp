@@ -527,3 +527,83 @@ TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wor
 	std::vector<uint8_t> round;
 	CHECK(MarkDoorwayBodies(rows, order, slots, sphere, 1, round) == 0);
 }
+
+TEST_CASE("the cubes of a ball are seen from where the view's rays leave it", "[render][wormhole]") {
+	const wormhole::WormholeShape shape{
+		.Kind = wormhole::ShapeKind::Sphere, .Size = {2.0, 2.0, 2.0}, .Depth = 0.5, .Softness = 0.5
+	};
+	const double lens = wormhole::DefaultLensRadius(shape);
+	const auto table = wormhole::BakeLensTable(shape, lens, 128, 128);
+	REQUIRE(table);
+	scene::WormholeState pair;
+	pair.Shape = scene::WormholeShape::Sphere;
+	pair.FrameA = core::CFrame({10.0f, 2.0f, -4.0f});
+	pair.FrameB = core::CFrame(
+		core::Vector3{-90.0f, 3.0f, 7.0f}, glm::angleAxis(0.6f, glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f)))
+	);
+	const auto standsAt = [&](const core::CFrame &camera) {
+		return CubeStands({.Pair = &pair, .Table = &*table, .Camera = camera, .Half = {0.9f, 0.5f}});
+	};
+	const float edge = float(lens);
+	for (const size_t side : {size_t(0), size_t(1)}) {
+		CAPTURE(side);
+		const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
+		// A camera looks along its -Z: these look at the middle from the mouth's +Z.
+		const auto before = [&](float away) { return mouth * core::CFrame({0.2f, 0.1f, away}); };
+		CHECK(standsAt(before(edge * 3.0f)) == std::array<glm::vec3, 2>{});
+
+		// The lines a view has on the other side pass far nearer to its place than to the middle.
+		const float close = edge * 0.95f;
+		const core::CFrame camera = before(close);
+		const auto stands = standsAt(camera);
+		const glm::mat4 toChart = WorldToChart(mouth, side == 1, shape.Kind);
+		const auto turned = wormhole::ChartReflection(shape.Kind);
+		const glm::dvec3 reflection(turned.X, turned.Y, turned.Z);
+		double fromStand = 0.0, fromMiddle = 0.0;
+		size_t through = 0;
+		for (int column = -4; column <= 4; ++column) {
+			const glm::vec4 origin =
+				toChart * glm::vec4(camera.Position.X, camera.Position.Y, camera.Position.Z, 1.0f);
+			const glm::vec3 way = glm::normalize(
+				glm::mat3(toChart) * glm::mat3_cast(camera.Rotation()) *
+				glm::vec3(0.1f * float(column), 0.05f, -1.0f)
+			);
+			const wormhole::MarchExit exit = wormhole::LookupLens(
+				*table,
+				{side == 1 ? wormhole::MouthSide::B : wormhole::MouthSide::A,
+				 {origin.x, origin.y, origin.z},
+				 {way.x, way.y, way.z}}
+			);
+			if (exit.Lost || (exit.Side == wormhole::MouthSide::B) == (side == 1)) continue;
+			const glm::dvec3 axes = side == 0 ? reflection : glm::dvec3(1.0);
+			const glm::dvec3 point = axes * glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z);
+			const glm::dvec3 along = axes * glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
+			fromStand += glm::length(glm::cross(point - glm::dvec3(stands[1 - side]), along));
+			fromMiddle += glm::length(glm::cross(point, along));
+			++through;
+		}
+		REQUIRE(through >= 5);
+		CAPTURE(fromStand / double(through), fromMiddle / double(through));
+		CHECK(fromStand < fromMiddle * 0.5);
+
+		// Looking away from the ball, from its edge, all is seen straight, from the eye itself.
+		const core::CFrame out =
+			mouth *
+			core::CFrame(core::Vector3{0.0f, 0.0f, close}, glm::angleAxis(3.14159f, glm::vec3(0, 1, 0)));
+		const glm::vec3 own = standsAt(out)[side];
+		CAPTURE(own.x, own.y, own.z);
+		CHECK(glm::distance(own, glm::vec3(0.0f, 0.0f, close)) < 1e-3f);
+
+		// It goes with an eye that comes nearer, and never leaps.
+		auto last = standsAt(before(edge * 3.0f));
+		for (float away = edge * 3.0f; away > edge * 0.7f; away -= 0.02f) {
+			const auto now = standsAt(before(away));
+			CAPTURE(away);
+			for (const size_t cube : {size_t(0), size_t(1)}) {
+				CHECK(glm::distance(now[cube], last[cube]) < 0.15f);
+				CHECK(glm::length(now[cube]) <= edge * 1.001f);
+			}
+			last = now;
+		}
+	}
+}

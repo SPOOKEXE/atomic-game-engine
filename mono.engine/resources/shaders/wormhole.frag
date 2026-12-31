@@ -123,7 +123,7 @@ vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 	return textureLod(strip, CubeStripUv(direction, vec2(textureSize(strip, 0)), along), 0.0);
 }
 
-// Distance from the mouth centre to what a cube saw toward `direction`,
+// Distance from where a cube was seen from to what it saw toward `direction`,
 // from its hardware depth between CUBE_NEAR and the far plane, `Parallax.zw`.
 float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	float along;
@@ -138,7 +138,7 @@ float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	return viewDistance / max(along, 1e-3);
 }
 
-// How much farther the cube saw toward `point` (cube axes) than the point
+// How much farther the cube saw toward `point` (cube axes, from where it was seen from) than the point
 // is: positive in front of what it saw, negative behind.
 float CubeGap(bool own, vec3 point) {
 	float distanceToPoint = length(point);
@@ -465,7 +465,8 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 from, out vec3 way, 
 	float drawn = pass.Mode.y;
 	vec3 local = side > 0.0 ? vec3(direction.xy * pass.Texel.z, -direction.z) : direction;
 	bool own = side * drawn > 0.0;
-	// Parallax: a cube is exact only for what is far from the mouth. The exit
+	// Parallax: a cube is exact only for what is far from the mouth, or on lines through the
+	// place it was seen from (`CubeStands`), which `start` is measured from. The exit
 	// line keeps the entry ray's angular momentum about the centre (`axial`
 	// in the exit cube's axes: the drawn mouth's chart, put back through
 	// mouth B's reflection when B is drawn). A ball's surface keeps it in the
@@ -489,7 +490,9 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 from, out vec3 way, 
 		bool reflected = sphere || inThroat ? side > 0.0 : drawn > 0.0;
 		vec3 axial = reflected ? vec3(-momentum.xy * pass.Texel.z, momentum.z) : momentum;
 		vec3 line = local;
-		vec3 start = cross(line, axial);
+		vec3 stand = own ? pass.OwnStand.xyz : pass.OtherStand.xyz;
+		vec3 start = cross(line, axial) - stand;
+		start -= line * dot(start, line);
 		float seen = own ? CubeStripDistance(ownDepth, line) : CubeStripDistance(otherDepth, line);
 		bool eyeInside = inThroat ||
 			length((pass.WorldToMouth * vec4(pass.Eye.xyz, 1.0)).xyz) < lens;
@@ -498,7 +501,7 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 from, out vec3 way, 
 		float discriminant = seen * seen - dot(start, start);
 		mat4 toWorld = own ? pass.OwnToWorld : pass.OtherToWorld;
 		if (toWorld[3].w > 0.5) {
-			from = (toWorld * vec4(start, 1.0)).xyz;
+			from = (toWorld * vec4(start + stand, 1.0)).xyz;
 			way = normalize(mat3(toWorld) * line);
 			along = sqrt(max(discriminant, 0.0));
 			found = 1.0;

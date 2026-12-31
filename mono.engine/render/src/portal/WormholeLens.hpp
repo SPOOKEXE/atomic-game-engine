@@ -247,6 +247,10 @@ namespace engine::render {
 		glm::vec4 Lens{0.0f};
 		// Picture 4: the fog's colour.
 		glm::vec4 TracedFog{0.0f};
+		// xyz: where the drawn and the other mouth's cubes were seen from, in their mouths' axes
+		// (`CubeStands`).
+		glm::vec4 OwnStand{0.0f};
+		glm::vec4 OtherStand{0.0f};
 	};
 
 	// Light the far world lets through a mouth onto nearby geometry: the gain
@@ -296,6 +300,23 @@ namespace engine::render {
 	// mouth in another world has w 0 in its last column: what its cube saw is
 	// not in this world, so the lens never looks for it in the view's frame.
 	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side);
+
+	// Who looks through a ball, for `CubeStands`.
+	struct CubeStandRequest {
+		const scene::WormholeState *Pair = nullptr;
+		const wormhole::LensTable *Table = nullptr;
+		core::CFrame Camera;
+		// The tangents of half the view's angles across and up.
+		glm::vec2 Half{1.0f};
+		// An eye in the throat of this pair, else null.
+		const scene::WormholeEyeState *Throat = nullptr;
+	};
+
+	// Where to see the cubes of mouth A and mouth B of a ball from, in the axes of each mouth: where
+	// the lines come nearest to one another on which the view's rays leave there. A cube seen from
+	// beside those lines has never seen what stands behind a trunk, and the lens then shows trees in
+	// pieces. On the eye's own side it is the eye, and far from both mouths it is their middles.
+	std::array<glm::vec3, 2> CubeStands(const CubeStandRequest &request);
 
 	// Fills the shape and march members of `uniforms` for one mouth.
 	void FillShapeUniforms(
