@@ -62,8 +62,10 @@ namespace {
 			}
 			REQUIRE(store.Has<Component>(part));
 			const auto added = collect();
-			CHECK(added.Full);
-			CHECK_FALSE(added.Pose);
+			// Whether the one that joined is drawn is asked of the journal later on.
+			constexpr bool named = Descriptor::Change == ChangePolicy::ChangedRows;
+			CHECK(added.Full == !named);
+			CHECK(added.Joined == named);
 			checkEpoch();
 			store.ClearChanges();
 			const auto steadyAfterAdd = collect();
@@ -94,8 +96,8 @@ namespace {
 			}
 			CHECK_FALSE(store.Has<Component>(part));
 			const auto removed = collect();
-			CHECK(removed.Full);
-			CHECK_FALSE(removed.Pose);
+			CHECK(removed.Full == !named);
+			CHECK(removed.Joined == named);
 			checkEpoch();
 			store.ClearChanges();
 			const auto steadyAfterRemove = collect();

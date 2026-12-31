@@ -276,6 +276,51 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE(
+	"things that are not drawn come and go without a list made again", "[render][presentation][draw-list]"
+) {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	constexpr size_t PARTS = 500;
+	World world("draw-list-joins", PARTS);
+	render::DrawList &list = world.Collect(1.0f);
+	const auto made = [&] {
+		const uint64_t before = list.RowsMade;
+		world.Collect(1.0f);
+		return list.RowsMade - before;
+	};
+	CHECK(made() == 0);
+	// A part that stands nowhere in the world, with a row written in the same tick, whether
+	// or not the tick cleared its marks before the picture.
+	for (const bool cleared : {false, true}) {
+		const uint64_t revision = list.RowsRevision;
+		const ecs::Entity loose = scene::MakePart(world.Store, scene::PartDesc{});
+		REQUIRE(loose != ecs::NULL_ENTITY);
+		world.Store.Set(loose, scene::RenderEffects{});
+		CHECK(made() == 0);
+		CHECK(list.RowsRevision == revision);
+		world.Store.DestroyInstance(loose);
+		world.Write<scene::Visual>(3, [&](scene::Visual &visual) { visual.Tint.R = cleared ? 0.5f : 0.25f; });
+		if (cleared) world.Store.ClearChanges();
+		CHECK(made() == 1);
+		CHECK(list.Written.Tells(list.RowsRevision));
+		world.Store.ClearChanges();
+		CHECK(made() == 0);
+	}
+
+	// A drawn thing that gains or loses such a component still has all rows made again.
+	world.Store.Set(world.Parts[9], scene::RenderEffects{});
+	CHECK(made() == PARTS);
+	world.Store.Remove<scene::RenderEffects>(world.Parts[9]);
+	CHECK(made() == PARTS);
+	// So does one drawn thing that leaves in the tick in which another comes.
+	world.Store.DestroyInstance(world.Parts[4]);
+	const ecs::Entity other = scene::MakePart(world.Store, scene::PartDesc{});
+	REQUIRE(world.Store.SetParent(other, world.Workspace));
+	CHECK(made() == PARTS);
+	CHECK(std::ranges::count(list.Instances, other.Id, &scene::DrawInstance::Source) == 1);
+}
+
 TEST_CASE("many rows take what their ancestors say of distance", "[render][presentation][draw-list]") {
 	scene::RegisterSceneClasses();
 	render::RegisterPresentationComponents();

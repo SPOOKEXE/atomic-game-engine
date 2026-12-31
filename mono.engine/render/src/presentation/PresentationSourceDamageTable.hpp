@@ -56,9 +56,14 @@ namespace engine::render {
 				}
 
 				if (membership != seen.Membership) {
-					seen = DrawList::SourceRevision{writes, membership};
-					damage.Full = true;
-					return;
+					seen.Membership = membership;
+					if constexpr (Policy == ChangePolicy::ChangedRows) {
+						damage.Joined = true;
+					} else {
+						seen.Writes = writes;
+						damage.Full = true;
+						return;
+					}
 				}
 				if constexpr (Class == DamageClass::Rows) {
 					if (writes == seen.Writes) return;
@@ -81,7 +86,7 @@ namespace engine::render {
 						changed = store.ComponentClearedChangeVersion<Component>() > seen.Writes;
 						seen.Writes = writes;
 						// One that is drawn is enough. A row that lost the component since
-						// changed its membership, which is answered above.
+						// changed its membership, which is told above.
 						changed =
 							changed || std::ranges::any_of(store.ChangedEntitiesOf<Component>(), relevant);
 					} else {

@@ -24,6 +24,9 @@ namespace engine::render {
 		bool RowsWritten = false;
 		bool RowsCleared = false;
 		//@}
+		// Whether anything gained or lost a component that rows are made from. It may be
+		// a thing that is not drawn, which `CollectPresentationSourceDamage` finds out.
+		bool Joined = false;
 		// The drawables whose own look was written.
 		std::vector<ecs::Entity> Rows{};
 	};

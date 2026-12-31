@@ -2,6 +2,7 @@
 
 #include "presentation/PresentationSourceDamageTable.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -61,21 +62,36 @@ namespace engine::render {
 			if (changed) drawList.RowsRevision = NextDrawRowsRevision();
 		}
 
+		// The components of the sources that `wanted` accepts.
+		std::vector<ecs::ComponentId> SourcesOf(auto wanted) {
+			std::vector<ecs::ComponentId> found;
+			const auto add = [&]<class Source>(const Source &) {
+				if (wanted(Source::Damage, Source::Change))
+					found.push_back(ecs::Components::Of<typename Source::ComponentType>());
+			};
+			std::apply(
+				[&](const auto &...source) { (add(source), ...); },
+				presentation_source_damage_detail::SOURCE_TABLE
+			);
+			return found;
+		}
+
 		// The components whose writes make single rows again, for the journal that
 		// keeps the writes a tick clears before a picture is made.
 		std::span<const ecs::ComponentId> RowSources() {
-			static const std::vector<ecs::ComponentId> ids = [] {
-				std::vector<ecs::ComponentId> found;
-				const auto add = [&found]<class Source>(const Source &) {
-					if constexpr (Source::Damage == presentation_source_damage_detail::DamageClass::Rows)
-						found.push_back(ecs::Components::Of<typename Source::ComponentType>());
-				};
-				std::apply(
-					[&](const auto &...source) { (add(source), ...); },
-					presentation_source_damage_detail::SOURCE_TABLE
-				);
-				return found;
-			}();
+			using namespace presentation_source_damage_detail;
+			static const std::vector<ecs::ComponentId> ids =
+				SourcesOf([](DamageClass damage, ChangePolicy) { return damage == DamageClass::Rows; });
+			return ids;
+		}
+
+		// The components whose coming and going matters on drawn things alone, for the
+		// journal that names the things.
+		std::span<const ecs::ComponentId> JoinedSources() {
+			using namespace presentation_source_damage_detail;
+			static const std::vector<ecs::ComponentId> ids = SourcesOf([](DamageClass, ChangePolicy change) {
+				return change == ChangePolicy::ChangedRows;
+			});
 			return ids;
 		}
 	}
@@ -98,6 +114,21 @@ namespace engine::render {
 			[&](const auto &...source) { (source.Collect(store, drawList, drawable, damage), ...); },
 			presentation_source_damage_detail::SOURCE_TABLE
 		);
+		// A script that makes sounds, marks or empty holders joins things to these components
+		// all the time, and no row comes of it. Taken on a rebuild as well, so that what was
+		// seen does not pile up.
+		if (damage.Full || damage.Joined) {
+			static const core::Name READER("render.DrawJoins");
+			std::vector<ecs::Entity> joined;
+			const bool complete = ecs::TakeMembership(store, READER, JoinedSources(), joined);
+			damage.Full |= !complete;
+			if (!damage.Full) {
+				damage.Full = std::ranges::any_of(joined, [&](ecs::Entity entity) {
+					return drawable(entity) || PresentationSource::IsWorldDrawable(store, entity);
+				});
+				ENGINE_DELTA_ROWS("render.draws.joined", joined.size(), damage.Full ? 1 : 0);
+			}
+		}
 		// Taken on a rebuild as well, which starts the journal over, and with any
 		// write, so that rows already seen do not pile up in it.
 		if (damage.Full || damage.RowsWritten) {
