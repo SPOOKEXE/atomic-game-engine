@@ -25,13 +25,28 @@ label.TextColor3 = Color3.fromRGB(255, 255, 255)
 label.TextSize = 18
 label.Parent = screen
 
-while true do
-	local here = 0
-	for _, child in workspace:GetChildren() do
-		if string.sub(child.Name, 1, 6) == "House " then
-			here += 1
-		end
+-- Each house is counted as it comes and goes. The workspace has thousands of children here, and
+-- to go through them for a line of text would hold up a frame four times a second.
+local houses: { [Instance]: true } = {}
+local here = 0
+local function Came(child: Instance)
+	if houses[child] == nil and string.sub(child.Name, 1, 6) == "House " then
+		houses[child] = true
+		here += 1
 	end
+end
+workspace.ChildAdded:Connect(Came)
+workspace.ChildRemoved:Connect(function(child: Instance)
+	if houses[child] ~= nil then
+		houses[child] = nil
+		here -= 1
+	end
+end)
+for _, child in workspace:GetChildren() do
+	Came(child)
+end
+
+while true do
 	local root = if player.Character ~= nil then player.Character:FindFirstChild("HumanoidRootPart") else nil
 	local cell = if root ~= nil then streaming:GetCellName((root :: BasePart).Position) else nil
 	local below = if workspace:FindFirstChild("Dungeon floor") ~= nil then "here" else "not here"
