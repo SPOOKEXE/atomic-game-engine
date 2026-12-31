@@ -11,18 +11,29 @@ fox, a sleek rabbit, a head of hair and a hedge.
 ## Put a coat on a part
 
 ```lua
-local coat = Instance.new("Material")
-coat.Shader = "engine.Fur"
-coat.Parent = game:GetService("ReplicatedStorage")
-coat:SetMaterialParameter("size", 1.1)   -- metres: about the radius of the thing
-coat:SetMaterialParameter("height", 0.1) -- how long the fur is, in sizes
-part.MaterialInstance = coat
+local coat = Instance.new("Fur")
+coat.Size = 1.1    -- metres: about the radius of the thing
+coat.Height = 0.1  -- how long the fur is, in sizes
+coat.Drawn = Enum.StrandDrawing.Curves
+coat.Comb = 2      -- how far it lies over, in heights
+coat.Parent = part
 ```
 
-- Every other length is a share of `size`, so one coat fits a mouse and a bear.
+- A `Fur` is a `Material` whose shader is `engine.Fur`. A part wears one as its child or, when many share it, by
+  `MaterialInstance`.
+- In a `Model` it coats every part of that model that wears no `Material` of its own: one coat for an animal, whose eyes and
+  claws keep theirs. The nearest model counts, and the last `Fur` in it. `Workspace` coats nothing.
+- Every key of the [strand styles](#strand-styles) below is a property with a capital: `rootWidth` is `RootWidth`. The colours
+  are `RootColor`, `MiddleColor` and `TipColor`, and `colourAt` is `ColorAt`. Studio shows them in the Properties panel and hides
+  those that `Drawn` does not use.
+- `Style` is all of them as one line of text. Only that text is saved and sent, so a plain `Material` with the shader
+  `engine.Fur` and the same text looks the same, and older worlds stay as they are.
+- Each new style is a new small texture. To move a coat in every frame, move `Size`, `Height`, `Droop` or `Wind`.
+- Every other length is a share of `Size`, so one coat fits a mouse and a bear.
 - The colour is the part's `Color` times the Material's `ColorMap`, so an image graph paints it.
-- The texture `coat` says where it grows and which way it lies: red is the share of the height, 0 bare skin; green and
-  blue are the way along the picture's u and v, where a half is upright. The leopard's and the fox's are image graphs.
+- The picture `CoatMap`, the texture `coat` of the shader, says where it grows and which way it lies: red is the share of the
+  height, 0 bare skin; green and blue are the way along the picture's u and v, where a half is upright. The leopard's and the
+  fox's are image graphs.
 - `engine.Hedge` is the same technique with leaves: hedges, ivy, clipped balls and far bushes. The stack of biomes in its
   `scatter` texture flowers on them.
 - `engine.Scatter` grows grass, leaves, flowers and mushrooms on any part from [stacks of biomes](SCATTER.md).
@@ -36,19 +47,20 @@ In Studio, Windows > Render > Strand Editor, or the button Edit strands on a Mat
   square or a star, and to set its thickness at the root, the middle and the tip. The lines are the layers that cut it.
 - The picture below follows every change. Drag to turn it, wheel to come nearer. It says how many triangles it took.
 - The sliders on the right are the tables below.
-- With a Material selected each change goes to it, and one drag is one undo. Without one, `New Material` makes it and
+- With a Material selected each change goes to it, and one drag is one undo. Without one, `New Fur` makes it and
   puts it on the selected parts.
 - `Start from` has ready coats: fur, fox, sleek, wool, long hair, moustache, stubble, spikes and grass.
 - The shape `Head` is a head with long hair, a moustache and stubble. Choose which of them the sliders change, and
-  `Insert head` puts it into the world with four Materials.
+  `Insert head` puts it into the world with four `Fur`s.
 - `Copy text` gives the style as a script sets it.
 
 ## Strand styles
 
-A style is one line of text in the Material's texture `strand`:
+A style is one line of text, the `Style` of a `Fur` and the texture `strand` of any Material with the shader:
 
 ```lua
-coat:SetMaterialTexture("strand", "strand:strands=95;tufts=14;clump=0.5;loose=1;tip=1.5,1.4,1.2;layers=40")
+coat.Style = "strand:strands=95;tufts=14;clump=0.5;loose=1;tip=1.5,1.4,1.2;layers=40"
+material:SetMaterialTexture("strand", "strand:strands=95;tufts=14;clump=0.5;loose=1;tip=1.5,1.4,1.2;layers=40")
 ```
 
 It is saved and sent like the name of a picture. A key left out keeps the value it starts at. With a style the shader

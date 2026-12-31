@@ -10,6 +10,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/StrandStyle.hpp>
 #include <engine/world/World.hpp>
@@ -24,7 +25,7 @@ namespace studio {
 	class CommandLog;
 
 	// The shader every such coat is drawn with.
-	inline constexpr const char *COAT_SHADER = "engine.Fur";
+	inline constexpr const char *COAT_SHADER = engine::scene::FUR_SHADER;
 
 	// A strand style and the numbers of the shader that go with it.
 	struct StrandCoat {
@@ -38,9 +39,6 @@ namespace studio {
 
 		bool operator==(const StrandCoat &) const = default;
 	};
-
-	// What `engine.Fur` declares.
-	const engine::scene::MaterialLayout &CoatLayout();
 
 	// The numbers of a coat as a `DrawInstance` or a `Material` holds them, over the ones
 	// that are there already.
@@ -63,10 +61,10 @@ namespace studio {
 		CommandLog &commands
 	);
 
-	// Makes a Material with `coat` and puts it on `parts`, on the same terms. `map` is what
+	// Makes a `Fur` with `coat` and puts it on `parts`, on the same terms. `map` is what
 	// its texture `coat` is, if anything.
 	//
-	// @return The Material, or null.
+	// @return The `Fur`, or null.
 	engine::ecs::Entity CreateCoat(
 		engine::ecs::Store &store,
 		engine::world::WorldId world,

@@ -34,6 +34,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/ScatterStyle.hpp>
@@ -10522,6 +10523,7 @@ int main(int argc, char **argv) {
 	(void)engine::scene::ShaderScriptClass();
 	(void)engine::scene::ShaderModuleClass();
 	(void)engine::scene::MaterialLayerClass();
+	(void)engine::scene::FurClass();
 	(void)engine::scene::MaterialGraphClass();
 	(void)engine::scene::RenderPassClass();
 	(void)engine::scene::RenderCameraClass();

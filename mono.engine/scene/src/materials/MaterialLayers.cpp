@@ -498,6 +498,10 @@ namespace engine::scene {
 					if (keyworded.contains(binding.Material.Id)) (void)parts[part.Id];
 				}
 			);
+		if (!keyworded.empty())
+			EachFurredByModel(store, [&](ecs::Entity part, ecs::Entity fur) {
+				if (keyworded.contains(fur.Id)) (void)parts[part.Id];
+			});
 		LayeredShaders *held = store.ResourceMutable<LayeredShaders>();
 		if (held == nullptr) {
 			if (parts.empty()) return;

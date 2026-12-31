@@ -197,6 +197,37 @@ DrawLine = "Draws a line between two pixel positions. `transparency` goes from 0
 DrawCircle = "Fills a circle. The centre and radius are in pixels. `transparency` goes from 0 (opaque) to 1."
 ReadImage = "Returns the RGBA8 pixels of the image."
 
+[classes.Fur]
+summary = "A material that grows fur, hair, wool or spikes, with a property for each number of its strands."
+details = """
+Put it in a part, or name it in `MaterialInstance` of many. In a `Model` it coats every part that wears no `Material` of its own. Choose what the hair is made of with `Drawn`. All but `Strands` need `Comb` above 0.
+
+`Style` holds all the strand properties as one line of text, which is what is saved and sent.
+"""
+example = '''
+local ball = Instance.new("Part")
+ball.Shape = Enum.PartType.Ball
+ball.Anchored = true
+ball.Parent = workspace
+
+local fur = Instance.new("Fur")
+fur.Size = 1
+fur.Height = 0.1
+fur.Drawn = Enum.StrandDrawing.Curves
+fur.Comb = 2
+fur.Clump = 0.5
+fur.Parent = ball
+'''
+guides = ["docs/engine/SHELLS.md"]
+
+[enums.StrandDrawing]
+summary = "What the hair of a `Fur` is made of."
+[enums.StrandDrawing.items]
+Strands = "Single strands and locks, cut by the layers."
+Streaks = "Soft lines along the way the hair lies, with no single hairs."
+Both = "Strands that stand on such lines."
+Curves = "Fine hairs in locks of eight around a curved guide."
+
 [classes.MaterialLayer]
 summary = "A layer of grime, wetness or pattern drawn over the material of its part."
 details = """

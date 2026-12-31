@@ -1335,6 +1335,9 @@ end
 declare extern type Enum_StartCorner extends EnumItem with
 end
 
+declare extern type Enum_StrandDrawing extends EnumItem with
+end
+
 declare extern type Enum_StreamingCellPolicy extends EnumItem with
 end
 
@@ -2281,6 +2284,12 @@ declare Enum: {
 		TopRight: Enum_StartCorner,
 		BottomLeft: Enum_StartCorner,
 		BottomRight: Enum_StartCorner,
+	},
+	StrandDrawing: {
+		Strands: Enum_StrandDrawing,
+		Streaks: Enum_StrandDrawing,
+		Both: Enum_StrandDrawing,
+		Curves: Enum_StrandDrawing,
 	},
 	StreamingCellPolicy: {
 		Streamed: Enum_StreamingCellPolicy,
@@ -4981,6 +4990,66 @@ declare extern type MaterialLayer extends Instance with
 	Order: number
 	read Shader: string
 	write Shader: string?
+end
+
+declare extern type Fur extends Material with
+	Accent: number
+	AccentShare: number
+	Aspect: number
+	BiomeClump: number
+	BiomeLean: number
+	BiomeLength: number
+	BiomeSize: number
+	Clump: number
+	read CoatMap: string
+	write CoatMap: string?
+	ColorAt: number
+	Comb: number
+	CombTurn: number
+	Curl: number
+	CurlTurns: number
+	Density: number
+	Drawn: Enum_StrandDrawing
+	Droop: number
+	Fill: number
+	Fins: number
+	Ground: number
+	Height: number
+	LayerCurve: number
+	Layers: number
+	Loose: number
+	Lying: boolean
+	MiddleAt: number
+	MiddleColor: Color3
+	MiddleWidth: number
+	Mixed: number
+	PatchSize: number
+	Patches: number
+	Path1: number
+	Path2: number
+	Path3: number
+	Path4: number
+	RootColor: Color3
+	RootWidth: number
+	Scatter: number
+	Shade: number
+	Shine: number
+	Size: number
+	Smooth: number
+	SmoothShare: number
+	Square: number
+	StrandTint: number
+	Strands: number
+	Stray: number
+	Style: string
+	TipColor: Color3
+	TipWidth: number
+	TuftTint: number
+	Tufts: number
+	Turn: number
+	Twist: number
+	Uneven: number
+	Wind: number
 end
 
 declare extern type MaterialGraph extends Instance with
@@ -9905,6 +9974,7 @@ type CreatableInstances = {
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
+	Fur: Fur,
 	MaterialGraph: MaterialGraph,
 	RenderPass: RenderPass,
 	RenderCamera: RenderCamera,

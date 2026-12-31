@@ -6,6 +6,7 @@
 // @tier L12 · client
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/world/World.hpp>
@@ -19,6 +20,8 @@ namespace studio {
 
 	struct StyledMaterial {
 		const char *Shader;
+		// Which class is made, `Material` or one made from it.
+		engine::ecs::ClassId Class = {};
 		// Which texture slot holds the text, 0 or 1, and what the other one has when the Material
 		// is made.
 		int Slot = 0;

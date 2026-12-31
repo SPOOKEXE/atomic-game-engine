@@ -17,8 +17,9 @@
 //
 // A part or a `ClothLattice` wears the `Material` its `MaterialInstance` names, so
 // thousands of parts share one kept in `ReplicatedStorage`. One that names none
-// wears a `Material` child, the last of several. `MaterialOf` is that rule, and
-// everything that asks what a part wears goes through it.
+// wears a `Material` child, the last of several, and one without either wears the `Fur`
+// of the Model around it, see `Fur.hpp`. `MaterialOf` is that rule, and everything that
+// asks what a part wears goes through it.
 //
 // ## The resolve pass, and what it writes
 //
@@ -52,6 +53,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -195,6 +197,10 @@ namespace engine::scene {
 			std::unordered_map<uint64_t, Wearers> ByMaterial{};
 			// How many of the parts wear something.
 			size_t Worn = 0;
+			// Every `Fur`, and one more than the count of Materials made and destroyed
+			// that the list was made at. Zero is never.
+			std::vector<ecs::Entity> Furs{};
+			uint64_t FurStamp = 0;
 			// The last write of each watched component that was read.
 			std::array<uint64_t, 5> Writes{};
 			// The answers of every part at once hang on these.
@@ -255,10 +261,15 @@ namespace engine::scene {
 	MaterialMaps ColourMapOf(const ecs::Store &store, const core::Name &material);
 
 	// The `Material` `part` wears: the one its `MaterialInstance` names, else its
-	// last `Material` child. A name that points at nothing living is no name.
+	// last `Material` child, else the last `Fur` in the nearest Model around it that has
+	// one. A name that points at nothing living is no name. The workspace is no such Model.
 	//
 	// @return The `Material` instance, or `NULL_ENTITY`.
 	ecs::Entity MaterialOf(const ecs::Store &store, ecs::Entity part);
+
+	// Every drawable that wears the `Fur` of a Model around it, each once.
+	void
+	EachFurredByModel(ecs::Store &store, const std::function<void(ecs::Entity part, ecs::Entity fur)> &body);
 
 	// The shader a `Material` draws with: its own, else its asset's.
 	//

@@ -12,7 +12,7 @@ Four systems grow things. Pick by whether each plant matters.
 | Your own meshes by the thousand, placed by hand or code | `FoliageField` with `FoliageSpecies` | 32 bytes a plant, wind, LODs, impostors. No collision. |
 | Trees, shrubs, ground cover grown from recipes by climate | `VegetationLayer` | Trunks collide, plants can be harvested. |
 | Grass, flowers, mushrooms, pebbles, scales on a part | `ScatterService` stack on an `engine.Scatter` Material | No meshes, no plant identity, drawn in layers. |
-| Fur, hair, wool, spikes, leaves on a part | Shell layers: `engine.Fur`, `engine.Hedge` | Strand style text. Sleek animals: `lying=1`, `drawn=Curves`, a `coat` picture. Shadows take the skin only. |
+| Fur, hair, wool, spikes, leaves on a part | A `Fur` in the part or in the model (shell layers), `engine.Hedge` | `Drawn` = `Enum.StrandDrawing.Curves` for animals, with `Lying` and a `CoatMap`. Shadows take the skin only. |
 
 `MaskService` is the paint that `VegetationLayer` (and your own code) reads.
 
@@ -78,9 +78,11 @@ Presets: `Lawn`, `Meadow`, `Mushroom glade`, `Leaf dome`, `Mossy stone`, `Flower
 - `Enum.ShellShape`: `Tuft`, `Ring`, `Bloom`, `Cap`, `Dome`, `Scale`, `Custom`, `Box`, `Star`, `Heart`, `Crystal`, `Hoop`.
   `Enum.ShellNoise`: `Smooth`, `Ridges`, `Cells`, `Spots`, `Everywhere`. `Enum.ShellMix`: `Inside`, `Outside`, `Joined`.
 - At most 12 biomes, 16 pieces, 8 masks (2 to 64 cells, 1 to 32 layers).
-- Coats: `engine.Fur` with `size`, `height`, `droop`, `wind`; texture `coat` (red height, green and blue lie); texture
-  `strand` = `strand:strands=95;tufts=14;layers=40` sets clumps, curl, colours and silhouette.
-  With `comb` above 0: `drawn=Curves` is fine animal hair, `Streaks` soft lines, `Both` strands on lines. `engine.Hedge` takes `scatter`.
+- Coats: `Fur` is a `Material` with a property per number: `Size`, `Height`, `Droop`, `Wind`, `CoatMap` (red height, green
+  and blue lie), `Strands`, `Tufts`, `Clump` (below 0 hairs part), `Smooth`, `Layers` and more. In a `Model` it coats all
+  parts with no `Material`. With `Comb` above 0 `Drawn` may be `Curves` (fine animal hair), `Streaks` (soft lines) or `Both`.
+  `Style` is all of it as text, `strand:strands=95;tufts=14`, which a plain `engine.Fur` Material has as texture `strand`.
+  `engine.Hedge` takes `scatter`.
   Studio: Strand Editor and Biome Editor (Windows, Render). Custom shells: `#include "engine/shell"`, `#pragma shells`.
 - Far grass on smooth terrain is `TerrainLayer` `TurfHeight`, see [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
 

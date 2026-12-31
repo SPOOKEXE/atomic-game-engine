@@ -13,6 +13,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -653,6 +654,17 @@ TEST_CASE("a moved body keeps the look of a Material that stays behind", "[scene
 	CHECK(MaterialOf(destination, third) != worn);
 	CHECK(ResolvedAppearance(destination, third).ColourMap == engine::core::Name("brick"));
 	CHECK(destination.CountMatching<MaterialRef>() == 2);
+
+	// A Fur arrives as a Fur.
+	const auto soft = crate("Soft");
+	const auto coat = source.CreateInstance(FurClass(), "Brick");
+	source.SetParent(coat, storageOf(source));
+	source.Set(soft, MaterialBinding{coat});
+	source.Set(source.FindFirstChild(soft, "Lid"), MaterialBinding{coat});
+	const auto furred = MaterialOf(destination, move(source, soft, destination));
+	CHECK(destination.IsA(furred, FurClass()));
+	CHECK(destination.CountMatching<MaterialRef>() == 3);
+	destination.DestroyInstance(furred);
 
 	// A binding to a Material that has gone crosses as none, and one held by the
 	// body itself moves with it.

@@ -529,7 +529,7 @@ namespace engine::scene {
 		// A Material the body's parts are bound to and that no part of it holds.
 		// It is the one node with no parent beside the body's own roots.
 		bool SharedMaterial(const PortalNodeCopy &node) {
-			return node.Parent.empty() && node.Class == "Material";
+			return node.Parent.empty() && ecs::Classes::IsA(FindClass(node.Class), MaterialClass());
 		}
 
 		// Where a shared Material sits decides who is shown it, so these stay behind.
@@ -867,7 +867,9 @@ namespace engine::scene {
 		Entity EqualMaterial(ecs::Store &store, Entity storage, const PortalNodeCopy &node) {
 			Entity found = NULL_ENTITY;
 			store.Each<const MaterialRef>([&](Entity entity, const MaterialRef &) {
-				if (found != NULL_ENTITY || store.InstanceNameOf(entity).Text() != node.Name) return;
+				if (found != NULL_ENTITY || store.InstanceNameOf(entity).Text() != node.Name ||
+					ecs::Classes::Describe(store.ClassOf(entity)).Name.Text() != node.Class)
+					return;
 				Entity at = store.ParentOf(entity);
 				for (; at != NULL_ENTITY && at != storage; at = store.ParentOf(at)) {
 					const auto *shown = store.Get<ecs::Replicate>(at);
@@ -995,7 +997,7 @@ namespace engine::scene {
 				body.Nodes.push_back(
 					{"material/" + std::to_string(index),
 					 "",
-					 "Material",
+					 std::string(ecs::Classes::Describe(store.ClassOf(binding->Material)).Name.Text()),
 					 std::string(store.InstanceNameOf(binding->Material).Text()),
 					 {}}
 				);

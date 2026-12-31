@@ -35,6 +35,8 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/materials/Fur.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -766,6 +768,43 @@ TEST_CASE("single-node documents expose references to surviving children", "[gam
 	CHECK(game::WriteInstanceNodeDocument(source, NULL_ENTITY, external, &identities).empty());
 	CHECK(external.empty());
 	CHECK(identities.empty());
+}
+
+TEST_CASE("a Fur is saved as the text of its style and comes back a Fur", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Store source("fur-source"), target("fur-target");
+	const auto put = [&](Entity fur, const char *name, const auto &value) {
+		REQUIRE(source.SetProperty(fur, Name(name), &value, sizeof(value)));
+	};
+	const Entity model = source.CreateInstance(engine::scene::ModelClass(), "Fox");
+	const Entity fur = source.CreateInstance(engine::scene::FurClass(), "Coat");
+	REQUIRE(source.SetParent(fur, model));
+	put(fur, "Drawn", Name("Curves"));
+	put(fur, "Layers", int32_t(14));
+	put(fur, "Height", 0.05f);
+	put(fur, "CoatMap", Name("fox-coat.atex"));
+	const std::string document = engine::game::WriteInstanceDocument(source, model);
+	CHECK(document.find("strand:drawn=Curves;layers=14") != std::string::npos);
+	CHECK(document.find("\"Layers\"") == std::string::npos);
+
+	const Entity parent = target.CreateInstance(engine::scene::ModelClass(), "Parent");
+	std::vector<Entity> roots;
+	std::vector<engine::game::InstanceDocumentIdentity> identities;
+	std::string error;
+	REQUIRE(ReadForest(target, document, parent, error, roots, identities));
+	const Entity back = target.FindFirstChild(roots.at(0), "Coat");
+	REQUIRE(target.IsA(back, engine::scene::FurClass()));
+	for (const char *const name : {"Height", "RootWidth"}) {
+		float was = 0.0f, is = 1.0f;
+		REQUIRE(source.GetProperty(fur, Name(name), &was, sizeof(was)));
+		REQUIRE(target.GetProperty(back, Name(name), &is, sizeof(is)));
+		CHECK(was == is);
+	}
+	const auto &left = *source.Get<engine::scene::MaterialRef>(fur);
+	const auto &right = *target.Get<engine::scene::MaterialRef>(back);
+	CHECK(left.MaterialTexture0 == right.MaterialTexture0);
+	CHECK(left.MaterialTexture1 == right.MaterialTexture1);
+	CHECK(right.Shader == Name("engine.Fur"));
 }
 
 TEST_CASE("instance forests retain references and sources across roots", "[game][roundtrip]") {

@@ -13,11 +13,37 @@ local FurRabbit = {}
 local TALL = 1.6
 local HOME = "demoassets/Fur/"
 
--- Fine hair in locks that lie the way the coat's picture says. docs/engine/SHELLS.md has every key.
-local STRANDS = "strand:drawn=Curves;lying=1;strands=800;tufts=230;clump=0.5;loose=0.7;comb=2.6;stray=0.42;uneven=0.7;"
-	.. "scatter=1;fill=0.12;rootWidth=1.1;middleWidth=0.95;tipWidth=0.1;middleAt=0.6;mixed=0.5;smooth=0.3;"
-	.. "biomeSize=0.18;biomeClump=0.3;biomeLength=0.25;root=0.85,0.8,0.75;middle=1,0.98,0.96;tip=1.14,1.14,1.14;"
-	.. "colourAt=0.45;shade=0.6;strandTint=1;tuftTint=0.45;shine=0.3;layers=14;fins=1;accent=0.2;accentShare=0.06"
+-- Fine hair in locks that lie the way the coat's picture says. docs/engine/SHELLS.md has every property.
+local HAIR = {
+	Drawn = Enum.StrandDrawing.Curves,
+	Lying = true,
+	Strands = 800,
+	Tufts = 230,
+	Clump = 0.5,
+	Loose = 0.7,
+	Comb = 2.6,
+	Stray = 0.42,
+	Uneven = 0.7,
+	Scatter = 1,
+	RootWidth = 1.1,
+	MiddleWidth = 0.95,
+	TipWidth = 0.1,
+	MiddleAt = 0.6,
+	Mixed = 0.5,
+	Smooth = 0.3,
+	BiomeSize = 0.18,
+	BiomeClump = 0.3,
+	BiomeLength = 0.25,
+	RootColor = Color3.new(0.85, 0.8, 0.75),
+	MiddleColor = Color3.new(1, 0.98, 0.96),
+	TipColor = Color3.new(1.14, 1.14, 1.14),
+	Shade = 0.6,
+	StrandTint = 1,
+	TuftTint = 0.45,
+	Layers = 14,
+	Accent = 0.2,
+	AccentShare = 0.06,
+}
 -- What the lengths of the coat are shares of, in metres.
 local SIZE = TALL / 2
 
@@ -128,7 +154,7 @@ function FurRabbit.Place(frame: CFrame, store: Instance): Model
 	-- The portrait sees it from its front left.
 	local home = frame * CFrame.Angles(0, math.rad(135), 0)
 
-	local function Stand(part: BasePart, name: string, size: Vector3, middle: Vector3, material: Material, colour: Color3)
+	local function Stand(part: BasePart, name: string, size: Vector3, middle: Vector3, material: Material?, colour: Color3)
 		part.Name = name
 		part.Anchored = true
 		part.Size = size * TALL
@@ -138,16 +164,22 @@ function FurRabbit.Place(frame: CFrame, store: Instance): Model
 		part.Parent = model
 	end
 
-	local coat = Dress("RabbitCoat", store, { Shader = "engine.Fur", ColorMap = `{HOME}image/rabbit.atex` })
-	coat:SetMaterialParameter("size", SIZE)
-	coat:SetMaterialParameter("height", Measures.Hair * TALL / SIZE)
-	coat:SetMaterialParameter("droop", 0.1)
-	coat:SetMaterialParameter("wind", 0)
-	coat:SetMaterialTexture("coat", `{HOME}image/rabbit-coat.atex`)
-	coat:SetMaterialTexture("strand", STRANDS)
+	-- Worn by all that the model holds and that has no material of its own, which is the skin.
+	local coat = Instance.new("Fur")
+	coat.Name = "RabbitCoat"
+	coat.ColorMap = `{HOME}image/rabbit.atex`
+	coat.CoatMap = `{HOME}image/rabbit-coat.atex`
+	coat.Size = SIZE
+	coat.Height = Measures.Hair * TALL / SIZE
+	coat.Droop = 0.1
+	coat.Wind = 0
+	for property, value in HAIR :: { [string]: any } do
+		(coat :: any)[property] = value
+	end
+	coat.Parent = model
 	local skin = Instance.new("MeshPart")
 	skin.MeshId = `{HOME}mesh/rabbit.amesh`
-	Stand(skin, "RabbitSkin", Measures.Skin.Size, Measures.Skin.Middle, coat, Color3.new(1, 1, 1))
+	Stand(skin, "RabbitSkin", Measures.Skin.Size, Measures.Skin.Middle, nil, Color3.new(1, 1, 1))
 
 	local dull = Dress("RabbitWhiskers", store, {})
 	local whiskers = Instance.new("MeshPart")

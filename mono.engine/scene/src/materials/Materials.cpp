@@ -9,6 +9,7 @@
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -65,6 +66,61 @@ namespace engine::scene {
 		return catalogue == nullptr ? MaterialMaps{} : catalogue->Find(material);
 	}
 
+	namespace {
+		// The last child of `parent` that is a `Fur`.
+		ecs::Entity FurIn(const ecs::Store &store, ecs::Entity parent) {
+			ecs::Entity found = ecs::NULL_ENTITY;
+			store.EachChild(parent, [&](ecs::Entity child) {
+				if (store.IsA(child, FurClass())) found = child;
+			});
+			return found;
+		}
+
+		// Whether a `Fur` in there is worn by what the model holds. A world's root is a
+		// Model too and coats nothing.
+		bool GivesFur(const ecs::Store &store, ecs::Entity parent) {
+			static const ecs::ClassId model = ecs::Classes::Find(core::Name("Model"));
+			static const ecs::ClassId root = ecs::Classes::Find(core::Name("WorldRoot"));
+			return parent != ecs::NULL_ENTITY && store.IsA(parent, model) && !store.IsA(parent, root);
+		}
+
+		// The list of every `Fur`, or null when it was made before one came or went.
+		const std::vector<ecs::Entity> *ListedFurs(const ecs::Store &store) {
+			const MaterialCatalogue *catalogue = store.Resource<MaterialCatalogue>();
+			return catalogue != nullptr &&
+						   catalogue->Wear.FurStamp == store.ComponentMembershipVersion<MaterialRef>() + 1
+					   ? &catalogue->Wear.Furs
+					   : nullptr;
+		}
+
+		std::vector<ecs::Entity> FindFurs(ecs::Store &store) {
+			std::vector<ecs::Entity> furs;
+			store.Each<const MaterialRef>([&](ecs::Entity entity, const MaterialRef &) {
+				if (store.IsA(entity, FurClass())) furs.push_back(entity);
+			});
+			return furs;
+		}
+
+		// The `Fur` of the nearest model around `part`. Asked of every part with no
+		// Material of its own, so the list answers where there is one: a model may hold
+		// thousands of children.
+		ecs::Entity FurAround(const ecs::Store &store, ecs::Entity part) {
+			const std::vector<ecs::Entity> *const listed = ListedFurs(store);
+			if (listed != nullptr && listed->empty()) return ecs::NULL_ENTITY;
+			for (ecs::Entity at = store.ParentOf(part); at != ecs::NULL_ENTITY; at = store.ParentOf(at)) {
+				if (!GivesFur(store, at)) continue;
+				ecs::Entity found = ecs::NULL_ENTITY;
+				size_t count = 0;
+				if (listed != nullptr)
+					for (const ecs::Entity fur : *listed)
+						if (store.ParentOf(fur) == at) found = fur, ++count;
+				if (listed == nullptr || count > 1) found = FurIn(store, at);
+				if (found != ecs::NULL_ENTITY) return found;
+			}
+			return ecs::NULL_ENTITY;
+		}
+	}
+
 	ecs::Entity MaterialOf(const ecs::Store &store, ecs::Entity part) {
 		if (const MaterialBinding *binding = store.Get<MaterialBinding>(part);
 			binding != nullptr && store.Get<MaterialRef>(binding->Material) != nullptr)
@@ -73,7 +129,23 @@ namespace engine::scene {
 		store.EachChild(part, [&](ecs::Entity child) {
 			if (store.Has<MaterialRef>(child)) found = child;
 		});
-		return found;
+		return found != ecs::NULL_ENTITY ? found : FurAround(store, part);
+	}
+
+	void
+	EachFurredByModel(ecs::Store &store, const std::function<void(ecs::Entity part, ecs::Entity fur)> &body) {
+		const std::vector<ecs::Entity> *const listed = ListedFurs(store);
+		for (const ecs::Entity fur : listed != nullptr ? *listed : FindFurs(store)) {
+			const ecs::Entity model = store.ParentOf(fur);
+			if (!GivesFur(store, model)) continue;
+			std::vector<ecs::Entity> worn;
+			store.EachDescendant(model, [&](ecs::Entity part) {
+				if (store.Has<SurfaceAppearance>(part) && MaterialOf(store, part) == fur)
+					worn.push_back(part);
+			});
+			for (const ecs::Entity part : worn)
+				body(part, fur);
+		}
 	}
 
 	core::Name MaterialShaderOf(const ecs::Store &store, ecs::Entity material) {
@@ -234,6 +306,14 @@ namespace engine::scene {
 				Wear(store, layered, part, *row, MaterialLook(store, entity));
 			});
 
+			// And those that wear the `Fur` of the model around them.
+			EachFurredByModel(store, [&](ecs::Entity part, ecs::Entity fur) {
+				const auto [held, added] = looks.try_emplace(fur.Id);
+				if (added) held->second = MaterialLook(store, fur);
+				worn++;
+				Wear(store, layered, part, *store.Get<SurfaceAppearance>(part), held->second);
+			});
+
 			// More dressed rows than parts wearing something means some stopped.
 			// The mark is on the row, so a copy of a part is found too.
 			size_t dressed = 0;
@@ -375,7 +455,24 @@ namespace engine::scene {
 				if (part != ecs::NULL_ENTITY && store.Has<SurfaceAppearance>(part))
 					Hold(index, part.Id, HeldBy(store, part));
 			});
+			EachFurredByModel(store, [&](ecs::Entity part, ecs::Entity) {
+				Hold(index, part.Id, HeldBy(store, part));
+			});
 			index.Ready = true;
+		}
+
+		// The parts whose model gives them another `Fur` than the one they wear, or none any more. A
+		// model that moves is one write, and says nothing of what it holds.
+		void AddRefurred(ecs::Store &store, const WearIndex &index, std::vector<ecs::Entity> &moved) {
+			for (const ecs::Entity fur : index.Furs)
+				if (const auto wearers = index.ByMaterial.find(fur.Id); wearers != index.ByMaterial.end())
+					for (const uint64_t part : wearers->second.Parts)
+						if (const ecs::Entity worn{part}; store.Alive(worn) && MaterialOf(store, worn) != fur)
+							moved.push_back(worn);
+			EachFurredByModel(store, [&](ecs::Entity part, ecs::Entity fur) {
+				const auto held = index.ByPart.find(part.Id);
+				if (held == index.ByPart.end() || held->second.Worn != fur.Id) moved.push_back(part);
+			});
 		}
 
 		// Resolves the parts that the entities of `moved` reach.
@@ -516,19 +613,24 @@ namespace engine::scene {
 		size_t kind = 0;
 		const auto written = [&]<class T>() {
 			const uint64_t writes = store.ComponentChangeVersion<T>();
-			if (std::exchange(index.Writes[kind++], writes) == writes) return;
+			if (std::exchange(index.Writes[kind++], writes) == writes) return false;
 			const std::span<const ecs::Entity> rows = store.ChangedEntitiesOf<T>();
 			moved.insert(moved.end(), rows.begin(), rows.end());
+			return true;
 		};
+		if (const uint64_t stamp = store.ComponentMembershipVersion<MaterialRef>() + 1;
+			std::exchange(index.FurStamp, stamp) != stamp)
+			index.Furs = FindFurs(store);
 		written.template operator()<MaterialRef>();
 		written.template operator()<MaterialBinding>();
 		written.template operator()<SurfaceAppearance>();
 		written.template operator()<ContentEffect>();
-		written.template operator()<ecs::Hierarchy>();
+		const bool placed = written.template operator()<ecs::Hierarchy>();
 		bool resolved = false;
 		if (complete && index.Ready && index.Shared == shared) {
 			ENGINE_PROFILE_CAT("resolve moved materials", engine::core::ProfileCategory::ECS);
 			ENGINE_DELTA("scene.materials.moved.resolve");
+			if (placed && !index.Furs.empty()) AddRefurred(store, index, moved);
 			resolved = ResolveMoved(store, held, moved);
 			if (resolved) held.Worn = index.Worn;
 		}

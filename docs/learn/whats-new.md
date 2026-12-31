@@ -26,7 +26,7 @@ of the site. The build makes that page from the release tags.
 | Painted surface masks | `MaskService`, `BasePart.SurfaceMaskNames`, `BasePart.MaskCellSize` | [SURFACE_MASKS.md](../engine/SURFACE_MASKS.md) |
 | Plants from recipes | `VegetationService`, `VegetationLayer`, `VegetationSpecies` | [VEGETATION.md](../engine/VEGETATION.md) |
 | Foliage fields | `FoliageField`, `FoliageSpecies` | [FOLIAGE.md](../engine/FOLIAGE.md) |
-| Fur, shells and biome stacks | `ScatterService` | [SHELLS.md](../engine/SHELLS.md), [SCATTER.md](../engine/SCATTER.md) |
+| Fur, shells and biome stacks | `Fur`, `ScatterService` | [SHELLS.md](../engine/SHELLS.md), [SCATTER.md](../engine/SCATTER.md) |
 
 ## Terrain, water and weather
 

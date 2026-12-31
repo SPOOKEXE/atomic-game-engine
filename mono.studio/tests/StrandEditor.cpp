@@ -214,7 +214,7 @@ TEST_CASE("a coat is put on a Material, read back, undone, and a head is made", 
 		MaterialRef &row = *store.GetMutable<MaterialRef>(material);
 		row = {};
 		row.Shader = Name(studio::COAT_SHADER);
-		const auto *const strands = studio::CoatLayout().Find("strands");
+		const auto *const strands = engine::scene::FurLayout().Find("strands");
 		REQUIRE(strands != nullptr);
 		row.Parameters[strands->Offset] = 42.0f;
 		row.ParameterMask = static_cast<uint16_t>(1u << strands->Offset);

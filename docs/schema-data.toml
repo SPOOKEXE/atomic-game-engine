@@ -10,9 +10,9 @@ source = "runtime registries"
 
 ["reference"."counts"]
 components = 567
-classes = 274
-properties = 5849
-enums = 156
+classes = 275
+properties = 5937
+enums = 157
 functions = 356
 
 services = 30
@@ -3563,7 +3563,7 @@ described = false
 ["components"."scene.MaterialCatalogue"]
 name = "scene.MaterialCatalogue"
 kind = "Data"
-size = 264
+size = 296
 alignment = 8
 trivial = false
 serialisable = true
@@ -20316,6 +20316,1071 @@ nullable = false
 reads = ["gui.ElementModifiers"]
 writes = ["gui.ElementModifiers"]
 enum = "LineJoinMode"
+
+["classes"."Fur"]
+name = "Fur"
+creatable = true
+inherits = "Material"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.MaterialRef"]
+property_count = 88
+
+["classes"."Fur"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."Fur"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."Fur"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."Fur"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."Fur"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."Fur"."properties"."MaterialId"]
+name = "MaterialId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Shader"]
+name = "Shader"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Keywords"]
+name = "Keywords"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."MaterialTexture0"]
+name = "MaterialTexture0"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."MaterialTexture1"]
+name = "MaterialTexture1"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Parameters"]
+name = "Parameters"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."ColorMap"]
+name = "ColorMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."NormalMap"]
+name = "NormalMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."RoughnessMap"]
+name = "RoughnessMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."MetalnessMap"]
+name = "MetalnessMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."OcclusionMap"]
+name = "OcclusionMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."HeightMap"]
+name = "HeightMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."EmissiveMap"]
+name = "EmissiveMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."PackedPbrMap"]
+name = "PackedPbrMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."PackedRoughnessChannel"]
+name = "PackedRoughnessChannel"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."PackedOcclusionChannel"]
+name = "PackedOcclusionChannel"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."PackedHeightChannel"]
+name = "PackedHeightChannel"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."PackedMetalnessChannel"]
+name = "PackedMetalnessChannel"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."SpecularFactor"]
+name = "SpecularFactor"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."TransmissionFactor"]
+name = "TransmissionFactor"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."IndexOfRefraction"]
+name = "IndexOfRefraction"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Thickness"]
+name = "Thickness"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."ScatterMap"]
+name = "ScatterMap"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Scattering"]
+name = "Scattering"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Sparkle"]
+name = "Sparkle"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."SparkleGrains"]
+name = "SparkleGrains"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Effect"]
+name = "Effect"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ContentEffect"]
+writes = ["scene.ContentEffect"]
+enum = "SurfaceEffect"
+
+["classes"."Fur"."properties"."Size"]
+name = "Size"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Height"]
+name = "Height"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Droop"]
+name = "Droop"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Wind"]
+name = "Wind"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."CoatMap"]
+name = "CoatMap"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Style"]
+name = "Style"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Drawn"]
+name = "Drawn"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+enum = "StrandDrawing"
+
+["classes"."Fur"."properties"."Ground"]
+name = "Ground"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Path1"]
+name = "Path1"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Path2"]
+name = "Path2"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Path3"]
+name = "Path3"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Path4"]
+name = "Path4"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Mixed"]
+name = "Mixed"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Aspect"]
+name = "Aspect"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Square"]
+name = "Square"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Turn"]
+name = "Turn"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Twist"]
+name = "Twist"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."RootWidth"]
+name = "RootWidth"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."MiddleWidth"]
+name = "MiddleWidth"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."TipWidth"]
+name = "TipWidth"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."MiddleAt"]
+name = "MiddleAt"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Strands"]
+name = "Strands"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Density"]
+name = "Density"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Scatter"]
+name = "Scatter"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Patches"]
+name = "Patches"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."PatchSize"]
+name = "PatchSize"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Fill"]
+name = "Fill"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Lying"]
+name = "Lying"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Comb"]
+name = "Comb"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."CombTurn"]
+name = "CombTurn"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Stray"]
+name = "Stray"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Curl"]
+name = "Curl"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."CurlTurns"]
+name = "CurlTurns"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Uneven"]
+name = "Uneven"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Tufts"]
+name = "Tufts"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Clump"]
+name = "Clump"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Loose"]
+name = "Loose"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."BiomeSize"]
+name = "BiomeSize"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."BiomeClump"]
+name = "BiomeClump"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."BiomeLength"]
+name = "BiomeLength"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."BiomeLean"]
+name = "BiomeLean"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."RootColor"]
+name = "RootColor"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."MiddleColor"]
+name = "MiddleColor"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."TipColor"]
+name = "TipColor"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."ColorAt"]
+name = "ColorAt"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Shade"]
+name = "Shade"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."StrandTint"]
+name = "StrandTint"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."TuftTint"]
+name = "TuftTint"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Shine"]
+name = "Shine"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Smooth"]
+name = "Smooth"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."SmoothShare"]
+name = "SmoothShare"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Layers"]
+name = "Layers"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."LayerCurve"]
+name = "LayerCurve"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Fins"]
+name = "Fins"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."Accent"]
+name = "Accent"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
+
+["classes"."Fur"."properties"."AccentShare"]
+name = "AccentShare"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.MaterialRef"]
+writes = ["scene.MaterialRef"]
 
 ["classes"."GodRaysEffect"]
 name = "GodRaysEffect"
@@ -85006,6 +86071,10 @@ items = ["Name", "Custom", "LayoutOrder"]
 ["enums"."StartCorner"]
 name = "StartCorner"
 items = ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]
+
+["enums"."StrandDrawing"]
+name = "StrandDrawing"
+items = ["Strands", "Streaks", "Both", "Curves"]
 
 ["enums"."StreamingCellPolicy"]
 name = "StreamingCellPolicy"

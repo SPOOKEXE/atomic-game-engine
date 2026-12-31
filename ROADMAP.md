@@ -93,7 +93,7 @@ RENDERING:
 - [x] wet surfaces: sand that waves leave shines until it is dry, and `SurfaceWetness` splashes, wipes and dries water or oil that ages on parts ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] light through things: what you see through any stack of glass, water, fog, doorways and wormholes is the mix of all of it, in drawn and in traced frames ([plan](docs/system-plans/light-through-things.md))
 - [x] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
-- [_] a `Fur` instance for a part or a whole model: every number of the coat as a typed property, a dropdown for what it is drawn as (strands, streaks, both or fine curves), in scripts and in Studio, with the old strand styles still working ([guide](docs/engine/SHELLS.md))
+- [x] a `Fur` instance for a part or a whole model: every number of the coat as a typed property, a dropdown for what it is drawn as (strands, streaks, both or fine curves), in scripts and in Studio, with the old strand styles still working ([guide](docs/engine/SHELLS.md))
 - [x] imagecomposer improvements
 - [x] luau global libraries caller improvements
 - [x] shader compilation improvements

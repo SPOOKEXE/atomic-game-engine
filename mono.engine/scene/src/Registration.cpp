@@ -102,6 +102,7 @@
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/foliage/Trample.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -4919,6 +4920,7 @@ namespace engine::scene {
 		(void)ShaderScriptClass();
 		(void)ShaderModuleClass();
 		(void)MaterialLayerClass();
+		(void)FurClass();
 		(void)MaterialGraphClass();
 		(void)RenderPassClass();
 		(void)RenderCameraClass();

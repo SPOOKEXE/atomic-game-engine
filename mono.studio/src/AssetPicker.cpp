@@ -67,6 +67,8 @@ namespace studio {
 			{"EmissiveMap", AssetKind::Texture},
 			{"PackedPbrMap", AssetKind::Texture},
 			{"ScatterMap", AssetKind::Texture},
+			// `Fur.CoatMap`.
+			{"CoatMap", AssetKind::Texture},
 
 			// `WaterBody.CausticsMap`.
 			{"CausticsMap", AssetKind::Texture},

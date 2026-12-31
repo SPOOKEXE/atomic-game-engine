@@ -68,7 +68,8 @@ namespace studio {
 		std::string label = name;
 		for (size_t suffix = 2; store.FindFirstChild(folder.Folder, label) != NULL_ENTITY; ++suffix)
 			label = name + " " + std::to_string(suffix);
-		const Entity material = store.CreateInstance(engine::scene::MaterialClass(), label);
+		const Entity material =
+			store.CreateInstance(look.Class.IsValid() ? look.Class : engine::scene::MaterialClass(), label);
 		if (material == NULL_ENTITY) return NULL_ENTITY;
 		MaterialRef row;
 		row.Shader = Name(look.Shader);

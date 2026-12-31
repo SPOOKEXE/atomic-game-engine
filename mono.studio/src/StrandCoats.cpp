@@ -5,7 +5,6 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/content/StockShaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -35,7 +34,7 @@ namespace studio {
 
 		// A number of the shader, set or by default.
 		float CoatNumber(const MaterialRef &row, std::string_view name, uint32_t part = 0) {
-			const engine::scene::MaterialParameter *const parameter = CoatLayout().Find(name);
+			const engine::scene::MaterialParameter *const parameter = engine::scene::FurLayout().Find(name);
 			if (parameter == nullptr) return 0.0f;
 			const uint32_t at = parameter->Offset + part;
 			return (row.ParameterMask >> at & 1u) != 0 ? row.Parameters[at] : parameter->Default[part];
@@ -44,6 +43,7 @@ namespace studio {
 		StyledMaterial LookOf(const StrandCoat &coat, const char *description) {
 			StyledMaterial look;
 			look.Shader = COAT_SHADER;
+			look.Class = engine::scene::FurClass();
 			look.Slot = 1;
 			look.Text = engine::scene::FormatStrandStyle(coat.Style);
 			look.Put = [coat](std::span<float, 16> values, uint16_t &mask) {
@@ -189,19 +189,13 @@ namespace studio {
 		}
 	}
 
-	const engine::scene::MaterialLayout &CoatLayout() {
-		static const engine::scene::MaterialLayout layout =
-			engine::scene::ParseMaterialLayout(engine::scene::StockSurfaceShader(COAT_SHADER).value_or(""));
-		return layout;
-	}
-
 	void PutCoatValues(const StrandCoat &coat, std::span<float, 16> values, uint16_t &mask) {
 		for (const auto &[name, value] :
 			 {std::pair{"size", coat.Size},
 			  {"height", coat.Height},
 			  {"droop", coat.Droop},
 			  {"wind", coat.Wind}})
-			if (const auto *const parameter = CoatLayout().Find(name)) {
+			if (const auto *const parameter = engine::scene::FurLayout().Find(name)) {
 				values[parameter->Offset] = value;
 				mask = static_cast<uint16_t>(mask | 1u << parameter->Offset);
 			}

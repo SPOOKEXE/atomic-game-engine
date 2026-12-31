@@ -37,8 +37,11 @@ ball.Shape = Enum.PartType.Ball
 ball.Anchored = true
 ball.Position = Vector3.new(0, 2, 0)
 ball.Parent = workspace
-local fur = coatOn("Fox", "engine.Fur", 1, 0.1, ball)
-fur:SetMaterialTexture("strand", "strand:strands=95;tufts=14;clump=0.5;layers=40")
+local fur = Instance.new("Fur")
+fur.Size, fur.Height = 1, 0.1
+fur.Drawn = Enum.StrandDrawing.Curves
+fur.Comb, fur.Clump, fur.Layers = 2, 0.5, 14
+fur.Parent = ball
 
 local here = ScatterService:GetBiomesAt(ground, Vector3.new(1, 0.5, 1))
 assert(here, "the slab wears a stack")

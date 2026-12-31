@@ -346,7 +346,7 @@ namespace studio {
 			ImGui::SetItemTooltip("Its shader becomes %s. Its maps stay", COAT_SHADER);
 			ImGui::SameLine();
 		}
-		if (ImGui::Button("New Material")) {
+		if (ImGui::Button("New Fur")) {
 			description = "New coat of strands";
 			edit = [&panel, parts, world, coat = panel.Draft](Store &store, CommandLog &commands) {
 				panel.Material = CreateCoat(store, world, "Coat", coat, parts, commands);
@@ -354,8 +354,8 @@ namespace studio {
 			};
 		}
 		ImGui::SetItemTooltip(
-			parts.empty() ? "Makes a Material with this coat"
-						  : "Makes a Material with this coat for the selected parts"
+			parts.empty() ? "Makes a Fur with this coat. In a Model it coats all that wears nothing else"
+						  : "Makes a Fur with this coat for the selected parts"
 		);
 		ImGui::SameLine();
 		if (ImGui::Button("Insert head")) {
@@ -371,7 +371,7 @@ namespace studio {
 		ImGui::SameLine();
 		if (ImGui::Button("Copy text"))
 			ImGui::SetClipboardText(engine::scene::FormatStrandStyle(panel.Draft.Style).c_str());
-		ImGui::SetItemTooltip("The style as a script sets it: material:SetMaterialTexture(\"strand\", text)");
+		ImGui::SetItemTooltip("The style as a script sets it: fur.Style = text");
 		ImGui::SameLine();
 		if (ImGui::Button("Paste")) {
 			const char *const text = ImGui::GetClipboardText();

@@ -1094,6 +1094,7 @@ declare namespace Enum {
 	interface SortOrder extends EnumItem { readonly __enum: "SortOrder"; }
 	interface SplineKind extends EnumItem { readonly __enum: "SplineKind"; }
 	interface StartCorner extends EnumItem { readonly __enum: "StartCorner"; }
+	interface StrandDrawing extends EnumItem { readonly __enum: "StrandDrawing"; }
 	interface StreamingCellPolicy extends EnumItem { readonly __enum: "StreamingCellPolicy"; }
 	interface StreamingCellSimulation extends EnumItem { readonly __enum: "StreamingCellSimulation"; }
 	interface StreamingMode extends EnumItem { readonly __enum: "StreamingMode"; }
@@ -1954,6 +1955,12 @@ declare namespace Enum {
 		readonly TopRight: StartCorner;
 		readonly BottomLeft: StartCorner;
 		readonly BottomRight: StartCorner;
+	};
+	const StrandDrawing: {
+		readonly Strands: StrandDrawing;
+		readonly Streaks: StrandDrawing;
+		readonly Both: StrandDrawing;
+		readonly Curves: StrandDrawing;
 	};
 	const StreamingCellPolicy: {
 		readonly Streamed: StreamingCellPolicy;
@@ -4603,6 +4610,65 @@ declare interface MaterialLayer extends Instance {
 	Opacity: number;
 	Order: number;
 	Shader: string;
+}
+
+declare interface Fur extends Material {
+	Accent: number;
+	AccentShare: number;
+	Aspect: number;
+	BiomeClump: number;
+	BiomeLean: number;
+	BiomeLength: number;
+	BiomeSize: number;
+	Clump: number;
+	CoatMap: string;
+	ColorAt: number;
+	Comb: number;
+	CombTurn: number;
+	Curl: number;
+	CurlTurns: number;
+	Density: number;
+	Drawn: Enum.StrandDrawing;
+	Droop: number;
+	Fill: number;
+	Fins: number;
+	Ground: number;
+	Height: number;
+	LayerCurve: number;
+	Layers: number;
+	Loose: number;
+	Lying: boolean;
+	MiddleAt: number;
+	MiddleColor: Color3;
+	MiddleWidth: number;
+	Mixed: number;
+	PatchSize: number;
+	Patches: number;
+	Path1: number;
+	Path2: number;
+	Path3: number;
+	Path4: number;
+	RootColor: Color3;
+	RootWidth: number;
+	Scatter: number;
+	Shade: number;
+	Shine: number;
+	Size: number;
+	Smooth: number;
+	SmoothShare: number;
+	Square: number;
+	StrandTint: number;
+	Strands: number;
+	Stray: number;
+	Style: string;
+	TipColor: Color3;
+	TipWidth: number;
+	TuftTint: number;
+	Tufts: number;
+	Turn: number;
+	Twist: number;
+	Uneven: number;
+	Wind: number;
 }
 
 declare interface MaterialGraph extends Instance {
@@ -9082,6 +9148,7 @@ declare const Instance: {
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
+		(className: "Fur", parent?: Instance): Fur;
 		(className: "MaterialGraph", parent?: Instance): MaterialGraph;
 		(className: "RenderPass", parent?: Instance): RenderPass;
 		(className: "RenderCamera", parent?: Instance): RenderCamera;

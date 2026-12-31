@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/StrandStyle.hpp>
@@ -87,7 +88,12 @@ TEST_CASE("the fur demo dresses all its things in coats the engine reads", "[exa
 	}
 	const engine::ecs::Entity skin = world.FindFirstChild(rabbit, "RabbitSkin");
 	REQUIRE(skin != engine::ecs::NULL_ENTITY);
-	const auto &coat = *world.Get<scene::MaterialRef>(scene::MaterialOf(world, skin));
+	// The model holds the coat, and only the skin has no Material of its own.
+	const engine::ecs::Entity fur = scene::MaterialOf(world, skin);
+	CHECK(world.IsA(fur, scene::FurClass()));
+	CHECK(world.ParentOf(fur) == rabbit);
+	CHECK(scene::MaterialOf(world, world.FindFirstChild(rabbit, "RabbitEye1")) != fur);
+	const auto &coat = *world.Get<scene::MaterialRef>(fur);
 	CHECK(coat.Shader.Text() == "engine.Fur");
 	CHECK(coat.MaterialTexture0.Text().ends_with("image/rabbit-coat.atex"));
 	scene::StrandStyle sleek;
