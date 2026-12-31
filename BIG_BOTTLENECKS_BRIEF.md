@@ -47,8 +47,8 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 ## C. Mirrors, wormholes and traced light
 
 - [x] **C1** Mirrors on the processor. The ball of StressMirrors turns in each tick, so all of its 435 or so visible mirrors are captured anew, and each capture walked every part and pane on one thread. What a mirror draws is now found ahead on all cores and gaps no longer split draws (e3d8e4fbf), slots are numbered once a frame and not three times (07cc1fa15), the overlay works out its light and camera once (533c8c387), views are collected in the order of their panes (189ccc5f2), and outlines are no longer moved into the world each frame (6e4df7240). A frame takes 93 million instructions and not 124, in the unoptimised build 706 and not 933. `capture surfaces` 8.5 to 3.6 ms by the first commit. The pictures are the same.
-- [_] **C2** Wormhole cubes: a mouth's own cube is drawn on six faces, and its ball shows 3 to 5 of them by 0.1 to 0.2 % of its pixels. Those can be drawn in turns while the partner is off screen. With them left out, Oasis takes 1.75 ms for `wormholes.cubes` and not 3.3, and 1.1 for `water-pictures` and not 2.0 (upper bound, one run before and two after).
-- [_] **C3** Pictures the water keeps: they are shaded once in each face of a cube, so C2 is the lever here too.
+- [x] **C2** Wormhole cubes: no lever that keeps the picture. A mouth's own cube has 3 to 5 faces its ball hardly shows, and drawing those in turns was tried on a flight of 600 frames past both mouths of Oasis: the sand in a ball jumps in one frame, for the lens reads a cube by where the ray meets the world and not by the direction it leaves. A count of faces that is nearly safe saves 0.6 to 1.6 % of them on the flight, and about 0.2 of 3.3 ms before a still camera (estimate). Not built.
+- [x] **C3** Pictures the water keeps are shaded once in each face of a cube, so they hung on C2: no lever found.
 - [x] **C4** Ray tracing and its denoiser: no lever found. Leaving out the sun filter where all is plain sun or shade saved 0.01 of 1.53 ms, so it was taken out. Not tried: denoising passes that overlap.
 
 ## D. Bodies
