@@ -409,3 +409,88 @@ BENCH("C++ to Luau · 10000 SetMaterialParameter calls, 48 shaders", 20) {
 		}
 	}
 }
+
+namespace {
+	// A town that a script counts four times a second: 2,900 models under the
+	// workspace, and one part that is the last of them.
+	struct Counted {
+		Store World{"bench.luau.children"};
+		std::unique_ptr<engine::script::Runtime> Script;
+
+		explicit Counted(engine::script::HostRole role, std::string_view body) {
+			Prepare();
+			(void)engine::scene::InstallServices(World);
+			engine::script::RuntimeLimits limits;
+			limits.Role = role;
+			Script = MakeLuauRuntime(World, limits);
+			Require(Script->Run(R"(
+				for index = 1, 580 do
+					for tree = 1, 4 do
+						local model = Instance.new('Model')
+						model.Name = 'Tree'
+						model.Parent = workspace
+					end
+					local house = Instance.new('Model')
+					house.Name = `House {index}`
+					house.Parent = workspace
+				end
+				local last = Instance.new('Part')
+				last.Name = 'Dungeon floor'
+				last.Parent = workspace
+			)"));
+			Require(Script->Run(body));
+		}
+
+		void Require(bool finished) const {
+			if (!finished) throw std::runtime_error(Script->LastError());
+		}
+
+		void Beat(int ticks) {
+			for (int tick = 0; tick < ticks; tick++) {
+				World.ClearChanges();
+				World.AdvanceTick(1.0f / 60.0f);
+				Require(Script->Heartbeat(1.0f / 60.0f));
+			}
+		}
+	};
+
+	constexpr std::string_view COUNT_HOUSES = R"(
+		game:GetService('RunService').Heartbeat:Connect(function()
+			local here = 0
+			for _, child in workspace:GetChildren() do
+				if string.sub(child.Name, 1, 6) == 'House ' then here += 1 end
+			end
+			if here ~= 580 then error(`{here} houses`) end
+		end)
+	)";
+	constexpr std::string_view FIND_LAST = R"(
+		game:GetService('RunService').Heartbeat:Connect(function()
+			if workspace:FindFirstChild('Dungeon floor') == nil then error('no floor') end
+		end)
+	)";
+	constexpr std::string_view FIND_FIRST = R"(
+		game:GetService('RunService').Heartbeat:Connect(function()
+			if workspace:FindFirstChild('Tree') == nil then error('no tree') end
+		end)
+	)";
+}
+
+BENCH("C++ to Luau · names of 2900 children, as a client", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), COUNT_HOUSES);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · names of 2900 children, as a server", 20) {
+	static Counted town(engine::script::HostRole{.Server = true}, COUNT_HOUSES);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · FindFirstChild, the last of 2900, as a client", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), FIND_LAST);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · FindFirstChild, the first of 2900, as a client", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), FIND_FIRST);
+	town.Beat(20);
+}

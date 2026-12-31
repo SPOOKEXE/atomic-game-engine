@@ -300,6 +300,12 @@ namespace engine::script {
 		const void *SoundServiceHandle = nullptr;
 		int InstanceMethodsRef = LUA_NOREF;
 
+		// The registry ref of the weak table that holds the userdata of each
+		// instance, and the class `PushInstance` saw last that is no Workspace.
+		int InstanceCacheRef = LUA_NOREF;
+		ecs::ClassId PlainClass;
+		uint64_t PlainClassRevision = 0;
+
 		// Instance methods by `MethodAtom`: a registry ref to each closure in
 		// that table, filled as first asked for. And per class, by atom, what
 		// `__index` and `__newindex` answer when it is a method or a property,

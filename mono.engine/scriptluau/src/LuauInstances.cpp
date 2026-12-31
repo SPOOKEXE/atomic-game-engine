@@ -90,6 +90,19 @@ namespace engine::script {
 			return workspace;
 		}
 
+		// Whether instances of a class may be the Workspace service. Asked for each
+		// child of a list, and those are mostly of one class, so the last class that
+		// is not a Workspace is remembered.
+		bool MayBeWorkspace(LuauContext &context, ecs::ClassId id) {
+			const uint64_t revision = ecs::Classes::Revision();
+			if (id == context.PlainClass && revision == context.PlainClassRevision) return false;
+			static const core::Name WORKSPACE("Workspace");
+			if (ecs::Classes::IsA(id, ecs::Classes::Find(WORKSPACE))) return true;
+			context.PlainClass = id;
+			context.PlainClassRevision = revision;
+			return false;
+		}
+
 		// Pushes the one userdata this VM holds for `entity`, making it on first use.
 		//
 		// A weak-valued registry table keyed by the entity id keeps the value
@@ -103,10 +116,10 @@ namespace engine::script {
 			}
 			// `WorkspaceOf` scans every root, so it is asked only about an
 			// instance of the Workspace class: the one that can be the service.
-			static const core::Name WORKSPACE("Workspace");
-			const Store *world = ContextOf(state).World;
+			LuauContext &context = ContextOf(state);
+			const Store *world = context.World;
 			if (entity != ecs::NULL_ENTITY && world != nullptr &&
-				world->IsA(entity, ecs::Classes::Find(WORKSPACE))) {
+				MayBeWorkspace(context, world->ClassOf(entity))) {
 				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
 				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr &&
 					entity == scene::WorkspaceOf(*world)) {
@@ -114,7 +127,7 @@ namespace engine::script {
 				}
 				lua_pop(state, 1);
 			}
-			lua_getfield(state, LUA_REGISTRYINDEX, "engine.instance.cache");
+			lua_getref(state, context.InstanceCacheRef);
 			const bool cached = lua_istable(state, -1);
 			if (cached) {
 				GetWideKey(state, -1, entity.Id);
@@ -126,7 +139,7 @@ namespace engine::script {
 			}
 			// The service comes back as its global, so a table key made from one
 			// finds the other. Asked only when no userdata is held yet.
-			const bool soundService = ContextOf(state).SoundServiceHandle != nullptr && world != nullptr &&
+			const bool soundService = context.SoundServiceHandle != nullptr && world != nullptr &&
 									  entity != ecs::NULL_ENTITY && entity == scene::SoundServiceOf(*world);
 			if (soundService) {
 				lua_getfield(state, LUA_REGISTRYINDEX, "engine.soundservice");
@@ -1069,7 +1082,8 @@ namespace engine::script {
 		lua_pushstring(state, "v");
 		lua_setfield(state, -2, "__mode");
 		lua_setmetatable(state, -2);
-		lua_setfield(state, LUA_REGISTRYINDEX, "engine.instance.cache");
+		context.InstanceCacheRef = lua_ref(state, -1);
+		lua_pop(state, 1);
 
 		// The method table, in the registry so `__index` hands back one shared
 		// closure per method rather than building one per access.
