@@ -5,6 +5,7 @@
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/Components.hpp>
@@ -519,12 +520,14 @@ namespace engine::water {
 		// The channels of a river, kept from the last compile while its points and its
 		// level stand. Null for one with nothing to draw a line through.
 		//
+		// @param own  Of `RiverChannels`. A river that is moved as a whole keeps the one it was made with.
 		// @param kept Gets what is found, for the next compile.
 		std::shared_ptr<const RiverChannels> RiversOf(
 			const ecs::Store &store,
 			ecs::Entity body,
 			std::vector<ChannelPoint> points,
 			float level,
+			uint64_t own,
 			KeptRivers &kept
 		) {
 			std::shared_ptr<const RiverChannels> rivers;
@@ -535,7 +538,9 @@ namespace engine::water {
 			}
 			if (rivers == nullptr) {
 				const RiverStretch whole{0, static_cast<uint32_t>(points.size())};
-				rivers = std::make_shared<const RiverChannels>(points, std::span(&whole, 1), level);
+				rivers = std::make_shared<const RiverChannels>(
+					points, std::span(&whole, 1), level, std::span<const float>{}, own
+				);
 				core::Metrics::Count("water.rivers_made", 1.0);
 			}
 			kept.emplace_back(body, rivers);
@@ -983,7 +988,14 @@ namespace engine::water {
 				water.RiversZero = {std::floor(first.X), std::floor(first.Y), std::floor(first.Z)};
 				for (ChannelPoint &point : points)
 					point.Position = point.Position - water.RiversZero;
-				water.Rivers = RiversOf(store, entity, std::move(points), water.Settings.Level, kept);
+				const auto metres = [](double from, float place) {
+					return static_cast<uint64_t>(std::llround(from + place));
+				};
+				const uint64_t own = core::math::noise::Mix(
+					core::math::noise::Mix(metres(origin.X, water.RiversZero.X)) ^
+					metres(origin.Z, water.RiversZero.Z)
+				);
+				water.Rivers = RiversOf(store, entity, std::move(points), water.Settings.Level, own, kept);
 				if (water.Rivers == nullptr) continue;
 				depth = water.Rivers->Deepest();
 			}

@@ -201,6 +201,26 @@ TEST_CASE("no two falls run in step", "[water][field]") {
 	// Laid out anew somewhere else, a river that knows its metres has the falls it had.
 	const std::array ways{800.0f, 804.0f, 807.0f, 809.5f, 812.5f, 817.0f};
 	CHECK(lucksOf({0.0f, 10.0f, 0.0f}, ways) == lucksOf({350.0f, 10.0f, -80.0f}, ways));
+
+	// Nor do two river bodies with one course, though the channels of each count from its own first point.
+	WaterWorld world;
+	for (const float z : {0.0f, 40.0f}) {
+		const ecs::Entity river = world.Store.CreateInstance(scene::WaterBodyClass(), "River");
+		world.Store.SetParent(river, world.Workspace);
+		world.Store.GetMutable<scene::WaterBody>(river)->Shape = scene::WaterShape::River;
+		for (const core::Vector3 place : {core::Vector3{0, 8.01f, z}, {16, 8, z}, {17, 0, z}}) {
+			const ecs::Entity point = world.Store.CreateInstance(scene::WaterPointClass(), "Point");
+			world.Store.SetParent(point, river);
+			world.Store.GetMutable<scene::Transform>(point)->Frame.Position = place;
+		}
+	}
+	const water::WaterField field = water::CompileWater(world.Store, 0.0);
+	REQUIRE(field.Bodies.size() == 2);
+	const auto luckOf = [](const water::CompiledWater &body) {
+		return body.Rivers->SectionsOf(0).back().Luck;
+	};
+	CHECK(luckOf(field.Bodies[0]) > 0.0f);
+	CHECK(std::fabs(luckOf(field.Bodies[0]) - luckOf(field.Bodies[1])) > 1.0e-3f);
 }
 
 TEST_CASE("water falls in an arc and carries its foam a little way", "[water][field]") {

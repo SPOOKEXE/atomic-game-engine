@@ -118,7 +118,7 @@ namespace engine::water {
 
 		// `ChannelSection::Luck` of a fall. In steps of a decimetre, or of a quarter of a metre along `way`,
 		// so that the last digits of a sum do not matter.
-		float LuckOf(const Vector3 &lip, const float *way) {
+		float LuckOf(const Vector3 &lip, const float *way, uint64_t own) {
 			const auto step = [](float metres, float steps) {
 				return static_cast<uint64_t>(std::llround(double(metres) * steps));
 			};
@@ -126,7 +126,7 @@ namespace engine::water {
 				way != nullptr
 					? core::math::noise::Mix(step(*way, 4.0f))
 					: core::math::noise::Mix(core::math::noise::Mix(step(lip.X, 10.0f)) ^ step(lip.Z, 10.0f));
-			return static_cast<float>(mixed >> 48) / 65536.0f;
+			return static_cast<float>(core::math::noise::Mix(mixed ^ own) >> 48) / 65536.0f;
 		}
 
 		// The four points one segment of the curve depends on, in plan. With their heights
@@ -218,9 +218,10 @@ namespace engine::water {
 		std::span<const ChannelPoint> points,
 		std::span<const RiverStretch> stretches,
 		float level,
-		std::span<const float> ways
+		std::span<const float> ways,
+		uint64_t own
 	)
-		: Told(!ways.empty()), Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
+		: Told(!ways.empty()), Own(own), Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
 		ENGINE_PROFILE_CAT("water.rivers", core::ProfileCategory::Physics);
 		ENGINE_DELTA("water.rivers.lay");
 		// Which of the kept ones each point is.
@@ -459,7 +460,7 @@ namespace engine::water {
 				section.Fallen = points[lip].Position.Y - piece.Place.Y + Rise - section.Centre.Y;
 				foot = ways[segment + 1];
 				height = points[lip].Position.Y - b.Position.Y;
-				luck = section.Luck = LuckOf(points[lip].Position, Told ? &ways[lip] : nullptr);
+				luck = section.Luck = LuckOf(points[lip].Position, Told ? &ways[lip] : nullptr, Own);
 				// Gone by the foot, where it meets the water below at its height.
 				const float whole = HeightOf(points, lip);
 				section.Dip = DipOf(points, lip, whole, Rise) * std::max(1.0f - section.Fallen / whole, 0.0f);

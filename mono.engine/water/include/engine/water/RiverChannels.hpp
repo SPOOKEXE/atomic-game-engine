@@ -158,11 +158,14 @@ namespace engine::water {
 		// @param level Metres every surface stands above its points.
 		// @param ways  `ChannelSection::Way` at each point, growing down each stretch, for a river of
 		//              which only a part is here. Empty counts from the first point of each.
+		// @param own   Tells these channels from others with the same points, whose places are from
+		//              another zero. For `ChannelSection::Luck` alone.
 		RiverChannels(
 			std::span<const ChannelPoint> points,
 			std::span<const RiverStretch> stretches,
 			float level,
-			std::span<const float> ways = {}
+			std::span<const float> ways = {},
+			uint64_t own = 0
 		);
 		~RiverChannels();
 		RiverChannels(const RiverChannels &) = delete;
@@ -241,6 +244,7 @@ namespace engine::water {
 		//@}
 		// Whether those metres were given.
 		bool Told = false;
+		uint64_t Own = 0;
 		std::vector<RiverPiece> Cut;
 		std::vector<RiverFall> Drops;
 		// One for each piece, null until it is asked for.
