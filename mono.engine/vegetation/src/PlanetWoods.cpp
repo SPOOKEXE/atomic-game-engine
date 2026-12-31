@@ -89,8 +89,9 @@ namespace engine::vegetation {
 	WoodSample PlanetWoods::At(
 		const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot, float slope, float overWater
 	) const {
-		// What nearly every tree wants of slope and water. Those of a wetland stand in its shallows.
-		constexpr NicheBand SLOPE{0.0f, 0.0f, 25.0f, 40.0f}, DRY{0.2f, 1.0f, 1.0e7f, 1.0e7f},
+		// A wood is full on steeper land than one tree wants, for many try to stand at every place. Trees of a
+		// wetland stand in its shallows.
+		constexpr NicheBand SLOPE{0.0f, 0.0f, 33.0f, 55.0f}, DRY{0.2f, 1.0f, 1.0e7f, 1.0e7f},
 			WET{-0.8f, -0.3f, 1.0e7f, 1.0e7f};
 		const float level = Suitability(SLOPE, slope);
 		WoodSample wood;

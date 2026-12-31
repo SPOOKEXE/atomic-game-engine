@@ -17,8 +17,8 @@ namespace engine::vegetation {
 	// Metres between two trees of a kind that stand one by one over the others.
 	inline constexpr float GIANT_SPACING = 12.0f;
 
-	// Where a kind of tree stands in the row that `scene::GroveShare` tells of, by the size of this number. It is
-	// the same in every season.
+	// Where a kind of tree stands in the row that `scene::GroveShare` tells of, by the size of this number.
+	// It is the same in every season.
 	uint64_t GrovePlaceOf(const SpeciesRecipe &recipe);
 
 	// How many of its `PLANT_VARIANTS` individuals each species of a body has. A far picture of one is a few

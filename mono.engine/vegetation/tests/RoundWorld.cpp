@@ -1025,6 +1025,118 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 	CHECK(byGrove < 0.75 * byMean);
 }
 
+// The far crowns of a hill end where its trees do, so the slope is held against trees that stand as well.
+TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says, and is gone from cliffs") {
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.Seed = 4;
+	planet.Temperature = 14.0f;
+	planet.HasSea = true;
+	planet.Relief = 30000.0f;
+	Ball ball(Ball::Near(), planet);
+	const GeneratedGround ground{{}, ball.Ground()};
+	const RoundCells cells(ground.Smooth->Round);
+	const PlanetSpecies species = PlanetSpeciesOf(ball.World, Ball::Near());
+	const scene::PlanetGround &land = *ground.Smooth->Round->Bodies()[0].Land;
+	const PlacementSettings settings;
+	const auto demands = DemandOf(species.Recipes, settings.Density, false);
+	PlanetWoods woods(settings.Seed);
+
+	struct Band {
+		float From, To;
+		double Points = 0.0, Under = 0.0, Told = 0.0;
+	};
+	std::array<Band, 3> bands{{{0.0f, 27.0f}, {38.0f, 46.0f}, {52.0f, 90.0f}}};
+	constexpr int SHIFT = 3, POINTS = 14, PLACES = 260;
+	int places = 0;
+	for (uint64_t draw = 0; draw < 400000 && places < PLACES; ++draw) {
+		const auto axis = [&](uint64_t which) {
+			return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
+		};
+		const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
+		const double high = land.HeightAt(way);
+		if (high < 0.3) continue;
+		const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
+		const size_t most = size_t(std::ranges::max_element(shares) - shares.begin());
+		if (BiomeWoods()[most].Stands != WoodStand::Closed || shares[most] < 0.8f) continue;
+		// Steep places are few, and only those are worth the trees.
+		constexpr double STEP = 2.0e-5;
+		double steep = 0.0;
+		for (int which = 0; which < 3; ++which) {
+			PlanetPlace beside = way;
+			beside[size_t(which)] += STEP;
+			beside = Unit(beside);
+			const double apart = std::sqrt(SquaredBetween(beside, way)) * RADIUS;
+			if (apart > 1.0) steep = std::max(steep, std::abs(land.HeightAt(beside) - high) / apart);
+		}
+		if (steep < 0.45) continue;
+		++places;
+
+		const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
+		const double side = double(cells.Side({}) >> SHIFT);
+		const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
+		RoundSoil soil(ground, cells, settings.Zero, true);
+		std::vector<PlantInstance> plants;
+		float altitude = 0.0f;
+		PlaceRoundPlants(
+			species.Recipes, species.Biomes, settings, soil, demands, key, SHIFT, plants, altitude, false
+		);
+		std::erase_if(plants, [](const PlantInstance &plant) { return plant.Layer != Stratum::Canopy; });
+		std::vector<PlanetPlace> feet;
+		for (const PlantInstance &plant : plants) {
+			feet.push_back(Unit({plant.Position.X, plant.Position.Y, plant.Position.Z}));
+			for (double &at : feet.back())
+				at *= RADIUS;
+		}
+		const auto footAt = [&](double across, double down) {
+			PlanetPlace foot = cells.WayIn(key, SHIFT, across, down);
+			for (double &at : foot)
+				at *= RADIUS;
+			return foot;
+		};
+		for (int z = 1; z < POINTS - 1; ++z)
+			for (int x = 1; x < POINTS - 1; ++x) {
+				const PlanetPlace foot = footAt((x + 0.5) / POINTS, (z + 0.5) / POINTS), here = Unit(foot),
+								  beside = footAt((x + 1.0) / POINTS, (z + 0.5) / POINTS),
+								  below = footAt((x + 0.5) / POINTS, (z + 1.0) / POINTS);
+				const double height = land.HeightAt(here);
+				const double rise = std::hypot(
+					(land.HeightAt(Unit(beside)) - height) / std::sqrt(SquaredBetween(beside, foot)),
+					(land.HeightAt(Unit(below)) - height) / std::sqrt(SquaredBetween(below, foot))
+				);
+				const float slope = static_cast<float>(std::atan(rise) * 180.0 / std::numbers::pi);
+				const auto band = std::ranges::find_if(bands, [&](const Band &one) {
+					return slope >= one.From && slope < one.To;
+				});
+				if (band == bands.end()) continue;
+				++band->Points;
+				band->Told += woods
+								  .At(scene::PlanetBiomesAt(land, here, height),
+									  foot,
+									  slope,
+									  scene::PlanetOverWaterAt(land, here, height))
+								  .Cover;
+				for (size_t index = 0; index < plants.size(); ++index) {
+					const PlantInstance &plant = plants[index];
+					const double crown =
+						CrownRadius(species.Recipes[plant.Species], plant.Variant, plant.Scale);
+					if (SquaredBetween(feet[index], foot) > crown * crown) continue;
+					++band->Under;
+					break;
+				}
+			}
+	}
+	for (const Band &band : bands) {
+		INFO(
+			band.From << " to " << band.To << " degrees: " << band.Points << " points, under crowns "
+					  << band.Under / band.Points << ", told " << band.Told / band.Points
+		);
+		CHECK(band.Points > 100.0);
+		CHECK(std::abs(band.Under - band.Told) / band.Points < 0.08);
+	}
+	CHECK(bands[0].Under / bands[0].Points > 0.5);
+	CHECK(bands[2].Under / bands[2].Points < 0.15);
+}
+
 TEST_CASE(
 	"low woody plants of a planet have the colour of their ground and stand in groups with gaps between"
 ) {

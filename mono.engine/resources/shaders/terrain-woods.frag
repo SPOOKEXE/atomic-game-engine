@@ -35,6 +35,10 @@ float GroundBend(vec3 way, vec3 normal) {
 	return max(dot(dFdx(inNormal) * steps.x + dFdy(inNormal) * steps.y, along), 0.0);
 }
 
+// Triangles tell the round of a hill only roughly. With too much of it crowns sink behind the brow and leave holes in
+// the skyline.
+const float BEND_SURE = 0.5, BEND_MOST = 0.75;
+
 void main() {
 	// What somebody painted is no wood.
 	if (inPainted > 0.02 || inShore < 0.0) discard;
@@ -43,13 +47,17 @@ void main() {
 	vec3 seen = inPlace + up * inAbove;
 	float away = length(seen);
 	vec3 way = seen / away;
-	WoodStand wood = WoodAt(inPlace, dot(normal, up), width, way, inAbove);
+	// Trees stand by the slope there is under them, and that is past the brow of a hill for who looks up at it.
+	float bend = GroundBend(way, normal), falls = max(-dot(way, normal), 0.05);
+	float ahead = min(min(inAbove / falls, falls / max(bend, 1e-5)), 100.0);
+	vec3 there = normalize(normal + normalize(way + normal * falls) * (bend * ahead));
+	WoodStand wood = WoodAt(inPlace, dot(there, up), width, way, inAbove);
 	wood.Height = min(wood.Height, inAbove / WOOD_GIANT);
 	float crowned = WoodCrowned(wood, away, -dot(way, up));
 	if (wood.Cover * crowned < 0.01 || wood.Height < 1.0) discard;
 	CoverOn(CoverTiles(inPlace).First, inPlace);
 	float pixel = away / terrainWoods.Eye.x * terrainColours.Kind.y;
-	WoodCrown crown = WoodCrownAlong(CoverMetres(inPlace), CoverTo(way), CoverTo(normal), GroundBend(way, normal), inAbove, wood, crowned, pixel);
+	WoodCrown crown = WoodCrownAlong(CoverMetres(inPlace), CoverTo(way), CoverTo(normal), min(bend * BEND_SURE, falls * falls / (BEND_MOST * inAbove)), inAbove, wood, crowned, pixel);
 	if (crown.Along < 0.0) discard;
 	// Among the last trees where it is. Past them nearer, or the swells of the ground would come before it,
 	// which it was not looked for behind. Depth goes by one over the distance.

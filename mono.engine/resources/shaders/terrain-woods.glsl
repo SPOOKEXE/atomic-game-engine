@@ -203,7 +203,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 		if (bare.x > 0.0) woodSand = bare.x * (1.0 - WoodThicket(whole * 0.125, width * 0.125));
 	}
 	float dry = sea ? smoothstep(0.2, 1.0, over) : 1.0;
-	woodRooted = roots * (sea ? mix(dry, smoothstep(WOOD_REEDS.x, WOOD_REEDS.y, over), bare.y) : 1.0);
+	woodRooted = LowRoots(level) * (sea ? mix(dry, smoothstep(WOOD_REEDS.x, WOOD_REEDS.y, over), bare.y) : 1.0);
 	roots *= dry;
 	if (stands.x < 0.004 || roots <= 0.0) return WOOD_NONE;
 	vec4 looks = WoodPage(seek, 1.0);

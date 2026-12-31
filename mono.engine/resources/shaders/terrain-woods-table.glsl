@@ -50,10 +50,15 @@ bool WoodSea(float of) {
 	return fract(of * 0.5) > 0.25;
 }
 
-// What nearly every tree wants of slope: 1 on land up to 25 degrees steep, 0 from 40 on.
+// How much of a full wood stands on a slope: 1 on land up to 33 degrees steep, 0 from 55 on. That is more than one tree
+// wants, for many try to stand at every place.
 //
 // @param level As `TerrainLevel` gives it.
 float WoodRoots(float level) {
+	return smoothstep(0.0, 1.0, (55.0 - degrees(acos(clamp(level, -1.0, 1.0)))) / 22.0);
+}
+// The same for grass and shrubs, which leave rock bare.
+float LowRoots(float level) {
 	return smoothstep(0.0, 1.0, (40.0 - degrees(acos(clamp(level, -1.0, 1.0)))) / 15.0);
 }
 
