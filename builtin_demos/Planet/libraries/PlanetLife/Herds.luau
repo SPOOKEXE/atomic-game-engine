@@ -578,7 +578,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			local air = species.Air :: any
 			local left = sqrt((x - one.X) ^ 2 + (z - one.Z) ^ 2)
 			local to = if runs then air.Height[1] else min(left * 0.35, air.Height[1])
-			one.High = max(one.High + clamp(to - one.High, -2.2 * delta, 3 * delta), 0)
+			one.High = max(one.High + clamp(to - one.High, -2.2 * delta, (if one.Gait < Rig.Walks then 1 else 3) * delta), 0)
 			if one.High > 0.3 then
 				one.Speed = max(one.Speed, air.Speed * 0.6)
 			end
@@ -614,7 +614,8 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 		local air = species.Air :: any
 		want = Rig.Flaps
 		one.Turn = (one.Turn + air.Beat * delta) % 1
-		one.Gait += clamp(want - one.Gait, -1.2 * delta, 1.2 * delta)
+		-- The wings are open before the ground is far below.
+		one.Gait += clamp(want - one.Gait, -1.2 * delta, 3 * delta)
 	elseif speed > 0.04 then
 		want = Rig.Gait(species.Speed, speed / one.Size)
 		if one.Gait < Rig.Stands then
