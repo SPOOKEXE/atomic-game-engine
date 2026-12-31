@@ -267,6 +267,14 @@ namespace client {
 		// Run for this long, then exit. Zero means run until closed.
 		double ProfileSeconds = 0.0;
 
+		// Whether such a run opens the F5 graph by itself, for the person who watches it. A run
+		// without a window has none: it would draw itself into every reading it takes, and what is
+		// written to files is recorded without it, see `RecordsSpans`. Nor has one that writes a
+		// report of times or updates, for the same reason.
+		bool OpensFrameGraph() const {
+			return ProfileSeconds > 0.0 && !Headless && BenchmarkReport.empty() && UpdatesReport.empty();
+		}
+
 		// Write a frame-graph snapshot here when the run ends. Empty writes
 		// none.
 		//
@@ -278,8 +286,8 @@ namespace client {
 		// editor's, because a second spelling for one idea is a second thing to
 		// remember.
 		//
-		// Turning it on turns the frame graph on: recording every span is real
-		// work and `--graph` is otherwise the only thing that asks for it.
+		// Turning it on records every span, which is real work, without opening
+		// the panel that `--graph` asks for.
 		std::filesystem::path ProfileSnapshot;
 
 		// Also write a snapshot every this many seconds, to `ProfileSnapshot`

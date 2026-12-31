@@ -736,11 +736,7 @@ int main(int argc, char **argv) {
 		options.ShowFrameGraph = true;
 	}
 
-	// A profiling run wants the graph collecting, or it measures nothing. One that counts
-	// updates does not, because the overlay would be among them.
-	if (options.ProfileSeconds > 0.0 && options.BenchmarkReport.empty() && options.UpdatesReport.empty()) {
-		options.ShowFrameGraph = true;
-	}
+	options.ShowFrameGraph = options.ShowFrameGraph || options.OpensFrameGraph();
 
 	const bool observeFrames = arguments.Has("frame-observation-channel");
 	const int64_t observationRun = arguments.GetInteger("frame-observation-channel", 0);

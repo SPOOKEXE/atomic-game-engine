@@ -61,6 +61,21 @@ TEST_CASE("persisted frame pacing follows configuration precedence", "[client][s
 	CHECK(client::OptionsFromFlags().TickRate == 60.0);
 }
 
+TEST_CASE("a timed run opens the frame graph only for somebody who sees it", "[client][settings]") {
+	client::Options options;
+	CHECK_FALSE(options.OpensFrameGraph());
+	options.ProfileSeconds = 5.0;
+	CHECK(options.OpensFrameGraph());
+	// Its spans are recorded for the file without the panel among them.
+	options.Headless = true;
+	options.ProfileSnapshot = "frame.txt";
+	CHECK_FALSE(options.OpensFrameGraph());
+	CHECK(options.RecordsSpans());
+	options.Headless = false;
+	options.BenchmarkReport = "report.json";
+	CHECK_FALSE(options.OpensFrameGraph());
+}
+
 TEST_CASE(
 	"client CLI documents VSync and rejects conflicting present modes before startup", "[client][settings]"
 ) {
