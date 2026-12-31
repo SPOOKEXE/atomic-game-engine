@@ -22,6 +22,7 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 - [x] **A3** The ground shader weighed layers that others cover. It goes from the top layer down now: `terrain` 2.10 to 1.42 ms in WildForest, 1.98 to 1.64 in Island (50d3098fe).
 - [x] **A5** Recording plants on the processor. The clusters of two parts that had not changed were listed anew in each frame: `build authored lod` 0.07 to 0.01 ms, unoptimised 2.1 to 0.02 (317a07157). The rest is 0.05 to 0.17 ms, no lever. `decals` was not looked at.
 - [_] **A4** `water-surface` 1.75 ms in Oasis: 1.34 without rays for reflections, 1.54 with two of four, 0.71 with one plain colour. The lever is fewer rays and costs looks.
+- [_] **A8** Oasis takes about 0.7 ms more of the card than before this round, 129 to 146 and now 116 to 131 frames a second at 2560x1440. It comes from what is drawn since, not from this round. Waves are thrown back off cliffs, which this demo has (573a2f5bc against the commit before it, timed twice): `water-pictures` 1.33 to 1.95 ms and `water-surface` 1.93 to 2.21, of which later commits took back about half. `wormholes.cubes` 1.93 to 2.3 came between 15:26 and 16:26 on 31 December, when plants and name plates came to show in the balls (guess: 37c2bb006, not proved).
 - [_] **A6** Occlusion culling of plants: 92 % of the plant triangles of Island stood behind what is drawn before them (measured ahead of A1). It is P2 of `docs/system-plans/foliage-look.md`.
 - [_] **A7** Weighing the layers of the ground still costs at most 0.9 ms in WildForest.
 
