@@ -22,9 +22,12 @@ namespace engine::deform {
 			return std::sqrt(v.MagnitudeSquared());
 		}
 
+		// The least length with a direction of its own.
+		constexpr float SHORTEST = 1e-12f;
+
 		Vector3 Normalised(const Vector3 &v) {
 			const float l = Length(v);
-			return l > 1e-12f ? v / l : Vector3(0, 1, 0);
+			return l > SHORTEST ? v / l : Vector3(0, 1, 0);
 		}
 
 		Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
@@ -273,10 +276,19 @@ namespace engine::deform {
 			const uint32_t v[3] = {Triangles[t], Triangles[t + 1], Triangles[t + 2]};
 			const Vector3 face =
 				Normalised((positions[v[1]] - positions[v[0]]).Cross(positions[v[2]] - positions[v[0]]));
+			// Each edge from its corner to the next, which the next corner sees backwards.
+			// One of no length has the same direction from both.
+			Vector3 edges[3];
+			bool turns[3];
 			for (int k = 0; k < 3; ++k) {
-				const Vector3 e1 = Normalised(positions[v[(k + 1) % 3]] - positions[v[k]]);
-				const Vector3 e2 = Normalised(positions[v[(k + 2) % 3]] - positions[v[k]]);
-				const float angle = std::acos(std::clamp(e1.Dot(e2), -1.0f, 1.0f));
+				const Vector3 edge = positions[v[(k + 1) % 3]] - positions[v[k]];
+				edges[k] = Normalised(edge);
+				turns[k] = Length(edge) > SHORTEST;
+			}
+			for (int k = 0; k < 3; ++k) {
+				const int before = (k + 2) % 3;
+				const float cosine = edges[k].Dot(edges[before]);
+				const float angle = std::acos(std::clamp(turns[before] ? -cosine : cosine, -1.0f, 1.0f));
 				vertexNormals[v[k]] = vertexNormals[v[k]] + face * angle;
 			}
 		}
@@ -441,14 +453,23 @@ namespace engine::deform {
 			return boxes::DistanceSquared(point, {PosedLow[node], PosedHigh[node]}) > clearSquared;
 		};
 
-		// Then the tree, nearer child first, pruning boxes past the best.
-		uint32_t stack[64];
+		// Then the tree, nearer child first, pruning boxes past the best. A
+		// node waits with the distance to its box, and one already past the
+		// best does not wait, as the best only comes nearer.
+		struct Waiting {
+			uint32_t Node;
+			float Squared;
+		};
+		Waiting stack[64];
 		int top = 0;
-		stack[top++] = 0;
+		const auto wait = [&](uint32_t node, float squared) {
+			if (!(squared > best.Squared)) stack[top++] = {node, squared};
+		};
+		wait(0, boxes::DistanceSquared(point, {Nodes[0].Low, Nodes[0].High}));
 		while (top > 0) {
-			const uint32_t at = stack[--top];
+			const auto [at, squared] = stack[--top];
 			const Node &node = Nodes[at];
-			if (boxes::DistanceSquared(point, {node.Low, node.High}) > best.Squared) continue;
+			if (squared > best.Squared) continue;
 			if (clear(at)) continue;
 			if (node.Count > 0) {
 				for (uint32_t k = node.First; k < node.First + node.Count; ++k)
@@ -459,11 +480,11 @@ namespace engine::deform {
 			const float dr = boxes::DistanceSquared(point, {Nodes[node.Right].Low, Nodes[node.Right].High});
 			if (top + 2 > 64) continue;
 			if (dl <= dr) {
-				stack[top++] = node.Right;
-				stack[top++] = node.First;
+				wait(node.Right, dr);
+				wait(node.First, dl);
 			} else {
-				stack[top++] = node.First;
-				stack[top++] = node.Right;
+				wait(node.First, dl);
+				wait(node.Right, dr);
 			}
 		}
 		if (!best.Any) return std::nullopt;
