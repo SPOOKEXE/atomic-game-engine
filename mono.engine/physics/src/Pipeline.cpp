@@ -348,6 +348,8 @@ namespace engine::physics {
 		store.Observe<scene::PreviousTransform>();
 		store.Observe<scene::Collider>();
 		store.Observe<scene::RigidBody>();
+		store.Observe<scene::PhysicsProperties>();
+		store.Observe<scene::Surface>();
 		store.Observe<scene::JointInstance>();
 		store.Observe<scene::WeldConstraint>();
 		// `scene::FittedShapes` places the baked shapes again from these.

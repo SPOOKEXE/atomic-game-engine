@@ -44,6 +44,8 @@ Same binary, same platform, same result. Nothing more is promised.
   bulk, a `spatial::ProxyTree` for what moved since. A static query asks both.
 - Edits come from `ecs::TakeMembership` and from changed `Transform` and
   `Collider` rows, walked only when `Store::ChangeVersion()` moved. Keep both.
+  A written `PhysicsProperties` or `Surface` edits nothing and wakes the sleepers
+  that rest on it (`ListRegripped`).
 - **Never stamp a `Transform` every tick where a body may be still.** Integrate,
   the sweep and `Publish` write through the reference a query gives.
   `Store::Set` is for a real jump (a seat, a wormhole, a teleport).

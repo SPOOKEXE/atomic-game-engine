@@ -465,6 +465,9 @@ namespace engine::physics {
 		static uint64_t &StaticChangeVersion(PhysicsWorld &world) {
 			return world.StaticChangeVersion;
 		}
+		static uint64_t &StaticSurfaceVersion(PhysicsWorld &world) {
+			return world.StaticSurfaceVersion;
+		}
 
 		// How many times the dynamic index has been rebuilt.
 		static uint64_t &DynamicRebuildCount(PhysicsWorld &world) {

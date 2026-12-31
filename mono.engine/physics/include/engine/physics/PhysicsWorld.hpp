@@ -1261,6 +1261,8 @@ namespace engine::physics {
 		// what keeps the static index from being rebuilt every tick in a store
 		// whose dirty bits nobody clears.
 		uint64_t StaticChangeVersion = 0;
+		// The writes of `PhysicsProperties` and `Surface` seen by the last static sync.
+		uint64_t StaticSurfaceVersion = 0;
 
 		uint64_t DynamicRebuildCount = 0;
 		uint64_t StaticRebuildCount = 0;

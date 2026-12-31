@@ -452,6 +452,35 @@ namespace engine::physics {
 			});
 		}
 
+		// Adds the still colliders that were given another friction, density or material to
+		// `Disturbed`: what is asleep on them may slide now, or tip. Nothing of that is in the
+		// index, so none of them is edited.
+		void ListRegripped(Editor &editor) {
+			static const core::Name reader("physics.statics.surfaces");
+			const std::array subjects{
+				ecs::Components::Of<scene::PhysicsProperties>(),
+				ecs::Components::Of<scene::Surface>(),
+			};
+			const auto list = [&](ecs::Entity entity, const auto &...) {
+				if (editor.Slots.Contains(entity.Id)) editor.Disturbed.push_back(entity);
+			};
+			static thread_local std::vector<ecs::Entity> cleared;
+			// The first look of a world has nothing to compare with.
+			if (editor.Scope.Primary &&
+				ecs::TakeMembership(
+					editor.Store, reader, subjects, cleared, subjects, ecs::Components::Of<scene::Motion>()
+				))
+				for (const ecs::Entity entity : cleared)
+					list(entity);
+			// A host that never clears its marks shows every row it ever wrote.
+			const uint64_t version = editor.Store.ComponentChangeVersion<scene::PhysicsProperties>() +
+									 editor.Store.ComponentChangeVersion<scene::Surface>();
+			if (version == std::exchange(PipelineInternals::StaticSurfaceVersion(editor.World), version))
+				return;
+			editor.Store.EachChanged<const scene::PhysicsProperties>(list);
+			editor.Store.EachChanged<const scene::Surface>(list);
+		}
+
 		// Adds the still colliders written since the last sync to `changed`.
 		//
 		// `Store::ChangeVersion` moves only for a write through `Set` to an
@@ -591,6 +620,7 @@ namespace engine::physics {
 		const std::vector<ecs::Entity> reshaped = std::exchange(PipelineInternals::Reshaped(world), {});
 
 		static thread_local std::vector<ecs::Entity> changed;
+		statics::ListRegripped(editor);
 		bool whole = !statics::TakeChanges(editor, changed) || PipelineInternals::StaticStale(world);
 		// What was taken is lost if a work limit ends this step half way, and the
 		// next one then has to look at everything.
