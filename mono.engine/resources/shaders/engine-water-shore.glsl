@@ -211,11 +211,6 @@ bool WaterOverShore(WaterShore shore, vec2 place) {
 			   (shore.Share < 1.0 && shore.Headings.y > 0 && ShoreWithin(shore, over - shore.LastShift)));
 }
 
-// Which of four headings the waves along a unit vector belong to.
-int ShoreHeading(vec2 direction) {
-	return abs(direction.x) >= abs(direction.y) ? (direction.x >= 0.0 ? 0 : 2) : (direction.y >= 0.0 ? 1 : 3);
-}
-
 // The sums over the waves at a place.
 struct ShoreSums {
 	// A quarter turn apart, of the waves and of what climbs the ground.
@@ -273,52 +268,48 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	for (int side = 0; side < (shore.Share < 1.0 ? 2 : 1); side++) {
 		float share = side == 0 ? shore.Share : 1.0 - shore.Share;
 		int headings = side == 0 ? shore.Headings.x : shore.Headings.y;
+		ShoreFields ways[4];
+		ways[0] = ShoreOpen(vec4(0.0, 0.0, 1.0, 0.0));
+		for (int heading = 0; heading < headings; heading++)
+			ways[heading] = side == 0 ? ShoreRead(WATER_SHORE_NOW, shore, place, 1 + heading)
+									  : ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + heading);
 		ShoreFields wall = ShoreOpen(vec4(0.0));
 		if (side == 0 ? shore.Walls.x : shore.Walls.y)
 			wall = side == 0 ? ShoreReadWall(WATER_SHORE_NOW, shore, place, 1 + headings)
 							 : ShoreReadWall(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + headings);
 		// Near a wall the long waves come square to it and are thrown back.
 		bool isWalled = wall.Row[2].x > 0.0;
-		// One heading after the other, so that a pixel holds the rows of one alone, and reads none
-		// that no wave goes along.
-		for (int heading = 0; heading < (headings < 4 ? 1 : 4); heading++) {
-			ShoreFields way = ShoreOpen(vec4(0.0, 0.0, 1.0, 0.0));
-			bool isRead = false;
-			for (int index = 0; index < count; index++) {
-				WaterWave wave = WATER_WAVE(index);
-				vec2 direction = wave.Shape.xy;
-				if (headings >= 4 && ShoreHeading(direction) != heading) continue;
-				if (!isRead) {
-					isRead = true;
-					if (headings > 0)
-						way = side == 0 ? ShoreRead(WATER_SHORE_NOW, shore, place, 1 + heading)
-										: ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + heading);
-				}
-				float waveNumber = wave.Shape.z;
-				// Short waves are gone before the shore.
-				float stays = exp(-2.2 * waveNumber * waveNumber);
-				vec4 rise = ShorePlus(isLong * (1.0 - stays), stays) * wave.Shape.w * share;
-				vec4 sea = ShoreTimes(rise, way.Row[2]), run = ShoreTimes(rise, way.Row[3]);
-				vec4 angle = (way.Row[0] * direction.x + way.Row[1] * direction.y) * waveNumber +
-							 vec4(waveNumber * dot(direction, rest) + wave.Motion.z + wave.Motion.y * -later,
-								 waveNumber * direction, -wave.Motion.y);
-				kept += way.Row[2] * rise.x;
-				came += rise.x;
-				if (!isWalled) {
-					ShoreAdd(sums, wave, angle, sea, run, sideways, grain);
-					continue;
-				}
-				vec4 faces = wall.Row[2] * stays, goesBy = ShorePlus(-faces, 1.0);
-				ShoreAdd(sums, wave, angle, ShoreTimes(sea, goesBy), ShoreTimes(run, goesBy), sideways, grain);
-				float square = wave.Shape.w * wave.Shape.w, gathers = shore.Gathers * square * square;
-				if (gathers <= SHORE_GATHERED_LEAST) continue;
-				vec4 there = vec4(waveNumber * dot(SHORE_FACED_LATER, rest) + wave.Motion.w + wave.Motion.y * -later,
-					waveNumber * SHORE_FACED_LATER, -wave.Motion.y);
-				vec4 comes = faces * gathers;
-				sea = ShoreTimes(sea, comes);
-				ShoreAdd(sums, wave, wall.Row[0] * waveNumber + there, sea, ShoreTimes(run, comes), sideways, grain);
-				ShoreAdd(sums, wave, wall.Row[1] * waveNumber + there, ShoreTimes(sea, wall.Row[3]), vec4(0.0), sideways, grain);
+		for (int index = 0; index < count; index++) {
+			WaterWave wave = WATER_WAVE(index);
+			vec2 direction = wave.Shape.xy;
+			float waveNumber = wave.Shape.z;
+			int heading = headings < 4 ? 0
+						  : abs(direction.x) >= abs(direction.y) ? (direction.x >= 0.0 ? 0 : 2)
+																 : (direction.y >= 0.0 ? 1 : 3);
+			ShoreFields way = ways[heading];
+			// Short waves are gone before the shore.
+			float stays = exp(-2.2 * waveNumber * waveNumber);
+			vec4 rise = ShorePlus(isLong * (1.0 - stays), stays) * wave.Shape.w * share;
+			vec4 sea = ShoreTimes(rise, way.Row[2]), run = ShoreTimes(rise, way.Row[3]);
+			vec4 angle = (way.Row[0] * direction.x + way.Row[1] * direction.y) * waveNumber +
+						 vec4(waveNumber * dot(direction, rest) + wave.Motion.z + wave.Motion.y * -later,
+							 waveNumber * direction, -wave.Motion.y);
+			kept += way.Row[2] * rise.x;
+			came += rise.x;
+			if (!isWalled) {
+				ShoreAdd(sums, wave, angle, sea, run, sideways, grain);
+				continue;
 			}
+			vec4 faces = wall.Row[2] * stays, goesBy = ShorePlus(-faces, 1.0);
+			ShoreAdd(sums, wave, angle, ShoreTimes(sea, goesBy), ShoreTimes(run, goesBy), sideways, grain);
+			float square = wave.Shape.w * wave.Shape.w, gathers = shore.Gathers * square * square;
+			if (gathers <= SHORE_GATHERED_LEAST) continue;
+			vec4 there = vec4(waveNumber * dot(SHORE_FACED_LATER, rest) + wave.Motion.w + wave.Motion.y * -later,
+				waveNumber * SHORE_FACED_LATER, -wave.Motion.y);
+			vec4 comes = faces * gathers;
+			sea = ShoreTimes(sea, comes);
+			ShoreAdd(sums, wave, wall.Row[0] * waveNumber + there, sea, ShoreTimes(run, comes), sideways, grain);
+			ShoreAdd(sums, wave, wall.Row[1] * waveNumber + there, ShoreTimes(sea, wall.Row[3]), vec4(0.0), sideways, grain);
 		}
 	}
 	vec4 seaUp = sums.SeaUp, seaAside = sums.SeaAside, runUp = sums.RunUp, runAside = sums.RunAside;

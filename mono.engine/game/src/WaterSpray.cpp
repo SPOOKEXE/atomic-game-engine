@@ -56,6 +56,7 @@ namespace engine::game {
 		constexpr float STRIKE_HALF_AT = 70.0f;
 		// Particles alive at a time for everything one machine shows, whatever sprays. The
 		// nearest sources take of it first. A wave strikes a cliff along all of it.
+		// To move them costs the card a tenth of a millisecond.
 		constexpr uint32_t MOST_PARTICLES = 8192;
 
 		// Particles are lit as if they stood in the open, and white drops under a wood would glow. A
