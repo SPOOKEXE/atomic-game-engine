@@ -168,6 +168,7 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
 - [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
+- [_] different type of game shaders; cartoon, outlines only, anime-aesthetic, toy-cartoon, cell-shaded, etc. these are built-in shaders which can be applied directly to the local camera (server and client and studio) that apply the effect on all rendering - works for wormholes/portals, foliage and all that.
 
 ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the client and in Studio Play, written in scripts at a level that no game script or plugin can reach:
 - [_] The `Engine` script level: the menu's own universe, a capability that only the host grants, and a second interface pass on top of the game's.
@@ -199,6 +200,9 @@ BETTER LIGHT ([what the videos about Nanite, Lumen and path tracing show, and wh
 - [_] Live light, the custom version of Lumen: light off other surfaces kept once for a world, with no bake, as levels of `Lighting.BouncedLight` ([plan](docs/system-plans/live-light.md)).
 - [_] Live light: fog, particles, water and glass take it, and rough reflections see beyond the screen.
 - [_] Rays: a thousand things that arrive at once cost no long frame, a guide to where light comes from, one shared filter ([plan](docs/system-plans/path-light.md), R0 to R2).
+
+BETTER_FEELS:
+- [_] better shadows in foliage, look at reference videos how much smoother and sharper shadows are, want native
 
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
