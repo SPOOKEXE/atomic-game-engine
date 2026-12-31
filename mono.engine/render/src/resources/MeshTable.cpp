@@ -8,6 +8,7 @@
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -626,25 +627,43 @@ namespace engine::render {
 		return true;
 	}
 
-	bool MeshTable::Patch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner) {
+	MeshEntry *MeshTable::AdmitPatch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner) {
 		const auto found = Entries.find(MeshKey(name, owner));
-		if (found == Entries.end()) return false;
+		if (found == Entries.end()) return nullptr;
 		MeshEntry &entry = found->second;
 		if (entry.Packed || entry.Whole.VertexOffset < 0 || patch.First > entry.VertexCount ||
 			patch.Count > entry.VertexCount - patch.First)
-			return false;
+			return nullptr;
 		const auto fits = [&](std::span<const float> values, size_t width) {
 			return values.empty() || values.size() == size_t(patch.Count) * width;
 		};
-		if (!fits(patch.Positions, 3) || !fits(patch.Normals, 3) || !fits(patch.TexCoords, 2)) return false;
+		if (!fits(patch.Positions, 3) || !fits(patch.Normals, 3) || !fits(patch.TexCoords, 2)) return nullptr;
 		for (size_t channel = 0; channel < patch.Attributes.size(); channel++) {
-			if (!fits(patch.Attributes[channel], 4)) return false;
+			if (!fits(patch.Attributes[channel], 4)) return nullptr;
 			if (!patch.Attributes[channel].empty() && (entry.AttributeMask & (1u << channel)) == 0)
-				return false;
+				return nullptr;
 		}
-		if (patch.Count == 0) return true;
-		if (!TakeOwnRun(entry)) return false;
+		if (patch.Count == 0) return &entry;
+		if (!TakeOwnRun(entry)) return nullptr;
 
+		if (!patch.Positions.empty() || !patch.Normals.empty() || !patch.TexCoords.empty())
+			MarkDirty(
+				DirtyVertices, static_cast<size_t>(entry.Whole.VertexOffset) + patch.First, patch.Count
+			);
+		const size_t each = static_cast<size_t>(std::popcount(entry.AttributeMask));
+		if (std::ranges::any_of(patch.Attributes, [](const auto &values) { return !values.empty(); }))
+			MarkDirty(DirtyAttributes, size_t(entry.AttributeFirst) + patch.First * each, patch.Count * each);
+		if (!patch.TexCoords.empty()) {
+			entry.UvDensity = 0.0f;
+			std::fill(entry.RunUvDensity.begin(), entry.RunUvDensity.end(), 0.0f);
+		}
+		entry.Revision = ++ContentRevision;
+		Dirty = true;
+		return &entry;
+	}
+
+	void MeshTable::WritePatch(MeshEntry &entry, const MeshVertexPatch &patch) {
+		if (patch.Count == 0) return;
 		const size_t base = static_cast<size_t>(entry.Whole.VertexOffset);
 		// A stream at a time over raw pointers: a drawn cloth's mesh is
 		// patched whole every frame.
@@ -674,12 +693,6 @@ namespace engine::render {
 					HostAttributeValues.begin() +
 						static_cast<ptrdiff_t>((firstRecord + vertex * each + place) * 4)
 				);
-			MarkDirty(DirtyAttributes, firstRecord, patch.Count * each);
-		}
-
-		if (!patch.TexCoords.empty()) {
-			entry.UvDensity = 0.0f;
-			std::fill(entry.RunUvDensity.begin(), entry.RunUvDensity.end(), 0.0f);
 		}
 
 		if (!patch.Positions.empty()) {
@@ -748,12 +761,53 @@ namespace engine::render {
 				cluster.SurfaceArea = area;
 			}
 		}
+	}
 
-		if (!patch.Positions.empty() || !patch.Normals.empty() || !patch.TexCoords.empty())
-			MarkDirty(DirtyVertices, base + patch.First, patch.Count);
-		entry.Revision = ++ContentRevision;
-		Dirty = true;
+	bool MeshTable::Patch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner) {
+		MeshEntry *const entry = AdmitPatch(name, patch, owner);
+		if (entry == nullptr) return false;
+		WritePatch(*entry, patch);
 		return true;
+	}
+
+	size_t MeshTable::PatchAll(std::span<MeshPatchOrder> orders, core::Name owner) {
+		std::vector<std::pair<MeshEntry *, const MeshVertexPatch *>> writes;
+		writes.reserve(orders.size());
+		std::unordered_set<const MeshEntry *> met;
+		size_t done = 0;
+		const auto write = [&] {
+			// Most meshes are a few microseconds of work, less than it costs to wake a worker
+			// for them, so a share is as many as make a few thousand vertices.
+			size_t vertices = 0;
+			for (const auto &[entry, patch] : writes)
+				vertices += patch->Count;
+			const size_t grain = 1 + 4096 * writes.size() / std::max<size_t>(vertices, 1);
+			parallel::Jobs::For(
+				writes.size(),
+				grain,
+				[&](size_t first, size_t last) {
+					for (size_t at = first; at < last; ++at)
+						WritePatch(*writes[at].first, *writes[at].second);
+				},
+				grain * 4
+			);
+			writes.clear();
+			met.clear();
+		};
+		for (MeshPatchOrder &order : orders) {
+			MeshEntry *const entry = AdmitPatch(order.Name, order.Patch, owner);
+			order.Done = entry != nullptr;
+			if (!order.Done) continue;
+			++done;
+			// A second patch of one mesh goes over the first.
+			if (!met.insert(entry).second) {
+				write();
+				met.insert(entry);
+			}
+			writes.emplace_back(entry, &order.Patch);
+		}
+		write();
+		return done;
 	}
 
 	bool MeshTable::Flush() {

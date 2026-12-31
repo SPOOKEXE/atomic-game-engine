@@ -163,6 +163,13 @@ namespace engine::render {
 		return true;
 	}
 
+	size_t Renderer::PatchMeshes(std::span<MeshPatchOrder> orders, core::Name owner) {
+		if (State == nullptr) return 0;
+		const size_t done = State->Meshes.PatchAll(orders, owner);
+		State->ResourceEpoch += done;
+		return done;
+	}
+
 	uint64_t Renderer::MeshRevision(const core::Name &name, core::Name owner) const {
 		return State == nullptr ? 0 : State->Meshes.RevisionOf(name, Impl::MeshContentOwner(name, owner));
 	}

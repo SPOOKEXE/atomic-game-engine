@@ -18,6 +18,8 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.meshtable")
@@ -671,4 +673,90 @@ TEST_CASE("equal meshes of two worlds are held once until one is patched", "[ren
 	CHECK(table.FreeVertexCount() == table.HostVertexCount());
 	CHECK(table.FreeIndexCount() == table.HostIndexCount());
 	CHECK(table.BuildAttributeWords()[0] == 0);
+}
+
+TEST_CASE("many patches at once leave the table as the same ones in turn", "[render][meshtable]") {
+	const Name owner("together.world"), gone("together.gone");
+	MeshTable turns, together;
+	MeshData mesh = MakeBuiltin(BuiltinMesh::Sphere);
+	// As many as are written by several workers.
+	std::vector<Name> names;
+	for (size_t at = 0; at == 0 || at * mesh.Vertices.size() < 40'000; ++at)
+		names.emplace_back("together." + std::to_string(at));
+	REQUIRE(names.size() > 16);
+	mesh.Attributes[1].assign(mesh.Vertices.size(), {1, 2, 3, 4});
+	// All share one run to begin with, so each patch has to take its own.
+	for (MeshTable *table : {&turns, &together})
+		for (const Name &name : names)
+			REQUIRE(table->Add(name, mesh, owner));
+
+	const size_t vertices = mesh.Vertices.size();
+	std::vector<std::vector<float>> values;
+	std::vector<engine::render::MeshPatchOrder> orders;
+	const auto order = [&](Name name, uint32_t first, float by) {
+		engine::render::MeshPatchOrder one;
+		one.Name = name;
+		one.Patch.First = first;
+		one.Patch.Count = static_cast<uint32_t>(vertices) - first;
+		std::vector<float> &places = values.emplace_back(), &lights = values.emplace_back(),
+						   &texels = values.emplace_back(), &channel = values.emplace_back();
+		for (size_t at = first; at < vertices; ++at) {
+			const auto &vertex = mesh.Vertices[at];
+			for (int axis = 0; axis < 3; ++axis) {
+				places.push_back(vertex.Position[axis] * by + 0.01f * float(at % 5));
+				lights.push_back(-vertex.Normal[axis]);
+			}
+			texels.insert(texels.end(), {vertex.TexCoord[0] + by, vertex.TexCoord[1]});
+			channel.insert(channel.end(), 4, by * float(at));
+		}
+		one.Patch.Positions = places;
+		one.Patch.Normals = lights;
+		one.Patch.TexCoords = texels;
+		one.Patch.Attributes[1] = channel;
+		orders.push_back(one);
+	};
+	values.reserve((names.size() + 3) * 4);
+	for (size_t at = 0; at < names.size(); ++at)
+		order(names[at], uint32_t(at), 1.5f + 0.1f * float(at));
+	// One mesh twice, which the later one wins, and two that are refused.
+	order(names[1], 7, 9.0f);
+	order(gone, 0, 2.0f);
+	order(names[2], 0, 2.0f);
+	orders.back().Patch.Count += 1;
+
+	size_t done = 0;
+	std::vector<bool> answers;
+	for (const auto &one : orders) {
+		answers.push_back(turns.Patch(one.Name, one.Patch, owner));
+		done += answers.back();
+	}
+	CHECK(done == names.size() + 1);
+	CHECK(together.PatchAll(orders, owner) == done);
+	for (size_t at = 0; at < orders.size(); ++at)
+		CHECK(orders[at].Done == answers[at]);
+
+	CHECK(together.PendingVertexCount() == turns.PendingVertexCount());
+	CHECK(together.PendingAttributeRecordCount() == turns.PendingAttributeRecordCount());
+	CHECK(together.BuildAttributeWords() == turns.BuildAttributeWords());
+	for (const Name &name : names) {
+		const MeshEntry &left = turns.Resolve(name, owner), &right = together.Resolve(name, owner);
+		CHECK(left.Revision == right.Revision);
+		CHECK(left.Whole.VertexOffset == right.Whole.VertexOffset);
+		CHECK(left.Centre == right.Centre);
+		CHECK(left.Extent == right.Extent);
+		CHECK(left.UvDensity == right.UvDensity);
+		REQUIRE(left.Clusters.size() == right.Clusters.size());
+		for (size_t cluster = 0; cluster < left.Clusters.size(); ++cluster) {
+			CHECK(left.Clusters[cluster].Centre == right.Clusters[cluster].Centre);
+			CHECK(left.Clusters[cluster].Extent == right.Clusters[cluster].Extent);
+			CHECK(left.Clusters[cluster].SurfaceArea == right.Clusters[cluster].SurfaceArea);
+		}
+		const auto was = turns.HostVerticesOf(left), now = together.HostVerticesOf(right);
+		REQUIRE(was.size() == now.size());
+		CHECK(std::memcmp(was.data(), now.data(), was.size_bytes()) == 0);
+	}
+	CHECK(
+		together.HostVerticesOf(together.Resolve(names[1], owner))[8].TexCoord[0] ==
+		mesh.Vertices[8].TexCoord[0] + 9.0f
+	);
 }

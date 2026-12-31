@@ -86,6 +86,7 @@ namespace engine::render {
 	struct TextureBatchImage;
 	class DataFactoryHookBind;
 	struct PackedMeshData;
+	struct MeshPatchOrder;
 	struct MeshVertexPatch;
 	enum class MeshCopyStatus : uint8_t;
 	enum class TextureCopyStatus : uint8_t;
@@ -234,6 +235,9 @@ namespace engine::render {
 		// Rewrites part of one resident mesh's vertices in place, see
 		// `MeshTable::Patch`. Sent with the next frame's residency upload.
 		bool PatchMesh(const core::Name &name, const MeshVertexPatch &patch, core::Name owner = {});
+		// The same for many meshes of one owner at once, see `MeshTable::PatchAll`.
+		// @since v0.28
+		size_t PatchMeshes(std::span<MeshPatchOrder> orders, core::Name owner = {});
 		// Uploads validated, prepacked mesh streams under one content owner.
 		bool AddPackedMesh(const core::Name &name, const PackedMeshData &mesh, core::Name owner = {});
 		// Copies a bounded resident mesh for a host-owned export. This never reads

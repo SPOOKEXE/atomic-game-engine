@@ -31,14 +31,13 @@
 
 namespace engine::render {
 	namespace {
-		// Sends the streams `mesh.StreamChanges` names, over its vertex range,
-		// to the resident copy.
-		bool PatchResident(
-			Renderer &renderer,
-			core::Name name,
+		// The streams `mesh.StreamChanges` names, over its vertex range, read where they
+		// lie. False when they cannot patch the resident copy, or one is not finite: that
+		// is left to the rebuild, which refuses it and says so.
+		bool PatchOf(
 			const engine::scene::EditableMesh &mesh,
-			core::Name owner,
-			const engine::scene::EditableMeshFit *fit
+			const engine::scene::EditableMeshFit *fit,
+			MeshVertexPatch &patch
 		) {
 			using engine::scene::EditableStreamBit;
 			using engine::scene::EditableVertexStream;
@@ -46,66 +45,42 @@ namespace engine::render {
 			if (changes.End > mesh.Positions.size() || changes.First > changes.End) return false;
 			const size_t first = changes.First;
 			const size_t count = changes.End - changes.First;
-			std::vector<float> positions;
-			std::vector<float> normals;
-			std::vector<float> texCoords;
-			std::array<std::vector<float>, engine::scene::EDITABLE_ATTRIBUTE_CHANNELS> channels;
-			// A number less itself is zero unless it is not finite. Such a patch is left to
-			// the rebuild, which refuses it and says so.
-			bool finite = true;
-			// Raw pointers: a drawn cloth's mesh is patched whole every frame.
-			const auto vector3 = [&](const std::vector<engine::core::Vector3> &from,
-									 std::vector<float> &into) {
-				into.resize(count * 3);
-				const engine::core::Vector3 *source = from.data() + first;
-				float *target = into.data();
-				for (size_t record = 0; record < count; record++) {
-					target[record * 3] = source[record].X;
-					target[record * 3 + 1] = source[record].Y;
-					target[record * 3 + 2] = source[record].Z;
-					const float sum = target[record * 3] + target[record * 3 + 1] + target[record * 3 + 2];
-					finite &= sum - sum == 0.0f;
-				}
+			const auto floats = [&]<class T>(const std::vector<T> &from) {
+				static_assert(sizeof(T) % sizeof(float) == 0 && alignof(T) == alignof(float));
+				return std::span(
+					reinterpret_cast<const float *>(from.data() + first), count * (sizeof(T) / sizeof(float))
+				);
 			};
-			MeshVertexPatch patch;
+			// A number less itself is zero unless it is not finite. Eight sums at a time.
+			const auto finite = [](std::span<const float> values) {
+				std::array<float, 8> sums{};
+				const size_t whole = values.size() / sums.size() * sums.size();
+				const float *const from = values.data();
+				for (size_t at = 0; at < whole; at += sums.size())
+					for (size_t lane = 0; lane < sums.size(); ++lane)
+						sums[lane] += from[at + lane] - from[at + lane];
+				for (size_t at = whole; at < values.size(); ++at)
+					sums[0] += from[at] - from[at];
+				return std::ranges::all_of(sums, [](float sum) { return sum == 0.0f; });
+			};
 			patch.First = static_cast<uint32_t>(first);
 			patch.Count = static_cast<uint32_t>(count);
 			if (fit) patch.Fit = std::pair(fit->Minimum, fit->Maximum);
-			if (changes.Streams & EditableStreamBit(EditableVertexStream::Position)) {
-				vector3(mesh.Positions, positions);
-				patch.Positions = positions;
-			}
-			if (changes.Streams & EditableStreamBit(EditableVertexStream::Normal)) {
-				vector3(mesh.Normals, normals);
-				patch.Normals = normals;
-			}
-			if (changes.Streams & EditableStreamBit(EditableVertexStream::UV)) {
-				texCoords.resize(count * 2);
-				for (size_t record = 0; record < count; record++) {
-					texCoords[record * 2] = mesh.UVs[first + record].X;
-					texCoords[record * 2 + 1] = mesh.UVs[first + record].Y;
-					const float sum = texCoords[record * 2] + texCoords[record * 2 + 1];
-					finite &= sum - sum == 0.0f;
-				}
-				patch.TexCoords = texCoords;
-			}
-			if (!finite) return false;
-			for (size_t channel = 0; channel < channels.size(); channel++) {
+			if (changes.Streams & EditableStreamBit(EditableVertexStream::Position))
+				patch.Positions = floats(mesh.Positions.Read());
+			if (changes.Streams & EditableStreamBit(EditableVertexStream::Normal))
+				patch.Normals = floats(mesh.Normals.Read());
+			if (changes.Streams & EditableStreamBit(EditableVertexStream::UV))
+				patch.TexCoords = floats(mesh.UVs.Read());
+			for (size_t channel = 0; channel < mesh.Attributes.size(); channel++) {
 				const auto stream = static_cast<EditableVertexStream>(
 					static_cast<uint8_t>(EditableVertexStream::Attribute0) + channel
 				);
 				if ((changes.Streams & EditableStreamBit(stream)) == 0) continue;
 				if (mesh.Attributes[channel].size() != mesh.Positions.size()) return false;
-				channels[channel].resize(count * 4);
-				for (size_t record = 0; record < count; record++)
-					std::copy_n(
-						mesh.Attributes[channel][first + record].data(),
-						4,
-						channels[channel].data() + record * 4
-					);
-				patch.Attributes[channel] = channels[channel];
+				patch.Attributes[channel] = floats(mesh.Attributes[channel].Read());
 			}
-			return renderer.PatchMesh(name, patch, owner);
+			return finite(patch.Positions) && finite(patch.Normals) && finite(patch.TexCoords);
 		}
 
 		// Calls `visit` with every mesh name a row of the world draws, the row's entity and
@@ -285,6 +260,23 @@ namespace engine::render {
 			scope.Queue.erase(queued);
 			--gone;
 		};
+		const auto enqueue = [&](engine::ecs::Entity entity, const engine::scene::EditableMesh &mesh) {
+			const auto [queued, added] = scope.Queue.try_emplace(entity.Id);
+			Pending &waiting = queued->second;
+			if (added) {
+				waiting.Name = engine::scene::EditableMeshContentName(store, entity);
+				scope.QueuedNames[waiting.Name.Id()] = entity.Id;
+			} else {
+				--gone;
+				if (waiting.Mesh == mesh.Revision && waiting.Packing == mesh.Packing.Revision) return;
+			}
+			waiting.Mesh = mesh.Revision;
+			waiting.Packing = mesh.Packing.Revision;
+			waiting.Since = scope.Refreshes;
+			waiting.RetryAt = 0;
+			waiting.Backoff = 0;
+		};
+		std::vector<Moved> moved;
 		store.Each<const engine::scene::EditableMesh>([&](engine::ecs::Entity entity,
 														  const engine::scene::EditableMesh &mesh) {
 			++LookedAt;
@@ -305,27 +297,24 @@ namespace engine::render {
 			}
 			// The steady state: an integer compare, for `ShaderLibrary::Refresh`'s exact
 			// reason. And the short way, for a mesh whose numbers moved and nothing else.
-			if ((found != scope.Revisions.end() && found->second.Mesh == mesh.Revision &&
-				 found->second.Packing == mesh.Packing.Revision) ||
-				Patch(scope, store, renderer, entity, mesh, uploaded)) {
-				unqueue(entity.Id);
-				return;
+			if (found != scope.Revisions.end()) {
+				if (found->second.Mesh == mesh.Revision && found->second.Packing == mesh.Packing.Revision) {
+					unqueue(entity.Id);
+					return;
+				}
+				if (MayPatch(found->second, mesh)) {
+					moved.push_back({entity, &mesh, &found->second});
+					return;
+				}
 			}
-			const auto [queued, added] = scope.Queue.try_emplace(entity.Id);
-			Pending &waiting = queued->second;
-			if (added) {
-				waiting.Name = engine::scene::EditableMeshContentName(store, entity);
-				scope.QueuedNames[waiting.Name.Id()] = entity.Id;
-			} else {
-				--gone;
-				if (waiting.Mesh == mesh.Revision && waiting.Packing == mesh.Packing.Revision) return;
-			}
-			waiting.Mesh = mesh.Revision;
-			waiting.Packing = mesh.Packing.Revision;
-			waiting.Since = scope.Refreshes;
-			waiting.RetryAt = 0;
-			waiting.Backoff = 0;
+			enqueue(entity, mesh);
 		});
+		uploaded += Patch(scope, store, renderer, moved);
+		for (const Moved &one : moved)
+			if (one.Done)
+				unqueue(one.Entity.Id);
+			else
+				enqueue(one.Entity, *one.Mesh);
 		// What was queued and not met has lost its mesh.
 		if (gone != 0)
 			std::erase_if(scope.Queue, [&](const auto &queued) {
@@ -337,34 +326,50 @@ namespace engine::render {
 		return uploaded;
 	}
 
-	// Brings the resident copy up to date by its vertex streams alone.
-	//
-	// @return `false` when that is not enough and the mesh must be converted.
-	bool EditableMeshUploader::Patch(
-		UploadScope &scope,
-		engine::ecs::Store &store,
-		Renderer &renderer,
-		engine::ecs::Entity entity,
-		const engine::scene::EditableMesh &mesh,
-		size_t &uploaded
+	bool EditableMeshUploader::MayPatch(
+		const UploadScope::Revision &resident, const engine::scene::EditableMesh &mesh
 	) {
-		const auto found = scope.Revisions.find(entity.Id);
-		if (found == scope.Revisions.end()) return false;
-		UploadScope::Revision &resident = found->second;
-		if (!resident.Patchable || resident.Packing != mesh.Packing.Revision || mesh.Packing.Enabled() ||
-			!mesh.StreamChanges.Covers(resident.Mesh, mesh.Revision))
-			return false;
-		const auto *fit = store.Get<engine::scene::EditableMeshFit>(entity);
-		if (!PatchResident(renderer, resident.Name, mesh, scope.Owner, fit)) return false;
-		resident.Mesh = mesh.Revision;
-		++uploaded;
-		size_t levels = 0;
-		if (Lods.FollowSource(store, renderer, resident.Name, mesh, fit, scope.Owner, levels))
-			uploaded += levels;
-		else
-			// A level that cannot follow is rebuilt from the patched mesh.
-			Lods.OfferSource(store, resident.Name, nullptr, mesh, scope.Owner);
-		return true;
+		return resident.Patchable && resident.Packing == mesh.Packing.Revision && !mesh.Packing.Enabled() &&
+			   mesh.StreamChanges.Covers(resident.Mesh, mesh.Revision);
+	}
+
+	// Brings resident copies up to date by their vertex streams alone. One that is not
+	// `Done` after it has to be converted.
+	//
+	// @return How many meshes went to the renderer.
+	size_t EditableMeshUploader::Patch(
+		UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, std::span<Moved> moved
+	) {
+		if (moved.empty()) return 0;
+		std::vector<MeshPatchOrder> orders;
+		std::vector<size_t> of;
+		orders.reserve(moved.size());
+		of.reserve(moved.size());
+		for (size_t at = 0; at < moved.size(); ++at) {
+			MeshPatchOrder order;
+			order.Name = moved[at].Resident->Name;
+			if (!PatchOf(
+					*moved[at].Mesh, store.Get<engine::scene::EditableMeshFit>(moved[at].Entity), order.Patch
+				))
+				continue;
+			orders.push_back(std::move(order));
+			of.push_back(at);
+		}
+		size_t uploaded = renderer.PatchMeshes(orders, scope.Owner);
+		for (size_t at = 0; at < orders.size(); ++at) {
+			if (!orders[at].Done) continue;
+			Moved &one = moved[of[at]];
+			one.Done = true;
+			one.Resident->Mesh = one.Mesh->Revision;
+			size_t levels = 0;
+			const auto *fit = store.Get<engine::scene::EditableMeshFit>(one.Entity);
+			if (Lods.FollowSource(store, renderer, one.Resident->Name, *one.Mesh, fit, scope.Owner, levels))
+				uploaded += levels;
+			else
+				// A level that cannot follow is rebuilt from the patched mesh.
+				Lods.OfferSource(store, one.Resident->Name, nullptr, *one.Mesh, scope.Owner);
+		}
+		return uploaded;
 	}
 
 	size_t EditableMeshUploader::Commit(
@@ -442,9 +447,15 @@ namespace engine::render {
 		waiting.Backoff = 0;
 		// Edited while it was converted: what only moved is patched at once, and the rest
 		// stays in the queue.
-		if ((mesh->Revision == revision.Mesh && mesh->Packing.Revision == revision.Packing) ||
-			Patch(scope, store, renderer, entity, *mesh, uploaded))
+		if (mesh->Revision == revision.Mesh && mesh->Packing.Revision == revision.Packing) {
 			drop();
+			return uploaded;
+		}
+		UploadScope::Revision &resident = scope.Revisions.at(id);
+		if (!MayPatch(resident, *mesh)) return uploaded;
+		Moved again{entity, mesh, &resident};
+		uploaded += Patch(scope, store, renderer, std::span(&again, 1));
+		if (again.Done) drop();
 		return uploaded;
 	}
 

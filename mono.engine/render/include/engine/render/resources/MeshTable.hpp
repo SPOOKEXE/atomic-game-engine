@@ -141,6 +141,14 @@ namespace engine::render {
 		std::optional<std::pair<core::Vector3, core::Vector3>> Fit;
 	};
 
+	// One mesh of `MeshTable::PatchAll`: what `Patch` takes, and what it answered.
+	// @since v0.28
+	struct MeshPatchOrder {
+		core::Name Name;
+		MeshVertexPatch Patch;
+		bool Done = false;
+	};
+
 	// Outcome of copying resident mesh data to CPU-owned storage.
 	enum class MeshCopyStatus : uint8_t {
 		Copied,
@@ -372,6 +380,12 @@ namespace engine::render {
 		//         attribute channel the entry does not carry, or when a shared entry
 		//         finds no room for its own run.
 		bool Patch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner = {});
+		// `Patch` for each order in turn, with the vertices written side by side on the
+		// workers. A world of cloth moves dozens of meshes a frame.
+		//
+		// @return How many were done.
+		// @since v0.28
+		size_t PatchAll(std::span<MeshPatchOrder> orders, core::Name owner = {});
 
 		// Uploads whatever `Add` has accumulated.
 		//
@@ -650,6 +664,12 @@ namespace engine::render {
 		void ReleaseRun(const MeshEntry &entry);
 		// Moves an entry off a shared run, so its bytes can be written. `false` when full.
 		bool TakeOwnRun(MeshEntry &entry);
+		// The two halves of a patch. The first checks it and does all but the vertices, and
+		// may move every run. The second writes them, and touches only that entry.
+		//@{
+		MeshEntry *AdmitPatch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner);
+		void WritePatch(MeshEntry &entry, const MeshVertexPatch &patch);
+		//@}
 		bool AttributesPending() const {
 			return AttributeRowsDirty || !DirtyAttributes.empty();
 		}

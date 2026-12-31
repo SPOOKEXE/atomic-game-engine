@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -166,14 +167,6 @@ namespace engine::render {
 		// Patches what a patch can bring up to date and lists the rest in `scope.Queue`.
 		// @return How many meshes went to the renderer.
 		size_t Walk(UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, size_t &live);
-		bool Patch(
-			UploadScope &scope,
-			engine::ecs::Store &store,
-			Renderer &renderer,
-			engine::ecs::Entity entity,
-			const engine::scene::EditableMesh &mesh,
-			size_t &uploaded
-		);
 		// Converts and uploads all of the queue, or as much as the pacing allows.
 		//@{
 		size_t DrainAll(UploadScope &scope, engine::ecs::Store &store, Renderer &renderer);
@@ -253,6 +246,16 @@ namespace engine::render {
 			// The refresh that last looked which queued meshes are drawn.
 			uint64_t Measured = 0;
 		};
+		// A resident mesh of which numbers moved and nothing else.
+		struct Moved {
+			engine::ecs::Entity Entity;
+			const engine::scene::EditableMesh *Mesh = nullptr;
+			UploadScope::Revision *Resident = nullptr;
+			bool Done = false;
+		};
+		static bool MayPatch(const UploadScope::Revision &resident, const engine::scene::EditableMesh &mesh);
+		size_t
+		Patch(UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, std::span<Moved> moved);
 		std::vector<UploadScope> Scopes;
 		size_t LookedAt = 0;
 		std::unique_ptr<EditableConversions> Conversions;
