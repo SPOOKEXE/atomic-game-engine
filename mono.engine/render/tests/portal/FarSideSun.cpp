@@ -154,10 +154,14 @@ TEST_CASE(
 		maps = work[RenderCounter::WormholeSunMaps];
 		return taken;
 	};
-	// Well inside either opening.
-	const auto through = [](uint32_t x, uint32_t y) { return x > 125 && x < 195 && y > 65 && y < 125; };
 	for (const scene::WormholeShape mouth : {scene::WormholeShape::Box, scene::WormholeShape::Sphere})
 		for (const Shade shade : {Shade::Posts, Shade::Plants, Shade::Ground}) {
+			// Well inside the opening. At the rim of a ball one ray in a pixel meets the edge of the
+			// ground or the sky by less than a float has three kilometres off.
+			const uint32_t side = mouth == scene::WormholeShape::Box ? 35 : 20;
+			const auto through = [side](uint32_t x, uint32_t y) {
+				return x > 160 - side && x < 160 + side && y > 65 && y < 125;
+			};
 			const std::string what =
 				std::string(mouth == scene::WormholeShape::Box ? "doorway " : "mouth ") +
 				(shade == Shade::Posts ? "posts" : (shade == Shade::Plants ? "plants" : "ground"));
