@@ -33,21 +33,16 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 
 ## B. The picture: solid parts, light and what comes after
 
-- [_] **B1** Solid parts: triangles under a pixel, order front to back, levels of detail.
-  - GPU: `gbuffer` 2.77 (orrery)
-- [_] **B2** Shadows: which maps are drawn anew though nothing in them moved.
-  - GPU: `shadow` 1.06 (stressphysics), `weather-shadow-map` 1.05 (planet), `shadow.middle` 0.40 (survivalisles), `shadow.outer` 0.15 (wildforest), `shadow.far` 0.10 (streamedtown), `local-shadows` 0.06 (icethrone)
-  - CPU: `shadow` 2.06 (cloth), `shadow pass` 0.46 (survivalisles), `shadow draws` 0.40 (stressphysics), `local-shadows` 0.29 (icethrone), `local shadows` 0.29 (icethrone)
-- [_] **B3** Lamps and reflections on a still or simple picture.
-  - GPU: `deferred-lighting` 1.84 (concert), `depth-linearise` 0.66 (planet), `screen-space-reflections` 0.47 (icethrone), `ssao` 0.20 (concert)
-  - CPU: `deferred-lighting` 0.33 (icethrone), `screen-space-reflections` 0.25 (rally), `screen-space reflections` 0.24 (rally)
-- [_] **B4** Upscaler, bloom, tone and depth of field at 2560x1440. `tonemap` takes a steady 1.00 ms in Rally and 0.02 everywhere else.
-  - GPU: `upscale` 2.45 (wildforest), `tonemap` 0.94 (rally), `dof` 0.09 (tuft), `bloom` 0.07 (orrery), `present` 0.02 (island), `scene-copy` 0.02 (tuft), `output-image` 0.02 (rally)
-- [_] **B5** Sky, clouds and weather while nobody sees them or nothing in them changed.
-  - GPU: `sky` 0.65 (orrery), `weather-integrate` 0.26 (planet), `clouds-compute` 0.09 (tuft), `weather-reconstruct` 0.08 (planet), `planet-weather` 0.00 (planet)
-- [_] **B6** Panes and glass drawn in passes of their own.
-  - GPU: `transparent-passes` 0.61 (survivalisles), `lighting-passes` 0.03 (rally)
+- [x] **B1** Solid parts: no lever found. Leaving out four of the eight targets of `gbuffer` saves 0 to 0.05 ms, taking `discard` out of its shaders nothing, and drawing depth ahead of dear surfaces helps the Orrery (1.21 to 1.13) and harms the Ice Throne (0.92 to 1.03).
+- [x] **B2** Shadows. Built-in shapes cast with the 8 corners of a cube and not the 24 of its picture, through a pipeline that cuts no holes: `shadow` 1.08 to 0.26 ms in StressPhysics, `shadow.far` 0.10 to 0.03 in StreamedTown (44c88844b). The wide maps of the sun were drawn anew for what does not show in them (59716a6ce): `.outer` and `.far` of WildForest rest in 19 of 20 frames, `.middle` of SurvivalIsles is drawn in 31 % of them and was in all. For that, plants of the engine's own shader stand still in the wide maps, and the shade of a thing that rocks can lag by up to 12 cm where a texel is 1 m.
+- [x] **B3** Lamps and reflections. Rays that turn back to the eye are no longer followed, 0.469 to 0.455 ms in the Ice Throne (cba8b5d05). `depth-linearise` is the time of other programs: it reads 0.00 in a fifth of the frames when the planet runs alone. Skipping lamps by their cone gained nothing in the Concert.
+- [x] **B4** `tonemap` in Rally was the film shader of the demo: ten reads turned at random for each pixel missed the cache. Neighbours share the places they read now, 0.81 to 0.30 ms, and single specks of the grain lie a little closer together (542514ff5). `upscale` takes 0.42 ms in WildForest, the rest of its bar was other programs.
+- [x] **B5** The aurora of the Orrery adds nothing up between its curtains, `sky` 0.77 to 0.70 ms (fb716e6da).
 - [x] `sun casters.near` looks only at the rows that were written: 0.12 to 0.01 ms in Rally (dbd8c3d50).
+- [_] **B6** `transparent-passes` 0.61 ms in SurvivalIsles is the cloud shader of the demo's sky. Not worked on, nor were the clouds of the engine.
+- [_] **B7** While woods grow in, `shadow.middle` and `shadow.outer` are drawn in most frames, up to about 5 ms each. Waiting a few frames would make new shade come later.
+- [_] **B8** Shadow maps of lamps are drawn in each frame: 0.065 ms on the card and 0.29 on the processor in the Ice Throne. Keeping them needs storage for each lamp.
+- [_] **B9** `weather-shadow-map` 1.05 ms (planet) belongs to the work on planets.
 
 ## C. Mirrors, wormholes and traced light
 
