@@ -573,7 +573,7 @@ namespace engine::vegetation {
 		const bool far =
 			Now->Cells != nullptr && role == VegetationRole::Presented && Settings.Density > 0.0f;
 		const float from = far ? FarReachOf(Settings) : 0.0f;
-		const PlantReach reach{Settings.GroundDistance, Settings.ViewDistance, from};
+		const PlantReach reach{Settings.GroundDistance, Settings.ViewDistance, from, Settings.CrownShade};
 		const bool wanted = from > 0.0f;
 		if (FarOffComing != nullptr) {
 			const WoodsJob &job = *FarOffComing->Woods;

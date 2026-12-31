@@ -279,6 +279,7 @@ behind the last tree, see [Smooth terrain](SMOOTH_TERRAIN.md).
 - Past `FarDistance` a wood is crowns of the same size, colour and number as the trees near by, in the same
   copses and groves. Some kilometres off, where a crown is less than two pixels high, they melt into a colour on the
   ground, and that goes on into space.
+- Crowns from afar are as dark as the `CrownShade` of the layer makes the trees near by.
 - Past `GroundDistance` and `ViewDistance` the ground shows tufts of grass and shrubs. Reeds and sedge stand
   at the edge of the sea alone.
 - Land steeper than 33 degrees has fewer trees and from 55 degrees on none. From 40 degrees on a far wood has the

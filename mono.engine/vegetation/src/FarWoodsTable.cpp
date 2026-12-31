@@ -321,10 +321,11 @@ namespace engine::vegetation {
 		woods->GrassTo = reach.Grass;
 		woods->ShrubsTo = reach.Shrubs;
 		woods->Stands = stands;
+		woods->Shade = reach.Shade;
 		woods->Shift = scene::WoodShiftOf(settings.Seed);
 		woods->Planets = uint32_t(planets);
 		uint64_t signature = settings.Seed;
-		for (const float number : {reach.Trees, reach.Grass, reach.Shrubs, stands})
+		for (const float number : {reach.Trees, reach.Grass, reach.Shrubs, reach.Shade, stands})
 			signature = Combine(signature, std::bit_cast<uint32_t>(number));
 		for (const std::array<uint8_t, 4> &texel : *pages)
 			signature = Combine(signature, std::bit_cast<uint32_t>(texel));

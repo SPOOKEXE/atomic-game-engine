@@ -45,6 +45,9 @@ const float WOOD_SHADE = 1.15, WOOD_SHADE_CONES = 1.05;
 const vec3 WOOD_LEAVES = vec3(0.92, 0.87, 1.0), WOOD_NEEDLES = vec3(1.05, 0.98, 1.2);
 // How bright a high wood is beside a low one, whose crowns stand less in each other's shade.
 const float WOOD_HIGH = 0.74;
+// All these were measured with a `CrownShade` of 0.45. With another a crown is darker or lighter, the more the wider it
+// is: by the first for each metre, less and less by the second, whose power at 0.45 is the third.
+const vec3 WOOD_DARKENS = vec3(0.048, 2.4, 0.34);
 // The shares of `terrainWoods.Eye.y` between which the crowns grow up under the last trees.
 const float WOOD_GROWS = 0.55, WOOD_GROWN = 0.97;
 
@@ -234,7 +237,8 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	wood.Height = stands.w * WOOD_TALLEST;
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
 	wood.Pointed = bare.w;
-	wood.Shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * mix(1.0 - 0.2 * wood.Copse, mix(CROWN_OPEN, CROWN_OPEN_CONES, wood.Pointed), wood.Airy);
+	wood.Shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * mix(1.0 - 0.2 * wood.Copse, mix(CROWN_OPEN, CROWN_OPEN_CONES, wood.Pointed), wood.Airy) *
+		exp(WOOD_DARKENS.x * wood.Width * (exp(-WOOD_DARKENS.y * terrainWoods.Sun.w) - WOOD_DARKENS.z));
 	wood.Colour = WoodLeaves(vec4(looks.rgb, wood.Pointed)) * wood.Shade;
 	wood.Grove = 0.5;
 	// Where many groves share a pixel there is only their mean.

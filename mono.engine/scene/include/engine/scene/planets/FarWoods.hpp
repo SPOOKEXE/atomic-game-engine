@@ -92,6 +92,8 @@ namespace engine::scene {
 		float GrassTo = 0.0f, ShrubsTo = 0.0f;
 		// How much of the woods the layer grows: its `Density`, up to all of them.
 		float Stands = 1.0f;
+		// How much its crowns keep the light from themselves: its `CrownShade`.
+		float Shade = 0.0f;
 		WoodShift Shift{};
 		// How many tables stand one after the other in `Pages`: one for each body of the ground in its order,
 		// or a single one where all of them grow the same.

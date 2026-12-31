@@ -13,9 +13,11 @@
 #include <span>
 
 namespace engine::vegetation {
-	// Metres from the eye at which the last ground cover, shrub and tree of a layer stand.
+	// How a layer is drawn: the metres from the eye at which its last ground cover, shrub and tree stand.
 	struct PlantReach {
 		float Grass = 0.0f, Shrubs = 0.0f, Trees = 0.0f;
+		// `CrownShade` of the layer.
+		float Shade = 0.0f;
 
 		bool operator==(const PlantReach &) const = default;
 	};

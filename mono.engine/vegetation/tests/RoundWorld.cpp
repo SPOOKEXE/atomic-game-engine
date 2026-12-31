@@ -1674,6 +1674,7 @@ TEST_CASE("each planet has its own woods and shrubs from afar, and no tick has t
 	layer.FarDistance = 200.0f;
 	layer.Invented = 0.5f;
 	layer.Strangeness = 0.1f;
+	layer.CrownShade = 0.3f;
 	scene::TerrainPlanet planet = Ball::Bare();
 	planet.Seed = 4;
 	const Workers workers(2);
@@ -1699,6 +1700,7 @@ TEST_CASE("each planet has its own woods and shrubs from afar, and no tick has t
 		ball.LookAt(way);
 		const std::shared_ptr<const scene::FarWoods> woods = ball.AwaitWoods();
 		REQUIRE(woods->Planets == bodies.size());
+		CHECK(woods->Shade == layer.CrownShade);
 		REQUIRE(woods->Pages->size() == TABLE * bodies.size());
 		// Who flies to another planet finds the same ones there.
 		if (seeds.size() > 1) {

@@ -13,7 +13,7 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	// The coldest of the table and one over how many degrees it has, one over its metres over the sea,
 	// and one over how much of the woods is grown.
 	vec4 Table;
-	// xyz: towards the sun.
+	// xyz: towards the sun. w: `CrownShade` of the plants.
 	vec4 Sun;
 	// xy: metres from the eye at which the last ground cover and the last shrub stand. z: 1 where some of
 	// them have not come yet.
