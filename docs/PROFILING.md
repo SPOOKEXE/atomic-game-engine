@@ -400,6 +400,11 @@ if (Built < store.ComponentClearedChangeVersion<Beam>()) {
 Built = version;
 ```
 
+**This holds only for a reader that runs last in a tick.** What is written after a reader is cleared before
+it comes again, so one in the middle of a tick looks at everything in every tick, for as long as anything moves.
+Let the fallback walk what the reader keeps, and not the world. The particle emitters did the second, and
+0.26 ms a tick became 0.01 when each asked for its own parent (`ListWritten` in `effects/src/ParticleSystem.cpp`).
+
 Neither tells of a row that is gone. `TakeMembership` (`engine/ecs/MembershipJournal.hpp`) does, and it can keep
 the writes that were cleared before the reader came. When it returns `false`, look at everything.
 
