@@ -152,6 +152,18 @@ Other agents and people work in this tree at the same time.
 - Uncommitted work of another agent can break your build or a check. Say so in the
   report and do not repair it for them.
 
+## Which graphics card
+
+Unless the user says otherwise:
+
+- **Use the strongest card in the machine** for GPU runs, tests, captures and
+  benchmarks. The engine picks it by itself when no driver variable is set.
+- **Use a weaker card, when there is one, for constraint testing**: low frame budgets,
+  little memory, missing features, another vendor's driver. On Linux, choose it for that
+  one command with `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/<driver>.json`, and keep the
+  variable out of scripts and briefs for other agents.
+- Name the card beside every GPU time you report. Times from two cards do not compare.
+
 ## Reporting
 
 Report what happened: failed tests with their output, skipped steps by name, and
