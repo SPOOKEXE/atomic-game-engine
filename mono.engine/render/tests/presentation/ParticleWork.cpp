@@ -113,6 +113,14 @@ TEST_CASE(
 	unsafe.Drag = 0.0f;
 	unsafe.NoiseStrength = std::numeric_limits<float>::quiet_NaN();
 	CHECK_FALSE(BoundsForParticleDraw(unsafe, fixed, 0.0f).Cullable);
+
+	// A field pushes as far as it is strong.
+	engine::effects::EmitterBlock pushed;
+	const float still = BoundsForParticleDraw(pushed, fixed, 0.0f).Bounds.Size().X;
+	pushed.ForceField.Source = engine::ecs::Entity{7};
+	pushed.ForceField.Vector = Vector3{3.0f, 0.0f, 4.0f};
+	pushed.ForceField.Radial = -2.0f;
+	CHECK(BoundsForParticleDraw(pushed, fixed, 0.0f).Bounds.Size().X == Approx(still + 2.0f * 7.0f));
 }
 
 TEST_CASE(
@@ -134,13 +142,13 @@ TEST_CASE(
 		behind.Maximum.Max(ahead.Maximum),
 	};
 
-	CHECK_FALSE(ParticleDrawVisible(behind, true, frustum));
-	CHECK(ParticleDrawVisible(ahead, true, frustum));
+	CHECK_FALSE(ParticleDrawVisible(&behind, frustum));
+	CHECK(ParticleDrawVisible(&ahead, frustum));
 	// A bound that is not safe to cull is always drawn.
-	CHECK(ParticleDrawVisible(behind, false, frustum));
+	CHECK(ParticleDrawVisible(nullptr, frustum));
 	// The coarse material run intersects because it crosses the eye, so culling
 	// continues to the emitter-sized bounds above.
-	CHECK(ParticleDrawVisible(material, true, frustum));
+	CHECK(ParticleDrawVisible(&material, frustum));
 }
 
 TEST_CASE("flat particle draws go far to near and else keep their order", "[render][particles]") {
@@ -233,6 +241,100 @@ TEST_CASE(
 	// old tenancy survives and the replacement bound is safe immediately.
 	record.Observe(first, 2, 3, 2, 10.0f, 5.0);
 	CHECK(record.Ready(5.0));
+
+	// Those that live as long as they were told at birth outlast a shorter time told since.
+	record.Observe(first, 2, 4, 2, 1.0f, 6.0);
+	CHECK_FALSE(record.Ready(15.999));
+	CHECK(record.Ready(16.0));
+}
+
+TEST_CASE("the box of an emitter that keeps moving has its old particles", "[render][particles][culling]") {
+	struct Particle {
+		Vector3 Position, Velocity;
+		double Gone;
+	};
+	uint32_t seed = 3;
+	const auto random = [&] { return float((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.0f; };
+	const auto direction = [&] {
+		return Vector3{random() * 2.0f - 1.0f, random() * 2.0f - 1.0f, random() * 2.0f - 1.0f};
+	};
+	constexpr float STEP = 1.0f / 30.0f;
+	size_t held = 0, unknown = 0, outside = 0, forgot = 0;
+	for (int round = 0; round < 40; round++) {
+		INFO("round " << round);
+		engine::effects::EmitterBlock block;
+		block.Curves.Size[3] = 0.4f;
+		block.Acceleration = Vector3{0.0f, -4.0f, 0.0f};
+		block.Locked = round % 4 == 3;
+		engine::effects::EmitterSpawnState spawn;
+		spawn.Speed = engine::core::NumberRange{0.0f, 3.0f};
+		spawn.Lifetime = engine::core::NumberRange{0.2f, 1.0f};
+		ParticleCullRecord record;
+		engine::render::ParticlePlace list;
+		std::vector<Particle> particles;
+		uint32_t revision = 0;
+		Vector3 way = direction() * 20.0f;
+		for (int tick = 0; tick < 300; tick++) {
+			const double now = double(tick) * STEP;
+			// It goes and stands, turns, jumps, and is told other things while its particles fly.
+			const bool moves = tick % 100 < 70;
+			if (random() < 0.02f) way = direction() * 20.0f;
+			if (moves) block.Frame.Position = block.Frame.Position + way * STEP;
+			if (moves && random() < 0.01f) block.Frame.Position = direction() * 50.0f;
+			if (moves && block.Locked)
+				block.Frame = engine::core::CFrame{block.Frame.Position} *
+							  engine::core::CFrame::Angles(random() * 6.0f, 0.0f, random() * 6.0f);
+			const bool pulled = round % 3 == 1 && random() < 0.01f;
+			if (pulled) block.Acceleration = direction() * 6.0f;
+			const bool lives = round % 3 == 2 && random() < 0.02f;
+			if (lives) spawn.Lifetime.Maximum = 0.2f + random() * 2.0f;
+			if (moves || pulled || lives || tick == 0)
+				record.Observe(
+					BoundsForParticleDraw(block, spawn), 1, ++revision, 1, spawn.Lifetime.Maximum, now
+				);
+			// Beside one that never moved, as a stretch has them.
+			engine::render::ParticlePlace still;
+			still.Cullable = true;
+			list.Join(still, true, now);
+			list.Join(record, false, now);
+
+			for (int born = 0; born < 4; born++) {
+				const float speed = spawn.Speed.Maximum * random();
+				const Vector3 out = direction().Unit() * speed;
+				particles.push_back(
+					{block.Locked ? Vector3{} : block.Frame.Position,
+					 out,
+					 now + spawn.Lifetime.Minimum +
+						 random() * (spawn.Lifetime.Maximum - spawn.Lifetime.Minimum)}
+				);
+			}
+			std::erase_if(particles, [&](const Particle &particle) { return particle.Gone <= now; });
+			const engine::core::AABB *const box = record.At(now), *const all = list.At(now);
+			CHECK((box == nullptr) == (all == nullptr));
+			unknown += box == nullptr;
+			held += box == &record.Held;
+			// What it held on to for ever would show nothing.
+			forgot += box != nullptr && box->Size().X < 90.0f;
+			for (Particle &particle : particles) {
+				particle.Velocity = particle.Velocity + block.Acceleration * STEP;
+				const Vector3 went = particle.Velocity * STEP;
+				particle.Position =
+					particle.Position + (block.Locked ? block.Frame.VectorToObjectSpace(went) : went);
+				const Vector3 at =
+					block.Locked ? block.Frame.PointToWorldSpace(particle.Position) : particle.Position;
+				if (box == nullptr) continue;
+				for (const engine::core::AABB *each : {box, all})
+					outside += at.X < each->Minimum.X || at.Y < each->Minimum.Y || at.Z < each->Minimum.Z ||
+							   at.X > each->Maximum.X || at.Y > each->Maximum.Y || at.Z > each->Maximum.Z;
+			}
+		}
+	}
+	CHECK(outside == 0);
+	CHECK(held > 40 * 300 / 2);
+	CHECK(forgot > 40 * 300 / 2);
+	// Only after a change that living particles obey as well.
+	CHECK(unknown > 0);
+	CHECK(unknown < 40 * 300 / 10);
 }
 
 TEST_CASE(

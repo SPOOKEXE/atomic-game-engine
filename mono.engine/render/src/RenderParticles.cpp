@@ -88,8 +88,14 @@ namespace engine::render {
 		const float lifetime = std::max({0.0001f, spawn.Lifetime.Minimum, spawn.Lifetime.Maximum});
 		const float initialSpeed = std::max(std::abs(spawn.Speed.Minimum), std::abs(spawn.Speed.Maximum)) +
 								   spawn.Inherited.Magnitude();
+		const scene::VectorFieldSample &field = block.ForceField;
+		const float fieldForce =
+			field.Source != ecs::NULL_ENTITY
+				? field.Vector.Magnitude() + std::abs(field.Radial) + std::abs(field.Tangential)
+				: 0.0f;
 		const float proceduralForce = std::abs(block.RadialAcceleration) +
-									  std::abs(block.TangentialAcceleration) + std::abs(block.NoiseStrength);
+									  std::abs(block.TangentialAcceleration) + std::abs(block.NoiseStrength) +
+									  fieldForce;
 
 		if (!Finite(block.Frame.Position) || !Finite(block.Acceleration) || !Finite(spawn.Half) ||
 			!Finite(spawn.Inherited) || !std::isfinite(lifetime) || !std::isfinite(initialSpeed) ||
@@ -119,7 +125,27 @@ namespace engine::render {
 			block.MaxSpeed > 0.0f
 				? block.MaxSpeed
 				: initialSpeed + (proceduralForce + block.Acceleration.Magnitude()) * lifetime,
+			{
+				block.Acceleration,
+				proceduralForce,
+				block.MaxSpeed,
+				sizes.Reach + std::abs(zOffset),
+				block.Locked,
+			},
+			block.Locked ? accelerationReach.Magnitude() : 0.0f,
 		};
+	}
+
+	void ParticlePlace::Join(const ParticlePlace &other, bool first, double simulatedSeconds) {
+		// One that rests has forgotten its old places, which its own `Held` may still have.
+		const bool rests = simulatedSeconds >= other.CullableAfter;
+		const core::AABB &held = rests ? other.Bounds : other.Held;
+		const double heldAfter = rests ? 0.0 : other.HeldAfter;
+		Bounds = first ? other.Bounds : Around(Bounds, other.Bounds);
+		Held = first ? held : Around(Held, held);
+		Cullable = (first || Cullable) && other.Cullable;
+		CullableAfter = std::max(first ? 0.0 : CullableAfter, other.CullableAfter);
+		HeldAfter = std::max(first ? 0.0 : HeldAfter, heldAfter);
 	}
 
 	void ParticleCullRecord::Observe(
@@ -132,21 +158,44 @@ namespace engine::render {
 	) {
 		const bool recycled = Generation != generation;
 		const bool changed = Revision != revision || CurveRevision != curveRevision;
+		const bool same = Cullable && candidate.Cullable && Obeyed == candidate.Obeyed;
+		const bool rested = simulatedSeconds >= CullableAfter;
+		const core::AABB old = Bounds;
+		// Living particles keep the time they were given at birth.
+		const float longest = std::max({Lifetime, maximumLifetime, 0.0f});
 		Bounds = candidate.Bounds;
 		Cullable = candidate.Cullable;
 		Speed = candidate.Speed;
+		Lifetime = maximumLifetime;
+		Obeyed = candidate.Obeyed;
 		Generation = generation;
 		Revision = revision;
 		CurveRevision = curveRevision;
 
 		if (recycled) {
 			CullableAfter = simulatedSeconds;
+			HeldAfter = std::numeric_limits<double>::infinity();
 			return;
 		}
-		if (changed) {
-			const double retirement = std::max(static_cast<double>(maximumLifetime), 0.0);
-			CullableAfter = std::max(CullableAfter, simulatedSeconds + retirement);
+		if (changed) CullableAfter = std::max(CullableAfter, simulatedSeconds + double{longest});
+		if (!changed && same) return;
+
+		const core::Vector3 aside{candidate.Turned, candidate.Turned, candidate.Turned};
+		const core::AABB here{Bounds.Minimum - aside, Bounds.Maximum + aside};
+		if (!same || rested) {
+			// Those born under other rules can be anywhere until the last of them is gone.
+			HeldAfter = same ? simulatedSeconds : CullableAfter;
+			Before = same ? old : here;
+			Since = here;
+			TurnAt = CullableAfter;
+		} else if (simulatedSeconds >= TurnAt) {
+			Before = Since;
+			Since = here;
+			TurnAt = CullableAfter;
+		} else {
+			Since = Around(Since, here);
 		}
+		Held = Around(Before, Since);
 	}
 
 	void ParticleCullRecord::Follow(
@@ -164,10 +213,12 @@ namespace engine::render {
 		Bounds.Maximum = source.Bounds.Maximum + (own.Bounds.Maximum - block.Frame.Position) + beyond;
 		Cullable = own.Cullable && source.Cullable;
 		CullableAfter = std::max(CullableAfter, source.CullableAfter + double{std::max(life, 0.0f)});
+		// Not kept for the places the source has left.
+		HeldAfter = std::numeric_limits<double>::infinity();
 	}
 
-	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum) {
-		return !cullable || frustum.Intersects(bounds);
+	bool ParticleDrawVisible(const core::AABB *bounds, const graph::Frustum &frustum) {
+		return bounds == nullptr || frustum.Intersects(*bounds);
 	}
 
 	ParticleReach ParticleReach::Of(const core::AABB &bounds, const core::Vector3 &eye) {
@@ -1050,8 +1101,8 @@ namespace engine::render {
 		ActiveParticleWorld->BoundsOrigin = origin;
 		if (!moved || *moved == core::Vector3{}) return;
 		for (ParticleCullRecord &record : ActiveParticleWorld->Pool.CullRecords) {
-			record.Bounds.Minimum = record.Bounds.Minimum + *moved;
-			record.Bounds.Maximum = record.Bounds.Maximum + *moved;
+			for (core::AABB *box : {&record.Bounds, &record.Held, &record.Since, &record.Before})
+				*box = {box->Minimum + *moved, box->Maximum + *moved};
 			record.Cloud.Place = record.Cloud.Place + *moved;
 		}
 	}
@@ -1811,6 +1862,10 @@ namespace engine::render {
 				const render::ParticleBatch &batch = batches[index];
 				const effects::EmitterBlock &block = *batch.Block;
 				auto &record = Particles.CullRecords[batch.Index];
+				// Until the device is told, new ones are still born where it was.
+				if (Particles.ParamRevision[batch.Index] != block.Revision ||
+					Particles.CurveRevision[batch.Index] != block.CurveRevision)
+					return;
 				if (rebuildLayout || !record.Matches(block.Generation, block.Revision, block.CurveRevision)) {
 					if (record.Generation != block.Generation ||
 						record.CurveRevision != block.CurveRevision || !record.Sizes.Stand(block))
@@ -1822,7 +1877,7 @@ namespace engine::render {
 						block.Generation,
 						block.Revision,
 						block.CurveRevision,
-						batch.Spawn->Lifetime.Maximum,
+						std::max(batch.Spawn->Lifetime.Minimum, batch.Spawn->Lifetime.Maximum),
 						Particles.SimulatedSeconds
 					);
 					record.Cloud = CloudOf(block, *batch.Spawn, record.Sizes);
@@ -1833,6 +1888,7 @@ namespace engine::render {
 							const double gone =
 								Particles.SimulatedSeconds + double{batch.Spawn->Lifetime.Maximum};
 							record.CullableAfter = std::max(record.CullableAfter, gone);
+							record.HeldAfter = std::max(record.HeldAfter, gone);
 							// One that is only followed starts where the emitter is.
 							if (burst.Start.Placed) record.ElsewhereUntil = gone;
 						}
@@ -1868,15 +1924,10 @@ namespace engine::render {
 						group.FirstStretch = static_cast<uint32_t>(Stretches.size());
 						ParticleGroups.push_back(group);
 					}
-					ParticleSpans.push_back(
-						ParticleCullSpan{
-							index,
-							written,
-							block.Capacity,
-							{},
-							false,
-						}
-					);
+					ParticleCullSpan &span = ParticleSpans.emplace_back();
+					span.Batch = index;
+					span.First = written;
+					span.Count = block.Capacity;
 
 					auto *const items = reinterpret_cast<ParticleWorkItem *>(work);
 					emitWork[emitters++] = ParticleWorkItem{batch.Index, block.First};
@@ -1887,7 +1938,7 @@ namespace engine::render {
 					written += block.Capacity;
 					ParticleGroup &group = ParticleGroups.back();
 					if (group.SpanCount % ParticleStretch::SPANS == 0) {
-						Stretches.push_back({.FirstSpan = group.FirstSpan + group.SpanCount});
+						Stretches.emplace_back().FirstSpan = group.FirstSpan + group.SpanCount;
 						group.StretchCount++;
 					}
 					Stretches.back().SpanCount++;
@@ -1903,9 +1954,8 @@ namespace engine::render {
 			const auto settleSpan = [&](ParticleCullSpan &span) {
 				const render::ParticleBatch &batch = batches[span.Batch];
 				const ParticleCullRecord &record = Particles.CullRecords[batch.Index];
-				span.Bounds = record.Bounds;
+				static_cast<ParticlePlace &>(span) = record;
 				span.Cullable = record.Cullable && record.Generation == batch.Block->Generation;
-				span.CullableAfter = record.CullableAfter;
 				span.Area = record.Cloud.Known ? record.Cloud.Area * static_cast<float>(span.Count) : 0.0f;
 				span.Density =
 					record.Cloud.Known ? record.Cloud.Density * static_cast<float>(span.Count) : 0.0f;
@@ -1916,15 +1966,11 @@ namespace engine::render {
 			};
 			const auto settleStretch = [&](ParticleStretch &stretch) {
 				stretch.Touched = false;
-				stretch.Cullable = true;
-				stretch.CullableAfter = 0.0;
 				stretch.Area = stretch.Density = 0.0f;
 				bool clouded = false;
 				for (uint32_t offset = 0; offset < stretch.SpanCount; offset++) {
 					const ParticleCullSpan &span = ParticleSpans[stretch.FirstSpan + offset];
-					stretch.Cullable = stretch.Cullable && span.Cullable;
-					stretch.CullableAfter = std::max(stretch.CullableAfter, span.CullableAfter);
-					stretch.Bounds = offset == 0 ? span.Bounds : Around(stretch.Bounds, span.Bounds);
+					stretch.Join(span, offset == 0, Particles.SimulatedSeconds);
 					if (span.Area <= 0.0f) continue;
 					stretch.Area += span.Area;
 					stretch.Density += span.Density;
@@ -1933,16 +1979,13 @@ namespace engine::render {
 				}
 			};
 			const auto settleGroup = [&](ParticleGroup &group) {
-				group.HasBounds = group.Cullable = true;
-				group.CullableAfter = 0.0;
+				group.HasBounds = true;
 				group.Area = group.Density = 0.0f;
 				for (uint32_t offset = 0; offset < group.StretchCount; offset++) {
 					const ParticleStretch &stretch = Stretches[group.FirstStretch + offset];
 					group.Area += stretch.Area;
 					group.Density += stretch.Density;
-					group.Cullable = group.Cullable && stretch.Cullable;
-					group.CullableAfter = std::max(group.CullableAfter, stretch.CullableAfter);
-					group.Bounds = offset == 0 ? stretch.Bounds : Around(group.Bounds, stretch.Bounds);
+					group.Join(stretch, offset == 0, Particles.SimulatedSeconds);
 				}
 			};
 			if (narrow) {
@@ -2111,9 +2154,9 @@ namespace engine::render {
 		const ParticleWorld &world = *ActiveParticleWorld;
 		const double seconds = world.Pool.SimulatedSeconds;
 		const auto seen = [&](const auto &particles) {
-			const bool cullable = particles.Cullable && seconds >= particles.CullableAfter;
+			const core::AABB *const box = particles.At(seconds);
 			return std::ranges::any_of(sights, [&](const graph::Frustum &sight) {
-				return ParticleDrawVisible(particles.Bounds, cullable, sight);
+				return ParticleDrawVisible(box, sight);
 			});
 		};
 		return std::ranges::any_of(world.PreparedGroups, [&](const ParticleGroup &group) {
@@ -2240,10 +2283,10 @@ namespace engine::render {
 					const ParticleStretch &stretch =
 						particleWorld.PreparedStretches[group.FirstStretch + offset];
 					Sight sight = Sight::Part;
-					if (stretch.Cullable && simulatedSeconds >= stretch.CullableAfter)
-						sight = !frustum.Intersects(stretch.Bounds) ? Sight::None
-								: frustum.Contains(stretch.Bounds)	? Sight::Whole
-																	: Sight::Part;
+					if (const core::AABB *const box = stretch.At(simulatedSeconds); box != nullptr)
+						sight = !frustum.Intersects(*box) ? Sight::None
+								: frustum.Contains(*box)  ? Sight::Whole
+														  : Sight::Part;
 					sights.push_back(sight);
 					if (flat && sight != Sight::None)
 						most += cover.MostOf(
@@ -2257,13 +2300,8 @@ namespace engine::render {
 				const ParticleGroup &group = ParticleGroups[groupIndex];
 				ParticleDrawGroup &plan = particleWorld.DrawGroups[groupIndex];
 				plan.FirstRun = static_cast<uint32_t>(particleWorld.DrawRuns.size());
-				if (group.Cullable && simulatedSeconds < group.CullableAfter) {
-					rebuildAfter = std::min(rebuildAfter, group.CullableAfter);
-				}
-				if (group.HasBounds &&
-					!ParticleDrawVisible(
-						group.Bounds, group.Cullable && simulatedSeconds >= group.CullableAfter, frustum
-					)) {
+				rebuildAfter = std::min(rebuildAfter, group.Next(simulatedSeconds));
+				if (group.HasBounds && !ParticleDrawVisible(group.At(simulatedSeconds), frustum)) {
 					plan.Culled = group.Count;
 					continue;
 				}
@@ -2283,13 +2321,8 @@ namespace engine::render {
 					}
 				};
 				const auto addSpan = [&](const ParticleCullSpan &span, bool shown) {
-					if (span.Cullable && simulatedSeconds < span.CullableAfter) {
-						rebuildAfter = std::min(rebuildAfter, span.CullableAfter);
-					}
-					if (!shown &&
-						!ParticleDrawVisible(
-							span.Bounds, span.Cullable && simulatedSeconds >= span.CullableAfter, frustum
-						)) {
+					rebuildAfter = std::min(rebuildAfter, span.Next(simulatedSeconds));
+					if (!shown && !ParticleDrawVisible(span.At(simulatedSeconds), frustum)) {
 						flushRun();
 						plan.Culled += span.Count;
 						return;

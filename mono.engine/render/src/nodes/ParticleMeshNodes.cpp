@@ -282,8 +282,8 @@ namespace engine::render {
 
 				const bool ranged = batch.Mesh.MaxDistance > 0.0f || distant != close;
 				// Emitters that look alike are asked about together before one by one.
-				const bool settledGroup = group.Cullable && seconds >= group.CullableAfter;
-				if (!ParticleDrawVisible(group.Bounds, settledGroup, frustum)) continue;
+				const core::AABB *const around = group.At(seconds);
+				if (!ParticleDrawVisible(around, frustum)) continue;
 				// The one for afar is taken to have the shape of the other.
 				const float shape = MeshCover((close != nullptr ? close : distant)->Extent);
 				most += cover.MostOf(float(group.Count), group.Area * shape, group.Density * shape);
@@ -299,7 +299,7 @@ namespace engine::render {
 					}
 					resources.Runs.push_back({first, count, far});
 				};
-				const bool whole = !apart && settledGroup && !ranged && Inside(frustum, group.Bounds);
+				const bool whole = !apart && around != nullptr && !ranged && Inside(frustum, *around);
 				if (whole) add(group.First, group.Count, close == nullptr, false);
 				for (uint32_t offset = 0; !whole && offset < group.SpanCount; ++offset) {
 					const ParticleCullSpan &span = world.PreparedSpans[group.FirstSpan + offset];
@@ -308,7 +308,7 @@ namespace engine::render {
 					const float away = ranged && settled
 										   ? DistanceTo(span.Bounds, afar.Position) * afar.DistanceScale()
 										   : 0.0f;
-					if (!ParticleDrawVisible(span.Bounds, settled, frustum) ||
+					if (!ParticleDrawVisible(span.At(seconds), frustum) ||
 						(batch.Mesh.MaxDistance > 0.0f && away > batch.Mesh.MaxDistance))
 						continue;
 					const bool far = close == nullptr || (distant != close && away > batch.Mesh.FarDistance);

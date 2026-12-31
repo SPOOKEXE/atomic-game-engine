@@ -15,6 +15,7 @@
 
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -55,20 +56,72 @@ namespace engine::render {
 		core::AABB Bounds;
 		bool Cullable = false;
 		float Speed = 0.0f;
+
+		// What living particles obey as well as new ones. A box about a place the emitter has
+		// left holds only while this is as it was.
+		struct Pull {
+			core::Vector3 Acceleration;
+			float Force = 0.0f;
+			float MaxSpeed = 0.0f;
+			float Size = 0.0f;
+			bool Locked = false;
+
+			bool operator==(const Pull &) const = default;
+		} Obeyed{};
+
+		// How much wider the box has to be on each side if the emitter turns with particles that
+		// are locked to it, since they keep what they fell so far in its directions.
+		float Turned = 0.0f;
+	};
+
+	// Where particles can be, as time goes by. When an emitter moves, those it had stay behind,
+	// and `Bounds`, which is about the emitter as it is now, has all of them only from
+	// `CullableAfter` on. `Held` is about the places it was at as well, and good from
+	// `HeldAfter` on.
+	struct ParticlePlace {
+		core::AABB Bounds;
+		core::AABB Held;
+		double CullableAfter = 0.0;
+		double HeldAfter = std::numeric_limits<double>::infinity();
+		bool Cullable = false;
+
+		// The box that has all of them at that second, or null while there is none.
+		const core::AABB *At(double simulatedSeconds) const {
+			if (!Cullable) return nullptr;
+			return simulatedSeconds >= CullableAfter ? &Bounds
+				   : simulatedSeconds >= HeldAfter	 ? &Held
+													 : nullptr;
+		}
+
+		// The second at which `At` answers with another box.
+		double Next(double simulatedSeconds) const {
+			if (!Cullable || simulatedSeconds >= CullableAfter)
+				return std::numeric_limits<double>::infinity();
+			return simulatedSeconds >= HeldAfter ? CullableAfter : std::min(HeldAfter, CullableAfter);
+		}
+
+		// Folds the places of a list into this one, at a second none of them is asked before.
+		void Join(const ParticlePlace &other, bool first, double simulatedSeconds);
 	};
 
 	// The conservative host-side culling state for one resident emitter block.
 	// Parameter changes cannot immediately discard the old bound because particles
 	// already alive keep their old spawn motion. Once their maximum lifetime has
 	// elapsed, only particles described by the new bound can remain.
-	struct ParticleCullRecord {
-		core::AABB Bounds;
+	struct ParticleCullRecord : ParticlePlace {
 		uint32_t Generation = 0;
 		uint32_t Revision = 0;
 		uint32_t CurveRevision = 0;
-		double CullableAfter = 0.0;
-		bool Cullable = false;
 		float Speed = 0.0f;
+		float Lifetime = 0.0f;
+		ParticleDrawBounds::Pull Obeyed;
+		// `Held` in two parts, so that it forgets while the emitter keeps moving: the places
+		// since the last turn, and those before. At `TurnAt` all born at the latter are gone.
+		//@{
+		core::AABB Since;
+		core::AABB Before;
+		double TurnAt = 0.0;
+		//@}
 		// Where its particles are, and until when some of them were placed somewhere else, so
 		// that nobody here knows what they cover.
 		//@{
@@ -138,7 +191,8 @@ namespace engine::render {
 		return BoundsForParticleDraw(block, spawn, ParticleSizes::Of(block), zOffset);
 	}
 
-	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum);
+	// Whether some of what is in the box can be seen. Null is always drawn.
+	bool ParticleDrawVisible(const core::AABB *bounds, const graph::Frustum &frustum);
 
 	// How near to the eye and how far from it the particles of a draw can be. Left as it is it
 	// says nothing.

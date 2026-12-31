@@ -2946,7 +2946,7 @@ namespace engine::render {
 		// **What makes the target count drawable at all.** One draw call per
 		// emitter is a hundred thousand of them at the roadmap's scale; grouping
 		// by state takes a grid of identical emitters to a single call.
-		struct ParticleGroup {
+		struct ParticleGroup : ParticlePlace {
 			// Which batch's state this group draws with. Every batch folded into
 			// it compares equal under `SameParticleState`, so any of them would
 			// do and the first is the one kept.
@@ -2958,12 +2958,9 @@ namespace engine::render {
 			// How many there are.
 			uint32_t Count = 0;
 
-			// A coarse conservative bound shared by every emitter in this material
-			// run. Invalid authored motion leaves `Cullable` false and draws it.
-			core::AABB Bounds;
+			// Whether the place, a coarse conservative one shared by every emitter in this
+			// material run, was told. Invalid authored motion leaves `Cullable` false and draws it.
 			bool HasBounds = false;
-			bool Cullable = false;
-			double CullableAfter = 0.0;
 
 			// The areas and the densities of the clouds, summed over its particles. See
 			// `CoverView::MostOf`.
@@ -2985,13 +2982,10 @@ namespace engine::render {
 			//@}
 		};
 
-		struct ParticleCullSpan {
+		struct ParticleCullSpan : ParticlePlace {
 			uint32_t Batch = 0;
 			uint32_t First = 0;
 			uint32_t Count = 0;
-			core::AABB Bounds;
-			bool Cullable = false;
-			double CullableAfter = 0.0;
 			// Those of its cloud, times its particles.
 			//@{
 			float Area = 0.0f;
@@ -3004,18 +2998,12 @@ namespace engine::render {
 
 		// Spans of one group that lie one after another, folded. A picture asks these first, and
 		// only the spans of one at its edge for themselves.
-		struct ParticleStretch {
+		struct ParticleStretch : ParticlePlace {
 			static constexpr uint32_t SPANS = 16;
 			uint32_t FirstSpan = 0;
 			uint32_t SpanCount = 0;
 			// How many particles there are.
 			uint32_t Count = 0;
-			// Whether all of them can be told to be out of sight, from when on, and by which box.
-			//@{
-			bool Cullable = false;
-			double CullableAfter = 0.0;
-			core::AABB Bounds;
-			//@}
 			// For `CoverView::MostOf`.
 			//@{
 			float Area = 0.0f;
