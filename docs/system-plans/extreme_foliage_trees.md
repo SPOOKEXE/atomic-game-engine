@@ -10,13 +10,13 @@ Tags: `[U]` the user said it, `[M]` measured here, `[C]` read in code, `[W]` fro
 
 Stand under a tree and see leaves: each one bent along its own curve, with veins, shine, light through it and a sharp
 shadow on the ground. The windy side of a bush thrashes while the far side holds. None of it is worked out on the
-processor, and it costs less than the plants of today.
+processor, and it costs no more than the plants of today, then less.
 
 | budget | limit | scene, size, machine, build | today `[M]` |
 |---|---|---|---|
-| E1 plants and their motion, GPU | 1.25 / 1.10 / 1.60 ms | `WildForest`: Wooded slope / Beech hall / Waterfalls, 1920 by 1080, RTX 4090, `play` client | 1.60 / 1.43 / 2.13 ms (`foliage` + `velocity`) |
-| E2 the sun's maps, GPU | not above today | the same | 1.19 / 1.14 / 1.09 ms |
-| E3 posing branches, GPU | 0.10 ms for all eyes | the same | no such pass |
+| E1 plants and their motion, GPU | 1.50 / 1.40 / 1.60 ms after S6; S7 aims at 1.25 / 1.10 / 1.35 | `WildForest`: Wooded slope / Beech hall / Waterfalls, 1920 by 1080, RTX 4090, `play` client | 1.60 / 1.43 / 2.13 ms (`foliage` + `velocity`) |
+| E2 today's four sun maps, GPU | not above today. The fine map of S3 has a limit of its own, 0.35 ms `[G]` | the same | 1.19 / 1.14 / 1.09 ms; the fine map is off |
+| E3 posing branches, GPU | 0.10 ms, pictures included | the same | no such pass |
 | E4 processor, a frame | not above today, 0 for leaves and branches | the same | to be read in S0 |
 | E5 card memory of a big tree species, six individuals | 2 MB | Oak | 24.6 MB |
 | E6 one leaf at the finest level | 16 bytes | Oak, 6,600 leaves | about 280 to 410 bytes `[E]` |
@@ -25,15 +25,19 @@ processor, and it costs less than the plants of today.
 
 The times are the lower quartile of one run each while another job held the card: compare only by turns (S0).
 
-**Three sizes** (V2). Detail is bounded by how close trees can stand, not by how many there are `[E]`: closed wood has
-10,000 trees a km², an oak 12 m tall is at the finest level within 17 m, the next to 42 m, the third to 90 m.
+**Three sizes** (V2). Detail is bounded by how close trees can stand and by the eye, not by how many there are. In a closed wood,
+10,000 trees a km², 1440 lines `[E]`:
 
-| trees in the world | near ones: finest / second / third | branch rows posed | past it |
-|---|---|---|---|
-| 1,000 | at most 9 / 46 / 199 | at most 11,000, 0.5 MB | - |
-| 100,000 | the same | the same | - |
-| 1,000,000 | the same | the same | far ones are pictures, as today |
-| all in one heap | the table is full | 65,536, 3 MB | the rest is drawn at the flat last level, counted, said once |
+| trees | finest / second / third level, all round the eye | curves long enough to pose, all round / in view |
+|---|---|---|
+| Oak, 12 m | 9 / 46 / 199 | 33,000 / 11,000 |
+| Hemlock, 29 m | 52 / 270 / 1,164 | 126,000 / 42,000 |
+| a fern floor, one a m², 12 fronds | 200 / 1,050 / 3,280 | 17,000 / 6,000 |
+
+At 1080 lines levels start at three quarters of the distance, so rows fall to 56 %. The last column takes limbs as a third to a sixth of
+the tree long and small branches as a third of a limb `[G]`; S2 counts them. 1,000, 100,000 and 1,000,000 trees in the world give
+the same rows. The table holds **65,536 rows, 3 MB**. It never depends on the kind of tree: a curve is posed only if it is over
+32 pixels long, and when the table fills up that length grows (Levels). Past it: coarser, counted, said once.
 
 | reference | we take | we leave |
 |---|---|---|
@@ -63,13 +67,14 @@ Files are in `mono.engine`: shaders in `resources/shaders`, `Foliage*` in `rende
 | # | part | where | gives | must change |
 |---|---|---|---|---|
 | K1 | plants on the card | `FoliageDevice.hpp:60`, `foliage-cull.comp` | 32 bytes a plant, 16,384 a batch, 8,388,608 held. Culled on the card for each eye into (level of a species) lists | near plants go on to the pose pass |
-| K2 | draws | `FoliageDevice.cpp:2543`, `foliage-args.comp` | one indirect draw for each piece of mesh, level and individual, each its own call | one call with many draws for all leaves |
+| K2 | draws | `FoliageDevice.cpp:2543`, `foliage-args.comp` | one indirect draw for each piece of mesh, level and individual, each its own call, with colour, roughness, cut and light through set by uniforms between them | one call with many draws for all leaves; those four numbers move into the species row, 16 bytes beside the 64 of foliage look |
 | K3 | a drawing with no vertex input | `FoliageDevice.cpp:371` (`Square`), `foliage-impostor.vert:29` | impostors already read all from buffers and have an own small index buffer | the pattern of leaves |
+| K20 | many draws in one call | `mono.vendor/sdl/src/gpu/vulkan/SDL_gpu_vulkan.c:5565`, `mono.vendor/sdl/src/gpu/metal/SDL_gpu_metal.m:2923` | Vulkan draws them at once or loops, Metal loops, D3D12 is not used. There is no count buffer, so empty draws are walked | nothing; S1 measures 1,000 empty ones |
 | K4 | storage buffers | `FoliageDevice.cpp:285`, `mono.vendor/sdl/src/gpu/SDL_sysgpu.h:29` | 6 of 8 in `foliage.vert`; the cull reads 4, writes 2 | see Bindings |
 | K5 | corners | `PlantGeometry.hpp`, `editable-attributes.glsl` | 32 bytes + two channels of 16 = 64 a corner, the channels found by a binary search in the shader | leaves have no stored corners |
 | K6 | wind | `wind-sway.glsl:19`, `foliage-plant.glsl:90` | travelling gusts; a corner moves by lean and shake painted on it. Whole branches never turn. At 30 m/s a 1 m plant gets 70 % longer (U1 of [foliage look](foliage-look.md)) | replaced for grown plants |
-| K7 | motion | `FoliageDevice.cpp:2632`, `nodes/UpscaleNodes.cpp:249` | all plants drawn a second time, each corner's wind worked out twice: 0.45 to 0.94 ms | written in the first drawing |
-| K8 | a target nobody else reads | `nodes/GeometryNodes.cpp:637`, `capture/DataCapture.cpp:22` | the eighth target, `MeshUv`, two 16 bit floats, read by data capture only. All 8 targets are taken | carries motion where a leaf stands |
+| K7 | motion | `FoliageDevice.cpp:2632`, `nodes/UpscaleNodes.cpp:249` | in frames that build up over time, levels that move over 0.05 pixel are drawn a second time, each corner's wind worked out twice | levels 0 to 2 write it in the first drawing. Level 3, impostors and imported meshes stay |
+| K8 | a target nobody else reads | `nodes/GeometryNodes.cpp:637`, `capture/DataCapture.cpp:22`, `foliage-surface.glsl:15` | the eighth target, `MeshUv`, two 16 bit floats, read by data capture only. All 8 are taken. Bark is marked like any part | carries motion where a grown plant stands, wood too, told by a mark in the alpha of the emissive target that foliage look also uses |
 | K9 | the look of a leaf | `foliage-detail.glsl`, `foliage-spray.glsl:225`, `foliage-surface.glsl:15` | ribs, veins and cut-outs by arithmetic for each pixel. One picture bound | becomes the recipe of the baked sheets |
 | K10 | light of a leaf | `deferred-lighting.glsl:232`, `highlight.glsl:59`, `surface-planes.glsl:50` | light through, share of the crown's shade, a mirror for crowns. `occlusion = material.b * occlusionImage`: a plant is darkened twice | the darker of the two for leaves |
 | K11 | wetness | `engine-wet.glsl:60`, `engine-rain.glsl:33` | darkens, smooths, adds a film, asks how open to rain a place is. For parts only | plants call it |
@@ -77,7 +82,9 @@ Files are in `mono.engine`: shaders in `resources/shaders`, `Foliage*` in `rende
 | K13 | the skeleton of a tree | `vegetation/src/GrowBranched.cpp:63`, `:107`, `:117` | limbs with points, radii, order 0 to 2, parent, place on it; leaf sites. Hidden, melted into meshes | its numbers leave as tables |
 | K14 | levels | `vegetation/src/Publisher.cpp:25` | trees at 1.4, 3.5 and 7.5 sizes away, ground cover at 8, 20 and 38 m, then impostors | the first three draw parts |
 | K15 | individuals | `vegetation/include/engine/vegetation/Placement.hpp:42` | 6 a species, each four whole meshes | six lists of placements over one pool |
-| K16 | flat meshes used elsewhere | impostor bake, `raytrace/RayPlants.cpp`, crown numbers, trunks | read the finest mesh | get it built from the same parts, on demand |
+| K16 | whole meshes used elsewhere | impostor bake, crown numbers, `raytrace/RayPlants.cpp:11`, `vegetation/src/Authoring.cpp:55`, `script/src/VegetationService.cpp:219`, `mono.studio/src/VegetationPanel.cpp:281` | read the finest mesh, or any level a script or Studio asks for | melted from the same parts, on demand |
+| K18 | the way from generator to renderer | `scene/include/engine/scene/foliage/FoliageField.hpp:184` | `render` does not link `vegetation`; levels travel as mesh names in a component of `scene` | the component also names parts |
+| K19 | plants in other pictures | `nodes/SurfaceNodes.cpp:206`, `nodes/ShadowNodes.cpp:478`, `nodes/WormholeNodes.cpp:1709` | mirrors, the fine sun map and wormholes cull their plants late, inside their own passes; a rule of `render/AGENTS.md` | they pose their own rows |
 | K17 | coral | `builtin_demos/Reef/libraries/ReefCoral/Beds.luau:93`, `builtin_demos/shared/libraries/ReefForms` | meshes made in Luau, points of an `InstanceGroup` | D3 |
 
 **Counted** by growing every species once, age 1, seed 7 (probe kept in `~/.cache/leaf-curves/probe`) `[M]`:
@@ -120,17 +127,20 @@ worked out in the corner shader from the time, so there is nothing to blend.
 |---|---|---|---|---|---|
 | U1 | which plants and levels hold the triangles of the three views? | E1. Oaks in levels 0 to 2 would be half a million in view, the views take 8 to 12 million `[E]` | S0: indices by species and level, read from the argument buffer | under a third in levels 0 to 2: E1 rests on motion alone, and ground cover comes before trees | open |
 | U2 | what do pulled corners cost against stored ones? | the whole way | S1: one species both ways, by turns, equal triangles | over 1.15 times: leaves are written out as corners by the pose pass | open |
-| U3 | how much of `velocity` is plants? | E1 | S0: the pass with plants off | under 0.25 ms: S6 falls | open |
+| U3 | how much of `velocity` is plants? | E1 | the views with wind and in calm, by turns, twice | under 0.25 ms: S6 falls | **Nearly all** `[M]`: 68 and 34 ms with wind, 0.08 without (slope, beech hall; 1280 by 720 on the small AMD chip, as the big card was taken). Waterfalls not measured |
 | U4 | do shared limbs look repeated? | D2 | four and eight parts at 3 m, five oaks in a row | seen at eight: parts of each age, then unshared limbs with leaf records, 4 MB a species `[E]` | open |
 | U5 | do leaf sheets shimmer or thin out far off? | V9 | S3: leaf cover of each mip against the full picture, 600 frames of slow flight | over 3 %: cover kept by each mip's own cut | open |
-| U6 | many draws in one call, on every backend? | K2 | S1 on Vulkan; read SDL's Metal and D3D12 code | refused: a call for each part, a few hundred a view `[G]` | open |
 
 ## Joins
 
 | kind | from | to | what crosses | owner | when | if missing or stale |
 |---|---|---|---|---|---|---|
 | map | skeleton | parts, leaves, placements | tables of Records | `vegetation` | once a species, on a worker | today's meshes |
-| join | parts | flat mesh | the same parts melted, for level 3, impostor, crown numbers, rays | `vegetation` | on demand, dropped after | grown again |
+| join | parts | flat mesh | the same parts melted, for level 3, impostor, crown numbers; any level for scripts, Studio and `reference-trace` | `vegetation` | on demand; kept while somebody holds it, as today | grown again |
+| join | generator | renderer | parts, leaves and placements, declared in `scene/foliage` as `PlantParts` (new); the species names one, the renderer sends it by hash | `scene` | once a species | today's meshes |
+| join | mirrors, wormholes, fine sun map | poses | each poses its own rows after its own cull, big limbs only, counted in E3 | the picture | in its pass | level 3 |
+| join | planets | wind and weight | down, and the plane the wind blows in, come from the place's own up | pose pass | each frame | the world's y |
+| join | data capture | motion | a frame that records `mesh_uv` keeps the old second drawing | capture | that frame | - |
 | join | [plant graph](plant-graph.md) P7 | here | drawing shared branches is **this** plan's; the graph only fills the tables. Its index table and part rows are not built | this plan | its P7 | recipes fill them |
 | join | [foliage look](foliage-look.md) | here | its style row at the end of the species row, its boxes in the cull. Its W1 (lengths) comes with our curves for grown plants; it keeps imported ones | each its own | any order | `Natural` |
 | join | [shadow pages](shadow-pages.md) | posed rows | the same poses for each area of shade | this plan | SP4 | four maps of today |
@@ -153,7 +163,7 @@ recipe -> skeleton -> parts (8 limbs)   cull (as today) -> near plants
                    -> leaves, 16 B        -> pose: stem, then limb, then branch: wind, weight, shelter
                    -> placements, 32 B       -> posed rows, 48 B  (one row = one curve that carries things)
                    -> flat mesh far off   -> draws: wood (stored corners) | leaves (sheet + 16 B + row)
-                                               camera with motion, sun maps, mirrors: all read the same rows
+                                               camera with motion and the four sun maps read the same rows
 ```
 
 This is the user's "root transforms the next frontier set, then the next": the pose pass goes through the orders of a plant
@@ -187,37 +197,42 @@ stem, limb, frond, blade, petal, coral branch and leaf, and is compiled as C++ f
 
 **Levels, for each branch and not each tree.** The near side of a big tree is fine while its far side is not.
 
-- A leaf sheet has 16, 8, 4 or 2 triangles. The error of n steps is `length * angle² / (8 n²)`; the pose pass takes the least n
-  under half a pixel at 1440 lines: a 12 cm leaf bent by half a radian needs four steps nearer than 2 m, two
-  nearer than 8 m and one past it `[E]`. All sit on the same curve, so nothing jumps by more than that half pixel.
+- A leaf sheet has 16, 8, 4 or 2 triangles: 4, 2 or 1 steps along the leaf, two halves across it or one. The gap between a bent leaf
+  and n straight steps is `length * angle / (8 n²)`; the pose pass takes the least n that keeps it under half a pixel at 1440 lines. A 12 cm
+  leaf bent by half a radian needs four steps from 1 to 4 m, two to 15 m, one past it `[E]`. Nearer than 1 m four steps show an edge
+  of over half a pixel; the normal is that of the true curve, so only the outline has it.
 - Leaves are sorted by rank. A coarser level draws the first half or quarter of them, each larger, so cover stays. This is
   today's thinning, and today's fade.
-- Level 0 poses every branch, levels 1 and 2 only the big limbs: 335 and 31 rows an oak.
+- **Who is posed.** A curve over 32 pixels long gets a row: big limbs of 4 m to about 130 m, small branches of 1.3 m to about 40 m. A
+  shorter one rides stiff on its parent. When the table is over 80 % full the length grows by a quarter for the next frame, and
+  shrinks again under 60 %; the count stays on the card.
 - Level 3 and impostors stay whole meshes, melted from the same parts, so near and far are the same tree.
 
 **Records.** All little words, tested by packing and unpacking in C++ and on the card:
 
 | record | bytes | holds |
 |---|---|---|
-| `PlantLeaf` (new) | 16 | place 3 x 10, turn 32; length, bend, curl, twist 4 x 8; stiffness 4, phase 6, tint 5, openness 6, sheet 5, spare 8 |
+| `PlantLeaf` (new) | 16 | `s` on its branch 10, side of it 2 x 10, turn 32; length, bend, curl, twist 4 x 8; stiffness 4, phase 6, tint 5, openness 6, sheet 5; branch within the limb 8 |
 | `PlantPlacement` (new) | 32 | part, parent, `s` on it, turn, scale, length, radius, stiffness, rest bend and curl, shelter side, rank |
-| `PosedCurve` (new) | 48 | plant slot, placement, level and fade, tint, wetness; pose now and pose before: place 3 x 16 in the plant's box, turn 48, bend 16, load 16 |
+| `PosedCurve` (new) | 48 | plant slot, placement, tint, wetness; pose now and pose before: place 3 x 16 from the plant's root, turn 48, bend 16, load 16. Level and fade differ for each eye and stay in its visible row |
 
-"Pose before" gives motion without working out last frame's wind again. With O1 the two poses are the two ends to blend.
+A leaf is drawn with its branch when that has a row, else with the limb: then the leaf's branch number finds the resting branch among the
+placements, and the leaf sits on that. "Pose before" gives motion without working out last frame's wind again. With O1 the two poses are the two ends to blend.
 
 **Leaves without corners.** The shared index buffer holds 1,024 sheets of 16 corners, 370 KB, once. Corner number / 16 is
 the leaf, the rest is the place on the sheet. A width profile for each sheet kind pulls the sheet in to the leaf's outline,
 so few pixels are drawn and thrown away. All leaves of a view share pipeline, index buffer and picture arrays: one call.
 
-**Bindings.** Leaves: visible, poses, leaves, species, plants, batches, trample = 7 of 8, and foliage look keeps its row inside
-the species. Wood: the same with channels in the place of leaves. Cull 4 + 2 as today. Pose: visible, plants, batches,
+**Bindings.** Leaves: visible, poses, placements, leaves, species, plants, batches, trample = **8 of 8**, so foliage look keeps its row inside
+the species and nobody may add another. Wood: the same with channels in the place of leaves. Cull 4 + 2 as today. Pose: visible, plants, batches,
 species, placements read, poses and buckets written = 7.
 
 ### Leaf pictures and light
 
 - **Sheets**: two arrays of 512 by 512 with mips, at most 32 kinds, one layer a kind: base colour as a tint and alpha; and normal
-  (2), roughness, height. 16 kinds take 11.2 MB as BC7 `[E]`. A kind is one leaf or a spray of many. The engine's own are
-  baked on the card at first use from the arithmetic of `foliage-detail.glsl`, better drawn: midrib, side veins, folded edge,
+  (2), roughness, height. 16 kinds take 11.2 MB as BC7, 44.7 MB unpacked `[E]`. A kind is one leaf or a spray of many. The engine's own are
+  baked on the card at first use, packed there, read back and sent once as pictures are for impostors (0.7 MB a kind, some frames late, the leaf by
+  arithmetic until then), from the arithmetic of `foliage-detail.glsl`, better drawn: midrib, side veins, folded edge,
   spots, wax.
 - What the user's strips name and where it goes: base colour, normal, roughness as they are; **occlusion** is height inside the
   leaf and the openness of the record; **displacement** is the fold of the sheet over its midrib plus normals; **specular** is 4 %
@@ -231,7 +246,7 @@ species, placements read, poses and buckets written = 7.
 - **Shade**: leaves cast through their alpha, one sheet level coarser than seen. `FineShadowDistance` of 8 m is set in the wild
   demos: 0.7 cm a texel. The shape on a wall is then the leaf's.
 - **No dark blobs**: for a leaf pixel occlusion is the darker of its own and the screen's, not the product; the screen's does not
-  see leaf against leaf nearer than a leaf is long.
+  see leaf against leaf nearer than a leaf is long. The traced branch of `deferred-lighting.glsl` multiplies too and changes with it.
 
 ### Rivals
 
@@ -255,8 +270,8 @@ species, placements read, poses and buckets written = 7.
 | data | lives | who marks change | crosses, bytes a frame | decides or only shown |
 |---|---|---|---|---|
 | parts, leaves, placements | card; host copy until sent | hash of the recipe | once a species: about 1.5 MB for an oak, 1.2 of it the flat level 3 `[E]` | shown |
-| sheets | card | the kind | baked there, 0 sent | shown |
-| posed rows, draws | card, one table a world and frame, all eyes | wind, place of the near plants | 0 | shown |
+| sheets | card | the kind | once, 0.7 MB a kind | shown |
+| posed rows, draws | card; one table for the camera and the four sun maps, a small one for each other picture | wind, place of the near plants | 0 | shown |
 | stiffness, gravity, shelter | species row | the setter | 0 still, else that row | shown |
 | trunks, crown | host, as today | kind hash | 0 | **decides**, unchanged |
 
@@ -265,7 +280,7 @@ species, placements read, poses and buckets written = 7.
 | grow and pack | worker | nothing | a species |
 | bake a sheet | card, one a frame | pipeline | a kind |
 | cull | card | - | 64 plants |
-| pose | card, before the first eye that draws plants | cull of all eyes | 64 rows |
+| pose | card, after the cull of the camera and four sun maps; again in a picture's own pass | that cull | 64 rows |
 | draw | card | pose | one call for leaves, one for each piece of wood |
 
 The tick waits for none of it. A server grows trunks and crowns only.
@@ -297,13 +312,13 @@ the old way while it lives, and `just bench demo.wildforest`.
 
 | id | what | done when | command | cost limit | stop when |
 |---|---|---|---|---|---|
-| S0 | run setup: baseline by turns with a quiet card, counters by level, owners of files, brief | U1 and U3 answered; P1: the counters sum to the card's own triangle count within 1 % | `just render-check "[foliage]"` | 0 when off | the views need over 2 days to measure steadily: go on with one view |
-| S1 | the riskiest: curve in both languages, records, leaves without corners, **one** broad plant with real leaves (Elephant Ear) and one tree crown with unshared leaves | P2: C++ and card agree within 0.1 mm. P3: length within 0.5 % at 30 m/s. P4: equal triangles cost at most 1.15 times stored ones. P5: 0 processor work for leaves | `just render-check "[leaves]"` (new) | 0.05 ms for 100,000 leaves over today | U2 fails and written corners cost over 0.5 ms: leaves stay meshes, S3 goes on |
-| S2 | pose pass, chain of 4, shelter, weight, joints; wood on the same poses | P6: joints open under 0.2 mm in any wind. P7: in 15 m/s the lee side swings at most half as far as the windward side. P8: E3 and E8 | `just render-check "[leaves]"` | 0.10 ms at 11,000 rows | over 0.2 ms: O1 at once |
-| S3 | sheets, their bake, normals, shine, light through, wetness, shade, occlusion | P9: U5 under 3 %. P10: wet against dry at noon, roughness and colour as `ApplyWetness` says within 2 %. P11: ground under a fern at most 10 % darker than its sun map says. P12: pictures beside the user's six | `just render-check "[leaves]"` | 0.10 ms at 1080p | bake over 5 ms a kind |
+| S0 | run setup: baseline by turns with a quiet card, counters by level, owners of files, brief | U1 answered; P1: the counters equal a sum on the processor of the same argument buffer | `just render-check "[foliage]"` | 0 when off | the views need over 2 days to measure steadily: go on with one view |
+| S1 | the riskiest: curve in both languages, records, leaves without corners, **one** broad plant with real leaves (Elephant Ear) and one tree crown with unshared leaves, its branches standing still; `PlantParts` from generator to card | P2: C++ and card agree within one step of the record. P3: length within 0.5 % at 30 m/s. P4: equal triangles cost at most 1.15 times stored ones. P5: 0 processor work for leaves | `just render-check "[leaves]"` (new) | 0.05 ms for 100,000 leaves over today | U2 fails and written corners cost over 0.5 ms: leaves stay meshes, S3 goes on |
+| S2 | pose pass, chain of 4, shelter, weight, joints; wood on the same poses | P6: joints open by at most one step of the pose, 0.44 mm on a tree of 29 m, in any wind. P7: in 15 m/s the lee side swings at most half as far as the windward side. P8: E3 and E8 | `just render-check "[leaves]"` | 0.10 ms at 65,536 rows | over 0.2 ms: O1 at once |
+| S3 | sheets, their bake, normals, shine, light through, wetness, shade, occlusion | P9: U5 under 3 %. P10: wet against dry at noon, roughness and colour as `ApplyWetness` says within 2 %. The fine map's limit of E2. P11: ground under a fern at most 10 % darker than its sun map says. P12: pictures beside the user's six | `just render-check "[leaves]"` | 0.10 ms at 1080p | bake over 5 ms a kind |
 | S4 | the pool of limbs for the 30 trees, levels for each branch, flat mesh from parts | P13: E5. P14: 5 oaks in a row, no limb pointed out as the same by a fresh judge at 3 m. P15: impostor and level 3 within today's gates. P16: trunks bit equal | `just render-check "[impostor]"`, `just test` | growing not slower | U4 |
 | S5 | the other forms: bushes, flowers with many stems, ferns, palms, grass; then coral and sea plants (D3) | P17: 70 of 70 species on their row of the path table. P18: a script's stiffness and gravity show in the next frame, junk is clamped | `just render-check "[foliage]"`, `just test` | E1 | a form looks worse than today: it stays as it is, listed |
-| S6 | motion in the first drawing | P19: motion of 1,000 points within 0.1 pixel of the old pass | `just render-check "[foliage]"` | 0.05 ms | U3 |
+| S6 | motion in the first drawing | P19: motion of 1,000 points within 0.1 pixel of the old pass | `just render-check "[foliage]"` | 0.05 ms | the target cannot be told from a mesh coordinate: the second drawing stays |
 | S7 | three rounds of optimisation from the list below, guides, skills, Studio, this page pruned | E1 to E8 hold, or are changed here with a number | `just bench suite.engine.render.bench.leaves` (new), `just test-pr` | - | a round gains under 5 % |
 
 S1 and S2 have one owner, as both live in `FoliageDevice`. After S2 three hands work side by side: S3 (shaders, bake), S4 with
@@ -324,9 +339,10 @@ in one drag, and look at both sides of a bush; let it rain, then sun; walk from 
 | O5 | no wind: rows of the last frame are kept | posing goes to 0 |
 | O6 | the wide sun maps read poses of level 2 for all, still past 96 m as today | a part of 0.25 ms |
 
-**Where E1 comes from.** Motion in the first drawing takes away most of `velocity`, 0.45 to 0.94 ms, and adds one target write.
-Near leaves take more triangles, 8 where 2.5 stood, on a small share of all: at half a million
-in view, twice as many cost about 0.06 ms. Posing adds up to 0.10. If U1 or U3 say otherwise, this line falls first.
+**Where E1 comes from**, ms, slope / beech hall / falls `[E]`: today's `foliage` 1.10 / 0.98 / 1.20; posing 0.10; more triangles in near
+leaves, 8 where 2.5 stood, 0.06; corners without storage 0.05; pictures and wetness 0.10; motion as one more target 0.05. That is
+1.46 / 1.34 / 1.56, and what level 3 and impostors still draw in `velocity` comes on top. So the first six slices buy the look for
+about the price of today, and only the falls get clearly cheaper. **Anything faster than that comes from S7**, and O2 and O3 decide it.
 
 ## Not doing
 
