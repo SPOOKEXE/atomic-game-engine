@@ -11,6 +11,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -175,4 +176,20 @@ BENCH("StepCellSimulation · 1,024 cells that always run · a lease walking, a c
 	Consume(said);
 	for (int look = 0; look < LOOKS; look++)
 		town.Look(4.0f);
+}
+
+// A server's lobby, or the seconds after a join: the cells round the pad stay for each of them.
+BENCH("StepCellSimulation · 1,024 cells · 8 players without a character", LOOKS) {
+	Town &town = TownFor<4>("SuspendWhenEmpty");
+	static const bool joined = [&] {
+		const Entity pad = Make(town.Store, "SpawnLocation", "Pad", scene::WorkspaceOf(town.Store));
+		town.Store.GetMutable<scene::Transform>(pad)->Frame.Position = {500.0f, 1.0f, 500.0f};
+		for (int player = 0; player < 8; player++)
+			if (scene::AddPlayer(town.Store, "Player" + std::to_string(player)) == ecs::NULL_ENTITY)
+				Refuse("no player");
+		return true;
+	}();
+	Consume(joined);
+	for (int look = 0; look < LOOKS; look++)
+		town.Look(0.0f);
 }

@@ -182,6 +182,49 @@ TEST_CASE("with no spawn a player stands on the highest solid part over the orig
 	CHECK(engine::scene::SpawnFor(store, NULL_ENTITY) == NULL_ENTITY);
 }
 
+TEST_CASE("of equal pads the first of the tree is taken, wherever they lie", "[scene][teams]") {
+	World world;
+	Store &store = world.Store_;
+	const Entity workspace = WorkspaceOf(store);
+	uint32_t state = 7;
+	const auto draw = [&](size_t below) {
+		state = state * 1664525u + 1013904223u;
+		return static_cast<size_t>(state >> 8) % below;
+	};
+	// Parts, pads of both kinds and pads turned off, below each other and moved about.
+	std::vector<Entity> made{workspace};
+	size_t compared = 0;
+	for (int round = 0; round < 120; round++) {
+		const size_t kind = draw(8);
+		const Entity one =
+			kind == 0 ? Pad(store, {}, SpawnLocationClass(), "Base")
+					  : Pad(store, {}, engine::ecs::ClassId{}, kind == 1 ? "SpawnLocation" : "Block");
+		if (kind == 0) store.GetMutable<SpawnLocation>(one)->Enabled = draw(3) != 0;
+		store.SetParent(one, made[draw(made.size())]);
+		made.push_back(one);
+		const Entity moved = made[1 + draw(made.size() - 1)], under = made[draw(made.size())];
+		if (!store.IsDescendantOf(under, moved)) store.SetParent(moved, under);
+		// One outside Workspace is no spawn, nor is what lies below it.
+		if (round % 40 == 39) store.SetParent(moved, engine::scene::PlayersOf(store));
+
+		Entity expected = NULL_ENTITY;
+		store.EachDescendant(workspace, [&](Entity at) {
+			const SpawnLocation *pad = store.Get<SpawnLocation>(at);
+			const bool open =
+				pad != nullptr ? pad->Enabled : store.InstanceNameOf(at) == Name("SpawnLocation");
+			if (expected == NULL_ENTITY && open) expected = at;
+		});
+		CHECK(engine::scene::SpawnFor(store, NULL_ENTITY) == expected);
+		compared += expected != NULL_ENTITY ? 1 : 0;
+	}
+	CHECK(compared > 60);
+
+	// One that asks for everybody goes before all of them.
+	const Entity forced = Pad(store, {}, SpawnLocationClass(), "Here");
+	store.GetMutable<SpawnLocation>(forced)->Forced = true;
+	CHECK(engine::scene::SpawnFor(store, NULL_ENTITY) == forced);
+}
+
 TEST_CASE("a player on no team spawns on a neutral pad, and a disabled pad takes nobody", "[scene][teams]") {
 	World world;
 	Store &store = world.Store_;

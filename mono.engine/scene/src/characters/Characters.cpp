@@ -43,7 +43,9 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1189,6 +1191,49 @@ namespace engine::scene {
 			return RuleOf(pad->Forced, pad->Neutral, pad->TeamColour, side);
 		}
 
+		// Every spawn under Workspace, in no order. The two columns that say so are read
+		// from end to end: a player without a character asks for its spawn several times
+		// a second, and to walk the tree takes milliseconds in a world of some thousand parts.
+		std::vector<ecs::Entity> SpawnsIn(const ecs::Store &store, ecs::Entity workspace) {
+			static const core::Name legacy("SpawnLocation");
+			std::vector<ecs::Entity> spawns;
+			// `Each` is not const, and this one only reads.
+			auto &walk = const_cast<ecs::Store &>(store);
+			walk.Each<const ecs::InstanceClass>([&](ecs::Entity entity, const ecs::InstanceClass &made) {
+				if (ecs::Classes::IsA(made.Class, SpawnLocationClass())) spawns.push_back(entity);
+			});
+			walk.Each<const ecs::InstanceName>([&](ecs::Entity entity, const ecs::InstanceName &name) {
+				if (name.Value == legacy && !store.IsA(entity, SpawnLocationClass()))
+					spawns.push_back(entity);
+			});
+			std::erase_if(spawns, [&](ecs::Entity spawn) {
+				return spawn == workspace || !store.IsDescendantOf(spawn, workspace);
+			});
+			return spawns;
+		}
+
+		// The one of these that a walk of the tree below `root`, parents first, meets first.
+		ecs::Entity
+		FirstInTree(const ecs::Store &store, ecs::Entity root, std::span<const ecs::Entity> among) {
+			if (among.size() < 2) return among.empty() ? ecs::NULL_ENTITY : among.front();
+			std::unordered_set<uint64_t> way;
+			for (ecs::Entity at : among)
+				for (; at != root && at != ecs::NULL_ENTITY && way.insert(at.Id).second;)
+					at = store.ParentOf(at);
+			const ecs::Hierarchy *node = store.Get<ecs::Hierarchy>(root);
+			for (ecs::Entity next = node == nullptr ? ecs::NULL_ENTITY : node->FirstChild;
+				 next != ecs::NULL_ENTITY;) {
+				node = store.Get<ecs::Hierarchy>(next);
+				if (!way.contains(next.Id)) {
+					next = node == nullptr ? ecs::NULL_ENTITY : node->NextSibling;
+					continue;
+				}
+				if (std::ranges::find(among, next) != among.end()) return next;
+				next = node == nullptr ? ecs::NULL_ENTITY : node->FirstChild;
+			}
+			return among.front();
+		}
+
 		// The pad of another shard, or of a cell that is stored, that the whole world
 		// would choose before `here`, or null.
 		const ShardSpawn *SpawnElsewhere(
@@ -1230,15 +1275,16 @@ namespace engine::scene {
 		// picks the first of the best kind, in tree order, because a spawn point
 		// chosen by a random draw is a respawn that does not replay - the same
 		// rule `UpdateRespawns` keeps about its deadline.
-		ecs::Entity spawn = ecs::NULL_ENTITY;
 		SpawnRule best = SpawnRule::None;
-		store.EachDescendant(workspace, [&](ecs::Entity candidate) {
-			if (best == SpawnRule::Forced || !IsSpawn(store, candidate)) return;
+		std::vector<ecs::Entity> equal;
+		for (const ecs::Entity candidate : SpawnsIn(store, workspace)) {
 			const SpawnRule rule = RuleOf(store, candidate, side);
-			if (rule <= best) return;
+			if (rule == SpawnRule::None || rule < best) continue;
+			if (rule > best) equal.clear();
 			best = rule;
-			spawn = candidate;
-		});
+			equal.push_back(candidate);
+		}
+		const ecs::Entity spawn = FirstInTree(store, workspace, equal);
 
 		if (spawn != ecs::NULL_ENTITY) {
 			// Which of the three rules won is what answers "why did I spawn over
