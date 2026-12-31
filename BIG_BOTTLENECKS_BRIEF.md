@@ -51,17 +51,10 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 
 ## C. Mirrors, wormholes and traced light
 
-- [_] **C1** Mirrors on the processor: every face and every bounce is recorded anew.
-  - GPU: `surface-capture` 0.32 (stressmirrors), `mirror-overlay` 0.18 (stressmirrors)
-  - CPU: `surface-capture` 10.17 (stressmirrors), `capture surfaces` 10.16 (stressmirrors), `mirror-overlay` 2.79 (stressmirrors), `mirror overlay pass` 2.78 (stressmirrors), `aim-surface-cameras` 0.73 (stressmirrors), `aim surface cameras` 0.73 (stressmirrors), `world camera scene` 0.67 (stressmirrors), `accept surfaces` 0.38 (stressmirrors), `choose surfaces` 0.31 (stressmirrors), `plan surface captures` 0.31 (stressmirrors)
-- [_] **C2** Wormhole cubes and far worlds: faces nobody looks at, how often, how large.
-  - GPU: `wormholes.cubes` 1.93 (oasis), `wormholes.far` 1.38 (stressparticles), `wormholes` 0.08 (oasis), `wormholes.sun` 0.02 (stressparticles)
-  - CPU: `wormholes` 2.55 (stressparticles), `wormhole.cube` 0.89 (oasis), `wormhole.lens` 0.85 (stressparticles), `picture.blended` 0.41 (stressparticles), `wormhole.far-world` 0.29 (stressparticles)
-- [_] **C3** Pictures the water keeps.
-  - GPU: `water-pictures` 1.33 (oasis)
-- [_] **C4** Ray tracing and its denoiser.
-  - GPU: `ray-trace` 2.24 (lighting.courtyard), `ray-trace.denoise` 1.81 (lighting.courtyard), `ray-trace.resolve` 0.05 (lighting.courtyard), `ray-trace.light-cache` 0.01 (lighting.courtyard), `ray-trace.scene` 0.01 (lighting.courtyard)
-  - CPU: `ray-trace` 0.51 (lighting.courtyard), `ray lighting` 0.45 (lighting.courtyard)
+- [x] **C1** Mirrors on the processor. The ball of StressMirrors turns in each tick, so all of its 435 or so visible mirrors are captured anew, and each capture walked every part and pane on one thread. What a mirror draws is now found ahead on all cores and gaps no longer split draws (e3d8e4fbf), slots are numbered once a frame and not three times (07cc1fa15), the overlay works out its light and camera once (533c8c387), views are collected in the order of their panes (189ccc5f2), and outlines are no longer moved into the world each frame (6e4df7240). A frame takes 93 million instructions and not 124, in the unoptimised build 706 and not 933. `capture surfaces` 8.5 to 3.6 ms by the first commit. The pictures are the same.
+- [_] **C2** Wormhole cubes: a mouth's own cube is drawn on six faces, and its ball shows 3 to 5 of them by 0.1 to 0.2 % of its pixels. Those can be drawn in turns while the partner is off screen. With them left out, Oasis takes 1.75 ms for `wormholes.cubes` and not 3.3, and 1.1 for `water-pictures` and not 2.0 (upper bound, one run before and two after).
+- [_] **C3** Pictures the water keeps: they are shaded once in each face of a cube, so C2 is the lever here too.
+- [x] **C4** Ray tracing and its denoiser: no lever found. Leaving out the sun filter where all is plain sun or shade saved 0.01 of 1.53 ms, so it was taken out. Not tried: denoising passes that overlap.
 
 ## D. Bodies
 
@@ -153,7 +146,7 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 
 - [_] **J1** Bodies: `physics.statics-edit` 10.8 / 1.2 (stressmirrors), `physics.index-dynamic` 8.5 / 1.9, `physics.publish-velocity` 8.4 / 2.1, `physics.continuous` 6.0 / 0.8, `physics.solve-order` 4.2 / 1.1 (stressphysics)
 - [_] **J2** Cloth: workers below `soft body solve` 517 / 34, `cloth solve` 12.8 / 0.7, `strand solve` 6.8 / 0.5, `cloth body surface` 4.1 / 0.4, `cloth colliders` 3.7 / 0.55 (clothbench), `sun caster shape` 3.5 / 0.1 (tuft)
-- [_] **J3** Mirrors: `capture surfaces` 18.1 / 2.6, `compose capture opaque panes` 8.9 / 1.4, `aim surface cameras` 4.9 / 0.44, `plan surface captures` 4.6 / 0.31, `gather surface slots` 3.6 / 0.36, `accept surfaces` 1.2 / 0.05 (stressmirrors)
+- [x] **J3** Mirrors, before and after C1, with all that is below each bar: `capture surfaces` 46 to 17, `compose capture opaque panes` 12.5 to 5.7, `gather surface slots` 3.8 to 1.7, `world camera scene` 5.5 to 4.1. `aim surface cameras` 4.6, `plan surface captures` 4.4 and `gather surface panes` 2.0 are matrix work and thin accessors, no lever found (stressmirrors).
 - [_] **J4** Rows on their way to the card: `draw slots` 71 / 5.7, `order scene` 9.6 / 2.8, `resident.scene.parallel finish` 4.8 / 2.3, `ensure instance capacity` 3.1 / 0.45 (stressphysics)
 - [_] **J5** Particles: `emitters.claim` 6.4 / 0.64, `particles.draw plan` 4.4 / 1.5, `particles.stage` 4.1 / 1.1 (stressparticles)
 - [_] **J6** Script calls: `BulkMoveTo` 7.3 / 0.74 (stressmirrors), `GetPlantsNear` 6.2 / 0.48 (wildforest), `scene.StepCellSimulation` 3.8 / 0.33 (streamedtown), `SetVertexPosition` 3.1 / 0.2 (clothbench), `__newindex` 6.5 / 0.06 (survivalisles, loading)
