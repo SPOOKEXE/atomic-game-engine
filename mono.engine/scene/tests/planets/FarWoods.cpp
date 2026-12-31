@@ -2,6 +2,7 @@
 
 #include <engine/core/math/Noise.hpp>
 #include <engine/scene/planets/FarWoods.hpp>
+#include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -10,6 +11,9 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+
+TEST_SUITE_ID("engine.scene.farwoods")
+TEST_DEPENDS("engine.scene.planetground")
 
 using engine::scene::GroupedAt;
 using engine::scene::GroveAt;

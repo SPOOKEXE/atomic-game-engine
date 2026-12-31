@@ -1,12 +1,12 @@
 #include "LowPlants.hpp"
 
 #include "ClimateRules.hpp"
+#include "PlanetWoods.hpp"
 
 #include <engine/scene/planets/FarWoods.hpp>
 #include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Growth.hpp>
 #include <engine/vegetation/Placement.hpp>
-#include <engine/vegetation/PlanetWoods.hpp>
 
 #include <algorithm>
 #include <cmath>

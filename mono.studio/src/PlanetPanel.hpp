@@ -86,7 +86,9 @@ namespace studio {
 		std::string Name;
 		// Its numbers as they were read last, and those the panel would bake.
 		//@{
+		// arch-waiver ecs-copy: what was read last, to see that a script or an undo changed it.
 		engine::scene::TerrainPlanet Held;
+		// arch-waiver ecs-copy: numbers not baked yet, which the world is not to have.
 		engine::scene::TerrainPlanet Draft;
 		//@}
 		uint32_t Side = 2048;
@@ -96,6 +98,7 @@ namespace studio {
 		// What the globe is of, in words.
 		std::string Shown;
 		// The numbers it was baked from, when it is one of a bake.
+		// arch-waiver ecs-copy: of a bake that the world does not have.
 		std::optional<engine::scene::TerrainPlanet> Tried;
 		// The ground a look was last asked for, so that each is looked at once.
 		uint64_t Looked = 0;

@@ -3,6 +3,7 @@
 
 #include "../src/FarWoodsTable.hpp"
 #include "../src/LowPlants.hpp"
+#include "../src/PlanetWoods.hpp"
 #include "../src/PlantGeometry.hpp"
 #include "../src/RoundPlacement.hpp"
 
@@ -30,7 +31,6 @@
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Layer.hpp>
-#include <engine/vegetation/PlanetWoods.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
 

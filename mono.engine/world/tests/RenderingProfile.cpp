@@ -1,8 +1,11 @@
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/testing/Suite.hpp>
 #include <engine/world/RenderingProfile.hpp>
 #include <engine/world/World.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+TEST_SUITE_ID("engine.world.renderingprofile")
 
 using engine::core::Name;
 using engine::ecs::EnumTable;

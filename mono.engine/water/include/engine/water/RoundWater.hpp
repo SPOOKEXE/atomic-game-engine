@@ -91,6 +91,7 @@ namespace engine::water {
 		std::vector<Ball> Balls;
 		std::vector<RoundDress> Dresses;
 		// The planets left out because their land was still on its way.
+		// arch-waiver ecs-copy: whom to ask after until the land is here, for this water is made again then.
 		std::vector<scene::TerrainPlanet> Awaited;
 
 		// The body whose zero height is nearest to a place. There is one.

@@ -2,6 +2,7 @@
 
 #include "ClimateRules.hpp"
 #include "LowPlants.hpp"
+#include "PlanetWoods.hpp"
 #include "RoundPlacement.hpp"
 #include "Seeds.hpp"
 
@@ -9,7 +10,6 @@
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Layer.hpp>
-#include <engine/vegetation/PlanetWoods.hpp>
 
 #include <algorithm>
 #include <array>

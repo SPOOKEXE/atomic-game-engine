@@ -818,6 +818,7 @@ namespace engine::scene::bake {
 			}
 
 			static constexpr size_t MOST = 96;
+			// arch-waiver ecs-copy: what one bake was asked for, and no store has it.
 			const TerrainPlanet &Numbers;
 			const Spread &Places;
 			size_t Count;

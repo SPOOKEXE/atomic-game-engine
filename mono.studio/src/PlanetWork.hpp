@@ -39,6 +39,7 @@ namespace studio {
 
 		std::shared_ptr<const engine::scene::PlanetMap> Map;
 		// What it was made from.
+		// arch-waiver ecs-copy: of a bake that the world does not have.
 		engine::scene::TerrainPlanet Numbers;
 		// Without its layers.
 		engine::scene::PlanetBakeReport Report;

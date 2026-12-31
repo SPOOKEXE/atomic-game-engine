@@ -1,4 +1,5 @@
 #include "ClimateRules.hpp"
+#include "PlanetWoods.hpp"
 #include "RoundPlacement.hpp"
 #include "Seeds.hpp"
 #include "SolidMap.hpp"
@@ -6,7 +7,6 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Placement.hpp>
-#include <engine/vegetation/PlanetWoods.hpp>
 
 #include <algorithm>
 #include <bit>

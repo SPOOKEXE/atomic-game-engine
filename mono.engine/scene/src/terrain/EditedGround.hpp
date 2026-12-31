@@ -362,6 +362,7 @@ namespace engine::scene::detail {
 		std::vector<uint32_t> StandsAt;
 		//@}
 		// The regions of each pack.
+		// arch-waiver ecs-copy: what a pack had before, to tell which places its change touches.
 		std::unordered_map<uint64_t, std::vector<TerrainPack::Region>> PackRows;
 		std::unordered_map<uint64_t, uint64_t> PackKeys;
 		size_t StandingBricks = 0;
