@@ -107,7 +107,7 @@ namespace engine::scene::detail {
 		// Whether the work for a cube of `Flown` is done. Needed with it.
 		std::function<bool(const GroundSquare &, uint64_t signature)> Made{};
 		// Whether to leave a square whose chunk is old to the next call, and only to begin on its
-		// new one now. Not asked of what a loose body touches. Empty is never.
+		// new one now. Asked only where the old one stands until then. Empty is never.
 		//
 		// It may not hang on how far other threads are, or ground would change in another tick on
 		// another machine. Nor may it say so again of a square that `Ahead` was called with last

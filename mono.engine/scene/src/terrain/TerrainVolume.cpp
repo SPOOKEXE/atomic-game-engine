@@ -1,5 +1,6 @@
 #include "GroundBounds.hpp"
 #include "GrownCorners.hpp"
+#include "LargeEdit.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -8,13 +9,16 @@
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <utility>
 
 namespace engine::scene {
@@ -330,6 +334,45 @@ namespace engine::scene {
 					Grew[block] = isGrown ? Growth::Same : Growth::Apart;
 			}
 
+			// Reads every height that hangs on whether an edit reaches this brick, for those to come.
+			void ReadAhead() {
+				Bounds.Lay();
+				for (size_t block = 0; block < BLOCKS; ++block)
+					Each(
+						block,
+						[&](const detail::GroundBounds::Block &ground, int32_t x, int32_t y, int32_t z) {
+							const auto [least, most] = StoredGrown(ground, x, y, z);
+							if (least != most) (void)Grown(x, y, z);
+						}
+					);
+			}
+
+			// Whether one height already shows that a brick the shape holds all of is not as it grew,
+			// which for most of a large hole it does.
+			//
+			// @param most As for `IsWithin`.
+			static bool IsPlainlyWithin(const EditNumbers &of, const TerrainBrickKey &key, float most) {
+				const bool adds = of.Edit.Kind == TerrainEditKind::Add;
+				if ((adds ? of.Edit.Material != TERRAIN_NATURAL
+						  : of.Edit.Kind != TerrainEditKind::Subtract) ||
+					most > of.Voxel * -4.0f ||
+					(of.Field.Volume != nullptr && of.Field.Volume->Find(key) != nullptr))
+					return false;
+				// The corner furthest down for a hole, and furthest up for a heap.
+				const std::array<int32_t, 3> brick{key.X, key.Y, key.Z};
+				PlanetPlace corner{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const bool isHigh = (of.Up[axis] > 0.0f) == adds;
+					corner[axis] =
+						(double(brick[axis]) * TERRAIN_BRICK + (isHigh ? TERRAIN_BRICK - 1 : 0)) * of.Voxel;
+				}
+				return Quantise(float(of.Field.Round->DistanceAt(corner)), of.Voxel) !=
+					   of.Within.Brick->Distance.front();
+			}
+			static TerrainPlacedBrick WithinAt(const EditNumbers &of, const TerrainBrickKey &key) {
+				return {key, of.Within.Brick, of.Within.Signature};
+			}
+
 			// What came of it, or nothing if that is what was there.
 			std::optional<TerrainPlacedBrick> Finish(bool isWithin) {
 				const TerrainBrick &made = isWithin ? *Of.Within.Brick : Made;
@@ -341,7 +384,7 @@ namespace engine::scene {
 										 : !has(Growth::Apart) && (!has(Growth::Unknown) || IsAsGrown(made));
 				if (isGrown)
 					return Old != nullptr ? std::optional(TerrainPlacedBrick{Key, nullptr, 0}) : std::nullopt;
-				if (isWithin) return TerrainPlacedBrick{Key, Of.Within.Brick, Of.Within.Signature};
+				if (isWithin) return WithinAt(Of, Key);
 				return TerrainPlacedBrick{
 					Key, std::make_shared<const TerrainBrick>(Made), TerrainBrickSignature(Made)
 				};
@@ -455,17 +498,30 @@ namespace engine::scene {
 				if (Old != nullptr) return StoredAt(*Old, TerrainCornerOf(x, y, z), Of.Voxel);
 				return Grown(x, y, z);
 			}
-			// The distance as it grew, worked out once.
+			// The distance as it grew, worked out once. Those beside it come with it: where one is asked
+			// for they mostly are as well, and eight cost what three do.
 			float Grown(int32_t x, int32_t y, int32_t z) const {
 				const size_t corner = TerrainCornerOf(x, y, z);
 				if (const float held = Kept->At(corner); !std::isnan(held)) return held;
-				const auto grown = float(Ground.DistanceAt({
-					(double(Key.X) * TERRAIN_BRICK + x) * Of.Voxel,
-					(double(Key.Y) * TERRAIN_BRICK + y) * Of.Voxel,
-					(double(Key.Z) * TERRAIN_BRICK + z) * Of.Voxel,
-				}));
-				Kept->Set(corner, grown);
-				return grown;
+				std::array<size_t, 8> corners;
+				std::array<PlanetPlace, 8> places;
+				std::array<double, 8> distances;
+				size_t count = 0;
+				for (int32_t beside = 0; beside < 8; ++beside) {
+					const int32_t atX = (x & ~1) + (beside & 1), atY = (y & ~1) + (beside >> 1 & 1),
+								  atZ = (z & ~1) + (beside >> 2);
+					corners[count] = TerrainCornerOf(atX, atY, atZ);
+					if (!std::isnan(Kept->At(corners[count]))) continue;
+					places[count++] = {
+						(double(Key.X) * TERRAIN_BRICK + atX) * Of.Voxel,
+						(double(Key.Y) * TERRAIN_BRICK + atY) * Of.Voxel,
+						(double(Key.Z) * TERRAIN_BRICK + atZ) * Of.Voxel,
+					};
+				}
+				Ground.DistancesAt(std::span(places).first(count), std::span(distances).first(count));
+				for (size_t at = 0; at < count; ++at)
+					Kept->Set(corners[at], float(distances[at]));
+				return Kept->At(corner);
 			}
 
 			// Between which stored distances what grew at a corner is, for what costs no height.
@@ -502,7 +558,19 @@ namespace engine::scene {
 				if (stored.Distance < least || stored.Distance > most) return false;
 				return least == most || stored.Distance == Quantise(Grown(x, y, z), Of.Voxel);
 			}
+			// Whether all of the brick is so far from the ground that it stores one distance.
+			bool IsAllAsGrown(int8_t distance) const {
+				constexpr double HALF = (TERRAIN_BRICK - 1) * 0.5;
+				const float around = Of.Voxel * float(HALF * 1.7320509 + 0.01);
+				const detail::GroundBounds::Range grown =
+					Bounds.At(Bounds.Of({0, 0, 0}, TERRAIN_BRICK), HALF, HALF, HALF);
+				return Quantise(grown.Least - around, Of.Voxel) == distance &&
+					   Quantise(grown.Most + around, Of.Voxel) == distance;
+			}
 			bool IsAsGrown(const TerrainBrick &brick) const {
+				if (&brick == Of.Within.Brick.get() && brick.Material.front() == TERRAIN_NATURAL &&
+					IsAllAsGrown(brick.Distance.front()))
+					return true;
 				bool all = true;
 				for (size_t block = 0; block < BLOCKS && all; ++block)
 					Each(
@@ -530,6 +598,50 @@ namespace engine::scene {
 		};
 		static_assert(RoundEdit::BLOCKS == 64);
 
+		// A brick an edit may change.
+		struct Reached {
+			TerrainBrickKey Key;
+			// Metres from the edge of the shape of the corner furthest out.
+			float Most = 0.0f;
+		};
+		// Adds those of one column of bricks, lowest first.
+		void AddReached(
+			const EditNumbers &numbers,
+			int32_t bx,
+			int32_t bz,
+			int32_t firstY,
+			int32_t lastY,
+			std::vector<Reached> &out
+		) {
+			EditCorners at;
+			SetAcross(numbers.Edit, numbers.Voxel, bx, bz, at);
+			for (int32_t by = firstY; by <= lastY; ++by) {
+				SetUp(numbers.Edit, numbers.Voxel, by, at);
+				const auto [least, most] = BrushRange(numbers.Edit, at);
+				if (!LeavesAlone(numbers.Edit, numbers.Voxel, least)) out.push_back({{bx, by, bz}, most});
+			}
+		}
+		std::unique_ptr<RoundEdit> BeginRound(const EditNumbers &numbers, const Reached &one, bool keeps) {
+			EditCorners at;
+			SetAcross(numbers.Edit, numbers.Voxel, one.Key.X, one.Key.Z, at);
+			SetUp(numbers.Edit, numbers.Voxel, one.Key.Y, at);
+			return std::make_unique<RoundEdit>(numbers, one.Key, at, keeps);
+		}
+		// One brick of many, on the calling thread alone.
+		std::optional<TerrainPlacedBrick>
+		CutRound(const EditNumbers &numbers, const Reached &one, bool keeps) {
+			if (RoundEdit::IsPlainlyWithin(numbers, one.Key, one.Most))
+				return RoundEdit::WithinAt(numbers, one.Key);
+			const std::unique_ptr<RoundEdit> brick = BeginRound(numbers, one, keeps);
+			brick->Lattice().Lay();
+			const bool isWithin = brick->IsWithin(one.Most);
+			for (size_t block = 0; block < RoundEdit::BLOCKS && !isWithin; ++block)
+				brick->Cut(block);
+			return brick->Finish(isWithin);
+		}
+		// What is dug by hand is dug again beside it. A large hole would only push that out.
+		constexpr size_t KEPT_BRICKS = 128;
+
 		// `WorkOutTerrainEdit` for round ground, from the first brick in reach to the last.
 		void WorkOutRoundEdit(
 			const EditNumbers &numbers,
@@ -537,8 +649,6 @@ namespace engine::scene {
 			const TerrainBrickKey &last,
 			std::vector<TerrainPlacedBrick> &made
 		) {
-			const TerrainEdit &edit = numbers.Edit;
-			const float voxel = numbers.Voxel;
 			// Runs `with(index)` for each of so many, on every thread where it is worth waking them.
 			const auto share = [](size_t count, size_t few, const auto &with) {
 				parallel::Jobs::For(
@@ -552,45 +662,22 @@ namespace engine::scene {
 				);
 			};
 
-			// The bricks the edit may change, a column after the other.
-			struct Reached {
-				TerrainBrickKey Key;
-				// Metres from the edge of the shape of the corner furthest out.
-				float Most = 0.0f;
-			};
+			// A column after the other.
 			const auto across = size_t(last.X - first.X + 1), columns = across * size_t(last.Z - first.Z + 1);
 			std::vector<std::vector<Reached>> found(columns);
 			share(columns, 65, [&](size_t index) {
 				const int32_t bx = first.X + int32_t(index % across), bz = first.Z + int32_t(index / across);
-				EditCorners at;
-				SetAcross(edit, voxel, bx, bz, at);
-				for (int32_t by = first.Y; by <= last.Y; ++by) {
-					SetUp(edit, voxel, by, at);
-					const auto [least, most] = BrushRange(edit, at);
-					if (!LeavesAlone(edit, voxel, least)) found[index].push_back({{bx, by, bz}, most});
-				}
+				AddReached(numbers, bx, bz, first.Y, last.Y, found[index]);
 			});
 			std::vector<Reached> reached;
 			for (const std::vector<Reached> &column : found)
 				reached.insert(reached.end(), column.begin(), column.end());
 			std::vector<std::optional<TerrainPlacedBrick>> done(reached.size());
-			const auto begin = [&](const Reached &one, bool keeps) {
-				EditCorners at;
-				SetAcross(edit, voxel, one.Key.X, one.Key.Z, at);
-				SetUp(edit, voxel, one.Key.Y, at);
-				return std::make_unique<RoundEdit>(numbers, one.Key, at, keeps);
-			};
 
-			// What is dug by hand is dug again beside it. A large hole would only push that out.
-			constexpr size_t KEPT = 128, FEW = 24;
+			constexpr size_t FEW = 24;
 			if (reached.size() > FEW) {
 				share(reached.size(), 2, [&](size_t index) {
-					const auto brick = begin(reached[index], reached.size() <= KEPT);
-					brick->Lattice().Lay();
-					const bool isWithin = brick->IsWithin(reached[index].Most);
-					for (size_t block = 0; block < RoundEdit::BLOCKS && !isWithin; ++block)
-						brick->Cut(block);
-					done[index] = brick->Finish(isWithin);
+					done[index] = CutRound(numbers, reached[index], reached.size() <= KEPT_BRICKS);
 				});
 			} else {
 				// So few that a thread for each would wait for the slowest. They share the parts: first
@@ -598,7 +685,7 @@ namespace engine::scene {
 				std::vector<std::unique_ptr<RoundEdit>> bricks;
 				std::vector<detail::GrownHeights *> lattice;
 				for (const Reached &one : reached) {
-					bricks.push_back(begin(one, true));
+					bricks.push_back(BeginRound(numbers, one, true));
 					for (const std::shared_ptr<detail::GrownHeights> &part : bricks.back()->Lattice().Wants())
 						if (!part->Has()) lattice.push_back(part.get());
 				}
@@ -860,6 +947,115 @@ namespace engine::scene {
 		return true;
 	}
 
+	namespace {
+		EditNumbers NumbersOf(const TerrainField &field, const TerrainEdit &edit) {
+			const bool adds = edit.Kind == TerrainEditKind::Add;
+			const bool fills = adds || edit.Kind == TerrainEditKind::Subtract;
+			const PlanetPlace up =
+				field.Round != nullptr ? field.Round->UpAt(edit.Centre) : PlanetPlace{0.0, 1.0, 0.0};
+			return {
+				field,
+				edit,
+				field.VoxelSize,
+				std::clamp(edit.Strength, 0.0f, 1.0f),
+				{float(up[0]), float(up[1]), float(up[2])},
+				fills ? AlikeBrick(adds ? int8_t(-127) : int8_t(127), adds ? edit.Material : TERRAIN_NATURAL)
+					  : TerrainPlacedBrick{},
+			};
+		}
+		// The first and the last brick of the box round an edit, or false where it reaches too far.
+		bool BoxOf(const TerrainEdit &edit, float voxel, TerrainBrickKey &first, TerrainBrickKey &last) {
+			std::array<int32_t, 3> low{}, high{};
+			if (!TerrainEditReach(edit, voxel, low, high)) return false;
+			first = TerrainBrickOf(low[0], low[1], low[2]);
+			last = TerrainBrickOf(high[0], high[1], high[2]);
+			return true;
+		}
+	}
+
+	struct detail::LargeEdit::Parts {
+		Parts(TerrainSnapshot ground, const TerrainEdit &edit)
+			: Ground(std::move(ground)), Field(Ground.Field()), Edit(edit), Numbers(NumbersOf(Field, Edit)) {}
+
+		TerrainSnapshot Ground;
+		TerrainField Field;
+		TerrainEdit Edit;
+		// Reads the two above.
+		EditNumbers Numbers;
+		std::once_flag Found;
+		std::vector<Reached> Bricks;
+		std::vector<std::optional<TerrainPlacedBrick>> Done;
+		std::atomic<size_t> Next = 0, Finished = 0;
+	};
+
+	detail::LargeEdit::LargeEdit(TerrainSnapshot ground, const TerrainEdit &edit)
+		: Held(std::make_unique<Parts>(std::move(ground), edit)) {}
+	detail::LargeEdit::~LargeEdit() = default;
+
+	size_t detail::LargeEdit::BricksOf(const TerrainEdit &edit, float voxelSize) {
+		TerrainBrickKey first, last;
+		if (!BoxOf(edit, voxelSize, first, last)) return 0;
+		return size_t(last.X - first.X + 1) * size_t(last.Y - first.Y + 1) * size_t(last.Z - first.Z + 1);
+	}
+
+	const TerrainSnapshot &detail::LargeEdit::Ground() const {
+		return Held->Ground;
+	}
+
+	void detail::LargeEdit::Help() {
+		Parts &parts = *Held;
+		std::call_once(parts.Found, [&] {
+			TerrainBrickKey first, last;
+			if (!BoxOf(parts.Edit, parts.Field.VoxelSize, first, last)) return;
+			for (int32_t z = first.Z; z <= last.Z; ++z)
+				for (int32_t x = first.X; x <= last.X; ++x)
+					AddReached(parts.Numbers, x, z, first.Y, last.Y, parts.Bricks);
+			parts.Done.resize(parts.Bricks.size());
+		});
+		const size_t count = parts.Bricks.size();
+		for (size_t index; (index = parts.Next.fetch_add(1, std::memory_order_relaxed)) < count;) {
+			parts.Done[index] = CutRound(parts.Numbers, parts.Bricks[index], count <= KEPT_BRICKS);
+			if (parts.Finished.fetch_add(1, std::memory_order_acq_rel) + 1 == count)
+				parts.Finished.notify_all();
+		}
+	}
+
+	std::vector<TerrainPlacedBrick> detail::LargeEdit::Take() {
+		Help();
+		Parts &parts = *Held;
+		for (size_t done; (done = parts.Finished.load(std::memory_order_acquire)) < parts.Bricks.size();)
+			parts.Finished.wait(done, std::memory_order_acquire);
+		std::vector<TerrainPlacedBrick> made;
+		for (std::optional<TerrainPlacedBrick> &brick : parts.Done)
+			if (brick) made.push_back(std::move(*brick));
+		return made;
+	}
+
+	bool detail::IsDugByHand(const TerrainEdit &edit, float voxelSize) {
+		// Two bricks along a side, or three where it lies across one.
+		return edit.Shape != TerrainBrushShape::Heights && LargeEdit::BricksOf(edit, voxelSize) <= 27;
+	}
+
+	void detail::GrowBeside(const TerrainSnapshot &ground, const TerrainEdit &edit) {
+		const TerrainField field = ground.Field();
+		TerrainBrickKey first, last;
+		if (field.Round == nullptr || !BoxOf(edit, field.VoxelSize, first, last)) return;
+		// An edit that changes nothing reads every height its bricks would store.
+		TerrainEdit none = edit;
+		none.Kind = TerrainEditKind::Paint;
+		none.Extent = {};
+		const EditNumbers numbers = NumbersOf(field, none);
+		const auto isWithin = [](int32_t at, int32_t low, int32_t high) { return at >= low && at <= high; };
+		for (int32_t z = first.Z - 1; z <= last.Z + 1; ++z)
+			for (int32_t y = first.Y - 1; y <= last.Y + 1; ++y)
+				for (int32_t x = first.X - 1; x <= last.X + 1; ++x) {
+					if (isWithin(x, first.X, last.X) && isWithin(y, first.Y, last.Y) &&
+						isWithin(z, first.Z, last.Z))
+						continue;
+					BeginRound(numbers, {{x, y, z}}, true)->ReadAhead();
+				}
+	}
+
 	bool WorkOutTerrainEdit(
 		const TerrainField &field, const TerrainEdit &edit, std::vector<TerrainPlacedBrick> &made
 	) {
@@ -870,29 +1066,17 @@ namespace engine::scene {
 			return false;
 		std::array<int32_t, 3> low{}, high{};
 		if (!TerrainEditReach(edit, field.VoxelSize, low, high)) return false;
-		const float voxel = field.VoxelSize;
-		const float strength = std::clamp(edit.Strength, 0.0f, 1.0f);
 		const TerrainBrickKey first = TerrainBrickOf(low[0], low[1], low[2]);
 		const TerrainBrickKey last = TerrainBrickOf(high[0], high[1], high[2]);
 
-		// What the inside of an added or removed shape is, far from its side. Most of a large
-		// edit is that, so it is one brick for all of them, signed once.
-		const bool adds = edit.Kind == TerrainEditKind::Add;
-		const bool fills = adds || edit.Kind == TerrainEditKind::Subtract;
-		const TerrainPlacedBrick within =
-			fills ? AlikeBrick(adds ? int8_t(-127) : int8_t(127), adds ? edit.Material : TERRAIN_NATURAL)
-				  : TerrainPlacedBrick{};
-
+		const EditNumbers numbers = NumbersOf(field, edit);
 		if (field.Round != nullptr) {
-			const PlanetPlace up = field.Round->UpAt(edit.Centre);
-			WorkOutRoundEdit(
-				{field, edit, voxel, strength, {float(up[0]), float(up[1]), float(up[2])}, within},
-				first,
-				last,
-				made
-			);
+			WorkOutRoundEdit(numbers, first, last, made);
 			return true;
 		}
+		const float voxel = numbers.Voxel, strength = numbers.Strength;
+		const TerrainPlacedBrick &within = numbers.Within;
+		const bool adds = edit.Kind == TerrainEditKind::Add;
 
 		// The bricks above and below each other share their heights, which are most of
 		// the cost, and each such column is worked out by itself.
@@ -940,7 +1124,7 @@ namespace engine::scene {
 				const TerrainBrick *const old = field.Volume != nullptr ? field.Volume->Find(key) : nullptr;
 				// Added ground is the edit's own material except where the ground as it grew is
 				// deeper than the shape, and removed ground keeps what was built there.
-				bool alike = fills && most <= voxel * -4.0f;
+				bool alike = within.Brick != nullptr && most <= voxel * -4.0f;
 				// No corner of the ground as it grew is further in than the one, nor further out
 				// than the other.
 				const float deepest = ups.front() - highest, clearest = ups.back() - lowest;

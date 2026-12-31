@@ -3243,6 +3243,9 @@ namespace engine::scene {
 		 "On the root of a character whose player looks on from another machine: how many edited regions of "
 		 "a planet's ground that machine must have round it before it moves the character by itself. Written "
 		 "by the host, sent with the pose."},
+		{"scene.TerrainLateEdits",
+		 "On the Terrain: large edits of a planet's ground that a script made and that are still worked out "
+		 "behind the ticks, with the ticks until each lands. Never sent."},
 		{"scene.WorldShard",
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",

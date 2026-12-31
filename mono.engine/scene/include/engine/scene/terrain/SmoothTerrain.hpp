@@ -259,6 +259,17 @@ namespace engine::scene {
 	bool
 	EditTerrain(ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter = TerrainMatter::Ground);
 
+	// `EditTerrain` for a script. A large edit of a planet's ground is more than a tick can do, so in
+	// a world that runs it is worked out behind the ticks and lands some ticks later, all of it in
+	// one and in the same tick on every machine. Whoever asks for the ground there with
+	// `BringTerrainEdits` or changes it has it land at once, so a script reads what it did.
+	bool
+	EditTerrainSoon(ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter = TerrainMatter::Ground);
+	// Counts a tick for them. Before `PageTerrainEdits`.
+	void StepLateTerrainEdits(ecs::Store &store);
+	// Has all of them land now.
+	void LandTerrainEdits(ecs::Store &store);
+
 	// Puts whole bricks in, or takes them out where the handle is null. What an
 	// editor's undo and a script's voxels use.
 	bool SetTerrainBricks(

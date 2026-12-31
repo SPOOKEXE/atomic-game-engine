@@ -7,6 +7,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -272,6 +273,30 @@ check(new Float32Array(ground.ReadHeights(Vector3.zero, 1, 2, 2))[1] === 0, 'a g
 		const bool ran = runtime->Run(source, "planet");
 		INFO(runtime->LastError());
 		REQUIRE(ran);
+
+		// In a world that runs a large hole comes some ticks later, and at once for a script that looks.
+		scene::StepLateTerrainEdits(store);
+		const bool dug = runtime->Run(
+			language == Language::Luau
+				? "assert(workspace.Terrain:DigBall(Vector3.new(0, -4000, 0), 40))"
+				: "if (!workspace.Terrain.DigBall(Vector3.new(0, -4000, 0), 40)) throw new Error('not dug');",
+			"dig"
+		);
+		INFO(runtime->LastError());
+		REQUIRE(dug);
+		CHECK(store.CountMatching<scene::TerrainLateEdits>() == 1);
+		const bool found = runtime->Run(
+			language == Language::Luau ? "local at = workspace.Terrain:FindGround(Vector3.new(0, -4100, 0), "
+										 "Vector3.new(0, 300, 0))\n"
+										 "assert(math.abs(at.Y + 3960) < 1, at.Y)"
+									   : "const at = workspace.Terrain.FindGround(Vector3.new(0, -4100, 0), "
+										 "Vector3.new(0, 300, 0));\n"
+										 "if (Math.abs(at.Y + 3960) >= 1) throw new Error(at.Y);",
+			"look"
+		);
+		INFO(runtime->LastError());
+		CHECK(found);
+		CHECK(store.CountMatching<scene::TerrainLateEdits>() == 0);
 	}
 }
 

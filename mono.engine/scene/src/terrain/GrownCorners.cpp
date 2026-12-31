@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -75,19 +76,42 @@ namespace engine::scene::detail {
 			size_t Most;
 		};
 
+		// One table in parts, or every thread of a large edit would wait at one lock.
+		template <class Kept> class GrownTables {
+		  public:
+			explicit GrownTables(size_t most) {
+				for (std::unique_ptr<GrownTable<Kept>> &part : Parts)
+					part = std::make_unique<GrownTable<Kept>>(most / PARTS);
+			}
+			std::shared_ptr<Kept> Get(const GrownKey &key) {
+				return PartOf(key).Get(key);
+			}
+			std::shared_ptr<Kept> Put(const GrownKey &key, std::shared_ptr<Kept> what) {
+				return PartOf(key).Put(key, std::move(what));
+			}
+
+		  private:
+			static constexpr size_t PARTS = 32;
+			GrownTable<Kept> &PartOf(const GrownKey &key) {
+				// Not the bits the table itself sorts by.
+				return *Parts[(GrownKeyHash{}(key) >> 48) % PARTS];
+			}
+			std::array<std::unique_ptr<GrownTable<Kept>>, PARTS> Parts;
+		};
+
 		// 32 MiB of bricks at the most, which is the ground round some dozen people who dig.
-		GrownTable<GrownBrick> &Bricks() {
-			static GrownTable<GrownBrick> table(2048);
+		GrownTables<GrownBrick> &Bricks() {
+			static GrownTables<GrownBrick> table(2048);
 			return table;
 		}
 		// 10 MiB: a square kilometre of a voxel to the metre.
-		GrownTable<GrownHeights> &Lattices() {
-			static GrownTable<GrownHeights> table(16'384);
+		GrownTables<GrownHeights> &Lattices() {
+			static GrownTables<GrownHeights> table(16'384);
 			return table;
 		}
 		// 5 MiB.
-		GrownTable<const GrownSides> &Sides() {
-			static GrownTable<const GrownSides> table(1024);
+		GrownTables<const GrownSides> &Sides() {
+			static GrownTables<const GrownSides> table(1024);
 			return table;
 		}
 	}

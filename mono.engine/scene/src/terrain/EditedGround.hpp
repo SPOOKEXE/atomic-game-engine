@@ -36,6 +36,12 @@ namespace engine::ecs {
 }
 
 namespace engine::scene::detail {
+	class LargeEdit;
+
+	// Has the large edits that reach into a box land now, for whoever reads or changes the ground
+	// there.
+	void LandEditsIn(ecs::Store &store, const std::array<double, 3> &low, const std::array<double, 3> &high);
+
 	struct RegionKeyHash {
 		size_t operator()(const TerrainRegionKey &key) const {
 			const uint64_t across = uint64_t(uint32_t(key.X)) << 32 | uint32_t(key.Y);
@@ -326,6 +332,30 @@ namespace engine::scene::detail {
 			bool ToldFull = false;
 			uint64_t Brought = 0, PutAwayTotal = 0, Waited = 0;
 		} Pages;
+
+		// Large edits of round ground that have not landed, see `LateEdits.cpp`.
+		struct LateWork {
+			TerrainLateEdit Of;
+			std::shared_ptr<LargeEdit> Work;
+		};
+		struct Lateness {
+			// One for each of the world's `TerrainLateEdits`.
+			std::vector<LateWork> Works;
+			// The tick that was last stepped, if any was.
+			//@{
+			uint64_t Step = 0;
+			bool Stepped = false;
+			//@}
+			// Its work owns what it reads.
+			std::unique_ptr<parallel::TaskScope> Tasks;
+			parallel::TaskScope &Scope() {
+				if (Tasks == nullptr)
+					Tasks = std::make_unique<parallel::TaskScope>(
+						"terrain large edits", parallel::TaskLane::Background, core::ProfileCategory::Terrain
+					);
+				return *Tasks;
+			}
+		} Late;
 
 		// Changed regions for scripts: see `TakeTerrainRegionChanges`.
 		std::deque<TerrainRegionKey> Told;

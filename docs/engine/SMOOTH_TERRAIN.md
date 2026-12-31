@@ -338,6 +338,13 @@ The rest of its properties are about its pull, sea, air and climate. See
   tick. The first one at a place takes longer than those beside it, and more so in mountains. What
   bodies collide with is made on other threads and opens a tick later, in the same tick on every
   machine.
+- A hole of 100 metres in a mountain is a tenth of a second of work and more. A script's brush of
+  more than some 60 bricks of 16 voxels a side, a ball with a radius of 14 to 20 voxels by how it
+  lies, is therefore worked out behind the ticks. It is in the ground 3 to 16 ticks later: all of it
+  in one tick, and in the same one everywhere. What a script does next is as if it were there.
+  `FindGround`, `GetDistance`, another brush there and the edits you save have it land at once. Its
+  colliders then open one chunk a tick, nearest first, which for 100 metres is about 40 ticks. The
+  old ground holds until then.
 - `ReadHeights` gives zeros and `ReadWater` sixes, since a grid of columns has no place on a ball.
   Use `FindGround`.
 - The heights and slopes of a layer count from the planet's zero height and from the up of the place.

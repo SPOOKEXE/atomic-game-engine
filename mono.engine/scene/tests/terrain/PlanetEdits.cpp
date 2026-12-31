@@ -14,6 +14,7 @@
 #include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/testing/Suite.hpp>
@@ -36,6 +37,8 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.planetedits");
@@ -438,6 +441,146 @@ TEST_CASE("patches move in the same ticks however busy the machine is") {
 	}
 	if (idle) parallel::Jobs::Stop();
 	std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a large hole of a planet lands whole some ticks later, and at once for who asks") {
+	const auto way = Place{0.0, 0.6, 0.8};
+	// On the ground, `side` metres from the first place.
+	const auto placeAt = [&](ecs::Store &store, double side) {
+		const TerrainSnapshot ground = TerrainSnapshotOf(store);
+		REQUIRE(ground.Round != nullptr);
+		const double turn = side / RADIUS;
+		const Place out{std::sin(turn), way[1] * std::cos(turn), way[2] * std::cos(turn)};
+		const double high = RADIUS + ground.Round->Bodies()[0].Land->HeightAt(out);
+		return Place{out[0] * high, out[1] * high, out[2] * high};
+	};
+	const auto ball = [](const Place &at, float radius, TerrainEditKind kind = TerrainEditKind::Subtract) {
+		return TerrainEdit{.Kind = kind, .Centre = at, .Extent = {radius, radius, radius}, .Material = 3};
+	};
+	const auto sumOf = [](ecs::Store &store) {
+		uint64_t sum = 0;
+		const TerrainSnapshot ground = TerrainSnapshotOf(store);
+		for (const TerrainPlacedBrick &brick : ground.Volume->Bricks())
+			sum += TerrainMix(
+				TerrainMix(uint32_t(brick.Key.X), uint32_t(brick.Key.Y)),
+				TerrainMix(uint32_t(brick.Key.Z), brick.Signature)
+			);
+		return sum;
+	};
+	const auto lateIn = [](ecs::Store &store) { return store.CountMatching<TerrainLateEdits>() != 0; };
+	const auto step = [](ecs::Store &store) {
+		store.AdvanceTick(1.0f / 60.0f);
+		StepLateTerrainEdits(store);
+		PageTerrainEdits(store);
+	};
+
+	// What it all comes to if every edit is made at once: a hole, one beside it that runs into it,
+	// a heap in the first, small digs, and one far off.
+	World plain;
+	const std::array<Place, 5> places{
+		placeAt(plain.Store, 0.0),
+		placeAt(plain.Store, 70.0),
+		placeAt(plain.Store, 20.0),
+		placeAt(plain.Store, 45.0),
+		placeAt(plain.Store, 900.0),
+	};
+	const std::array<TerrainEdit, 5> edits{
+		ball(places[0], 60.0f),
+		ball(places[1], 45.0f),
+		ball(places[2], 40.0f, TerrainEditKind::Add),
+		ball(places[3], 4.0f),
+		ball(places[4], 60.0f),
+	};
+	std::vector<uint64_t> after;
+	for (const TerrainEdit &edit : edits) {
+		// Nobody steps this world, so nothing in it may wait for a tick.
+		REQUIRE(EditTerrainSoon(plain.Store, edit));
+		REQUIRE_FALSE(lateIn(plain.Store));
+		after.push_back(sumOf(plain.Store));
+	}
+	{
+		World same;
+		for (const TerrainEdit &edit : edits)
+			REQUIRE(EditTerrain(same.Store, edit));
+		REQUIRE(sumOf(same.Store) == after.back());
+	}
+
+	const auto play = [&] {
+		World world;
+		ecs::Store &store = world.Store;
+		(void)placeAt(store, 0.0);
+		step(store);
+		const auto before = sumOf(store);
+		REQUIRE(EditTerrainSoon(store, edits[0]));
+		int ticks = 0;
+		// Old ground for everybody until all of the hole is there.
+		for (; lateIn(store); ++ticks) {
+			CHECK(sumOf(store) == before);
+			REQUIRE(ticks < 60);
+			step(store);
+		}
+		CHECK(sumOf(store) == after[0]);
+		CHECK(ticks > 1);
+
+		// Each edit that touches a late one is made on top of it.
+		for (size_t index = 1; index < edits.size(); ++index)
+			REQUIRE(EditTerrainSoon(store, edits[index]));
+		CHECK(sumOf(store) == after[3]);
+		CHECK(lateIn(store));
+		// Whoever asks elsewhere waits for nothing, and who asks there reads what was done.
+		BringTerrainEdits(store, places[0], places[0]);
+		CHECK(lateIn(store));
+		{
+			// A world that is saved and loaded meanwhile loses none.
+			core::ByteWriter saved;
+			REQUIRE(store.Save(saved));
+			World other(false);
+			core::ByteReader reader(saved.Bytes());
+			REQUIRE(other.Store.Load(reader));
+			(void)placeAt(other.Store, 0.0);
+			CHECK(sumOf(other.Store) == after[3]);
+			for (int tick = 0; tick < 60 && lateIn(other.Store); ++tick)
+				step(other.Store);
+			CHECK(sumOf(other.Store) == after[4]);
+		}
+		BringTerrainEdits(store, places[4], places[4]);
+		CHECK_FALSE(lateIn(store));
+		CHECK(sumOf(store) == after[4]);
+
+		// A planet that becomes another one meanwhile has the hole in the ground it has then.
+		const auto reseed = [](World &of) {
+			of.Store.Each<TerrainPlanet>([](ecs::Entity, TerrainPlanet &planet) { planet.Seed = 77; });
+			(void)TerrainSnapshotOf(of.Store);
+		};
+		World turned, other;
+		(void)placeAt(turned.Store, 0.0);
+		step(turned.Store);
+		REQUIRE(EditTerrainSoon(turned.Store, edits[0]));
+		CHECK(lateIn(turned.Store));
+		reseed(turned), reseed(other);
+		while (lateIn(turned.Store))
+			step(turned.Store);
+		REQUIRE(EditTerrain(other.Store, edits[0]));
+		CHECK(sumOf(turned.Store) == sumOf(other.Store));
+		CHECK(sumOf(turned.Store) != after[0]);
+
+		// More than are kept waiting at a time, and all of them listed for who saves them itself.
+		World crowd;
+		(void)placeAt(crowd.Store, 0.0);
+		step(crowd.Store);
+		for (int at = 0; at < 6; ++at)
+			REQUIRE(EditTerrainSoon(crowd.Store, ball(placeAt(crowd.Store, at * 400.0), 40.0f)));
+		CHECK(lateIn(crowd.Store));
+		const size_t regions = EditedTerrainRegions(crowd.Store).size();
+		CHECK_FALSE(lateIn(crowd.Store));
+		CHECK(regions > 6);
+		return std::tuple{ticks, regions, sumOf(crowd.Store)};
+	};
+	const bool idle = parallel::Jobs::WorkerCount() == 0;
+	const auto alone = play();
+	if (idle) parallel::Jobs::Start(4);
+	CHECK(play() == alone);
+	if (idle) parallel::Jobs::Stop();
 }
 
 TEST_CASE("bytes of a region from anywhere are one region or are refused with a reason") {

@@ -4,6 +4,7 @@
 #include "../editable/SavedBlob.hpp"
 #include "EditedGround.hpp"
 #include "GroundGrowth.hpp"
+#include "LargeEdit.hpp"
 #include "TerrainRegions.hpp"
 #include "TerrainStreaming.hpp"
 
@@ -770,6 +771,18 @@ namespace engine::scene {
 			if (!detail::InLattice(rows.back().first)) return false;
 		}
 		std::ranges::stable_sort(rows, {}, [](const auto &row) { return row.first; });
+		if (store.CountMatching<TerrainLateEdits>() != 0) {
+			const float voxel = SmoothTerrainSettings(store).VoxelSize;
+			for (const TerrainPlacedBrick &brick : bricks) {
+				const std::array<int32_t, 3> key{brick.Key.X, brick.Key.Y, brick.Key.Z};
+				std::array<double, 3> low{}, high{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					low[axis] = double(key[axis]) * TERRAIN_BRICK * voxel;
+					high[axis] = low[axis] + double(TERRAIN_BRICK) * voxel;
+				}
+				detail::LandEditsIn(store, low, high);
+			}
+		}
 		detail::EditedGround &edits = detail::EditedGround::Of(store);
 		// The other bricks of those regions have to be there to be kept.
 		if (!edits.Packs.empty() && !store.AdoptOnly()) {
@@ -869,7 +882,17 @@ namespace engine::scene {
 		std::vector<TerrainPlacedBrick> made;
 		if (!WorkOutTerrainEdit(snapshot.Field(), edit, made)) return false;
 		if (matter == TerrainMatter::Water) DropDryBricks(*snapshot.Volume, made);
-		return SetTerrainBricks(store, made, matter);
+		if (!SetTerrainBricks(store, made, matter)) return false;
+		// Behind the ticks, and never two at a time: a crowd that digs would only push out what
+		// was read for the others.
+		if (parallel::TaskScope &tasks = detail::EditedGround::Of(store).Late.Scope();
+			snapshot.Round != nullptr && matter == TerrainMatter::Ground &&
+			parallel::Jobs::WorkerCount() != 0 && tasks.Outstanding() == 0 &&
+			detail::IsDugByHand(edit, snapshot.VoxelSize))
+			(void)tasks.Start("terrain.read-beside", [ground = snapshot, edit] {
+				detail::GrowBeside(ground, edit);
+			});
+		return true;
 	}
 
 	void ChangedTerrainBricks(
@@ -1525,6 +1548,7 @@ namespace engine::scene {
 		ecs::Components::Register<TerrainLayer>("scene.TerrainLayer", WriteLayers, ReadLayers);
 		RegisterTerrainPackComponent();
 		RegisterEditsAroundComponent();
+		RegisterLateTerrainEditsComponent();
 		detail::RegisterEditedGround();
 		detail::RegisterTerrainHeights();
 	}

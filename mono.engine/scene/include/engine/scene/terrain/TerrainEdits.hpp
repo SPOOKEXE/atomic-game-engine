@@ -100,7 +100,8 @@ namespace engine::scene {
 	void PageTerrainEdits(ecs::Store &store, world::CellSpill *spill = nullptr);
 	inline constexpr double TERRAIN_EDITS_NEAR = 64.0;
 
-	// Takes every pack that reaches into a box out at once, for whoever reads or changes the
+	// Takes every pack that reaches into a box out at once, and has the large edits land that
+	// `EditTerrainSoon` began there, for whoever reads or changes the
 	// ground where nobody may be. Nearly nothing in a world without packs.
 	//
 	// @param low,high Metres from the world's zero.
@@ -162,6 +163,27 @@ namespace engine::scene {
 		uint64_t Brought = 0, Packed = 0, Waited = 0;
 	};
 	TerrainEditsStatistics TerrainEditsStatisticsOf(ecs::Store &store);
+
+	// On the `Terrain`: large edits of round ground a script made that have not landed yet, see
+	// `EditTerrainSoon`. No two touch. Saved with the world, so that none is lost.
+	struct TerrainLateEdit {
+		std::array<double, 3> Centre{};
+		core::Vector3 Extent{};
+		float Blend = 0.0f;
+		float Strength = 1.0f;
+		// Until it lands.
+		uint32_t Ticks = 0;
+		TerrainEditKind Kind = TerrainEditKind::Subtract;
+		TerrainBrushShape Shape = TerrainBrushShape::Ball;
+		uint8_t Material = TERRAIN_NATURAL;
+		// Always zero, so that equal rows have equal bytes.
+		std::array<uint8_t, 5> Spare{};
+	};
+	struct TerrainLateEdits {
+		std::array<TerrainLateEdit, 4> Edits{};
+		uint32_t Count = 0;
+		uint32_t Spare = 0;
+	};
 
 	// On the root of a character whose player looks on from another machine: how much of the edited
 	// ground round it that machine has to have before it moves the character by itself.
@@ -269,6 +291,7 @@ namespace engine::scene {
 	//@{
 	void RegisterTerrainPackComponent();
 	void RegisterEditsAroundComponent();
+	void RegisterLateTerrainEditsComponent();
 	void RegisterTerrainPackClass(ecs::ClassId instance);
 	//@}
 }

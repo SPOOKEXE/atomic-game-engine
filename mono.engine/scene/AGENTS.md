@@ -329,6 +329,9 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
   ends. So a new kind of edit must never give less where there was more before, and it adds up in
   `summed` what its result was rounded from. `tests/terrain/TerrainEdits.cpp` compares with a walk
   over every corner. Ground with features narrower than a metre needs a finer lattice than `Apart`.
+- `EditTerrainSoon` lands a large edit of round ground some ticks later, by its size and never by
+  whether workers are done. `TerrainLateEdits` is saved, so a loaded world goes on with it. Whoever
+  asks `BringTerrainEdits` has it land at once, as for packs, so ask before you read or change ground.
 - `GroundSquares::PutOff` hangs on what the last call left over, never on whether a worker is done, or
   a hole opens in other ticks on a slower machine.
 - A changed shape changes the hashes in `tests/terrain/TerrainIsles.cpp`. Compare

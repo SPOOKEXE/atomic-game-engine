@@ -638,18 +638,27 @@ namespace engine::scene {
 					return DistanceSquared(at, row.first, squares.Extent) <= keepSquared;
 				});
 			}));
+		size_t putOff = 0;
+		const auto isPutOff = [&](const ChunkKey &key, uint64_t signature) {
+			if (!squares.PutOff || !squares.PutOff(key)) return false;
+			later.push_back(key);
+			laterSignatures.push_back(signature);
+			++putOff;
+			return true;
+		};
+		std::vector<ChunkKey> asked;
 		for (const ChunkKey &key : needed) {
 			const auto standing = present.find(key);
-			if (standing != present.end() && standing->second.Chunk != ecs::NULL_ENTITY) continue;
+			const bool replaces = standing != present.end();
+			if (replaces && standing->second.Chunk != ecs::NULL_ENTITY) continue;
+			asked.push_back(key);
+			const uint64_t signature = squares.Signature(key);
+			if (replaces && isPutOff(key, signature)) continue;
 			missing.push_back(key);
-			signatures.push_back(squares.Signature(key));
+			signatures.push_back(signature);
 		}
-		const size_t bodies = missing.size();
-		const auto isAsked = [&](const ChunkKey &key) {
-			return std::binary_search(missing.begin(), missing.begin() + std::ptrdiff_t(bodies), key);
-		};
+		const auto isAsked = [&](const ChunkKey &key) { return std::ranges::binary_search(asked, key); };
 		bool isSpent = false;
-		size_t putOff = 0;
 		for (const Wanted &want : wanted) {
 			if (isSpent && (!squares.Ahead || later.size() >= GROUND_SQUARES_AHEAD)) break;
 			const auto standing = present.find(want.Key);
@@ -668,12 +677,7 @@ namespace engine::scene {
 				continue;
 			}
 			spent += cost;
-			if (replaces && squares.PutOff && squares.PutOff(want.Key)) {
-				later.push_back(want.Key);
-				laterSignatures.push_back(signature);
-				++putOff;
-				continue;
-			}
+			if (replaces && isPutOff(want.Key, signature)) continue;
 			missing.push_back(want.Key);
 			signatures.push_back(signature);
 			held += replaces ? 0 : 1;
@@ -815,6 +819,7 @@ namespace engine::scene {
 			"scene.terrain",
 			ecs::Phase::PreSimulation,
 			[spill = std::move(spill)](ecs::Store &store) {
+				StepLateTerrainEdits(store);
 				PageTerrainEdits(store, spill.get());
 				(void)StreamTerrain(store);
 			},

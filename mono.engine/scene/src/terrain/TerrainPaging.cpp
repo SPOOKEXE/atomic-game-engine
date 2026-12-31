@@ -834,6 +834,7 @@ namespace engine::scene {
 		ecs::Store &store, const std::array<double, 3> &low, const std::array<double, 3> &high
 	) {
 		if (store.AdoptOnly()) return;
+		detail::LandEditsIn(store, low, high);
 		EditedGround &edits = EditedGround::Of(store);
 		if (edits.Packs.empty()) return;
 		const float voxel = SmoothTerrainSettings(store).VoxelSize;
@@ -850,7 +851,9 @@ namespace engine::scene {
 	void BringTerrainEditsAlong(
 		ecs::Store &store, const std::array<double, 3> &from, const core::Vector3 &way, double reach
 	) {
-		if (store.AdoptOnly() || EditedGround::Of(store).Packs.empty()) return;
+		if (store.AdoptOnly() ||
+			(EditedGround::Of(store).Packs.empty() && store.CountMatching<TerrainLateEdits>() == 0))
+			return;
 		const std::array<double, 3> along{way.X, way.Y, way.Z};
 		// In boxes of so many metres, for a slanted line goes through few patches of the box
 		// round all of it.
@@ -873,10 +876,12 @@ namespace engine::scene {
 	}
 
 	std::vector<TerrainRegionKey> EditedTerrainRegions(ecs::Store &store) {
+		LandTerrainEdits(store);
 		return EditedGround::Of(store).Everything();
 	}
 
 	bool ReadTerrainRegion(ecs::Store &store, const TerrainRegionKey &key, std::vector<std::byte> &out) {
+		LandTerrainEdits(store);
 		EditedGround &edits = EditedGround::Of(store);
 		if (const ecs::Entity held = edits.StandingAt(key); held != ecs::NULL_ENTITY) {
 			const TerrainRegion &region = *store.Get<TerrainRegion>(held);
@@ -899,6 +904,7 @@ namespace engine::scene {
 	const char *
 	WriteTerrainRegion(ecs::Store &store, const TerrainRegionKey &key, std::span<const std::byte> bytes) {
 		if (!detail::InLattice(key)) return "it is outside the ground";
+		LandTerrainEdits(store);
 		TerrainRegion region;
 		if (bytes.empty()) {
 			region.X = key.X, region.Y = key.Y, region.Z = key.Z, region.Matter = key.Matter;
@@ -911,6 +917,7 @@ namespace engine::scene {
 
 	bool ClearTerrainEdits(ecs::Store &store, TerrainMatter matter) {
 		if (store.AdoptOnly()) return false;
+		LandTerrainEdits(store);
 		EditedGround &edits = EditedGround::Of(store);
 		std::vector<ecs::Entity> took;
 		std::vector<ecs::Entity> packs;

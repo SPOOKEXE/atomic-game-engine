@@ -101,7 +101,7 @@ namespace engine::script {
 			scene::TerrainMatter matter = scene::TerrainMatter::Ground
 		) {
 			call.ReturnBoolean(
-				scene::HasSmoothTerrain(call.World()) && scene::EditTerrain(call.World(), edit, matter)
+				scene::HasSmoothTerrain(call.World()) && scene::EditTerrainSoon(call.World(), edit, matter)
 			);
 		}
 
