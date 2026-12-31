@@ -103,7 +103,7 @@ local function show(name: unknown): boolean
 end
 
 local function set(key: unknown, value: unknown): boolean
-	local setting = if type(key) == "string" then Settings.Find(key) else nil
+	local setting: any = if type(key) == "string" then Settings.Find(key) else nil
 	if setting == nil or setting.Owner ~= "server" then
 		return false
 	end

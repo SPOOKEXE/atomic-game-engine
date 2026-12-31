@@ -30,6 +30,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataFactory.hpp>
@@ -1711,7 +1712,7 @@ TEST_CASE("a web page and a desktop client play on one server", "[server][pages]
 	bool desktopJoined = false;
 	{
 		// Beside the server's own loop, as clients are, until the whole world has crossed.
-		const std::jthread players([&] {
+		const engine::testing::JoiningThread players([&] {
 			// The same QUIC session for both: the wire below it is all that differs.
 			const double started = core::Clock::Seconds();
 			replication::Connector onPage(page, at, started, {});
@@ -1753,7 +1754,7 @@ TEST_CASE("a web page and a desktop client play on one server", "[server][pages]
 	);
 	REQUIRE(wire != nullptr);
 	{
-		const std::jthread page([&] {
+		const engine::testing::JoiningThread page([&] {
 			const double started = core::Clock::Seconds();
 			std::vector<std::byte> datagram;
 			for (double now = started;

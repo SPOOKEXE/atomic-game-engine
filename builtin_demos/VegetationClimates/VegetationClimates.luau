@@ -154,8 +154,8 @@ end
 local weights = masks:SamplePoints(ground, MASK, places, UP)
 for index, id in ids do
 	local place = places[index]
-	local grown = vegetation:GetGroundColor(layer, place, NormalAt(place.X, place.Z)):Lerp(EARTH, 0.4)
-	mesh:SetVertexColor(id, Tint(EARTH:Lerp(grown, buffer.readf32(weights, (index - 1) * 4))))
+	local shade = vegetation:GetGroundColor(layer, place, NormalAt(place.X, place.Z)):Lerp(EARTH, 0.4)
+	mesh:SetVertexColor(id, Tint(EARTH:Lerp(shade, buffer.readf32(weights, (index - 1) * 4))))
 end
 
 local MARGIN = PAINTED / 2 - 20

@@ -60,13 +60,13 @@ for _, row in PlanetSystem.Bodies do
 end
 local free = PlanetFree.new(camera, ground, bodies)
 
-local life = if script:GetAttribute("Animals") ~= false then PlanetLife.new(aurelia, ground) else nil
+local life: any = if script:GetAttribute("Animals") ~= false then PlanetLife.new(aurelia, ground) else nil
 local lifeBegins = script:GetAttribute("LifeSecond")
 local lifeRuns = 0
 local function lifeClock(): number
 	return if type(lifeBegins) == "number" then lifeBegins + lifeRuns else workspace:GetServerTimeNow()
 end
-local sea = if script:GetAttribute("Sea") ~= false then PlanetSea.new(ground, aurelia, camera, { Invented = script:GetAttribute("Invented") :: any, Strangeness = script:GetAttribute("Strangeness") :: any }) else nil
+local sea: any = if script:GetAttribute("Sea") ~= false then PlanetSea.new(ground, aurelia, camera, { Invented = script:GetAttribute("Invented") :: any, Strangeness = script:GetAttribute("Strangeness") :: any }) else nil
 
 -- --- places ------------------------------------------------------------------
 
@@ -183,7 +183,7 @@ end
 local nextDive = 1
 
 -- For the dives that go along with an animal.
-local watch = if life ~= nil then PlanetSea.Watch.new(life, aurelia, ground, camera) else nil
+local watch: any = if life ~= nil then PlanetSea.Watch.new(life, aurelia, ground, camera) else nil
 
 -- The nearest animal of a kind, or of a biome. Rare ones may be some way off: it looks further and further round the eye.
 local function findAnimal(name: string): (Vector3?, Vector3, Vector3, any)

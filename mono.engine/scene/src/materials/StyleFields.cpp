@@ -1,3 +1,4 @@
+#include <engine/core/Chars.hpp>
 #include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/scene/materials/StrandStyle.hpp>
 
@@ -16,7 +17,7 @@ namespace engine::scene {
 		bool ReadStyleValue(const StyleField &field, std::string_view one, float &value) {
 			if (field.Choice != nullptr) return SetStyleMember(field, one, value);
 			float read = 0.0f;
-			const auto parsed = std::from_chars(one.data(), one.data() + one.size(), read);
+			const auto parsed = core::FromChars(one.data(), one.data() + one.size(), read);
 			if (parsed.ec != std::errc{} || parsed.ptr != one.data() + one.size() || !std::isfinite(read))
 				return false;
 			value = FitStyleValue(field, read);

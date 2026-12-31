@@ -4,6 +4,7 @@
 #include "../PropertyTags.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Chars.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
@@ -235,7 +236,7 @@ namespace engine::scene {
 		};
 		const auto number = [&](float &value) {
 			blank();
-			const auto read = std::from_chars(at, end, value);
+			const auto read = core::FromChars(at, end, value);
 			if (read.ec != std::errc() || !std::isfinite(value)) return false;
 			at = read.ptr;
 			blank();

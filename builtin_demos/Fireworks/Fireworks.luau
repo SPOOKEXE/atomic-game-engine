@@ -225,7 +225,7 @@ remote.OnServerEvent:Connect(function(sender: Player?, op: any)
 		end
 	elseif kind == "Fire" then
 		-- One shot by hand, out of a rack of the show.
-		local place = if type(op.Place) == "number" then Document.Place(session.Show, op.Place) else nil
+		local place: any = if type(op.Place) == "number" then Document.Place(session.Show, op.Place) else nil
 		if place ~= nil and type(op.Work) == "string" and Catalogue.Get(op.Work) ~= nil then
 			loose -= 1
 			local lean, near = tonumber(op.Lean) or 0, tonumber(op.Near) or 0

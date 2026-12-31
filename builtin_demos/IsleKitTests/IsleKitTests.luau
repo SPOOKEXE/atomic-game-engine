@@ -261,12 +261,12 @@ for _, slope in { 0.12, -0.12, 0 } do
 		end
 		model:Destroy()
 	end
-	local kinds = 0
+	local found = 0
 	for _ in scenes do
-		kinds += 1
+		found += 1
 	end
 	check(`Landing on a slope of {slope}: {blocked} things stand in the way, {wet} lie in the sea`, blocked == 0 and wet == 0)
-	check(`Landing on a slope of {slope}: {kinds} scenes in 16 seeds, {wrong} of them on the side of the sea or without a boat`, kinds >= (if slope == 0 then 4 else 3) and wrong == 0)
+	check(`Landing on a slope of {slope}: {found} scenes in 16 seeds, {wrong} of them on the side of the sea or without a boat`, found >= (if slope == 0 then 4 else 3) and wrong == 0)
 	check(`Landing on a slope of {slope}: {right} on the right, {left} on the left`, if slope == 0 then right >= 3 and left >= 3 else math.min(right, left) == 0)
 end
 
@@ -300,9 +300,9 @@ do
 		return parts, solid, #floats, #lines, hulls
 	end
 	local parts, solid, floats, lines = count(false)
-	local fewer, same, marked, held, hulls = count(true)
+	local fewer, still, marked, held, hulls = count(true)
 	check(`Pier adrift: {marked} marks and {held} ropes, {floats} and {lines} without`, marked == 6 and held == 6 and floats == 0 and lines == 0)
-	check(`Pier adrift: {parts - fewer} parts less, {solid} and {same} that stop a body, {hulls} hulls`, fewer < parts - 6 and hulls > 0 and solid == same + hulls)
+	check(`Pier adrift: {parts - fewer} parts less, {solid} and {still} that stop a body, {hulls} hulls`, fewer < parts - 6 and hulls > 0 and solid == still + hulls)
 end
 
 for _, name in IsleKit.Tools do
