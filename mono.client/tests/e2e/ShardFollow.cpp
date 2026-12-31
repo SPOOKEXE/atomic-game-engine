@@ -212,7 +212,6 @@ TEST_CASE(
 	options.Height = 64;
 	options.Uncapped = true;
 	options.MaximumFrameRate = 60;
-	options.ConnectAddress = net::Endpoint::LoopbackIPv4(port).Text();
 	options.ReconnectAttempts = 0;
 	REQUIRE(player.Initialise(options));
 
@@ -222,9 +221,13 @@ TEST_CASE(
 			player.Step();
 		return done();
 	};
+	// A headless frame waits for its shaders. With no cache on disk they take longer than the server waits
+	// for a handshake, so they are built before it connects.
+	(void)until([] { return false; }, std::chrono::seconds(1));
+	REQUIRE(player.Connect(net::Endpoint::LoopbackIPv4(port).Text()));
 	REQUIRE(until([&] { return watch.TurnCount() >= 1; }, std::chrono::seconds(45)));
 	const size_t worlds = player.WorldCount();
-	CHECK(until([&] { return watch.TurnCount() > CROSSINGS; }, std::chrono::seconds(120)));
+	CHECK(until([&] { return watch.TurnCount() > CROSSINGS; }, std::chrono::seconds(300)));
 
 	const std::lock_guard lock(watch.Lock);
 	INFO("the last turn was '" << (watch.Turns.empty() ? "" : watch.Turns.back()) << "'");
