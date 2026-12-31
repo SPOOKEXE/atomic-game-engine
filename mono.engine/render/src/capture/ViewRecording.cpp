@@ -653,7 +653,6 @@ namespace engine::render {
 			State->ViewRowTrim,
 			State->Drawable,
 			State->DrawableHidden,
-			State->DrawableNear,
 			State->DrawableNearHidden,
 			State->DoorwayTwins,
 			State->DrawableTwinned,
@@ -771,7 +770,7 @@ namespace engine::render {
 			if (!kept) {
 				// Where all rows stayed, only a written one can be a row that does not.
 				const bool told = Prepared.Written.Tells(key) && Prepared.Written.From == filter.Key &&
-								  filter.Count == all.size() && filter.Complete && !filter.Hiders;
+								  filter.Count == all.size() && filter.Complete;
 				filter.Rows = all.data();
 				filter.Count = all.size();
 				filter.Key = key;
@@ -787,7 +786,8 @@ namespace engine::render {
 				} else
 					found = InspectDrawable(all, meshHeld);
 				filter.Complete = (found & ROWS_MISS_MESH) == 0;
-				filter.Hiders = (found & ROWS_HIDE_AFAR) != 0;
+				// Of rows that nobody looked at again, one may still have a distance.
+				filter.Hiders = (told && filter.Hiders) || (found & ROWS_HIDE_AFAR) != 0;
 				filter.HiddenOf.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
 				filter.Hidden.clear();
 				if (filter.Complete) {
@@ -816,21 +816,28 @@ namespace engine::render {
 			// Hide distances are per view: each view measures from its own eye.
 			if (filter.Hiders) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
-				ENGINE_DELTA("render.view.rows.near");
 				const scene::Viewer afar = Input.VisibilityViewer.Afar();
-				scene::HideByDistance(
+				scene::NearRows &near = State->DrawableNear;
+				const bool told = Prepared.Written.Tells(key);
+				Prepared.InstanceRevision = near.Read(
 					Prepared.Instances,
+					key,
 					afar.Position,
-					State->DrawableNear,
-					State->DrawableHidden,
-					&State->DrawableNearHidden,
-					afar.DistanceScale()
+					afar.DistanceScale(),
+					told ? Prepared.Written.From : 0,
+					told ? Prepared.Written.Listed() : std::span<const uint32_t>{}
 				);
+				near.Carry(State->DrawableHidden, State->DrawableNearHidden);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
-				Prepared.Instances = State->DrawableNear;
-				Prepared.InstanceRevision = 0;
+				Prepared.Instances = near.Rows();
+				// The written ones by the places they have now.
+				Prepared.Written = {};
+				Prepared.Written.From = near.From();
+				Prepared.Written.To = Prepared.InstanceRevision;
+				for (const uint32_t row : near.Written())
+					Prepared.Written.Add(row);
 			} else
-				State->DrawableNear.clear();
+				State->DrawableNear.Clear();
 		}
 
 		State->DrawableTwinned.clear();

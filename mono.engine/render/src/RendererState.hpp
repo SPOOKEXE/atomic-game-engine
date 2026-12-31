@@ -83,6 +83,7 @@
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/RowFacts.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/lod/NearRows.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/scene/materials/StrandStyle.hpp>
@@ -2008,9 +2009,9 @@ namespace engine::render {
 			std::vector<uint32_t> HiddenOf;
 			std::vector<uint32_t> Hidden;
 		} FilteredRows;
-		// The rows left after `scene::HideByDistance`, and the eye-hidden indices
+		// The rows that are not past their hide distance, and the eye-hidden indices
 		// remapped into them. Filled only when a row carries a hide distance.
-		std::vector<scene::DrawInstance> DrawableNear;
+		scene::NearRows DrawableNear;
 		std::vector<uint32_t> DrawableNearHidden;
 		// The twins of the parts standing in doorways (`AppendDoorwayTwins`), and
 		// the view's rows with them appended. Filled only when there are any.

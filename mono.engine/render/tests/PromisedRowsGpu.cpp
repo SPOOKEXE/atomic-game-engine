@@ -190,6 +190,29 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		// They stand evenly about -3, so as many are left from either side, but not the same.
 		shoot(wall, wallRevision, 0.0f, {-18.0f, 0.0f, 0.0f});
 		shoot(wall, wallRevision, 0.0f, {12.0f, 0.0f, 0.0f});
+		// Rows that are told of behind some that went: moves, then one with a distance that
+		// takes another colour, goes over its distance and comes back, and one that is gone.
+		step(-17.0f);
+		step(-15.0f);
+		const auto tellOne = [&](uint32_t row) {
+			tell({row});
+			twice(0.0f);
+		};
+		wall[9'150].Tint = {1.0f, 0.1f, 0.1f};
+		tellOne(9'150);
+		wall[9'150].Frame.Position.Z = -33.0f;
+		tellOne(9'150);
+		step(-14.0f);
+		wall[9'150].Frame.Position.Z = -20.0f;
+		tellOne(9'150);
+		wall[15'156].Tint = {0.1f, 1.0f, 0.1f};
+		tellOne(15'156);
+		wall[15'156].LodHideDistance = 0.0f;
+		tellOne(15'156);
+		// An eye that moves so little that no box goes or comes, then one that does more.
+		shoot(wall, wallRevision, 0.0f, {0.001f, 0.0f, 0.0f});
+		shoot(wall, wallRevision, 0.0f, {6.0f, 0.0f, 0.0f});
+		step(-18.0f);
 		for (scene::DrawInstance &row : wall)
 			row.LodHideDistance = 0.0f;
 		wallRevision = ++last;

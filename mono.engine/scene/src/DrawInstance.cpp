@@ -4,6 +4,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/RowFacts.hpp>
+#include <engine/scene/lod/NearRows.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1084,5 +1085,94 @@ namespace engine::scene {
 			}
 			out.push_back(instance);
 		}
+	}
+
+	uint64_t NearRows::PromiseOf(uint64_t promise) const {
+		// No other list has the promise of the whole one, as another number is mixed in.
+		return promise == 0 ? 0 : NonzeroSignature(MixSignature(MixSignature(promise, 0x4E656172), Choice));
+	}
+
+	bool NearRows::Follow(
+		std::span<const DrawInstance> rows,
+		const core::Vector3 &eye,
+		float scale,
+		std::span<const uint32_t> written
+	) {
+		for (const uint32_t row : written) {
+			if (row >= rows.size()) return false;
+			const auto hider = std::ranges::lower_bound(Hiders, row, {}, &Hider::Row);
+			const bool known = hider != Hiders.end() && hider->Row == row;
+			if (known != (rows[row].LodHideDistance > 0.0f)) return false;
+			if (!known) continue;
+			hider->Place = rows[row].Frame.Position;
+			hider->Distance = rows[row].LodHideDistance;
+		}
+		for (const Hider &hider : Hiders)
+			if (((hider.Place - eye).Magnitude() * scale >= hider.Distance) != hider.Hidden) return false;
+		for (const uint32_t row : written) {
+			const auto gone = std::ranges::lower_bound(Gone, row);
+			if (gone != Gone.end() && *gone == row) continue;
+			const auto place = row - static_cast<uint32_t>(gone - Gone.begin());
+			Kept[place] = rows[row];
+			Renewed.push_back(place);
+		}
+		return true;
+	}
+
+	uint64_t NearRows::Read(
+		std::span<const DrawInstance> rows,
+		uint64_t promise,
+		const core::Vector3 &eye,
+		float scale,
+		uint64_t from,
+		std::span<const uint32_t> written
+	) {
+		const bool same = promise != 0 && promise == Promise && rows.size() == Count;
+		const bool told = !same && promise != 0 && from != 0 && from == Promise && rows.size() == Count;
+		Before = 0;
+		Renewed.clear();
+		const uint64_t before = PromiseOf(Promise);
+		if (same || told) {
+			if (Follow(rows, eye, scale, same ? std::span<const uint32_t>{} : written)) {
+				ENGINE_DELTA_ROWS("scene.rows.near", Hiders.size(), Renewed.size());
+				Promise = promise;
+				if (told) Before = before;
+				return PromiseOf(promise);
+			}
+			Renewed.clear();
+		}
+		HideByDistance(rows, eye, Kept, {}, nullptr, scale);
+		Hiders.clear();
+		Gone.clear();
+		for (uint32_t row = 0; row < rows.size(); row++) {
+			const DrawInstance &instance = rows[row];
+			if (!(instance.LodHideDistance > 0.0f)) continue;
+			const bool hidden = PastHideDistance(instance, eye, scale);
+			Hiders.push_back({instance.Frame.Position, instance.LodHideDistance, row, hidden});
+			if (hidden) Gone.push_back(row);
+		}
+		ENGINE_DELTA_ROWS("scene.rows.near", rows.size(), Kept.size());
+		Count = rows.size();
+		Promise = promise;
+		Choice++;
+		return PromiseOf(promise);
+	}
+
+	void NearRows::Carry(std::span<const uint32_t> marked, std::vector<uint32_t> &retained) const {
+		retained.clear();
+		size_t before = 0;
+		for (const uint32_t row : marked) {
+			while (before < Gone.size() && Gone[before] < row)
+				before++;
+			if (row >= Count || (before < Gone.size() && Gone[before] == row)) continue;
+			retained.push_back(row - static_cast<uint32_t>(before));
+		}
+	}
+
+	void NearRows::Clear() {
+		// The number of the choice goes on, so that no old promise is given again.
+		const uint64_t choice = Choice;
+		*this = {};
+		Choice = choice;
 	}
 }

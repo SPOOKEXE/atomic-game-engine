@@ -9,11 +9,14 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/lod/InheritedLod.hpp>
+#include <engine/scene/lod/NearRows.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <random>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.inherited-lod")
@@ -173,4 +176,85 @@ TEST_CASE("HideByDistance drops rows past their distance from the view eye", "[s
 	HideByDistance(rows, Vector3{400.0f, 0.0f, 0.0f}, out);
 	REQUIRE(out.size() == 3);
 	CHECK(out[1].Frame.Position.X == 400.0f);
+}
+
+TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene][lod]") {
+	std::mt19937 random(20261231);
+	const auto coin = [&random](uint32_t sides) { return random() % sides; };
+	constexpr uint32_t ROWS = 400;
+	// Two lists that take turns, as a client writes each new one into another buffer.
+	std::vector<DrawInstance> lists[2];
+	for (uint32_t row = 0; row < ROWS; row++)
+		lists[0].push_back(RowAt(float(coin(1000)), row % 3 == 0 ? 0.0f : 100.0f + float(coin(400))));
+	lists[1] = lists[0];
+
+	NearRows near;
+	uint64_t promise = 100;
+	Vector3 eye;
+	std::vector<DrawInstance> expected, shadow;
+	std::vector<uint32_t> marked, retained, carried;
+	uint64_t last = 0;
+	std::set<uint64_t> given;
+	size_t kept = 0, followed = 0, made = 0;
+	for (int step = 0; step < 600; step++) {
+		std::vector<DrawInstance> &rows = lists[step % 2];
+		rows = lists[(step + 1) % 2];
+		std::vector<uint32_t> written;
+		const uint64_t from = promise;
+		if (coin(2) == 0) {
+			for (uint32_t turn = coin(6) + 1; turn > 0; turn--) {
+				const uint32_t row = coin(ROWS);
+				written.push_back(row);
+				rows[row].Tint.R += 0.125f;
+				if (coin(20) == 0) rows[row].Frame.Position.X = float(coin(1000));
+				if (coin(80) == 0) rows[row].LodHideDistance = coin(2) == 0 ? 0.0f : 250.0f;
+			}
+			promise++;
+		}
+		// An eye that rests, creeps or leaps.
+		if (coin(3) == 0) eye.X += coin(8) == 0 ? 90.0f : 0.05f;
+		const float scale = step < 400 ? 1.0f : 0.5f;
+		const bool tells = coin(10) != 0;
+		const uint64_t now =
+			near.Read(rows, promise, eye, scale, tells ? from : 0, tells ? written : std::vector<uint32_t>{});
+
+		marked.clear();
+		for (uint32_t row = coin(9); row < ROWS; row += 1 + coin(9))
+			marked.push_back(row);
+		HideByDistance(rows, eye, expected, marked, &retained, scale);
+		near.Carry(marked, carried);
+		REQUIRE(carried == retained);
+		REQUIRE(near.Rows().size() == expected.size());
+		REQUIRE(SignatureOf(near.Rows()) == SignatureOf(expected));
+
+		// What the promises say is true of the rows: the same ones, or the same but for some.
+		REQUIRE(now != 0);
+		if (now == last) {
+			kept++;
+			REQUIRE(SignatureOf(shadow) == SignatureOf(near.Rows()));
+		} else if (near.From() != 0) {
+			followed++;
+			REQUIRE(near.From() == last);
+			REQUIRE(given.insert(now).second);
+			for (const uint32_t row : near.Written())
+				shadow[row] = near.Rows()[row];
+			REQUIRE(SignatureOf(shadow) == SignatureOf(near.Rows()));
+		} else {
+			made++;
+			REQUIRE(given.insert(now).second);
+		}
+		shadow.assign(near.Rows().begin(), near.Rows().end());
+		last = now;
+	}
+	CHECK(kept > 100);
+	CHECK(followed > 50);
+	CHECK(made > 20);
+
+	// Without a promise nothing is kept, and none is given on.
+	CHECK(near.Read(lists[0], 0, eye) == 0);
+	CHECK(near.Read(lists[0], 0, eye) == 0);
+	CHECK(near.From() == 0);
+	near.Clear();
+	CHECK(near.Rows().empty());
+	CHECK(given.insert(near.Read(lists[0], 100, eye)).second);
 }
