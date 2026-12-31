@@ -746,24 +746,37 @@ namespace engine::scene {
 		if (std::exchange(Ready, true)) {
 			if (same) return this;
 			if (moved) {
-				ENGINE_DELTA_ROWS("scene.rows.places", rows.size(), rows.size());
+				// The walk below does not ask which of them stood still.
+				const auto elsewhere = [&] {
+					size_t count = 0;
+					for (size_t at = 0; at < rows.size(); at++)
+						count += Places[at] != rows[at].Frame.Position ? 1 : 0;
+					return count;
+				};
+				ENGINE_DELTA_ROWS("scene.rows.places", rows.size(), elsewhere());
 				parallel::Jobs::For(rows.size(), GRAIN, [&](size_t begin, size_t end) {
 					for (size_t at = begin; at < end; at++)
 						Places[at] = rows[at].Frame.Position;
 				});
 			}
-			ENGINE_DELTA_ROWS("scene.rows.facts", written.size(), written.size());
+			size_t renewed = 0;
 			for (const uint32_t at : written) {
 				if (at >= rows.size()) continue;
-				Tally(Facts[at], size_t(-1));
+				const uint8_t facts = Facts[at];
+				const uint64_t look = Hashes[at];
+				const core::Vector3 place = Places[at];
+				Tally(facts, size_t(-1));
 				Take(at, rows[at]);
 				Tally(Facts[at], 1);
 				RowLooks[at] = numberOf(Hashes[at]);
+				renewed += facts != Facts[at] || look != Hashes[at] || place != Places[at] ? 1 : 0;
 			}
+			ENGINE_DELTA_ROWS("scene.rows.facts", written.size(), renewed);
 			LookCount = uint32_t(Numbers.size());
 			return this;
 		}
 		ENGINE_PROFILE_CAT("scene.row-facts", core::ProfileCategory::Render);
+		// arch-waiver delta-name: nothing is known of these rows yet, so every one is new
 		ENGINE_DELTA_ROWS("scene.rows.facts", rows.size(), rows.size());
 		Facts.resize(rows.size());
 		Places.resize(rows.size());
