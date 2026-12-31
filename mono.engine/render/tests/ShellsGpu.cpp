@@ -298,6 +298,33 @@ TEST_CASE("a strand style shapes the coat its text describes", "[render][gpu][.]
 	// Its ends are ragged, so the bottom of the ball shows nothing.
 	CHECK(lying.Covered < plain.Covered);
 	CHECK(lying.Covered > plain.Covered / 2);
+	CHECK(calls == plainCalls - 1);
+
+	// With a picture of its way hair lies in locks all over the skin, and its fins close the outline.
+	assets::TextureData way;
+	way.Width = way.Height = 4;
+	way.Format = assets::TextureFormat::RGBA8_LINEAR;
+	for (int texel = 0; texel < 16; ++texel)
+		way.Pixels.insert(way.Pixels.end(), {std::byte{255}, std::byte{128}, std::byte{255}, std::byte{255}});
+	REQUIRE(stage.Fixture.Render.AddTexture(core::Name("shells.way"), way));
+	ball.MaterialTexture0 = core::Name("shells.way");
+	const Seen sleek = picture(
+		"sleek",
+		"strand:lying=1;strands=200;tufts=20;clump=0.6;comb=4;rootWidth=1.4;middleWidth=1.2;tipWidth=0.2"
+	);
+	CHECK(calls == plainCalls);
+	CHECK(sleek.Covered > lying.Covered);
+	CHECK(sleek.Covered > shorn.Covered);
+	CHECK(sleek.Wide > shorn.Wide);
+	// It fills its height, which strands of uneven length do not, and stays inside it.
+	CHECK(sleek.Wide < uint32_t(float(plain.Wide) * 1.03f));
+	const Seen cut = picture(
+		"sleek-finless",
+		"strand:lying=1;strands=200;tufts=20;clump=0.6;comb=4;rootWidth=1.4;middleWidth=1.2;tipWidth=0.2;"
+		"fins=0"
+	);
+	CHECK(calls == plainCalls - 1);
+	CHECK(cut.Covered < sleek.Covered);
 }
 
 // Every preset grows something over the ball, and a biome lies on the picture where

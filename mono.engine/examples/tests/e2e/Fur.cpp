@@ -76,4 +76,22 @@ TEST_CASE("the fur demo dresses all its things in coats the engine reads", "[exa
 		++styles;
 	}
 	CHECK(styles == 5);
+
+	// The rabbit is a model: its skin lies in hair the way a picture says, and both pictures are the demo's
+	// own.
+	const engine::ecs::Entity rabbit = world.FindFirstChild(workspace, "Rabbit");
+	REQUIRE(rabbit != engine::ecs::NULL_ENTITY);
+	for (const char *const name : {"RabbitWhiskers", "RabbitEye-1", "RabbitEye1", "RabbitPaper"}) {
+		INFO(name);
+		CHECK(world.FindFirstChild(rabbit, name) != engine::ecs::NULL_ENTITY);
+	}
+	const engine::ecs::Entity skin = world.FindFirstChild(rabbit, "RabbitSkin");
+	REQUIRE(skin != engine::ecs::NULL_ENTITY);
+	const auto &coat = *world.Get<scene::MaterialRef>(scene::MaterialOf(world, skin));
+	CHECK(coat.Shader.Text() == "engine.Fur");
+	CHECK(coat.MaterialTexture0.Text().ends_with("image/rabbit-coat.atex"));
+	scene::StrandStyle sleek;
+	REQUIRE(scene::ParseStrandStyle(coat.MaterialTexture1.Text(), sleek, nullptr));
+	CHECK(sleek.Lying == 1.0f);
+	CHECK(sleek.Fins > 0.0f);
 }

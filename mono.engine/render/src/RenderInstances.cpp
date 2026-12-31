@@ -162,6 +162,8 @@ namespace engine::render {
 		if (entry == nullptr) return coat;
 		coat.Style = &entry->Style;
 		coat.Most = entry->Style.Layers;
+		const core::Name picture = SlotMaterialTexture0[slot];
+		coat.Pictured = picture.IsValid() && !scene::IsStrandStyle(picture.Text());
 		if (shells.Points && entry->Stack.Pieces != 0) {
 			const auto pieces = std::span(entry->Stack.Feature).first(entry->Stack.Pieces);
 			// `ScatterSeen` in engine-scatter.glsl.
@@ -1447,8 +1449,10 @@ namespace engine::render {
 			shellLayers = seen.Layers;
 			const scene::StrandStyle *const style = coat.Style;
 			layerCurve = style != nullptr ? style->LayerCurve : 0.0f;
-			// Along lying hair an edge is one strand, and a fin of one strand is a plate.
-			const float reach = style == nullptr ? 1.0f : style->Lying >= 0.5f ? 0.0f : style->Fins;
+			// Where hair lies down the UVs an edge is one strand, and a fin of one strand is a plate. With a
+			// picture of its way it lies in locks, which end along an edge.
+			const bool plates = style != nullptr && style->Lying >= 0.5f && !coat.Pictured;
+			const float reach = style == nullptr ? 1.0f : plates ? 0.0f : style->Fins;
 			const float round = std::round(reach * 63.0f);
 			finValues = round * 4.0f + 1.0f + (style != nullptr ? style->Accent : 0.0f);
 			// Below this the layers stand closer than a fin could show.

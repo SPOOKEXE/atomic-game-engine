@@ -333,6 +333,85 @@ ShellStrand ReadLying(Shell k, ShellCoat coat, vec2 uv, float pixel, vec3 across
 	return strand;
 }
 
+// The hair at a fragment of a sleek coat: it lies along the skin in locks that overlap like shingles, each strand seen
+// along all its length. Strands that only lean, as `ReadStrand` has them, show the eye their ends and so a coat of dots.
+//
+// `coat.Comb` is the way hair runs and how long it is. A lock grows from each seat of the tufts, so the locks over a place
+// are those whose seats lie up to that far behind it. Each is asked how high its strand is here, and the highest is seen.
+// Lengths across a lock are counted from its own middle, which keeps strands whole where the way turns.
+ShellStrand ReadSleek(Shell k, ShellCoat coat) {
+	const int MOST = 7;
+	ShellStrand strand;
+	strand.Solid = k.S <= 1e-4;
+	strand.Along = 0.0;
+	strand.Random = strand.TuftRandom = 0.5;
+	strand.Open = 0.0;
+	strand.Away = vec3(0.0);
+	float grown = clamp(coat.Length, 0.0, 1.0), long_ = length(coat.Comb), tufts = max(coat.Tufts, 1e-3);
+	if (grown <= 1e-3 || long_ <= 1e-6) return strand;
+	float s = k.S / grown;
+	if (s > 1.0 + coat.Accent) return strand;
+	vec3 at = k.P / max(coat.BiomeSize, 1e-3);
+	float place = LookNoise(at + 3.7) * 2.0 - 1.0;
+	float clump = clamp(coat.Clump + place * coat.BiomeClump, 0.0, 1.0);
+	long_ *= 1.0 - coat.BiomeLength * smoothstep(0.25, 0.75, LookNoise(at * 1.3 + 41.0));
+
+	// A lock has to be a few times as long as it is wide, or skin shows between the rows of them: short hair has finer ones.
+	// In whole steps, for a lock is one only where all its places count in the same cells.
+	tufts *= exp2(max(ceil(log2(2.6 / (tufts * long_))), 0.0));
+
+	vec3 here = SHELL_TURN * k.P, normal = SHELL_TURN * k.N, way = SHELL_TURN * normalize(coat.Comb);
+	way = normalize(way - normal * dot(way, normal));
+	vec3 side = cross(normal, way);
+	// Finer than a pixel, strands and then locks give way to their average.
+	float strandSeen = 1.0 - smoothstep(0.8, 2.0, k.Pixel * coat.Strands), lockSeen = 1.0 - smoothstep(0.35, 1.0, k.Pixel * tufts);
+	float best = -1.0, tilt = 0.0;
+	// One look back for each lock along a hair, and a bit, as the seats do not stand in rows.
+	int steps = clamp(int(ceil(long_ * tufts * 1.25)), 3, MOST);
+	for (int step_ = 0; step_ < steps; step_++) {
+		float back = (float(step_) + 0.5) / float(steps) * long_;
+		vec4 seat = ShellSeat((here - way * back) * tufts, normal, 0.9);
+		vec3 own = LookHash3(vec3(seat.w * 911.0, seat.w * 377.0, 7.0));
+		vec3 off = way * back - seat.xyz / tufts;
+		float reach = long_ * (0.75 + 0.5 * own.x), down = dot(off, way) / reach;
+		if (down < 0.0 || down > 1.0) continue;
+		// Each lock bends its own way, and closes to its tip.
+		float bent = dot(off, side) - (own.y - 0.5) * coat.Stray * down * down * reach;
+		bent -= sin((own.z + down * coat.CurlTurns) * 6.2832) * coat.Curl * 0.25 / tufts * down;
+		float close = clump * down * down * (1.0 - coat.Loose * smoothstep(0.6, 1.0, down));
+		float across = bent * tufts / (1.0 - 0.75 * close);
+		if (abs(across) > 1.0) continue;
+		// The strand: its column in the lock, and numbers of its own.
+		float columns = across * coat.Strands / tufts + own.z * 17.0, column = floor(columns);
+		vec3 hair = LookHash3(vec3(column, seat.w * 733.0, 3.0));
+		float end = (1.0 - coat.Uneven * hair.x * 0.75) * (1.0 - 0.45 * clump * across * across), along = down / max(end, 0.05);
+		if (mix(0.5, hair.y * 0.999, strandSeen) > coat.Density || along > 1.0) continue;
+		float from = columns - column - 0.5 - (hair.z - 0.5) * 0.3 * coat.Scatter;
+		float wide = max(ShellWidth(coat, along), 1e-3), out_ = abs(from) * 2.0 / wide * strandSeen;
+		if (out_ > 1.0) continue;
+		// It leaves the skin at a slope and lies flat further on, over the roots of the locks before it.
+		float high = 0.25 + 0.75 * smoothstep(0.0, 0.7, along) - 0.38 * mix(0.5, hair.y, strandSeen) - 0.12 * out_ * out_;
+		high *= 1.0 - 0.30 * across * across * lockSeen - 0.18 * own.x * lockSeen;
+		if (hair.y < coat.AccentShare) high += coat.Accent * along * along;
+		// Past its middle a strand is free of the ones below it, or a lock seen from the side would end like a plank.
+		float free = high - mix(1.0, 0.16, smoothstep(0.3, 0.75, along));
+		if (high <= best || s > high || (s < free && k.S > 1e-4)) continue;
+		best = high;
+		strand.Along = along;
+		strand.Random = mix(0.5, hair.x, strandSeen);
+		strand.TuftRandom = mix(0.5, own.y, lockSeen);
+		tilt = from * 0.7 * strandSeen + across * 0.25 * lockSeen;
+		// Of the strands that reach this slice any will do: the highest has already shown on the slices above.
+		if (k.S > 1e-4) break;
+	}
+	float fill = clamp(coat.Fill, 0.0, 1.0);
+	strand.Solid = strand.Solid || best > 0.0 || s <= fill;
+	// The mat under the locks is dark, and so is what lies deep between them.
+	strand.Open = clamp(best <= fill ? fill * 0.5 : s, 0.0, 1.0);
+	strand.Away = side * tilt * SHELL_TURN;
+	return strand;
+}
+
 // What a strand multiplies the colour by where it is seen: its gradient, the shade between
 // strands and how much it and its tuft differ from others. `seen` is `ShellSeen`.
 vec3 StrandColour(ShellCoat coat, ShellStrand strand, float seen) {

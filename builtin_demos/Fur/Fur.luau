@@ -14,6 +14,8 @@
 --   * The scarf is a tube of 768 triangles
 --   * The hair, moustache and stubble of the head are strand styles, made with sliders in Studio's
 --     Strand Editor
+--   * The rabbit is a photograph made again: `source/rabbit.py` carves its mesh and paints its colour
+--     and the way its hair lies. `libraries/FurRabbit` dresses it in one coat
 --
 -- Run it:
 --
@@ -23,7 +25,11 @@
 
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local FurRabbit = (require :: any)((script :: any).FurRabbit)
 
+-- The edges of strands are hard, so the picture is smoothed over a few frames, at its full size.
+Lighting.Upscaler = Enum.Upscaler.FSR2
+Lighting.UpscaleRenderScale = 1
 Lighting.ClockTime = 9.5
 Lighting.Brightness = 2
 Lighting.Ambient = Color3.fromRGB(52, 54, 62)
@@ -37,8 +43,15 @@ assert(starterPlayerScripts ~= nil, "the starter player scripts container is mis
 local eye = assert(starterPlayerScripts:FindFirstChild("DemoCamera"), "the demo camera companion is missing")
 eye:SetAttribute("Name", "FurCamera")
 eye:SetAttribute("FieldOfView", 40)
-eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 3.6, 13.5), Vector3.new(0, 1.3, 0)))
-eye:SetAttribute("View", script:GetAttribute("View"))
+eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(-1.6, 3.6, 19.5), Vector3.new(-1.6, 1.3, 0)))
+local RABBIT = CFrame.new(-12, 0, 1)
+if script:GetAttribute("View") == "Rabbit" then
+	local portrait, field = FurRabbit.Portrait(RABBIT)
+	eye:SetAttribute("CFrame", portrait)
+	eye:SetAttribute("FieldOfView", field)
+else
+	eye:SetAttribute("View", script:GetAttribute("View"))
+end
 
 local store = Instance.new("Folder")
 store.Name = "Coats"
@@ -356,6 +369,9 @@ do
 		tip = Vector3.new(1.6, 1.6, 1.65), root = 0.25,
 	}), Color3.fromRGB(128, 130, 136))
 end
+
+-- The rabbit sits before a paper that rolls up behind it, at the left end of the row.
+FurRabbit.Place(RABBIT, store)
 
 -- The fox stands on the floor in front.
 do

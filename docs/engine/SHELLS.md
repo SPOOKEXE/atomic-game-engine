@@ -5,7 +5,8 @@ thin layers, each a little further off the skin, and each layer keeps only the p
 Where the skin turns away from the eye the layers are seen edge on, so there the edges of its triangles stand up as
 **fins** and close the outline.
 
-`builtin_demos/Fur/Fur.luau` shows all of it: a leopard ball, spikes, wool, a scarf, a fox, a head of hair and a hedge.
+`builtin_demos/Fur/Fur.luau` shows all of it: a leopard ball, spikes, wool, a scarf, a
+fox, a sleek rabbit, a head of hair and a hedge.
 
 ## Put a coat on a part
 
@@ -87,8 +88,8 @@ log says why, and the coat falls back to the shader's numbers.
 
 | Key | Slider | What it does | From, to | Starts at |
 |---|---|---|---|---|
-| `lying` | Along the skin | 0 strands stand up, 1 they run down the picture like long hair. | 0, 1 | 0 |
-| `comb` | Combed over | How far tips lie over, in heights. | 0, 3 | 0 |
+| `lying` | Along the skin | 0 strands stand up, 1 they lie: the way the `coat` picture says, or down the UVs like long hair. | 0, 1 | 0 |
+| `comb` | Combed over | How far tips lie over, in heights. | 0, 8 | 0 |
 | `combTurn` | Combed towards | Degrees from the way it lies by itself. | -180, 180 | 0 |
 | `stray` | Deviation | How far each strand leans its own way. | 0, 1 | 0 |
 | `curl` | Curl | How wide a strand waves. | 0, 1 | 0 |
@@ -131,7 +132,7 @@ log says why, and the coat falls back to the shader's numbers.
 
 | Key | Slider | What it does | From, to | Starts at |
 |---|---|---|---|---|
-| `fins` | Fins | How far round from the silhouette fins stand, 0 none. Lying hair has none. | 0, 1 | 1 |
+| `fins` | Fins | How far round from the silhouette fins stand, 0 none. Hair that lies down the UVs has none. | 0, 1 | 1 |
 | `accent` | Accent length | How far some strands reach over the coat, in heights. | 0, 1.5 | 0 |
 | `accentShare` | Accent share | How many strands do. | 0, 1 | 0.15 |
 
@@ -147,6 +148,19 @@ With `lying` at 1 strands run down the picture, from their roots at `v` 0 to rag
 another. Make the mesh a sheet that hangs as the hair does, with `u` across it, and give it a second sheet facing the
 other way where its inside is seen. `strands`, `tufts` and the biome sizes then count across the picture and not in
 sizes. It has no fins.
+
+### Sleek hair
+
+With `lying` at 1 and a picture in the texture `coat`, hair lies along the skin the way the picture says, in locks that
+overlap like shingles. Each strand is seen along its length, where strands that only lean show the eye their ends. Use it
+for smooth animals. All of it is slices in the shader: the mesh is the skin alone.
+
+- `comb` is how long a strand is, in heights, times how far the picture's green and blue lie off a half.
+- `tufts` is how many locks lie across one size, and `clump` how much they close to a tip. Where hair is short, locks
+  are finer, so that no skin shows between them.
+- `stray` bends locks apart, `curl` waves them, and `accent` lets some tips stand off the outline.
+
+The rabbit of the Fur demo wears it. `builtin_demos/Fur/source/rabbit.py` paints such a picture for a mesh.
 
 ## What it costs
 

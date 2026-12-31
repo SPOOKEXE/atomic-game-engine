@@ -59,11 +59,11 @@ namespace engine::scene {
 			 STRAND_AT(Fill), 1, 0.0f, 1.0f},
 
 			{"lying", "Along the skin", "Lie",
-			 "0 strands stand up, 1 they run down the picture like long hair",
+			 "0 strands stand up, 1 they lie: the way the coat picture says, or down the UVs like long hair",
 			 STRAND_AT(Lying), 1, 0.0f, 1.0f},
 			{"comb", "Combed over", "Lie",
 			 "How far tips lie over, in heights",
-			 STRAND_AT(Comb), 1, 0.0f, 3.0f},
+			 STRAND_AT(Comb), 1, 0.0f, 8.0f},
 			{"combTurn", "Combed towards", "Lie",
 			 "Degrees from the way it lies by itself",
 			 STRAND_AT(CombTurn), 1, -180.0f, 180.0f},
@@ -135,7 +135,7 @@ namespace engine::scene {
 			 STRAND_AT(LayerCurve), 1, -1.0f, 1.0f},
 
 			{"fins", "Fins", "Silhouette",
-			 "How far round from the silhouette fins stand, 0 none. Lying hair has none",
+			 "How far round from the silhouette fins stand, 0 none. Hair that lies down the UVs has none",
 			 STRAND_AT(Fins), 1, 0.0f, 1.0f},
 			{"accent", "Accent length", "Silhouette",
 			 "How far some strands reach over the coat, in heights",

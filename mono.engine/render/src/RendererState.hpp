@@ -4850,6 +4850,8 @@ namespace engine::render {
 			// From so many metres on no piece of it is told apart, and the skin has their colour.
 			// Infinite for a coat that is not made of pieces.
 			float Far = std::numeric_limits<float>::infinity();
+			// Whether a picture beside the style says how long it is and which way it lies.
+			bool Pictured = false;
 		};
 		CoatLook CoatLookOf(const scene::SurfaceShells &shells, uint32_t slot);
 		// How a part wears it.

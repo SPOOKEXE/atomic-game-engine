@@ -12,7 +12,7 @@ Four systems grow things. Pick by whether each plant matters.
 | Your own meshes by the thousand, placed by hand or code | `FoliageField` with `FoliageSpecies` | 32 bytes a plant, wind, LODs, impostors. No collision. |
 | Trees, shrubs, ground cover grown from recipes by climate | `VegetationLayer` | Trunks collide, plants can be harvested. |
 | Grass, flowers, mushrooms, pebbles, scales on a part | `ScatterService` stack on an `engine.Scatter` Material | No meshes, no plant identity, drawn in layers. |
-| Fur, hair, wool, spikes, leaves on a part | Shell layers: `engine.Fur`, `engine.Hedge` | Strand style text. Shadows take the skin only. |
+| Fur, hair, wool, spikes, leaves on a part | Shell layers: `engine.Fur`, `engine.Hedge` | Strand style text. Smooth animals: `lying=1` with a `coat` picture. Shadows take the skin only. |
 
 `MaskService` is the paint that `VegetationLayer` (and your own code) reads.
 
