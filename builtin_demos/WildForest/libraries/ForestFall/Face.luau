@@ -157,6 +157,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Roughness = clamp(rough, 0.05, 1.0);
 	o.Metalness = 0.0;
 	o.Occlusion = packed_.g;
+	// Slime under water has no gloss: the sun would glitter on it down there.
+	o.Specular *= 1.0 - slime;
+	o.Roughness = mix(o.Roughness, 1.0, slime);
 	o.Height = height;
 	o.Alpha = 1.0;
 }

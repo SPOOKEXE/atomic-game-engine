@@ -543,7 +543,7 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	// Spray hangs between them, so no strand ends in the air.
 	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.42 * broken);
 	// Its sides have the least water and fray first, each strand of them by itself.
-	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
+	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05) * smoothstep(0.0, 0.3, bank);
 	// Loose drops fly beside it, drawn out by as much as they fall while an eye looks. Far off they are too small to see.
 	float loose = broken * smoothstep(0.6, 2.5, fallen) * (1.0 - smoothstep(0.35, 0.9, bank)) * smoothstep(0.0, 0.1, bank) * (1.0 - smoothstep(0.02, 0.04, pixel));
 	if (loose > 0.0) dense = max(dense, 2.5 * loose * smoothstep(0.66, 0.76, FallNoise(beside * 17.0, left, 55.0, 210u).x));
@@ -746,7 +746,9 @@ vec4 WaterFoam(
 		if (sheet.Stirred > 0.0) {
 			vec3 boils = vec3(channel.y * 2.6, channel.x * 2.6 - view.Row.Eye.w * 1.5, view.Row.Eye.w * 0.5);
 			float lumps = 0.6 * LookNoise(boils) + 0.4 * LookNoise(boils * 2.9);
-			foam = max(foam, sheet.Stirred * smoothstep(0.6, 1.0, channel.w) * smoothstep(0.1, 0.4, lumps) * min(body.Row.Absorption.a, 1.0));
+			// Not to its very sides, or it would end there as a white board does.
+			float sides = width != 0.0 ? smoothstep(0.0, 0.5, (0.5 * abs(width) - abs(channel.y)) / clamp(0.3 * abs(width), 0.1, 0.6) + 1.2 * (lumps - 0.6)) : 1.0;
+			foam = max(foam, sheet.Stirred * sides * smoothstep(0.6, 1.0, channel.w) * smoothstep(0.1, 0.4, lumps) * min(body.Row.Absorption.a, 1.0));
 			white *= mix(1.0, 0.6 + 0.55 * smoothstep(0.25, 0.7, lumps), sheet.Stirred * (1.0 - sheet.Share));
 		}
 		// It comes down as white in all places, and is a rapid with calm ones only from there on.
