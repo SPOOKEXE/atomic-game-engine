@@ -456,6 +456,10 @@ namespace engine::water {
 
 	const WaterField &CurrentWater(ecs::Store &store) {
 		if (!store.AdoptOnly()) AskShores(store);
+		return TickWater(store);
+	}
+
+	const WaterField &TickWater(ecs::Store &store) {
 		WaterState *state = EnsureWaterState(store);
 		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick &&
 			!LandHasCome(store, state->Field))
@@ -473,6 +477,14 @@ namespace engine::water {
 		state->Tick = store.Time().Tick;
 		state->Ready = true;
 		return state->Field;
+	}
+
+	const WaterField *PreparedWater(ecs::Store &store) {
+		if (store.CountMatching<scene::WaterBody>() == 0 && !HasRoundWater(store)) return nullptr;
+		const WaterState *state = WaterStateOf(store);
+		const bool isFresh = state != nullptr && state->Ready && state->Tick <= store.Time().Tick &&
+							 store.Time().Tick - state->Tick <= 1;
+		return isFresh ? &state->Field : &TickWater(store);
 	}
 
 	const WaterState *WaterStateOf(const ecs::Store &store) {

@@ -355,7 +355,8 @@ and tick.
 | `Tier` | `string` | `"Full"`, `"Reduced"` or `"Coarse"` from `character.tier` ([runtime.md](runtime.md#simulation-lod)); always `"Full"` while predicting. A `Dormant` character is not stepped |
 | `Gravity` | `Vector3` | `workspace.Gravity` as an acceleration |
 | `RootMotion`, `RootMotionYaw` | `Vector3`, `number` | This tick's root-motion velocity and turn rate |
-| `Humanoid` | table | `WalkSpeed`, `JumpPower`, `JumpHeight`, `UseJumpPower`, `AutoRotate`, `StepHeight`, `MaxSlopeAngle`, `GroundSnapDistance`, `HipHeight`, `Health`, `MaxHealth` |
+| `Water` | table or nil | Water the character is in or could reach: `Height` over the middle of the capsule, `Depth`, `Velocity`, `Normal`, and the capsule's `HalfHeight` and `Radius`. Nil on dry land and with `CanSwim` off |
+| `Humanoid` | table | `WalkSpeed`, `SwimSpeed`, `JumpPower`, `JumpHeight`, `UseJumpPower`, `AutoRotate`, `StepHeight`, `MaxSlopeAngle`, `GroundSnapDistance`, `HipHeight`, `Health`, `MaxHealth` |
 
 | Method | Effect |
 |---|---|
@@ -397,6 +398,9 @@ file:
 - add `ExternalVelocity` and `RootMotion`, then `ctx:Move` once
 - climbing: when a hit is `Climbable` and the walk pushes into it, a second
   `ctx:Move` rises at the pushing speed and `Climbing` follows
+- swimming: in `ctx.Water` over the chest, a path of its own: afloat at
+  `FloatLine`, along `Intent.MoveDirection` in three dimensions, carried by the
+  water, out over an edge no higher than `LedgeHeight` ([WATER.md](../../engine/WATER.md#swimming))
 - facing: `Intent.FacingDirection` when set, otherwise the walk when
   `AutoRotate`, turned at most `TurnSpeed` (18 rad/s) per second while
   `Tier` is `Full`, plus `RootMotionYaw`

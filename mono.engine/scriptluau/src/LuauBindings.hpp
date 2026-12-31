@@ -562,6 +562,7 @@ namespace engine::script {
 			int Context = LUA_NOREF;
 			int Intent = LUA_NOREF;
 			int Tuning = LUA_NOREF;
+			int Water = LUA_NOREF;
 			int Requests = LUA_NOREF;
 			int Disabled = LUA_NOREF;
 			int Graphs = LUA_NOREF;

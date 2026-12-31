@@ -2163,6 +2163,7 @@ namespace engine::script {
 						{"root_part_has_stable_id", Boolean(root != ids.end())},
 						{"move_direction_world", Vector(humanoid->MoveDirection)},
 						{"walk_speed_mps", Number(humanoid->WalkSpeed)},
+						{"swim_speed_mps", Number(scene::SwimSpeedOf(*humanoid))},
 						{"jump_speed_mps", Number(humanoid->JumpSpeed)},
 						{"hip_height_metres", Number(humanoid->HipHeight)},
 						{"ground_snap_distance_metres", Number(humanoid->GroundSnapDistance)},

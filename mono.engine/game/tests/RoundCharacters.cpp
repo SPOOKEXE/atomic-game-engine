@@ -317,6 +317,8 @@ TEST_CASE("characters walk the ground of a planet on every side of it", "[game][
 	row.Position = {300.0f, -900.0f, 50.0f};
 	row.Radius = 900.0f;
 	row.Relief = 20.0f;
+	// `Swimming.cpp` has the sea.
+	row.HasSea = false;
 	world.Store.Set(planet, row);
 	REQUIRE(world.Store.SetParent(planet, terrain));
 
@@ -474,7 +476,7 @@ TEST_CASE(
 		"fell to " << lowestAlong << " m at up to " << fastest << " m/s, " << aside
 				   << " m beside the middle, " << touched << " ticks on ground"
 	);
-	CHECK(lowestAlong < -200.0f);
+	CHECK(lowestAlong < -270.0f);
 	CHECK(fastest > 40.0f);
 	CHECK(aside < 9.0f);
 	CHECK(touched == 0);

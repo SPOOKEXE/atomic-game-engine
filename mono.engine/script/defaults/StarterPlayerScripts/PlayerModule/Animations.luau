@@ -11,7 +11,9 @@
 -- markers at a quarter and three quarters), Jump (arms up, held), Fall (arms
 -- up and out, looped), Land (an impact dip, "Footstep" at the start), Climb
 -- (alternating reach, looped, "Footstep" at a quarter and three quarters), Sit
--- (thighs level, hands forward, held).
+-- (thighs level, hands forward, held), SwimIdle (treading water, looped), and Swim, SwimDown
+-- and SwimUp (a crawl lying level, down and up by 45 degrees, looped, one stroke of each arm
+-- per cycle).
 -- The locomotion clips share one phase layout, so a sync group keeps their
 -- feet together. Two action examples: Reload (upper body, both hands down to
 -- the hip and back, "Grab" and "Release" markers) and Stun (full body, a
@@ -34,7 +36,8 @@ local RIG = "R6"
 local FOLDER = "DefaultAnimations"
 local TAU = 2 * math.pi
 
--- Joint rotations as XYZ Euler angles (CFrame.Angles order), in radians.
+-- Joint rotations as XYZ Euler angles (CFrame.Angles order), in radians. Three more numbers
+-- move the joint, in metres in its parent's frame.
 type Angles = { number }
 type Pose = { [number]: Angles }
 
@@ -76,6 +79,21 @@ local function sidestep(phase: number, side: number): Pose
 		[RIGHT_SHOULDER] = { -0.1 * open, 0, 0.1 - 0.08 * open * side },
 		[leading] = { 0.1 * open, 0, side * lead },
 		[trailing] = { -0.1 * open, 0, side * trail },
+	}
+end
+
+-- One cycle of a crawl with the body tipped forward by `tip` radians from standing. Each arm goes
+-- down in front of the chest and comes back over the water. The body lies where the chest of one
+-- that stands is, which is just under the surface it floats at.
+local function crawl(phase: number, tip: number): Pose
+	local kick = 0.28 * math.sin(phase * 3)
+	return {
+		[TORSO] = { -tip, 0.22 * math.sin(phase), 0, 0, 0.15, 0 },
+		[HEAD] = { math.min(tip, 1.1) * 0.8, -0.18 * math.sin(phase), 0 },
+		[LEFT_SHOULDER] = { math.pi - phase, 0, -0.12 },
+		[RIGHT_SHOULDER] = { -phase, 0, 0.12 },
+		[LEFT_HIP] = { kick - 0.05, 0, 0 },
+		[RIGHT_HIP] = { -kick - 0.05, 0, 0 },
 	}
 end
 
@@ -234,6 +252,51 @@ local DEFINITIONS: { ClipDefinition } = {
 		end,
 	},
 	{
+		Name = "SwimIdle",
+		Duration = 2,
+		Keys = 25,
+		Markers = {},
+		Pose = function(phase)
+			local sweep = math.sin(phase)
+			local kick = 0.35 * math.sin(phase * 2)
+			return {
+				[TORSO] = { -0.12, 0, 0.03 * sweep },
+				[HEAD] = { 0.12, 0, 0 },
+				[LEFT_SHOULDER] = { 0.6 + 0.25 * math.cos(phase), 0, -0.9 - 0.3 * sweep },
+				[RIGHT_SHOULDER] = { 0.6 + 0.25 * math.cos(phase), 0, 0.9 + 0.3 * sweep },
+				[LEFT_HIP] = { 0.25 + kick, 0, -0.12 },
+				[RIGHT_HIP] = { 0.25 - kick, 0, 0.12 },
+			}
+		end,
+	},
+	{
+		Name = "Swim",
+		Duration = 1.4,
+		Keys = 33,
+		Markers = {},
+		Pose = function(phase)
+			return crawl(phase, 1.35)
+		end,
+	},
+	{
+		Name = "SwimDown",
+		Duration = 1.4,
+		Keys = 33,
+		Markers = {},
+		Pose = function(phase)
+			return crawl(phase, 1.35 + 0.25 * math.pi)
+		end,
+	},
+	{
+		Name = "SwimUp",
+		Duration = 1.4,
+		Keys = 33,
+		Markers = {},
+		Pose = function(phase)
+			return crawl(phase, 1.35 - 0.25 * math.pi)
+		end,
+	},
+	{
 		Name = "Sit",
 		Duration = 1,
 		Keys = 2,
@@ -306,6 +369,11 @@ local function build(definition: ClipDefinition): Instance
 			buffer.writef32(frames, offset + 4, time)
 			local angles = pose[joint]
 			if angles ~= nil then
+				if angles[4] ~= nil then
+					buffer.writef32(frames, offset + 8, angles[4])
+					buffer.writef32(frames, offset + 12, angles[5])
+					buffer.writef32(frames, offset + 16, angles[6])
+				end
 				local x, y, z, w = quaternion(angles)
 				buffer.writef32(frames, offset + 20, x)
 				buffer.writef32(frames, offset + 24, y)

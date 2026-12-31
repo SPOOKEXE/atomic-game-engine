@@ -785,6 +785,17 @@ namespace engine::water {
 		return Round->At(place);
 	}
 
+	std::optional<WaterSample> WaterField::Over(const Vector3 &place) const {
+		std::optional<WaterSample> sample = SampleIn(*this, place, place.Y, 0.0f);
+		if (sample) {
+			sample->Height -= place.Y;
+			sample->RestHeight -= place.Y;
+		} else if (Round != nullptr) {
+			sample = Round->Over(place);
+		}
+		return sample;
+	}
+
 	const CompiledWater *WaterField::Of(ecs::Entity body) const {
 		size_t next = 0;
 		const auto upTo = [&](size_t end) -> const CompiledWater * {

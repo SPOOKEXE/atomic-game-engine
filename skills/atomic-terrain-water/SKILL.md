@@ -81,7 +81,8 @@ clients. Scripts cannot create them.
 - A part's `Density` only counts with `CustomPhysicalProperties = true`. Without it the part
   in these examples weighs 1 kg and rides on top.
 - `Buoyancy` child: `VolumeScale`, `DragScale`, `Enabled = false` lets water through.
-- Characters do not swim.
+- Characters swim where the water is over the chest: look to steer, jump rises, `Humanoid.SwimSpeed`
+  (0 is half of `WalkSpeed`), state `Swimming`. `Humanoid.CanSwim = false` walks on the bed.
 
 ### Ask the water
 
@@ -119,7 +120,7 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   `WaterBody` of shape `Ocean` (sea) or `Terrain` (lakes and rivers) under the planet sets look and
   waves; `Position` and `Size` do nothing. Rivers run down to a lake or the sea, carry what floats
   and cannot be moved: only a new `Map` changes them. Their water gets browner than the look you set the wider,
-  slower and warmer they are. No breakers, no swimming.
+  slower and warmer they are. No breakers.
 - `planet:GetClimateAt(p)` gives warmth, moisture and rock, and `planet:GetBiomeAt(p)` the biomes
   by name with their shares, which add up to one. Both are nil while the `Map` is on its way.
 - Before a camera or player is set down far off, look there with a small `RenderCamera`

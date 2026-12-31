@@ -2,6 +2,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
@@ -199,6 +200,9 @@ namespace engine::scene {
 			forward = Across(eye.UpVector() * sign, up);
 		}
 		const Vector3 right = forward.Cross(up);
+		// One that swims goes where the camera looks, down and up too.
+		static const core::Name SWIMMING("Swimming");
+		if (CharacterStateOf(store, LocalActiveHumanoid(store)) == SWIMMING) forward = eye.LookVector();
 		return right * direction.X + up * direction.Y - forward * direction.Z;
 	}
 

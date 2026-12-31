@@ -15,6 +15,7 @@
 -- character's Humanoid otherwise), Graph (optional per-character table the
 -- engine keeps; a weak table keyed by animator stands in without it), State,
 -- StateElapsed, Velocity, Grounded, DeltaTime, Tier, Predicting, and for
+-- swimming MoveDirection (given only then; a body that a river carries treads water), and for
 -- facing CFrame (the committed or predicted root), else
 -- Intent.FacingDirection, else the Humanoid's RootPart. A plain table with
 -- these fields works, which is how tests drive it.
@@ -23,7 +24,8 @@
 -- (BlendSpace2D over the velocity in the character's frame: Walk and Run
 -- forward, and WalkBackward, StrafeLeft and StrafeRight at both walk and run
 -- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb,
--- Sit and Dead (no clip, every track fades out; a ragdoll and a platform stand use it too); an
+-- Swim (SwimIdle, or a stroke by how steep it goes: SwimDown, Swim, SwimUp), Sit and Dead (no
+-- clip, every track fades out; a ragdoll and a platform stand use it too); an
 -- "UpperBody" layer at Action priority holding the "Action" slot, masked to
 -- `Animate.UpperBody`; and a
 -- "FullBody" layer at Override priority holding the "FullBody" slot. Facing
@@ -87,6 +89,13 @@ local function onState(name: string): AnimationGraph.Condition
 	return { Parameter = "State", Equals = name }
 end
 
+-- The sine of the angle that SwimDown and SwimUp are made for, and the speed of their stroke.
+local STEEP_STROKE, REFERENCE_SWIM = 0.7, 8
+
+local function stroke(name: string): AnimationGraph.Node
+	return G.Clip(name, { Looped = true, SpeedParameter = "SwimSpeed", ReferenceSpeed = REFERENCE_SWIM })
+end
+
 -- The default locomotion graph.
 function Animate.DefaultGraph(): AnimationGraph.Node
 	local running = onState("Running")
@@ -109,6 +118,22 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 				Fall = G.Clip("Fall", { Looped = true }),
 				Land = G.Clip("Land"),
 				Climb = G.Clip("Climb", { Looped = true, SpeedParameter = "ClimbSpeed", ReferenceSpeed = 8 }),
+				-- A machine of its own, so that all others look at one more transition and not at two.
+				Swim = G.StateMachine({
+					Initial = "Tread",
+					States = {
+						Tread = G.Clip("SwimIdle", { Looped = true }),
+						Stroke = G.BlendSpace1D("SwimPitch", {
+							{ Value = -STEEP_STROKE, Node = stroke("SwimDown") },
+							{ Value = 0, Node = stroke("Swim") },
+							{ Value = STEEP_STROKE, Node = stroke("SwimUp") },
+						}, { SyncGroup = "Stroke" }),
+					},
+					Transitions = {
+						{ From = "Tread", To = "Stroke", When = { Parameter = "Stroke", Above = 0.1 }, Duration = 0.3 },
+						{ From = "Stroke", To = "Tread", When = { Parameter = "Stroke", Below = 0.1 }, Duration = 0.4 },
+					},
+				}),
 				Sit = G.Clip("Sit", { Looped = true }),
 				Dead = G.Empty(),
 			},
@@ -120,6 +145,7 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 				{ From = "*", To = "Jump", When = onState("Jumping"), Duration = 0.1 },
 				{ From = "*", To = "Fall", When = onState("Freefall"), Duration = 0.2 },
 				{ From = "*", To = "Climb", When = onState("Climbing"), Duration = 0.2 },
+				{ From = "*", To = "Swim", When = onState("Swimming"), Duration = 0.3 },
 				{ From = "Fall", To = "Land", When = onState("Landed"), Duration = 0.1 },
 				{ From = "Jump", To = "Land", When = onState("Landed"), Duration = 0.1 },
 				{ From = "Land", To = "Move", When = { Parameter = "Speed", Above = MOVING_SPEED, AfterTime = 0.15 }, Duration = 0.15 },
@@ -421,6 +447,12 @@ function Animate.Parameters(ctx: any, into: AnimationGraph.Parameters?): Animati
 	end
 	parameters.ClimbSpeed = math.abs(velocity.Y)
 	parameters.VerticalSpeed = velocity.Y
+	if ctx.State == "Swimming" then
+		local speed = velocity.Magnitude
+		parameters.Stroke = if ctx.MoveDirection ~= nil then ctx.MoveDirection.Magnitude else flat.Magnitude
+		parameters.SwimSpeed = math.max(speed, 0.5 * REFERENCE_SWIM)
+		parameters.SwimPitch = if speed > 0.1 then velocity.Y / speed else 0
+	end
 	parameters.Grounded = ctx.Grounded == true
 	parameters.Tier = ctx.Tier or "Full"
 	return parameters

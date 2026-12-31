@@ -163,6 +163,10 @@ namespace engine::water {
 		// surface below it is what a falling thing asks about. The water of a round body is asked
 		// after all others.
 		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
+
+		// The same with `Height` and `RestHeight` in metres over `place` instead of over zero, along
+		// `Up`, so flat water and that of a round body answer alike.
+		[[nodiscard]] std::optional<WaterSample> Over(const core::Vector3 &place) const;
 	};
 
 	// The seconds waves are taken at: the authority's simulated time, on the

@@ -176,4 +176,5 @@ guide.
 
 ## Not here
 
-Swimming, and water carried inside a moving body.
+Swimming, which is `script`'s `CharacterController` and its Luau `Motor`: they ask `TickWater` and
+`PreparedWater`. Water carried inside a moving body.

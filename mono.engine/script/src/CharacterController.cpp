@@ -31,6 +31,8 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/water/WaterField.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -119,6 +121,39 @@ namespace engine::script {
 			frame.Upright = scene::UprightOf(frame.Up);
 			// Nothing under it is written as +Y by whoever let it go.
 			if (!frame.Grounded && frame.GroundNormal == Vector3::YAxis) frame.GroundNormal = frame.Up;
+		}
+
+		// Metres round a character that water is looked for in, past its own size: enough to climb
+		// out of a pool without losing it.
+		constexpr float WATER_MARGIN = 1.5f;
+		// The least cosine between the way a character stands and the way the water lies for it to
+		// swim. One that walks a wall is in no water that lies level.
+		constexpr float WATER_UPRIGHT = 0.7f;
+
+		// Tells `frame` of the water at the character. One that is nowhere near any costs a box test.
+		//
+		// @param last    What `water::PreparedWater` gave.
+		// @param seconds The clock of the waves, or less than zero for this tick's own water.
+		void Wade(
+			ecs::Store &store,
+			const water::WaterField *&last,
+			CharacterStepFrame &frame,
+			double seconds = -1.0
+		) {
+			if (last == nullptr || !frame.Tuning.CanSwim) return;
+			const float half = frame.HalfHeight(), reach = half + WATER_MARGIN;
+			const Vector3 &middle = frame.Frame.Position;
+			if (!last->Reaches(core::AABB::FromCentre(middle, {reach, reach, reach}))) return;
+			std::optional<water::WaterField> then;
+			if (seconds >= 0.0) then = water::CompileWater(store, seconds, scene::TerrainWait::Never);
+			if (!then) last = &water::TickWater(store);
+			const water::WaterField &field = then ? *then : *last;
+			// Where the surface is when it floats, since water moves less the deeper it is.
+			const float over = half * SWIM_FLOAT_LINE;
+			const auto sample = field.Over(middle + frame.Up * over);
+			if (!sample || sample->Up.Dot(frame.Up) < WATER_UPRIGHT) return;
+			frame.Water =
+				CharacterWater{sample->Height + over, sample->Depth, sample->Velocity, sample->Normal};
 		}
 
 		// `ExternalVelocity` after `seconds` of decay. A body in the air has
@@ -255,12 +290,19 @@ namespace engine::script {
 			return true;
 		}
 
+		// Tells one that swims which way it wants to go.
+		void TellStroke(CharacterAnimateFrame &frame, const Vector3 &wanted) {
+			static const core::Name SWIMMING("Swimming");
+			if (frame.State == SWIMMING) frame.MoveDirection = wanted;
+		}
+
 		// Turns the pose and the velocity of a character that stands its own way into how
 		// its module is told them.
 		void TellLevel(CharacterAnimateFrame &frame) {
 			const CFrame upright = scene::UprightOf(frame.Frame->UpVector());
 			frame.Frame = AsLevel(*frame.Frame, upright);
 			frame.Velocity = scene::IntoUpright(upright, frame.Velocity);
+			if (frame.MoveDirection) frame.MoveDirection = scene::IntoUpright(upright, *frame.MoveDirection);
 		}
 
 		size_t HandedRequests(const CharacterStepFrame &frame) {
@@ -270,6 +312,12 @@ namespace engine::script {
 		// The step a character takes with no `Step` bound: level velocity
 		// dropped, gravity kept, no state change.
 		void Fall(CharacterStepFrame &frame) {
+			// Far from everybody, one that swims stays where it is instead of sinking.
+			static const core::Name SWIMMING("Swimming");
+			if (frame.State.Name == SWIMMING) {
+				frame.Velocity = {};
+				return;
+			}
 			if (frame.OwnUp) {
 				const float up = frame.Grounded ? 0.0f : frame.Velocity.Dot(frame.Up);
 				(void)frame.Move(frame.Up * up + frame.Gravity * frame.DeltaTime);
@@ -320,6 +368,16 @@ namespace engine::script {
 
 	Vector3 CharacterStepFrame::Meant(const Vector3 &told) const {
 		return OwnUp ? Upright.VectorToWorldSpace(told) : told;
+	}
+
+	float CharacterStepFrame::HalfHeight() const {
+		const Vector3 &extent = Collider->Extent;
+		return Collider->Shape == scene::ShapeKind::Capsule ? extent.X + extent.Y : extent.Y;
+	}
+
+	float CharacterStepFrame::Radius() const {
+		const Vector3 &extent = Collider->Extent;
+		return Collider->Shape == scene::ShapeKind::Capsule ? extent.X : std::max(extent.X, extent.Z);
 	}
 
 	CFrame CharacterStepFrame::ToldFrame() const {
@@ -543,6 +601,7 @@ namespace engine::script {
 
 		const float fixed = static_cast<float>(store.Time().Delta);
 		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
+		const water::WaterField *water = bound && !due.empty() ? water::PreparedWater(store) : nullptr;
 		size_t stepped = 0;
 		uint32_t stalest = 0;
 		const auto step = [&](const Due &character) {
@@ -556,6 +615,7 @@ namespace engine::script {
 			const CFrame before = frame.Frame;
 			// A dormant character only falls and lands.
 			if (bound && character.Tier != scene::SimulationTier::Dormant) {
+				Wade(store, water, frame);
 				if (!binding.Step(frame)) return;
 			} else {
 				Fall(frame);
@@ -667,13 +727,14 @@ namespace engine::script {
 					frame.Velocity = motion->Linear;
 				if (const scene::Transform *placed = store.Get<scene::Transform>(root))
 					frame.Frame = placed->Frame;
-				if (frame.Frame && scene::HasOwnUp(store, pulls, root)) TellLevel(frame);
 				if (const scene::CharacterState *state = store.Get<scene::CharacterState>(row)) {
 					frame.State = state->Name;
 					frame.StateElapsed = state->Elapsed;
 				} else {
 					frame.State = core::Name(scene::INITIAL_CHARACTER_STATE);
 				}
+				TellStroke(frame, humanoid.MoveDirection);
+				if (frame.Frame && scene::HasOwnUp(store, pulls, root)) TellLevel(frame);
 				frames.push_back(frame);
 			}
 		);
@@ -801,6 +862,8 @@ namespace engine::script {
 		Stand(store, scene::WorldGravityOf(store), frame);
 		const CFrame before = frame.Frame;
 		if (bound) {
+			const water::WaterField *water = water::PreparedWater(store);
+			Wade(store, water, frame, character.WaterSeconds);
 			if (!binding.Step(frame)) return false;
 		} else {
 			Fall(frame);
@@ -816,6 +879,7 @@ namespace engine::script {
 		character.Humanoid.GroundEntity = frame.Grounded ? frame.GroundEntity : ecs::NULL_ENTITY;
 		character.Humanoid.MoveDirection = intent.Move;
 		character.Humanoid.ExternalVelocity = frame.ExternalVelocity;
+		character.ByWater = frame.Water.has_value();
 
 		CommitPredicted(character.State, frame.StagedState, HandedRequests(frame), seconds);
 		return true;
@@ -839,6 +903,7 @@ namespace engine::script {
 		frame.StateElapsed = character.State.Elapsed;
 		frame.Frame = character.Frame;
 		frame.Velocity = character.Velocity;
+		TellStroke(frame, character.Humanoid.MoveDirection);
 		if (const scene::Humanoid *row = store.Get<scene::Humanoid>(humanoid)) {
 			const ecs::Entity root = row->RootPart == ecs::NULL_ENTITY ? humanoid : row->RootPart;
 			if (scene::HasOwnUp(store, scene::WorldGravityOf(store), root)) TellLevel(frame);

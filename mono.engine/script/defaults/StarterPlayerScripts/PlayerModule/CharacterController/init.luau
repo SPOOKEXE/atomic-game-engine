@@ -14,7 +14,13 @@
 --   ExternalVelocity   knockback, already decayed
 --   Intent             { MoveDirection, FacingDirection, Jump }
 --   State, Previous, StateElapsed, Requests (array), Disabled (set)
---   Humanoid           tuning: WalkSpeed, JumpPower, JumpHeight, UseJumpPower,
+--   Water              nil on dry land and for a humanoid with CanSwim off, else
+--                      { Height, Depth, Velocity, Normal, HalfHeight, Radius }:
+--                      metres of water over the middle of the capsule (less than
+--                      zero: the middle is out of it), metres from the surface to
+--                      the bed, how the water moves, which way its surface faces,
+--                      waves included, and the size of the capsule
+--   Humanoid           tuning: WalkSpeed, SwimSpeed, JumpPower, JumpHeight, UseJumpPower,
 --                      AutoRotate, StepHeight, MaxSlopeAngle,
 --                      GroundSnapDistance, HipHeight, Health, MaxHealth
 --   DeltaTime, Predicting, Tier, Gravity, RootMotion, RootMotionYaw
@@ -33,8 +39,8 @@ local Animate = require(script.Animate)
 return {
 	-- Movement, then the state that follows from it.
 	Step = function(ctx: any)
-		local jumped, climbing = Motor.Step(ctx)
-		States.Step(ctx, jumped, climbing)
+		local jumped, climbing, swimming = Motor.Step(ctx)
+		States.Step(ctx, jumped, climbing, swimming)
 	end,
 
 	-- Track weights and speeds from the committed or predicted state.

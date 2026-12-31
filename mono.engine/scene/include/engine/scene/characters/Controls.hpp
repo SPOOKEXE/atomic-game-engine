@@ -161,6 +161,10 @@ namespace engine::scene {
 		// full and a hit that means a readable fraction of it.
 		float MaxHealth = 100.0f;
 
+		// How fast it swims, in metres per second. Zero is half of `WalkSpeed`, so one
+		// that is held still by a `WalkSpeed` of zero does not swim off either.
+		float SwimSpeed = 0.0f;
+
 		// Whether something is under it, as of the last step.
 		bool Grounded = false;
 
@@ -181,11 +185,22 @@ namespace engine::scene {
 
 		// Whether the character is let go as a loose body: no walking, no
 		// upright hold, no ground snap and no jump until it is false again.
-		// `physics/PlatformStand.hpp` acts on it. Like the members above it
-		// fills the object to a multiple of eight with no padding, which
-		// `engine.scene.controls` measures.
+		// `physics/PlatformStand.hpp` acts on it.
 		bool PlatformStand = false;
+
+		// Whether it swims where water reaches its chest. Without it the character
+		// walks on the ground under the water.
+		bool CanSwim = true;
+
+		// Fills the object to a multiple of eight with no byte that nobody writes,
+		// which `engine.scene.controls` measures.
+		bool Reserved[3]{};
 	};
+
+	// The speed a humanoid swims at, in metres per second.
+	inline float SwimSpeedOf(const Humanoid &humanoid) {
+		return humanoid.SwimSpeed > 0.0f ? humanoid.SwimSpeed : humanoid.WalkSpeed * 0.5f;
+	}
 
 	// The most `Humanoid.HipHeight` may be, in metres.
 	inline constexpr float MAXIMUM_HIP_HEIGHT = 100.0f;

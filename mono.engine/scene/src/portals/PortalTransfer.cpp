@@ -206,8 +206,8 @@ namespace engine::scene {
 				return Finite(value.MoveDirection) && Finite(value.FacingDirection) &&
 					   static_cast<uint8_t>(value.Kind) <= static_cast<uint8_t>(DriverKind::Replay);
 			else if constexpr (std::is_same_v<T, Humanoid>)
-				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.JumpSpeed) &&
-					   Finite(value.HipHeight) && Finite(value.CapsuleHipHeight) &&
+				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.SwimSpeed) &&
+					   Finite(value.JumpSpeed) && Finite(value.HipHeight) && Finite(value.CapsuleHipHeight) &&
 					   Finite(value.StoodHipHeight) && Finite(value.GroundSnapDistance) &&
 					   Finite(value.StepHeight) && Finite(value.MaxSlopeAngle) &&
 					   Finite(value.GroundNormal) && Finite(value.ExternalVelocity) && Finite(value.Health) &&
@@ -1303,6 +1303,7 @@ namespace engine::scene {
 					} else if constexpr (std::is_same_v<T, Humanoid>) {
 						value.MoveDirection = through.Rotate(value.MoveDirection);
 						value.WalkSpeed *= through.Scale;
+						value.SwimSpeed *= through.Scale;
 						value.JumpSpeed *= through.Scale;
 						value.HipHeight *= through.Scale;
 						value.CapsuleHipHeight *= through.Scale;

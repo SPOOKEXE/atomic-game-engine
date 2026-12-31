@@ -1,7 +1,7 @@
 --!strict
 -- State policy: which state a character is in after it moved.
--- `CharacterController.Step` calls `States.Step(ctx, jumped, climbing)` after
--- `Motor`, and the engine commits the one state it stages together with the
+-- `CharacterController.Step` calls `States.Step(ctx, jumped, climbing,
+-- swimming)` after `Motor`, and the engine commits the one state it stages together with the
 -- movement. `Humanoid.StateChanged` fires when it changes.
 --
 -- `States.List` is evaluated top to bottom and the first entry whose `Test`
@@ -16,13 +16,13 @@
 -- the step that saw it.
 --
 -- Customising: insert, remove or reorder entries in `States.List` from this
--- file, or replace the module. Tests take `(ctx, jumped, climbing)` and must
--- be pure functions of them.
+-- file, or replace the module. Tests take `(ctx, jumped, climbing,
+-- swimming)` and must be pure functions of them.
 local States = {}
 
 export type Entry = {
 	Name: string,
-	Test: (ctx: any, jumped: boolean, climbing: boolean) -> boolean,
+	Test: (ctx: any, jumped: boolean, climbing: boolean, swimming: boolean) -> boolean,
 	Residence: number?,
 	Cooldown: number?,
 }
@@ -83,6 +83,14 @@ States.List = {
 		end,
 	},
 	{
+		-- What a crest or a step of the bed brings up or lets down is held for a moment.
+		Name = "Swimming",
+		Residence = 0.2,
+		Test = function(_ctx: any, _jumped: boolean, _climbing: boolean, swimming: boolean): boolean
+			return swimming
+		end,
+	},
+	{
 		Name = "Freefall",
 		Test = function(ctx: any): boolean
 			return not ctx.Grounded
@@ -109,7 +117,7 @@ States.List = {
 } :: { Entry }
 
 -- Stages one state for one character through `ctx:SetState`.
-function States.Step(ctx: any, jumped: boolean, climbing: boolean)
+function States.Step(ctx: any, jumped: boolean, climbing: boolean, swimming: boolean?)
 	local current: string = ctx.State
 	local elapsed: number = ctx.StateElapsed
 	local holding = false
@@ -126,7 +134,7 @@ function States.Step(ctx: any, jumped: boolean, climbing: boolean)
 		end
 		local enabled = name == "Dead" or name == REQUEST or not ctx.Disabled[name]
 		local cooled = entry.Cooldown == nil or ctx.Previous ~= name or elapsed >= entry.Cooldown
-		if enabled and cooled and entry.Test(ctx, jumped, climbing) then
+		if enabled and cooled and entry.Test(ctx, jumped, climbing, swimming == true) then
 			if name == REQUEST then
 				ctx:SetState(acceptedRequest(ctx) :: string)
 			else

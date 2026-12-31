@@ -112,6 +112,12 @@ namespace client {
 		engine::scene::Humanoid Humanoid;
 		// arch-waiver ecs-copy: the same for the state.
 		engine::scene::CharacterState State;
+		// The authority's tick the step stood for, and whether its answer hangs on the waves
+		// of that tick.
+		//@{
+		uint64_t WaterTick = 0;
+		bool ByWater = false;
+		//@}
 	};
 
 	// Client-local state for the one character a connection may predict.
@@ -138,6 +144,9 @@ namespace client {
 		engine::scene::CharacterState State;
 		// Latest authoritative tick represented by this state.
 		uint64_t AuthorityTick = 0;
+		// The authority's tick the newest predicted step stands for, whose waves it swims in. Zero
+		// while it is not known, as for a body in another world: then it swims in the drawn ones.
+		uint64_t WaterTick = 0;
 		// Keeps fractional input time continuous when adoption changes local clocks.
 		double PresentationOffsetSeconds = 0;
 		// The world tick `Frame` stands for (`StandPredictionAt`), so a frame that

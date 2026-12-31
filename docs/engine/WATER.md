@@ -224,6 +224,35 @@ the drag, and `Enabled = false` lets water pass through it.
 A part with a `SurfaceWetness` gets wet where it goes in. A `PhysicalParticleField` whose particles die on what they hit
 dies on water too. Any other floats and is carried along, on the level without waves.
 
+## Swimming
+
+A character whose chest is under water swims, in every water that parts float in: pools, lakes,
+rivers, simulated and painted water, and the seas, lakes and rivers of a round planet. It asks the
+same water that carries the parts, on the server and in a client's prediction, which takes the waves
+of the server's tick.
+
+- It floats with its head out and goes up and down with the waves. Crests that are too short and
+  steep it swims through.
+- It goes where the camera looks: along the surface, or down when the look is more than 30 degrees
+  under the horizon. A held jump rises. One that does nothing comes up by itself, slowly.
+- The water brakes a fall and a river carries it.
+- At an edge up to 1.5 m over the water that it presses against, it climbs out. On a shore it gets
+  its feet back and walks.
+
+`Humanoid.SwimSpeed` is how fast, in metres per second. Zero, the default, is half of `WalkSpeed`.
+`Humanoid.CanSwim`, on by default, lets a game keep its characters on the bed:
+
+```luau
+humanoid.CanSwim = false
+```
+
+The state is `Swimming`, in `StateChanged` and for the animation graph, whose clips `SwimIdle`,
+`Swim`, `SwimDown` and `SwimUp` are made in code. It begins at a deeper water than it ends at, so a
+wave on a shore does not turn it on and off. The rules are in `CharacterController.Motor`, and a
+controller of your own reads `ctx.Water`: `Height` (metres of water over the middle of the body),
+`Depth`, `Velocity` and `Normal`. It is nil on dry land, and on a character that stands far askew
+from the water, as on a wall by `GravityController`.
+
 ## Round a planet
 
 A `TerrainPlanet` with `HasSea` has a sea at its `SeaLevel` with no `WaterBody` at all, and each lake of its `Map` has
@@ -444,7 +473,7 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | cells along one side of a shore's box | 512 |
 
 A surface has one height over any place, so waves do not curl over. Blocks of water and painted water may hang over each other
-and over a lake. Characters do not swim.
+and over a lake.
 
 Round a planet `ShoreWaves` does nothing, so waves do not break on its coasts. Rays of traced light do not find its sea,
 lakes or rivers: they are drawn on the screen as without rays. At most 96 of its lakes are drawn at a time, the widest in the picture

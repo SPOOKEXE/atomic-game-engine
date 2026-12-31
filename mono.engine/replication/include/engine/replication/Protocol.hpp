@@ -149,7 +149,8 @@ namespace engine::replication {
 	// Version 32 sends what stands still with no loss, its rotation as four floats
 	// when the packed word is not equal to it.
 	// Version 33 sends a `scene.Attachment`'s authored frame and not its world frame.
-	inline constexpr uint16_t PROTOCOL_VERSION = 33;
+	// Version 34 sends `SwimSpeed` and `CanSwim` of `scene.Humanoid`.
+	inline constexpr uint16_t PROTOCOL_VERSION = 34;
 
 	// How many messages that go after the world one client may have been sent and
 	// not said it got to, and their size. The sender keeps the rest back.

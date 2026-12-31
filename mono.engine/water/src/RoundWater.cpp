@@ -208,17 +208,31 @@ namespace engine::water {
 		return out;
 	}
 
+	namespace {
+		// What lies over the zero of a level frame, turned into the world's axes.
+		std::optional<WaterSample> SampleOf(const LevelWater &level) {
+			std::optional<WaterSample> sample = level.Field.At(Vector3::Zero);
+			if (!sample) return sample;
+			sample->Normal = level.Frame.VectorToWorldSpace(sample->Normal);
+			sample->Velocity = level.Frame.VectorToWorldSpace(sample->Velocity);
+			sample->Up = level.Frame.UpVector();
+			return sample;
+		}
+	}
+
 	std::optional<WaterSample> RoundWater::At(const Vector3 &place) const {
 		if (Balls.empty() || !std::isfinite(place.X + place.Y + place.Z)) return std::nullopt;
 		const LevelWater level = LevelAt(place);
-		std::optional<WaterSample> sample = level.Field.At(Vector3::Zero);
+		std::optional<WaterSample> sample = SampleOf(level);
 		if (!sample) return sample;
 		sample->Height += float(level.Altitude);
 		sample->RestHeight += float(level.Altitude);
-		sample->Normal = level.Frame.VectorToWorldSpace(sample->Normal);
-		sample->Velocity = level.Frame.VectorToWorldSpace(sample->Velocity);
-		sample->Up = level.Frame.UpVector();
 		return sample;
+	}
+
+	std::optional<WaterSample> RoundWater::Over(const Vector3 &place) const {
+		if (Balls.empty() || !std::isfinite(place.X + place.Y + place.Z)) return std::nullopt;
+		return SampleOf(LevelAt(place));
 	}
 
 	bool RoundWater::Reaches(const Vector3 &place, float reach) const {

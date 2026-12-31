@@ -122,6 +122,14 @@ namespace engine::water {
 	// fresh one.
 	[[nodiscard]] const WaterField &CurrentWater(ecs::Store &store);
 
+	// The same for the engine's own asking. `CurrentWater` counts as a script that reads the water,
+	// which keeps the shores that follow a viewer awake.
+	[[nodiscard]] const WaterField &TickWater(ecs::Store &store);
+
+	// The water that was prepared last, this tick's or the one's before, or null in a world without any.
+	// Look it up once and ask it of many boxes whether it `Reaches` them, which prepares none.
+	[[nodiscard]] const WaterField *PreparedWater(ecs::Store &store);
+
 	// What the last step found, or null in a world that has never asked for its water.
 	[[nodiscard]] const WaterState *WaterStateOf(const ecs::Store &store);
 

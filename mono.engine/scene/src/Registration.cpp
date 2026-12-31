@@ -3097,7 +3097,7 @@ namespace engine::scene {
 		 "supplies where and how fast rain, snow and hail fall; the field supplies their look, a "
 		 "population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead."},
 		{"scene.Humanoid",
-		 "On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, "
+		 "On a `Humanoid`: the tuning the bound controller reads (walk, swim and jump speed, step height, "
 		 "slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground "
 		 "facts, move direction and external velocity the character step commits."},
 		{"scene.InputState",

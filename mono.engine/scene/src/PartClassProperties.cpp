@@ -960,6 +960,9 @@ namespace engine::scene::part_detail {
 		{"Jump", "Whether a jump is requested for the next step."},
 		{"SimulationTier", "Detail level the character is simulated at: Full, Reduced, Coarse or Dormant."},
 		{"WalkSpeed", "Walking speed in metres per second."},
+		{"SwimSpeed", "Swimming speed in metres per second; 0 swims at half of WalkSpeed."},
+		{"CanSwim",
+		 "Whether the character swims where water reaches its chest; false walks on the ground under it."},
 		{"JumpPower", "Upward speed at take-off in metres per second."},
 		{"HipHeight",
 		 "How high the body is held, in metres: above standing on its legs for R6, from the ground to the "
@@ -1574,6 +1577,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(humanoidClass, JumpProperty());
 		ecs::Classes::Computed(humanoidClass, SimulationTierProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
+		ecs::Classes::ClampedProperty<&Humanoid::SwimSpeed, 0.0f, 1000.0f>(humanoidClass, "SwimSpeed");
+		ecs::Classes::Property<&Humanoid::CanSwim>(humanoidClass, "CanSwim");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
 		ecs::Classes::Computed(humanoidClass, HipHeightProperty());
 		ecs::Classes::Computed(humanoidClass, PlatformStandProperty());

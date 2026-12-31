@@ -66,6 +66,7 @@
 #include <engine/weather/Clock.hpp>
 #include <engine/world/PortalTrace.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WallClock.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -153,6 +154,20 @@ namespace client {
 			);
 		}
 
+		// Seconds of one tick of the authority, as its own water clock has them.
+		double AuthorityDelta(const Store &store) {
+			const auto *clock = store.Resource<engine::world::ServerClock>();
+			return clock != nullptr && clock->TickDelta > 0.0 ? clock->TickDelta
+															  : static_cast<double>(store.Time().Delta);
+		}
+
+		// The ticks of the authority that a step of `seconds` stands for.
+		uint64_t TicksOf(const Store &store, float seconds) {
+			const double delta = AuthorityDelta(store);
+			if (!(seconds > 0.0f) || !(delta > 0.0)) return 0;
+			return static_cast<uint64_t>(std::max(std::llround(seconds / delta), 1ll));
+		}
+
 		// Advances the local prediction by one move.
 		//
 		// **With a store, through the bound controller's `Step`** - the same Luau
@@ -187,6 +202,7 @@ namespace client {
 			// The move as the authority's intent row will hold it.
 			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
+			if (store != nullptr && prediction.WaterTick != 0) prediction.WaterTick += TicksOf(*store, delta);
 			if (move.EditsHipHeight) prediction.Humanoid.HipHeight = move.HipHeight;
 			if (move.EditsPlatformStand) prediction.Humanoid.PlatformStand = move.PlatformStand;
 			const auto crossed = [&prediction](const std::optional<CFrame> &map) {
@@ -236,7 +252,10 @@ namespace client {
 					prediction.Angular,
 					prediction.Humanoid,
 					prediction.State,
-					prediction.Resting
+					prediction.Resting,
+					prediction.WaterTick != 0
+						? static_cast<double>(prediction.WaterTick) * AuthorityDelta(*store)
+						: -1.0
 				};
 				if (engine::script::PredictCharacter(*store, prediction.Root, character, command, delta)) {
 					prediction.Frame = character.Frame;
@@ -245,6 +264,10 @@ namespace client {
 					prediction.Humanoid = character.Humanoid;
 					prediction.State = character.State;
 					prediction.Resting = character.Resting;
+					if (!prediction.Trail.empty()) {
+						prediction.Trail.back().WaterTick = prediction.WaterTick;
+						prediction.Trail.back().ByWater = character.ByWater;
+					}
 					return enter(true);
 				}
 			}
@@ -581,6 +604,7 @@ namespace client {
 				had.HipHeight != humanoid.HipHeight || had.CapsuleHipHeight != humanoid.CapsuleHipHeight ||
 				had.GroundSnapDistance != humanoid.GroundSnapDistance ||
 				had.StepHeight != humanoid.StepHeight || had.MaxSlopeAngle != humanoid.MaxSlopeAngle ||
+				had.SwimSpeed != humanoid.SwimSpeed || had.CanSwim != humanoid.CanSwim ||
 				had.Enabled != humanoid.Enabled || had.AutoRotate != humanoid.AutoRotate ||
 				had.PlatformStand || humanoid.PlatformStand ||
 				engine::scene::IsDead(had) != engine::scene::IsDead(humanoid))
@@ -609,7 +633,8 @@ namespace client {
 			const LocalPlayerPrediction &prediction,
 			const engine::scene::Character &rig,
 			const engine::scene::Humanoid &humanoid,
-			std::span<const PendingStep> pending
+			std::span<const PendingStep> pending,
+			uint64_t tick
 		) {
 			const std::vector<PredictedStep> &trail = prediction.Trail;
 			if (pending.empty() || pending.size() > trail.size() || !prediction.Watched ||
@@ -618,11 +643,15 @@ namespace client {
 				return false;
 			const auto taken = std::span(trail).last(pending.size());
 			const engine::scene::WorldGravity world = engine::scene::WorldGravityOf(store);
-			for (size_t at = 0; at < pending.size(); ++at)
+			uint64_t stands = tick;
+			for (size_t at = 0; at < pending.size(); ++at) {
+				stands += TicksOf(store, pending[at].Seconds);
 				if (!SameStep(taken[at], pending[at]) ||
 					taken[at].Weight !=
-						engine::scene::WeightOf(store, world, rig.Root, taken[at].Frame.Position))
+						engine::scene::WeightOf(store, world, rig.Root, taken[at].Frame.Position) ||
+					(taken[at].ByWater && taken[at].WaterTick != stands))
 					return false;
+			}
 			const auto *motion = store.Get<engine::scene::Motion>(rig.Root);
 			const auto *state = store.Get<engine::scene::CharacterState>(rig.Humanoid);
 			return Confirms(
@@ -1868,7 +1897,7 @@ namespace client {
 		const std::vector<PendingStep> pending =
 			replays ? StepsOf(unconfirmed, store.Time().Delta) : std::vector<PendingStep>{};
 		if (prediction.Active && prediction.Player == local->Instance && prediction.Root == rig->Root &&
-			ConfirmsPrediction(store, prediction, *rig, *humanoid, pending)) {
+			ConfirmsPrediction(store, prediction, *rig, *humanoid, pending, tick)) {
 			prediction.AuthorityTick = tick;
 			prediction.Humanoid.Health = humanoid->Health;
 			prediction.Humanoid.MaxHealth = humanoid->MaxHealth;
@@ -1897,7 +1926,7 @@ namespace client {
 		prediction.Humanoid = *humanoid;
 		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
 			prediction.State = *state;
-		prediction.AuthorityTick = tick;
+		prediction.AuthorityTick = prediction.WaterTick = tick;
 		prediction.Active = true;
 		if (const auto *motion = store.Get<engine::scene::Motion>(rig->Root); motion != nullptr) {
 			prediction.Linear = motion->Linear;
@@ -2124,6 +2153,7 @@ namespace client {
 		prediction.Linear = continuation.Motion.Linear;
 		prediction.Angular = continuation.Motion.Angular;
 		prediction.AuthorityTick = continuation.Motion.DestinationTick;
+		prediction.WaterTick = 0;
 		prediction.Humanoid = *humanoid;
 		prediction.Humanoid.MoveDirection = continuation.MoveDirection;
 		prediction.Humanoid.WalkSpeed = continuation.Motion.WalkSpeed;
@@ -2253,6 +2283,7 @@ namespace client {
 		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
 			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
+		prediction.WaterTick = 0;
 		prediction.Resting = RestingThere(store, *rig);
 		prediction.Active = true;
 		SeedPredictedThroat(store, prediction);
@@ -2346,6 +2377,7 @@ namespace client {
 		auto replayed = *prediction;
 		replayed.Frame = motion.Frame;
 		replayed.AuthorityTick = motion.DestinationTick;
+		replayed.WaterTick = 0;
 		replayed.Linear = motion.Linear;
 		replayed.Angular = motion.Angular;
 		// With no remaining inputs, the held direction still needs the same

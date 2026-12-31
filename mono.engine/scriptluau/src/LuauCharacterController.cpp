@@ -111,6 +111,7 @@ namespace engine::script {
 			const int humanoid = lua_gettop(state);
 			lua_setreadonly(state, humanoid, false);
 			SetNumber(state, humanoid, "WalkSpeed", tuning.WalkSpeed);
+			SetNumber(state, humanoid, "SwimSpeed", scene::SwimSpeedOf(tuning));
 			SetNumber(state, humanoid, "JumpPower", tuning.JumpSpeed);
 			const float gravity = std::max(frame.Gravity.Magnitude(), 1e-3f);
 			SetNumber(state, humanoid, "JumpHeight", tuning.JumpSpeed * tuning.JumpSpeed / (2.0f * gravity));
@@ -124,6 +125,23 @@ namespace engine::script {
 			SetNumber(state, humanoid, "MaxHealth", tuning.MaxHealth);
 			lua_setreadonly(state, humanoid, true);
 			lua_setfield(state, ctx, "Humanoid");
+
+			if (frame.Water) {
+				const CharacterWater &around = *frame.Water;
+				lua_getref(state, binding.Water);
+				const int water = lua_gettop(state);
+				lua_setreadonly(state, water, false);
+				SetNumber(state, water, "Height", around.Height);
+				SetNumber(state, water, "Depth", around.Depth);
+				SetVector(state, water, "Velocity", frame.Told(around.Velocity));
+				SetVector(state, water, "Normal", frame.Told(around.Normal));
+				SetNumber(state, water, "HalfHeight", frame.HalfHeight());
+				SetNumber(state, water, "Radius", frame.Radius());
+				lua_setreadonly(state, water, true);
+			} else {
+				lua_pushnil(state);
+			}
+			lua_setfield(state, ctx, "Water");
 
 			lua_getref(state, binding.Requests);
 			const int requests = lua_gettop(state);
@@ -208,6 +226,8 @@ namespace engine::script {
 			binding.Intent = NewTable(state);
 			lua_pop(state, 1);
 			binding.Tuning = NewTable(state);
+			lua_pop(state, 1);
+			binding.Water = NewTable(state);
 			lua_pop(state, 1);
 			binding.Requests = NewTable(state);
 			lua_pop(state, 1);
@@ -377,6 +397,7 @@ namespace engine::script {
 			lua_setfield(State, ctx, "CFrame");
 		}
 		SetVector(State, ctx, "Velocity", frame.Velocity);
+		if (frame.MoveDirection) SetVector(State, ctx, "MoveDirection", *frame.MoveDirection);
 		SetBoolean(State, ctx, "Grounded", frame.Grounded);
 		SetBoolean(State, ctx, "Predicting", frame.Predicting);
 		SetNumber(State, ctx, "DeltaTime", frame.DeltaTime);

@@ -36,6 +36,7 @@ of the site. The build makes that page from the release tags.
 | Gravity per thing, walks on walls and ceilings, up on round worlds | `GravityController`, `Workspace:GetUpAt`, `Workspace:GetGravityAt`, `BasePart:GetGravity`, `BasePart:GetGravityUp`, `TerrainPlanet:PointAt` | [GRAVITY.md](../engine/GRAVITY.md) |
 | The sky of a planet, from the ground to space | `TerrainPlanet.HasAir`, `Atmosphere` and `AtmosphereProcedural` (existing) | [SKY_FROM_SPACE.md](../engine/SKY_FROM_SPACE.md) |
 | Water and fluid | `WaterBody`, `WaterSource`, `WaterPoint`, `Buoyancy`, `Workspace:GetWaterAt`, `AddWater` | [WATER.md](../engine/WATER.md) |
+| Characters swim, dive and climb out, on flat and round worlds | `Humanoid.SwimSpeed`, `Humanoid.CanSwim`, the state `Swimming` | [WATER.md](../engine/WATER.md#swimming) |
 | A box of water, and water painted into the ground | `WaterVolume`, `Terrain:FillWaterBall`, `Terrain:FillWaterBlock` | [WATER.md](../engine/WATER.md) |
 | Waves throw light on the bed | `WaterBody.Caustics` | [WATER.md](../engine/WATER.md) |
 | Cloud light and shadows | `CloudCompute.Scattering`, `CloudCompute.ShadowsEnabled` | [LIGHT_SCATTERING.md](../engine/LIGHT_SCATTERING.md) |

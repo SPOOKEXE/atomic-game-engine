@@ -62,6 +62,25 @@ namespace engine::script {
 	// update. Past this it snaps to the authority instead.
 	inline constexpr size_t PREDICTION_REPLAY_WINDOW = 32;
 
+	// The water a character is in, or could reach. Heights are in metres along its up.
+	struct CharacterWater {
+		// The surface over the middle of the capsule, waves included. Less than zero when the
+		// middle is out of the water.
+		float Height = 0.0f;
+		// From the surface at rest to the bed.
+		float Depth = 0.0f;
+		// How the water moves at the place the surface is at when it swims, and which way the
+		// surface faces.
+		//@{
+		core::Vector3 Velocity;
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+		//@}
+	};
+
+	// The share of the capsule's half height that is under water when a character floats, counted
+	// from its middle. `Motor.FloatLine` starts out as the same.
+	inline constexpr float SWIM_FLOAT_LINE = 0.4f;
+
 	// One character's step: what `ctx` shows the module, and what the module
 	// staged through it. Built by the engine, read and written by the VM's
 	// `ctx` methods, committed (or, when predicting, copied back) after.
@@ -110,6 +129,9 @@ namespace engine::script {
 		// was built, shown to the module for this step only.
 		scene::SimulationTier Tier = scene::SimulationTier::Full;
 
+		// `ctx.Water`: nothing for one that may not swim, and where no water could reach it.
+		std::optional<CharacterWater> Water;
+
 		// What the module staged. `StagedState` invalid keeps the state.
 		core::Name StagedState;
 		std::optional<core::Vector3> StagedFacing;
@@ -140,6 +162,12 @@ namespace engine::script {
 		core::Vector3 Meant(const core::Vector3 &told) const;
 		//@}
 
+		// Metres from the middle of the capsule to its end, and to its side.
+		//@{
+		float HalfHeight() const;
+		float Radius() const;
+		//@}
+
 		// The pose as the module sees it: the true place, turned as if up were +Y.
 		core::CFrame ToldFrame() const;
 	};
@@ -156,6 +184,9 @@ namespace engine::script {
 		// with +Y up.
 		std::optional<core::CFrame> Frame;
 		core::Vector3 Velocity;
+		// `ctx.MoveDirection`, only while it swims: the way it wants to go, which a current does
+		// not carry it.
+		std::optional<core::Vector3> MoveDirection;
 		bool Grounded = false;
 		// `ctx.Predicting`: a client animating its predicted copy.
 		bool Predicting = false;
@@ -321,6 +352,11 @@ namespace engine::script {
 		// Whether the authority has this platform standing body asleep: it lies
 		// where it is until something changes.
 		bool Resting = false;
+		// The seconds the authority takes its waves at when it makes this step, as
+		// `water::WaterSeconds` has them there. Less than zero is this world's own now.
+		double WaterSeconds = -1.0;
+		// Whether the last step asked about water, so that its answer hangs on `WaterSeconds`.
+		bool ByWater = false;
 	};
 
 	// Advances `character` by one input with the bound `Step`, `Predicting`

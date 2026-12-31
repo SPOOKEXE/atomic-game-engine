@@ -252,6 +252,8 @@ reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 | Property | Default | Read by |
 |---|---|---|
 | `WalkSpeed` | 16 m/s | Motor |
+| `SwimSpeed` | 0: half of `WalkSpeed` | Motor |
+| `CanSwim` | true | `StepCharacters`: off, no water is told of |
 | `JumpPower` | 7 m/s (the `JumpSpeed` field; a 2.5 m apex) | Motor; `ctx.Humanoid.JumpHeight` is derived from it |
 | `AutoRotate` | true | Motor |
 | `StepHeight` | 1.0 m | `MoveCharacter` |
@@ -764,7 +766,10 @@ Seat is built in v0.27.0, not as a motor path: a `Seat` holds its occupant
 through `CharacterHold`, the capsule rides where the seat is, and the occupant's
 walking intent becomes the vehicle's (`scene::DriveTowards`). Jump leaves, beside
 the vehicle where there is room. `Animate.luau` plays the sit pose for the
-`Seated` state. Swim is still to do.
+`Seated` state.
+
+Swim is built in v0.28.0: `ctx.Water` tells of the water of the tick, `Motor.swim`
+moves the body and `States` enters `Swimming`. See [WATER.md](../../engine/WATER.md#swimming).
 
 ### Authored state graphs
 

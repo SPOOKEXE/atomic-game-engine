@@ -106,6 +106,10 @@ namespace engine::water {
 		// @threadsafe
 		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
 
+		// The same with its heights over the place, along the way up there.
+		// @threadsafe
+		[[nodiscard]] std::optional<WaterSample> Over(const core::Vector3 &place) const;
+
 		// Whether water may reach what is `reach` metres round a place. Never wrong when it says no.
 		[[nodiscard]] bool Reaches(const core::Vector3 &place, float reach) const;
 
