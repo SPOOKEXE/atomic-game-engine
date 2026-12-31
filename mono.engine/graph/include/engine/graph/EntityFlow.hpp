@@ -44,6 +44,7 @@
 
 namespace engine::scene {
 	class RowFacts;
+	class RowRanks;
 }
 
 namespace engine::graph {
@@ -360,6 +361,8 @@ namespace engine::graph {
 	// @param facts       What is known of the rows, or null to ask each of them.
 	// @param written     Which rows are others than under an earlier revision, or null when
 	//                    nobody knows.
+	// @param ranks       Which of two rows is drawn first where nothing else decides, or null
+	//                    for the first one in the list.
 	// @return What was handled and produced.
 	EntityNodeRun RunEntityNode(
 		const RenderGraph &graph,
@@ -372,6 +375,7 @@ namespace engine::graph {
 		RowBounds *kept = nullptr,
 		uint64_t revision = 0,
 		const scene::RowFacts *facts = nullptr,
-		const RowsWritten *written = nullptr
+		const RowsWritten *written = nullptr,
+		const scene::RowRanks *ranks = nullptr
 	);
 }

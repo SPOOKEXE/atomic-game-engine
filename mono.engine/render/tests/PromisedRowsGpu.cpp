@@ -32,8 +32,7 @@ namespace {
 	const core::Name LATE("promised-rows.late");
 
 	// A wall of boxes before the eye and as many again behind it. Some are see-through, some
-	// want a mesh that is not there yet. No two are in one place, where only their order in the
-	// list, which nobody promises, says which one is seen.
+	// want a mesh that is not there yet. The last ones stand in the places of the first.
 	std::vector<scene::DrawInstance> Boxes(size_t count, float depth) {
 		std::vector<scene::DrawInstance> rows(count);
 		for (size_t at = 0; at < count; at++) {
@@ -42,7 +41,7 @@ namespace {
 			row.Frame.Position = {
 				static_cast<float>(at % 300) - 150.0f,
 				static_cast<float>(at / 300 % 60) - 30.0f,
-				(at % 2 == 0 ? 1.0f : -1.0f) * (depth - 3.0f * static_cast<float>(at / 18'000))
+				at % 2 == 0 ? depth : -depth
 			};
 			row.HalfExtent = {0.35f, 0.4f, 0.3f};
 			row.Tint = {static_cast<float>(at % 7) / 7.0f, static_cast<float>(at % 11) / 11.0f, 0.6f};
@@ -52,7 +51,7 @@ namespace {
 		// The first box behind the eye has a second part before it, far down the list.
 		rows.back().Source = 2;
 		rows.back().Variant = 1;
-		rows.back().Frame.Position = {0.0f, 0.0f, depth + 1.0f};
+		rows.back().Frame.Position = {0.0f, 0.0f, depth};
 		return rows;
 	}
 }
@@ -510,7 +509,8 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 	for (size_t at = 0; at < flown.size(); at++) {
 		INFO("step " << at);
 		CHECK(flown[at].first == fresh[at].first);
-		// The two that changed on the way are drawn by themselves until all are ordered anew.
+		// The two that changed on the way lie among other looks in the shadow maps until all are
+		// put in order again.
 		CHECK(flown[at].second >= fresh[at].second);
 		CHECK(flown[at].second <= fresh[at].second + 2);
 		if (at == 0) continue;

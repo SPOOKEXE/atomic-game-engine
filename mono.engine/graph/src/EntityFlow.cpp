@@ -2,11 +2,13 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
 #include <engine/graph/RowBounds.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/scene/RowFacts.hpp>
+#include <engine/scene/RowRanks.hpp>
 #include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
@@ -258,7 +260,8 @@ namespace engine::graph {
 		RowBounds *kept,
 		uint64_t revision,
 		const scene::RowFacts *facts,
-		const RowsWritten *written
+		const RowsWritten *written,
+		const scene::RowRanks *ranks
 	) {
 		const auto firstResource = [&](std::span<const ResourceId> ids, ResourceKind kind) {
 			for (const ResourceId id : ids) {
@@ -386,13 +389,20 @@ namespace engine::graph {
 			const Viewpoint viewpoint = viewpointFor(node.Reads);
 			const scene::Viewer viewer = ViewerAt(viewpoint);
 			const std::string *sort = node.Parameter(core::Name("sort"));
+			static thread_local std::vector<uint32_t> ranked;
+			std::span<const uint32_t> from = source;
+			if (ranks != nullptr && ranks->Count() == instances.size()) {
+				ENGINE_PROFILE_CAT("draw order.ranks", core::ProfileCategory::Render);
+				ranked.assign(source.begin(), source.end());
+				ranks->Sort(ranked);
+				from = ranked;
+			}
 			if (sort != nullptr && *sort == "y") {
-				result.Opaque = scene::OrderAlong(instances, source, viewpoint.Frame.UpVector(), into, facts);
+				result.Opaque = scene::OrderAlong(instances, from, viewpoint.Frame.UpVector(), into, facts);
 			} else if (viewer.Back > 0.0f) {
-				result.Opaque =
-					scene::OrderAlong(instances, source, viewpoint.Frame.LookVector(), into, facts);
+				result.Opaque = scene::OrderAlong(instances, from, viewpoint.Frame.LookVector(), into, facts);
 			} else {
-				result.Opaque = scene::OrderSubset(instances, source, viewer.Position, into, facts);
+				result.Opaque = scene::OrderSubset(instances, from, viewer.Position, into, facts);
 			}
 		}
 		entities.MarkWholeDrawList(output, wholeOutput);

@@ -82,6 +82,7 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/RowFacts.hpp>
+#include <engine/scene/RowRanks.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/lod/NearRows.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
@@ -3593,6 +3594,7 @@ namespace engine::render {
 			std::span<const scene::DrawInstance> BoundsOf;
 			uint64_t BoundsFrame = 0;
 			scene::RowFacts Facts;
+			scene::RowRanks Ranks;
 			ScratchTrim RowTrim;
 			// For each resident slot the row whose `InstanceSources` names it, and one more.
 			// Zero for none. Made with the first row that is followed after a rebuild.

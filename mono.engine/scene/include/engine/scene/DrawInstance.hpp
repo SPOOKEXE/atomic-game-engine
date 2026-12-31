@@ -50,6 +50,8 @@
 #include <vector>
 
 namespace engine::scene {
+	class RowFacts;
+	class RowRanks;
 
 	// One thing to draw, flat and copyable.
 	//
@@ -937,11 +939,16 @@ namespace engine::scene {
 	// @param order     Filled with indices into `instances`. Resized first.
 	// @param grouping  Given, the plain opaque casters and the plain opaque
 	//                  rest are each put through `GroupByLook`.
+	// @param ranks     Given, no other row has a say in which of two solid ones comes first, or
+	//                  of two blended ones that are equally far away.
+	// @param facts     What is known of the rows, or null to ask each of them.
 	// @return Where each pass starts and how long it is.
 	ScenePlan OrderScene(
 		std::span<const DrawInstance> instances,
 		const core::Vector3 &eye,
 		std::vector<uint32_t> &order,
-		LookGrouping *grouping = nullptr
+		LookGrouping *grouping = nullptr,
+		const RowRanks *ranks = nullptr,
+		const RowFacts *facts = nullptr
 	);
 }

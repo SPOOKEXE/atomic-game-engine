@@ -208,7 +208,9 @@ TEST_CASE("a part with levels of detail leaves the sun's wide maps alone", "[ren
 	};
 	stage.Frames(4);
 	const auto &state = RendererAccess::State(stage.Fixture.Render);
-	REQUIRE(state->LevelsAt(WideStage::HOUSE) != nullptr);
+	const auto slot = std::ranges::find(state->SceneOrder, uint32_t(WideStage::HOUSE));
+	REQUIRE(slot != state->SceneOrder.end());
+	REQUIRE(state->LevelsAt(uint32_t(slot - state->SceneOrder.begin())) != nullptr);
 	CHECK(stage.Frames(3) == Drawn{0, 0});
 	turn(-0.05f);
 	CHECK(stage.Frames(2) == Drawn{0, 0});

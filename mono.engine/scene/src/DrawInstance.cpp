@@ -4,6 +4,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/RowFacts.hpp>
+#include <engine/scene/RowRanks.hpp>
 #include <engine/scene/lod/NearRows.hpp>
 
 #include <algorithm>
@@ -471,9 +472,13 @@ namespace engine::scene {
 		return OrderAlong(instances, from, along, order, nullptr);
 	}
 
-	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
-		const auto casts = [instances](uint32_t index) {
-			return index < instances.size() && instances[index].CastShadow;
+	size_t PartitionCasters(
+		std::span<const DrawInstance> instances, std::span<uint32_t> order, const RowFacts *facts
+	) {
+		const bool known = facts != nullptr && facts->Count() == instances.size();
+		const auto casts = [instances, known, facts](uint32_t index) {
+			return known ? facts->Has(index, RowFacts::CASTS)
+						 : index < instances.size() && instances[index].CastShadow;
 		};
 
 		// A uniform run is already partitioned. `stable_partition` reserves a
@@ -491,6 +496,10 @@ namespace engine::scene {
 		return static_cast<size_t>(
 			std::distance(order.begin(), std::stable_partition(order.begin(), order.end(), casts))
 		);
+	}
+
+	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
+		return PartitionCasters(instances, order, nullptr);
 	}
 
 	size_t PartitionSurfaces(
@@ -621,7 +630,7 @@ namespace engine::scene {
 	namespace {
 		// Everything `render` binds per draw, so equal looks can share one. A
 		// collision only ends a run early.
-		uint64_t LookOf(const DrawInstance &instance) {
+		uint64_t StemOf(const DrawInstance &instance) {
 			uint64_t look = SIGNATURE_SEED;
 			const auto mix = [&look](uint32_t high, uint32_t low) {
 				look = MixSignature(look, Pair(high, low));
@@ -650,12 +659,24 @@ namespace engine::scene {
 					static_cast<uint8_t>(instance.LodStrategyMode),
 					0
 				));
-			if (instance.MaterialParameterMask != 0) {
-				for (size_t value = 0; value < std::size(instance.MaterialParameters); value += 2)
-					mix(BitsOf(instance.MaterialParameters[value]),
-						BitsOf(instance.MaterialParameters[value + 1]));
-			}
 			return look;
+		}
+
+		uint64_t WithValues(uint64_t look, const DrawInstance &instance) {
+			if (instance.MaterialParameterMask == 0) return look;
+			for (size_t value = 0; value < std::size(instance.MaterialParameters); value += 2)
+				look = MixSignature(
+					look,
+					Pair(
+						BitsOf(instance.MaterialParameters[value]),
+						BitsOf(instance.MaterialParameters[value + 1])
+					)
+				);
+			return look;
+		}
+
+		uint64_t LookOf(const DrawInstance &instance) {
+			return WithValues(StemOf(instance), instance);
 		}
 
 		// Whether two rows feed `LookOf` the same fields, compared bit for bit.
@@ -692,6 +713,10 @@ namespace engine::scene {
 		}
 	}
 
+	uint64_t LookBesideValues(const DrawInstance &row) {
+		return StemOf(row);
+	}
+
 	void OrderByLabel(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
 		const auto label = [instances](uint32_t index) {
 			return index < instances.size() ? instances[index].ObjectLabel : 0;
@@ -705,10 +730,12 @@ namespace engine::scene {
 	void RowFacts::Take(size_t at, const DrawInstance &row) {
 		Facts[at] = uint8_t(
 			(IsTransparent(row) ? TRANSPARENT : 0) | (row.Surface >= 0 ? SURFACE : 0) |
-			(MayEndInImpostor(row) ? IMPOSTOR : 0) | (row.SkinCount != 0 ? SKINNED : 0)
+			(MayEndInImpostor(row) ? IMPOSTOR : 0) | (row.SkinCount != 0 ? SKINNED : 0) |
+			(row.CastShadow ? CASTS : 0)
 		);
 		Places[at] = row.Frame.Position;
-		Hashes[at] = scene::LookOf(row);
+		Stems[at] = StemOf(row);
+		Hashes[at] = WithValues(Stems[at], row);
 	}
 
 	// Adds a row's facts to how many have each, or takes them away with -1.
@@ -751,6 +778,7 @@ namespace engine::scene {
 				Places.resize(rows.size());
 				RowLooks.resize(rows.size());
 				Hashes.resize(rows.size());
+				Stems.resize(rows.size());
 			}
 			if (moved) {
 				// The walk below does not ask which of them stood still.
@@ -789,6 +817,7 @@ namespace engine::scene {
 		Places.resize(rows.size());
 		RowLooks.resize(rows.size());
 		Hashes.resize(rows.size());
+		Stems.resize(rows.size());
 		parallel::Jobs::For(
 			rows.size(),
 			GRAIN,
@@ -990,11 +1019,15 @@ namespace engine::scene {
 		std::span<const DrawInstance> instances,
 		const core::Vector3 &eye,
 		std::vector<uint32_t> &order,
-		LookGrouping *grouping
+		LookGrouping *grouping,
+		const RowRanks *ranks,
+		const RowFacts *facts
 	) {
 		ScenePlan plan;
 
-		const size_t opaque = OrderForDrawing(instances, eye, order);
+		const size_t opaque = ranks != nullptr && ranks->Count() == instances.size()
+								  ? OrderSubset(instances, ranks->Rows(), eye, order, facts)
+								  : OrderForDrawing(instances, eye, order);
 		plan.Opaque = static_cast<uint32_t>(opaque);
 		plan.Transparent = static_cast<uint32_t>(instances.size() - opaque);
 
@@ -1002,9 +1035,9 @@ namespace engine::scene {
 		// `ScenePlan::TransparentSurfaces` for why they go last and what that
 		// costs.
 		if (plan.Transparent > 0) {
-			plan.TransparentSurfaces = static_cast<uint32_t>(
-				PartitionSurfaces(instances, std::span<uint32_t>(order.data() + opaque, plan.Transparent))
-			);
+			plan.TransparentSurfaces = static_cast<uint32_t>(PartitionSurfaces(
+				instances, std::span<uint32_t>(order.data() + opaque, plan.Transparent), facts
+			));
 
 			// **Grouped by index, which costs the blended tail part of its
 			// depth order and is worth it.** Two mirrors at different depths are
@@ -1046,19 +1079,20 @@ namespace engine::scene {
 		// Physically right as well as necessary: nothing sees itself in its own
 		// reflection.
 		const std::span<uint32_t> head(order.data(), opaque);
-		plan.Surfaces = static_cast<uint32_t>(PartitionSurfaces(instances, head));
+		plan.Surfaces = static_cast<uint32_t>(PartitionSurfaces(instances, head, facts));
 		plan.Reflected = plan.Opaque - plan.Surfaces;
 
 		// Casters within the non-mirror run. Nested rather than replacing the
 		// partition above, for the reason `ScenePlan::SurfaceCasters` gives.
 		plan.ReflectedCasters =
-			static_cast<uint32_t>(PartitionCasters(instances, head.subspan(0, plan.Reflected)));
+			static_cast<uint32_t>(PartitionCasters(instances, head.subspan(0, plan.Reflected), facts));
 		if (grouping != nullptr) {
-			GroupByLook(instances, head.subspan(0, plan.ReflectedCasters), *grouping);
+			GroupByLook(instances, head.subspan(0, plan.ReflectedCasters), *grouping, facts);
 			GroupByLook(
 				instances,
 				head.subspan(plan.ReflectedCasters, plan.Reflected - plan.ReflectedCasters),
-				*grouping
+				*grouping,
+				facts
 			);
 		}
 

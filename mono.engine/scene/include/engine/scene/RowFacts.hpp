@@ -36,6 +36,8 @@ namespace engine::scene {
 			IMPOSTOR = 4,
 			// It has bones.
 			SKINNED = 8,
+			// It casts a shadow.
+			CASTS = 16,
 		};
 
 		// Reads the rows, unless that was done under the same promise, and only the written
@@ -90,6 +92,10 @@ namespace engine::scene {
 		uint32_t LookOf(uint32_t row) const {
 			return RowLooks[row];
 		}
+		// `LookBesideValues` of the row.
+		uint64_t LookBesideValuesOf(uint32_t row) const {
+			return Stems[row];
+		}
 		uint32_t Looks() const {
 			return LookCount;
 		}
@@ -104,11 +110,12 @@ namespace engine::scene {
 		uint64_t Promise = 0;
 		bool Ready = false;
 		// How many rows have each fact.
-		std::array<size_t, 4> With{};
+		std::array<size_t, 5> With{};
 		std::vector<uint8_t> Facts;
 		std::vector<core::Vector3> Places;
 		std::vector<uint32_t> RowLooks;
 		std::vector<uint64_t> Hashes;
+		std::vector<uint64_t> Stems;
 		// The number of each look that was met since all rows were read.
 		std::unordered_map<uint64_t, uint32_t> Numbers;
 		uint32_t LookCount = 0;
@@ -130,6 +137,9 @@ namespace engine::scene {
 		const core::Vector3 &along,
 		std::vector<uint32_t> &order,
 		const RowFacts *facts
+	);
+	size_t PartitionCasters(
+		std::span<const DrawInstance> instances, std::span<uint32_t> order, const RowFacts *facts
 	);
 	size_t PartitionSurfaces(
 		std::span<const DrawInstance> instances, std::span<uint32_t> order, const RowFacts *facts

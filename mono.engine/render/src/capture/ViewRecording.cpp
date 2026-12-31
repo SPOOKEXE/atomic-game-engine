@@ -1109,6 +1109,7 @@ namespace engine::render {
 
 		Prepared.OpaqueCount = 0;
 		core::Name orderedEntities;
+		bool drawnInOrder = false;
 		const bool profileCpuNodes = State->Recorder.Recording();
 		{
 			ENGINE_PROFILE_CAT("observe scene visibility", core::ProfileCategory::Render);
@@ -1143,6 +1144,14 @@ namespace engine::render {
 						Prepared.Written.Listed(),
 						Prepared.Written.Moved
 					);
+		scene::RowRanks &ranks = State->SlotAt(Input.TargetSlot).Ranks;
+		ranks.Read(
+			Prepared.Instances,
+			Prepared.InstanceRevision,
+			looks ? Prepared.Written.From : 0,
+			Prepared.Written.Listed(),
+			Facts
+		);
 
 		// **The whole CPU half of the pipeline.** Frustum culling, distance
 		// culling, tag filtering and the draw-order sort all run here, before a
@@ -1181,7 +1190,8 @@ namespace engine::render {
 					&State->SlotAt(Input.TargetSlot).Bounds,
 					Prepared.InstanceRevision,
 					Facts,
-					&written
+					&written,
+					&ranks
 				);
 				if (!run.Handled) {
 					continue;
@@ -1214,6 +1224,7 @@ namespace engine::render {
 				if (run.Ordered) {
 					Prepared.OpaqueCount = run.Opaque;
 					orderedEntities = run.Output;
+					drawnInOrder = true;
 				}
 				if (profileCpuNodes) {
 					Live.CpuNodeWall[node->Name.Id()] +=
@@ -1236,6 +1247,8 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("copy draw lists", core::ProfileCategory::Render);
 			State->VisibleInstances = Prepared.Instances;
 			State->DrawOrder.assign(ordered.begin(), ordered.end());
+			// A graph without an ordering draws what its last filter leaves.
+			if (!drawnInOrder) ranks.Sort(State->DrawOrder);
 		}
 		if (!source.ObjectLabels.empty()) {
 			ENGINE_PROFILE_CAT("order by label", core::ProfileCategory::Render);
@@ -1910,13 +1923,16 @@ namespace engine::render {
 		}
 	}
 
-	// Lists the blended rows of an order by their places in the draw list, as `OrderSubset` keeps
-	// rows that are equally far away in the order it is given.
-	static void
-	KeepBlended(RendererAccess::Impl::SceneSlot::SourcePlan &kept, std::span<const uint32_t> order) {
+	// Lists the blended rows of an order by their ranks, as `OrderSubset` keeps rows that are
+	// equally far away in the order it is given.
+	static void KeepBlended(
+		RendererAccess::Impl::SceneSlot::SourcePlan &kept,
+		std::span<const uint32_t> order,
+		const scene::RowRanks &ranks
+	) {
 		const auto blended = order.subspan(kept.Plan.Opaque);
 		kept.Blended.assign(blended.begin(), blended.end());
-		std::sort(kept.Blended.begin(), kept.Blended.end());
+		ranks.Sort(kept.Blended);
 	}
 
 	bool ViewPreparation::KeepWorldOrder() {
@@ -1928,6 +1944,12 @@ namespace engine::render {
 		if (!kept.Ready || (!changes.Known && !changes.OnlyMoved) || changes.OrderOld ||
 			slot.InstanceSourceOrder.size() != had)
 			return false;
+		// Only a capture and a doorway draw colours by this order, and the camera has a range of its
+		// own. Of two solid faces in one plane they show the one that comes first, so for them each
+		// row stands where its rank says and a change has all put in order. The shadow maps take
+		// any order within a run.
+		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
+		if (drawn && (kept.Taken > 0 || !changes.OrderStands)) return false;
 		// Rows that were taken to another run lie with no other of their look, which costs draws.
 		if (kept.Taken > 0 && ++kept.Age >= SceneRowWatch::ORDER_FRAMES) return false;
 		ENGINE_PROFILE_CAT("keep scene order", core::ProfileCategory::Render);
@@ -1954,15 +1976,13 @@ namespace engine::render {
 			ENGINE_DELTA_ROWS("render.scene.order.keep", changes.Rows.size(), changes.Rows.size());
 			kept.BlendedOld = true;
 		}
-		// Only a capture and a doorway draw these blended rows, and the camera has a range of its
-		// own. While there is neither they stay where they are, and with them all that is kept
-		// for each slot: a flight sorts and writes thousands of them again otherwise.
-		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
+		// While nobody draws the blended rows they stay where they are, and with them all that is
+		// kept for each slot: a flight sorts and writes thousands of them again otherwise.
 		if (drawn && kept.Plan.Transparent > 0 &&
 			(kept.BlendedOld || kept.Eye != Prepared.SceneEye || changes.OnlyMoved ||
 			 !changes.Rows.empty())) {
 			ENGINE_DELTA("render.scene.blended.order");
-			if (std::exchange(kept.BlendedOld, false)) KeepBlended(kept, State->SceneOrder);
+			if (std::exchange(kept.BlendedOld, false)) KeepBlended(kept, State->SceneOrder, slot.Ranks);
 			scene::OrderSubset(
 				State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder, State->SceneLooks
 			);
@@ -2106,7 +2126,10 @@ namespace engine::render {
 			if (!KeepWorldOrder()) {
 				ENGINE_DELTA_ROWS("render.scene.order", rows.size(), Prepared.SceneRowChanges.Rows.size());
 				State->SceneOrderTarget = std::numeric_limits<size_t>::max();
-				Prepared.Plan = scene::OrderScene(rows, Prepared.SceneEye, State->SceneOrder, &State->Looks);
+				const scene::RowRanks &ranks = State->SlotAt(Input.TargetSlot).Ranks;
+				Prepared.Plan = scene::OrderScene(
+					rows, Prepared.SceneEye, State->SceneOrder, &State->Looks, &ranks, State->SceneLooks
+				);
 				Impl::SceneSlot::SourcePlan &kept = State->SlotAt(Input.TargetSlot).SourceOrdering;
 				kept.Ready = Prepared.Plan.TransparentSurfaces == 0;
 				kept.Eye = Prepared.SceneEye;
@@ -2114,7 +2137,7 @@ namespace engine::render {
 				kept.BlendedOld = false;
 				if (kept.Ready) {
 					kept.Plan = Prepared.Plan;
-					KeepBlended(kept, State->SceneOrder);
+					KeepBlended(kept, State->SceneOrder, ranks);
 				}
 			}
 			if (profileCpuNodes) {
