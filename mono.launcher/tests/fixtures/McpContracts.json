@@ -440,6 +440,12 @@
       "uri": "atomic://agents/engine/core"
     },
     {
+      "description": "The invariants specific to engine/dashboard. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/dashboard)",
+      "uri": "atomic://agents/engine/dashboard"
+    },
+    {
       "description": "The invariants specific to engine/datastore. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/datastore)",
