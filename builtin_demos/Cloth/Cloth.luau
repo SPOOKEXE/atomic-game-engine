@@ -437,7 +437,7 @@ local STRESSES: { [string]: (number, number) -> Vector3 } = {
 		local y = if c <= 2 then -HALF else HALF
 		return Vector3.new(x + (if c > 2 then SIZE * f / 3 else 0), y, 0)
 	end,
-	-- The top edge turned a third of the way round, and drawn in by what the
+	-- The top edge turned a quarter of the way round, and drawn in by what the
 	-- slant of the sides takes: they keep their length, so it winds up and
 	-- does not have to stretch.
 	torsion = function(c, f)
@@ -445,7 +445,7 @@ local STRESSES: { [string]: (number, number) -> Vector3 } = {
 		if c <= 2 then
 			return Vector3.new(x, -HALF, 0)
 		end
-		local a = f * math.pi * 2 / 3
+		local a = f * math.pi / 2
 		return Vector3.new(x * math.cos(a), -HALF + SIZE * math.cos(a / 2), x * math.sin(a))
 	end,
 }
