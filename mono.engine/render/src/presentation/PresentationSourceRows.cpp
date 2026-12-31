@@ -154,11 +154,15 @@ namespace engine::render {
 			return true;
 		}
 
-		written.Moved = true;
 		drawList.SourceMoves.assign(capacity, 0);
+		// The rows that got another place, for those who read only what was written. Each
+		// batch adds its own in one go. More than a list can tell are only counted.
+		struct {
+			std::array<uint32_t, WrittenRows::MOST> Rows;
+			std::atomic_size_t Count = 0;
+		} placed;
 		std::atomic_size_t movingSources = 0;
 		std::atomic_bool sourceOrderChanged = false;
-		std::atomic_bool placed = false;
 		scene::DrawInstance *const out = drawList.Instances.data();
 		// A source that woke or slept stands in another table of the world, and all behind it
 		// one place further on. The list keeps its order, and such a source is looked up.
@@ -188,7 +192,8 @@ namespace engine::render {
 				uint8_t *const moves = drawList.SourceMoves.data();
 				size_t place = at;
 				size_t foundMoving = 0;
-				bool foundPlaced = false;
+				std::array<uint32_t, WrittenRows::MOST> found;
+				size_t foundPlaced = 0;
 				for (size_t row = 0; row < rows; row++, place++) {
 					if (place >= capacity || order[place] != entities[row].Id) {
 						place = placeOf(entities[row].Id, at + row);
@@ -214,10 +219,14 @@ namespace engine::render {
 						foundMoving++;
 						frame = previous[row].Frame.NLerp(target, alpha);
 					}
-					foundPlaced = true;
+					if (foundPlaced < found.size()) found[foundPlaced] = static_cast<uint32_t>(slot);
+					foundPlaced++;
 				}
 				if (foundMoving != 0) movingSources.fetch_add(foundMoving, std::memory_order_relaxed);
-				if (foundPlaced) placed.store(true, std::memory_order_relaxed);
+				if (foundPlaced == 0) return;
+				const size_t before = placed.Count.fetch_add(foundPlaced, std::memory_order_relaxed);
+				if (before + foundPlaced <= placed.Rows.size())
+					std::copy_n(found.begin(), foundPlaced, placed.Rows.begin() + before);
 			};
 
 		size_t loose = 0;
@@ -265,7 +274,13 @@ namespace engine::render {
 		drawList.HasInterpolation = drawList.MovingSources != 0;
 		drawList.RowsPlaced += loose + rigged;
 		ENGINE_DELTA_ROWS("render.draws.place", loose + rigged, drawList.MovingSources);
-		changed |= placed.load(std::memory_order_relaxed);
+		const size_t went = placed.Count.load(std::memory_order_relaxed);
+		changed |= went != 0;
+		if (written.Count + went <= WrittenRows::MOST) {
+			for (size_t at = 0; at < went; at++)
+				written.Add(placed.Rows[at]);
+		} else
+			written.Moved = true;
 		return !sourceOrderChanged.load(std::memory_order_relaxed) && loose + rigged == capacity;
 	}
 

@@ -321,6 +321,43 @@ TEST_CASE(
 	CHECK(std::ranges::count(list.Instances, other.Id, &scene::DrawInstance::Source) == 1);
 }
 
+TEST_CASE("few rows that moved are named though all were looked at", "[render][presentation][draw-list]") {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	parallel::Jobs::Start(4);
+	// So many limbs, which are looked at each time, that the walk over all rows is taken.
+	constexpr size_t PARTS = 4000;
+	World world("draw-list-named", PARTS, 2);
+	world.Write<scene::Visual>(11, [](scene::Visual &visual) { visual.Transparency = 1.0f; });
+	render::DrawList &list = world.Collect(1.0f);
+	std::vector<scene::DrawInstance> before = list.Instances;
+	for (const size_t moved :
+		 {size_t{1}, size_t{40}, render::WrittenRows::MOST, render::WrittenRows::MOST + 1}) {
+		INFO(moved << " moved");
+		world.Store.ClearChanges();
+		scene::CapturePreviousTransforms(world.Store);
+		// The transparent one is none of them, as a multiple of 16 is never 11.
+		for (size_t part = 0; part < moved; part++)
+			world.Write<scene::Transform>(part * 16, [&](scene::Transform &at) {
+				at.Frame.Position.Y += 1.0f + float(moved);
+			});
+		const uint64_t placed = list.RowsPlaced;
+		world.Collect(0.5f);
+		REQUIRE(list.RowsPlaced - placed == PARTS);
+		const bool fits = moved <= render::WrittenRows::MOST;
+		CHECK(list.Written.Tells(list.RowsRevision) == fits);
+		CHECK(list.Written.TellsLooks(list.RowsRevision));
+		if (fits) {
+			CHECK(list.Written.Listed().size() >= moved);
+			for (const uint32_t row : list.Written.Listed())
+				before[row] = list.Instances[row];
+			CHECK(scene::SignatureOf(before) == scene::SignatureOf(list.Instances));
+		}
+		before = list.Instances;
+	}
+	parallel::Jobs::Stop();
+}
+
 TEST_CASE("many rows take what their ancestors say of distance", "[render][presentation][draw-list]") {
 	scene::RegisterSceneClasses();
 	render::RegisterPresentationComponents();
@@ -434,6 +471,13 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 					world->Store.ClearChanges();
 			}
 		}
+		// More that move than a list can name.
+		if (pick(20) == 0)
+			for (World *world : {&kept, &built})
+				for (size_t part = 0; part < world->Parts.size(); part++)
+					world->Write<scene::Transform>(part, [&](scene::Transform &at) {
+						at.Frame.Position.Z += 1.0f;
+					});
 		const float alpha = static_cast<float>(pick(5)) / 4.0f;
 		built.Store.ResourceMutable<render::DrawList>()->SourcesReady = false;
 		const render::DrawList &full = built.Collect(alpha);
@@ -464,10 +508,8 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 		before = list.Instances;
 		beforeRevision = list.RowsRevision;
 	}
-	if (limbEach != 4)
-		CHECK(listed > 400);
-	else
-		CHECK(moved > 400);
+	CHECK(listed > 400);
+	CHECK(moved > 40);
 	const auto &work = *kept.Store.Resource<render::DrawList>();
 	CHECK(work.RowsMade < built.Store.Resource<render::DrawList>()->RowsMade / 2);
 }
