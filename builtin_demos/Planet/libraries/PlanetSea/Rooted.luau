@@ -101,11 +101,10 @@ end
 
 type Head = { East: number, North: number, Depth: number, Size: number, Form: number, Turn: number, Slot: Beds.Slot? }
 type Held = {
-	Row: number,
-	Column: number,
 	Stamp: number,
 	Slot: Beds.Slot?,
-	-- Of a far cell: its heads and its water.
+	-- Where it is, and of a far cell its heads and its water.
+	Cell: Grid.Cell,
 	Heads: { Head }?,
 	Floor: Where.Floor?,
 	-- Whether corals may stand on some of its heads.
@@ -240,6 +239,8 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 		end
 	end
 	local worths = table.create(#reef, 0)
+	-- One kind rules here and another there, as the first that settled has spread. Neighbours have the same rulers.
+	local rules, ruled = table.create(#reef, 0), -1
 	-- Writes one coral. `normal` and the place are the world's, `up` is straight up and `key` its own chance.
 	local function coral(points: buffer, index: number, at: Vector3, normal: Vector3, up: Vector3, depth: number, open: number, scale: number, key: number, luck: number, f: Where.Floor): number
 		-- Asking every kind how it likes a place takes as long as some questions to the ground.
@@ -247,10 +248,14 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 		local level = normal:Dot(up)
 		local place: Kinds.Place = { At = v3(0, -4 - depth * 0.25, 0), Normal = v3(0, level, 0), Open = open, Up = level, High = 1 }
 		local whole = 0
+		if f.Key // 7 ~= ruled then
+			ruled = f.Key // 7
+			for number in reef do
+				rules[number] = 0.12 + 1.6 * Hash(ruled, number, 60) ^ 2
+			end
+		end
 		for number, one in reef do
-			-- One kind rules here and another there, as the first that settled has spread.
-			local rules = Hash(f.Key // 7, number, 60)
-			local worth = one.Kind.Likes(place) * (0.12 + 1.6 * rules * rules)
+			local worth = one.Kind.Likes(place) * rules[number]
 			worths[number] = worth
 			whole += worth
 		end
@@ -738,8 +743,8 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 	end
 
 	local function lay(one: Layer, want: Want)
-		local held: Held = { Row = want.Row, Column = want.Column, Stamp = stamp }
 		local cell = one.Grid:At(want.Row, want.Column)
+		local held: Held = { Cell = cell, Stamp = stamp }
 		local floor, later = Where.At(asker, cell, one.Side)
 		spent += 6
 		if later then
@@ -796,7 +801,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 				continue
 			end
 			local close = false
-			local cell = far.Grid:At(held.Row, held.Column)
+			local cell = held.Cell
 			for _, spot in way.Spots do
 				local east, north = way.From(spot, cell.Latitude, cell.Longitude)
 				local off = math.sqrt(north * north + east * east)
@@ -942,7 +947,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 			else
 				-- High over the planet there is nothing to do.
 				spent = 0
-				task.wait(if some then 0 else 0.1)
+				task.wait(if not some then 0.1 elseif way.Speed > 5 then 0 else 0.05)
 			end
 		end
 	end

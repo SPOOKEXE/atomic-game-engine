@@ -49,20 +49,26 @@ local function Smooth(low: number, high: number, x: number): number
 end
 Where.Smooth = Smooth
 
+-- The cube of each `salt` that was asked last, and the chances at its corners: neighbours ask for the same one.
+local cubes: { { number } } = {}
+
 -- 0 to 1 and even on the whole, with hills as wide as `metres`. It has no seam round the ball.
 local function Noise(x: number, y: number, z: number, metres: number, salt: number): number
 	x, y, z = x / metres + 40000, y / metres + 40000, z / metres + 40000
 	local cx, cy, cz = math.floor(x), math.floor(y), math.floor(z)
 	local fx, fy, fz = x - cx, y - cy, z - cz
 	fx, fy, fz = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy), fz * fz * (3 - 2 * fz)
-	local a = Hash(cx, cy, cz + salt * 65537)
-	local b = Hash(cx + 1, cy, cz + salt * 65537)
-	local c = Hash(cx, cy + 1, cz + salt * 65537)
-	local d = Hash(cx + 1, cy + 1, cz + salt * 65537)
-	local e = Hash(cx, cy, cz + 1 + salt * 65537)
-	local f = Hash(cx + 1, cy, cz + 1 + salt * 65537)
-	local g = Hash(cx, cy + 1, cz + 1 + salt * 65537)
-	local h = Hash(cx + 1, cy + 1, cz + 1 + salt * 65537)
+	local cube = cubes[salt]
+	if cube == nil or cube[9] ~= cx or cube[10] ~= cy or cube[11] ~= cz or cube[12] ~= Grid.Sown() then
+		local deep = cz + salt * 65537
+		cube = {
+			Hash(cx, cy, deep), Hash(cx + 1, cy, deep), Hash(cx, cy + 1, deep), Hash(cx + 1, cy + 1, deep),
+			Hash(cx, cy, deep + 1), Hash(cx + 1, cy, deep + 1), Hash(cx, cy + 1, deep + 1), Hash(cx + 1, cy + 1, deep + 1),
+			cx, cy, cz, Grid.Sown(),
+		}
+		cubes[salt] = cube
+	end
+	local a, b, c, d, e, f, g, h = cube[1], cube[2], cube[3], cube[4], cube[5], cube[6], cube[7], cube[8]
 	local low = (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy
 	local high = (e + (f - e) * fx) + ((g + (h - g) * fx) - (e + (f - e) * fx)) * fy
 	return low + (high - low) * fz

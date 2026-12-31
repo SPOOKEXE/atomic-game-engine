@@ -42,8 +42,8 @@ function PlanetSea.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, o
 	local rooted = Rooted.new(ground, planet, camera, way, folder)
 	local water = Water.new(planet, camera)
 	local shoals = Shoals.new(ground, planet, way, folder, set.Invented or 0.5, set.Strangeness or 0.1, rooted.Ready)
-	-- Metres to the ground, which are asked now and then alone from high up.
-	local above, age = 0, 0
+	-- Metres to the ground, how old that answer is, and how high the eye was then. An eye that hardly moves asks now and then.
+	local above, age, asked = 0, math.huge, 0
 	return {
 		Step = function(delta: number)
 			debug.profilebegin("PlanetSea")
@@ -53,12 +53,15 @@ function PlanetSea.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, o
 			age += delta
 			if over >= 9000 then
 				above = over
-			elseif above < 3000 or age > 0.2 then
-				above, age = ground:GetDistance(eye) or math.huge, 0
+			elseif age > (if above < 3000 then 0.1 else 0.2) or above < 3000 and math.max(way.Speed * age, math.abs(over - asked)) > 1 then
+				above, age, asked = ground:GetDistance(eye) or math.huge, 0, over
 			end
 			local up = workspace:GetUpAt(eye)
 			-- Lakes and rivers lie high.
 			local jumped = way.Step(delta, math.deg(math.asin(math.clamp(up.Y, -1, 1))), math.deg(math.atan2(up.X, up.Z)), over, math.min(over, above))
+			if jumped then
+				age = math.huge
+			end
 			Beds.Grow()
 			rooted.Step(jumped)
 			shoals.Step(eye, delta, water.Depth, jumped)

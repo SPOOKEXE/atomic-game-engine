@@ -87,6 +87,11 @@ function Grid.Sow(planet: number)
 	seed = planet * 2654435 % 4294967296
 end
 
+-- What was sown last, for those that keep a `Hash`.
+function Grid.Sown(): number
+	return seed
+end
+
 -- 0 to 1 from whole numbers and the planet's `Seed` alone, the same on every machine.
 function Grid.Hash(key: number, index: number, salt: number): number
 	local high, low = key // WIDE, key % WIDE

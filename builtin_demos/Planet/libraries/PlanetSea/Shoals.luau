@@ -207,6 +207,7 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 	local look: Material? = nil
 	local wanted, haste, alive = false, false, true
 	local stamp, schools, count = 0, 0, 0
+	local eye = Vector3.zero
 	-- Metres that fish are seen from here, and where that is going.
 	local reach, goal = REACH, REACH
 	-- Cells and schools that are missing, the nearest last, and where the eye was when they were looked for.
@@ -226,6 +227,8 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 		end
 	end
 
+	-- Those that may live about here: their meshes are made before anybody needs them.
+	local likely: { [Kind]: boolean } = {}
 	local worths: { number } = {}
 	local function choose(list: { Kind }, at: Place, luck: number): (Kind?, number)
 		local whole = 0
@@ -237,6 +240,9 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 			worths[index] = worth
 			whole += worth
 		end
+		for index, kind in list do
+			likely[kind] = likely[kind] or worths[index] > 0.02 * whole
+		end
 		local pick = luck * math.max(whole, 1)
 		for index, kind in list do
 			pick -= worths[index]
@@ -245,6 +251,23 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 			end
 		end
 		return nil, 0
+	end
+
+	-- Finds out who may live in the sea below an eye that is still far from any water.
+	local guessed = math.huge
+	local function guess(at: Vector3)
+		local climate = planet:GetClimateAt(at)
+		if climate == nil or math.abs(climate.Temperature - guessed) < 2 then
+			return
+		end
+		guessed = climate.Temperature
+		local warmth = Smooth(17, 22, guessed)
+		for _, depth in { 5, 12, 22 } do
+			choose(SALT, {
+				Floor = { Rock = climate.Rock } :: any, Depth = depth, Reef = warmth, Kelp = Smooth(18, 14.5, guessed),
+				Grass = Smooth(15, 8, depth), Warm = guessed, Slow = 1,
+			}, 0)
+		end
 	end
 
 	-- Who lives in a cell. False if the planet can not tell yet.
@@ -449,11 +472,14 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 			end
 			if not busy then
 				haste = false
-				each = 1
+				each = 4
 				if idle() then
+					if not near then
+						guess(eye)
+					end
 					for _, list in waters do
-						for number in list do
-							if not busy and beds[list].Templates[number] == nil then
+						for number, kind in list do
+							if not busy and likely[kind] and beds[list].Templates[number] == nil then
 								busy = true
 								dress(list, number)
 							end
@@ -461,7 +487,7 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 					end
 				end
 			end
-			task.wait()
+			task.wait(if busy or way.Speed > 5 then 0 else 0.05)
 		end
 	end)
 
@@ -469,6 +495,7 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 	return {
 		Step = function(at: Vector3, delta: number, depth: number, jumped: boolean)
 			haste = haste or jumped
+			eye = at
 			-- From above, fish are seen in shallow water alone, and from near by.
 			local spot = way.Spots[1]
 			wanted = depth > 0 or spot.Low < REACH
@@ -478,7 +505,7 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 				goal = if cell.Floor.Salt then REACH else FRESH_REACH
 			end
 			reach = if jumped then goal else reach + math.clamp(goal - reach, -8 * delta, 8 * delta)
-			if look ~= nil and (at ~= toldAt or reach ~= toldReach) then
+			if look ~= nil and ((at - toldAt).Magnitude > 0.12 or reach ~= toldReach) then
 				toldAt, toldReach = at, reach
 				look:SetMaterialParameter("eye", Rect.new(at.X, at.Y, at.Z, reach))
 			end
