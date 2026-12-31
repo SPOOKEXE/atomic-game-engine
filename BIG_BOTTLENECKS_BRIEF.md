@@ -64,19 +64,15 @@ Measured on a replay of the 100,000 blocks and on servers, old and new build in 
 
 ## E. The store, and rows on their way to the card
 
-- [_] **E1** Opening a tick, which clears the marks of what changed: 8.5 ms a tick on one thread in ClothBench, 4.5 in StressPhysics. The largest cost in one place.
-  - CPU: `tick prepare` 8.54 (clothbench)
-- [_] **E2** Walks at the start of each tick over rows that did not change.
-  - CPU: `physics.editable-mesh` 0.59 (stressphysics), `scene.gravity` 0.53 (stressphysics), `capture-previous` 0.28 (stressphysics), `watch scene rows` 0.27 (stressmirrors)
-- [_] **E3** Gathering the instances, with spikes when the list is made anew (SurvivalIsles 3.4 ms).
-  - CPU: `collect-instances` 6.87 (stressphysics), `world view collect` 3.45 (stressphysics), `interpolate` 2.92 (stressphysics), `publish draw list` 2.77 (survivalisles), `source changes` 2.02 (stressphysics), `update draw frames` 0.68 (stressphysics), `update draw frames.loose query/join` 0.67 (stressphysics), `instance groups` 0.27 (survivalisles)
-- [_] **E4** Packing them for a view.
-  - CPU: `pack instances` 6.04 (stressphysics), `resolve resident instances` 4.89 (stressphysics), `resident.scene` 4.79 (stressphysics), `resident.scene.parallel probe` 2.60 (stressphysics), `resident.scene.parallel finish` 2.05 (stressphysics), `entity nodes` 1.65 (stressphysics), `order scene` 1.56 (stressphysics), `ensure instance capacity` 1.25 (stressphysics), `resident.scene.rebuild serial` 0.90 (stressmirrors), `group looks` 0.84 (stressphysics), `resident.scene.serial probe` 0.72 (stressmirrors), `choose part impostors` 0.69 (stressphysics), `classify/filter mesh rows`, `partition surfaces`, `hide by distance`, `resident.scene.serial finish`
-- [_] **E5** Recording and sending them.
-  - GPU: `mesh-residency` 0.38 (clothbench), `group-cull` 0.06 (concert), `delta-upload` 0.03 (wildforest)
-  - CPU: `gbuffer` 2.38 (stressphysics), `draw slots` 2.34 (stressphysics), `mesh-residency` 0.94 (stressphysics), `record world residency` 0.93 (stressphysics), `graph.cull-bound` 0.82 (stressphysics), `cull-bound.kept boxes` 0.79 (stressphysics), `texture demand` 0.77 (stressphysics), `stage resident instances` 0.45 (stressphysics)
-- [x] `presentation signature` no longer walks every row: 0.28 to 0.01 ms in StreamedTown (dbd8c3d50). StressPhysics had 1.24 and is not measured again.
-- [x] Odd and mirrored rows no longer force the culling to one thread, seen in IceThrone (d17a5887c).
+StressPhysics if not said otherwise, 100,000 blocks. Optimised, and unoptimised in brackets. Two or three rounds in turns on a busy machine.
+
+- [x] **E1** `tick prepare` was mostly the update profiler, which `--profile-seconds` turns on: 9.2 to 0.55 ms in ClothBench. Without it each written entity was looked up once for each reader and now once for all: 1.49 to 0.20 ms, one round (67ed2f7dc).
+- [x] **E2** Gravity ran on one thread, 0.70 to 0.19 ms (67ad19e40). The draw list was compared again in each frame, `source changes` 2.9 to 0.01 (d0ae5604b).
+- [x] **E3, E4, E5** All 100,000 rows were gone through again although they had only moved (d0ae5604b, 9a618fb76). All render views 24 to 9.2 ms (62.8 to 14.0): `draw slots` 4.5 to 0.68 (36.8 to 5.6), `resident.scene` 5.3 to 2.3 (7.0 to 1.9), `order scene` 3.0 to 0.002, `entity nodes` 2.5 to 1.2, `ensure instance capacity` 0.51 to 0.18.
+- [x] **E6** `publish draw list` looked up for each instance what its parent hands down: 2.63 to 1.34 ms a rebuild in SurvivalIsles (41400f7a4).
+- [_] **E7** `world view collect` copies each row in each frame, 1.7 to 2.9 ms. Writing only frames and the rows that changed may save 2 (guess).
+- [_] **E8** `presentation signature` 0.9 ms hashes all rows. The cheap way breaks its rule that it depends on the rows alone.
+- [_] **E9** No lever tried yet: `record world residency` 1.0, `cull-bound` 0.9, unoptimised.
 
 ## F. Cloth, soft bodies and strands
 
@@ -129,7 +125,7 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [x] **J1** Bodies: see D7 to D9. `physics.publish-velocity` 6.7 to 1.7 and `physics.statics-edit` 10.7 to 9.1. A lookup for each body went from `physics.continuous` and `physics.solve-bodies-fallback`, without a proved gain (d84dce6ef). `physics.index-dynamic`, `physics.solve-order`, `physics.statics-list` and the helpers of the solver are thin accessors.
 - [x] **J2** Cloth, in million instructions a frame of ClothBench, unoptimised and optimised: pieces of a moved mesh are bounded only when a view reads them, 124 to 35 and 22 to 6.5 (b6a4ba7ee). The search for the nearest face keeps its distances, 565 to 443 and 25 to 22 (3b2f524f5). Particles out of reach of a shape are left out early, 57 to 11 and 4.6 to 1.4 (c89b4c2f8). Strands move their mesh and do not replace it in each tick, 26 to 6.5 unoptimised (d8da47856). The whole optimised client takes about 7 % fewer. The solvers are thin accessors, and `sun caster shape` in Tuft runs only while it loads.
 - [x] **J3** Mirrors, before and after C1, with all that is below each bar: `capture surfaces` 46 to 17, `compose capture opaque panes` 12.5 to 5.7, `gather surface slots` 3.8 to 1.7, `world camera scene` 5.5 to 4.1. `aim surface cameras` 4.6, `plan surface captures` 4.4 and `gather surface panes` 2.0 are matrix work and thin accessors, no lever found (stressmirrors).
-- [_] **J4** Rows on their way to the card: `draw slots` 71 / 5.7, `order scene` 9.6 / 2.8, `resident.scene.parallel finish` 4.8 / 2.3, `ensure instance capacity` 3.1 / 0.45 (stressphysics)
+- [x] **J4** Rows on their way to the card: see E3 to E5. Finding a column by its number and not by a search takes 1.2 % off the unoptimised server (da6f30c74).
 - [x] **J5** Particles, unoptimised and after G1 to G3: `emitters.claim` 2.25 to 1.16, `particles.stage` 2.73 to 1.83, `particles.draw plan` 0.87 to 0.18 a call. Emitters on one part asked it the same things, curves were read again for emitters that had only moved, and the plan tested every emitter alone (a4fb8edd1, 6582c657b). The whole client takes 158 million instructions a frame and not 205 (stressparticles).
 - [x] **J6** Script calls. The column of a component was found by a search in each call: `IsA` 25 % fewer cycles and 8 % in the optimised build, `BulkMoveTo` 22 % and none (afd63c27f). Arguments of a vector made a value with room for two whole sequences: `SetVertexPosition` 11 % fewer instructions (722d92c09). `scene.StepCellSimulation` 21 times fewer for players without a character (4904c01bb). What is left in these calls is thin accessors. The numbers of SurvivalIsles compared loading with play.
 - [_] **J10** `GetPlantsNear` 6.2 / 0.48 (wildforest) is the search for the plants itself. With `Standing` it was not measured, nor was `vegetation.sites-generated` 1.3 / 0.08.
@@ -137,7 +133,7 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [x] **J8** SurvivalIsles is still loading after 35 s in this build, for it does the same work as the optimised one at about a fifth of the speed. Two things were done again and again: each mesh that arrived had the physics gather all 5,500 still colliders (155 gathers a load, now 1; 2.6 s less, 0.19 s optimised; bb443d764), and the description of the ground was made for every question (`FindGround` 9.2 to 6.5 s, 1.75 to 1.2 s optimised; fcf4e1b37). The load as a whole is not measurably faster: most of it is placing plants, meshing the terrain and baking shores.
 - [_] **J11** The shores of SurvivalIsles are baked twice in a load (`water.shores.bake`). The cause was not looked for: water is the work of another session.
 - [_] **J12** `PlantsNear` in the vegetation module walks the tables of layers in each call. Another session has that module.
-- [_] **J9** Skins: `build skin palettes` 2.1 / 0.2, `scene resolve bones` 0.39 / 0.10 (concert)
+- [x] **J9** Skins: `build skin palettes` about 30 % fewer instructions, the optimised time is within the noise (3e72a01ea, concert). `scene resolve bones` is thin accessors.
 
 ## K. What a property wakes when it is written
 
