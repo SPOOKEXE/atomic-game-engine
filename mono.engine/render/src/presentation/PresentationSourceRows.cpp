@@ -119,6 +119,7 @@ namespace engine::render {
 		if (few) {
 			ENGINE_PROFILE_CAT("update draw frames.moving", core::ProfileCategory::Simulation);
 			const size_t looked = drawList.MovingSources;
+			const uint32_t listed = written.Count;
 			size_t went = 0;
 			for (size_t place = 0; place < capacity; place++) {
 				if (drawList.SourceMoves[place] == 0) continue;
@@ -143,62 +144,81 @@ namespace engine::render {
 				}
 			}
 			changed |= went > 0;
+			if (listed <= WrittenRows::MOST && written.Count > WrittenRows::MOST) {
+				written.Count = listed;
+				written.Moved = true;
+			}
 			drawList.HasInterpolation = drawList.MovingSources != 0;
 			drawList.RowsPlaced += looked;
 			ENGINE_DELTA_ROWS("render.draws.place", looked, went);
 			return true;
 		}
 
-		written.Lose();
+		written.Moved = true;
 		drawList.SourceMoves.assign(capacity, 0);
 		std::atomic_size_t movingSources = 0;
 		std::atomic_bool sourceOrderChanged = false;
 		std::atomic_bool placed = false;
 		scene::DrawInstance *const out = drawList.Instances.data();
-		const auto write = [out, capacity, alpha, &drawList, &movingSources, &sourceOrderChanged, &placed](
-							   size_t base,
-							   size_t first,
-							   size_t rows,
-							   const ecs::Entity *entities,
-							   const Transform *transforms,
-							   const PreviousTransform *previous
-						   ) {
-			const size_t at = base + first;
-			if (at >= capacity) return;
-			rows = std::min(rows, capacity - at);
-			const uint64_t *const order = drawList.DrawableSourceOrder.data() + at;
-			const uint32_t *const shown =
-				drawList.SourceRows.empty() ? nullptr : drawList.SourceRows.data() + at;
-			uint8_t *const moves = drawList.SourceMoves.data() + at;
-			size_t foundMoving = 0;
-			bool foundPlaced = false;
-			for (size_t row = 0; row < rows; row++) {
-				if (order[row] != entities[row].Id) {
-					sourceOrderChanged.store(true, std::memory_order_relaxed);
-					return;
-				}
-				const size_t slot = shown == nullptr ? at + row : shown[row];
-				if (slot == DrawList::NO_ROW) continue;
-				// The rows are public, and a frame must never land on another part.
-				if (out[slot].Source != entities[row].Id) {
-					sourceOrderChanged.store(true, std::memory_order_relaxed);
-					return;
-				}
-				core::CFrame &frame = out[slot].Frame;
-				const core::CFrame &target = transforms[row].Frame;
-				if (SamePresentedFrame(previous[row].Frame, target)) {
-					if (SamePresentedFrame(frame, target)) continue;
-					frame = target;
-				} else {
-					moves[row] = 1;
-					foundMoving++;
-					frame = previous[row].Frame.NLerp(target, alpha);
-				}
-				foundPlaced = true;
-			}
-			if (foundMoving != 0) movingSources.fetch_add(foundMoving, std::memory_order_relaxed);
-			if (foundPlaced) placed.store(true, std::memory_order_relaxed);
+		// A source that woke or slept stands in another table of the world, and all behind it
+		// one place further on. The list keeps its order, and such a source is looked up.
+		const auto placeOf = [&drawList](uint64_t source, size_t guess) -> size_t {
+			const std::vector<uint64_t> &order = drawList.DrawableSourceOrder;
+			if (guess < order.size() && order[guess] == source) return guess;
+			const std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
+			const auto found = std::lower_bound(ids.begin(), ids.end(), source);
+			if (!drawList.DrawableSourcesReady || found == ids.end() || *found != source) return order.size();
+			return drawList.DrawableSourcePositions[static_cast<size_t>(found - ids.begin())];
 		};
+		const auto write =
+			[out, capacity, alpha, &drawList, &movingSources, &sourceOrderChanged, &placed, &placeOf](
+				size_t base,
+				size_t first,
+				size_t rows,
+				const ecs::Entity *entities,
+				const Transform *transforms,
+				const PreviousTransform *previous
+			) {
+				const size_t at = base + first;
+				if (at >= capacity) return;
+				rows = std::min(rows, capacity - at);
+				const uint64_t *const order = drawList.DrawableSourceOrder.data();
+				const uint32_t *const shown =
+					drawList.SourceRows.empty() ? nullptr : drawList.SourceRows.data();
+				uint8_t *const moves = drawList.SourceMoves.data();
+				size_t place = at;
+				size_t foundMoving = 0;
+				bool foundPlaced = false;
+				for (size_t row = 0; row < rows; row++, place++) {
+					if (place >= capacity || order[place] != entities[row].Id) {
+						place = placeOf(entities[row].Id, at + row);
+						if (place >= capacity) {
+							sourceOrderChanged.store(true, std::memory_order_relaxed);
+							return;
+						}
+					}
+					const size_t slot = shown == nullptr ? place : shown[place];
+					if (slot == DrawList::NO_ROW) continue;
+					// The rows are public, and a frame must never land on another part.
+					if (out[slot].Source != entities[row].Id) {
+						sourceOrderChanged.store(true, std::memory_order_relaxed);
+						return;
+					}
+					core::CFrame &frame = out[slot].Frame;
+					const core::CFrame &target = transforms[row].Frame;
+					if (SamePresentedFrame(previous[row].Frame, target)) {
+						if (SamePresentedFrame(frame, target)) continue;
+						frame = target;
+					} else {
+						moves[place] = 1;
+						foundMoving++;
+						frame = previous[row].Frame.NLerp(target, alpha);
+					}
+					foundPlaced = true;
+				}
+				if (foundMoving != 0) movingSources.fetch_add(foundMoving, std::memory_order_relaxed);
+				if (foundPlaced) placed.store(true, std::memory_order_relaxed);
+			};
 
 		size_t loose = 0;
 		{

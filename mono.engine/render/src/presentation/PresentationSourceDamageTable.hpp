@@ -11,6 +11,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
+#include <algorithm>
 #include <tuple>
 
 namespace engine::render {
@@ -79,12 +80,10 @@ namespace engine::render {
 						// changed set contains only irrelevant rows.
 						changed = store.ComponentClearedChangeVersion<Component>() > seen.Writes;
 						seen.Writes = writes;
-						if (!changed) {
-							// Read-only: a mutable visit would mark the column escaped every frame.
-							store.EachChanged<const Component>([&](Entity entity, const Component &) {
-								changed |= relevant(entity);
-							});
-						}
+						// One that is drawn is enough. A row that lost the component since
+						// changed its membership, which is answered above.
+						changed =
+							changed || std::ranges::any_of(store.ChangedEntitiesOf<Component>(), relevant);
 					} else {
 						changed = writes != seen.Writes;
 						seen.Writes = writes;

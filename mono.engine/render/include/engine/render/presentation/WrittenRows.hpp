@@ -28,6 +28,9 @@ namespace engine::render {
 		// The revision it has with these rows written.
 		uint64_t To = 0;
 		uint32_t Count = 0;
+		// Whether any row may also stand somewhere else, though nothing else about it is
+		// new. A place in which many things move says no more than that.
+		bool Moved = false;
 		// In no order, and one may be there twice.
 		std::array<uint32_t, MOST> Rows;
 
@@ -43,6 +46,12 @@ namespace engine::render {
 
 		// Whether the rows of `revision` are those of `From` but for the listed ones.
 		bool Tells(uint64_t revision) const {
+			return !Moved && TellsLooks(revision);
+		}
+
+		// The same for all of a row but its `Frame`, which any row may have another of when
+		// `Moved` says so.
+		bool TellsLooks(uint64_t revision) const {
 			return From != 0 && revision != 0 && To == revision && Count <= MOST;
 		}
 

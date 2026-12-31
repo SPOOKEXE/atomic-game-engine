@@ -2,6 +2,7 @@
 // row is the one a collection from nothing builds.
 
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
@@ -232,6 +233,76 @@ TEST_CASE("one part that moves has no other placed", "[render][presentation][dra
 	CHECK(std::ranges::count(list.Instances, world.Parts[70].Id, &scene::DrawInstance::Source) == 0);
 }
 
+TEST_CASE(
+	"bodies that wake and sleep among many have no list made again", "[render][presentation][draw-list]"
+) {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	constexpr size_t PARTS = 3000;
+	World world("draw-list-tables", PARTS, 5);
+	World built("draw-list-tables-built", PARTS, 5);
+	world.Write<scene::Visual>(11, [](scene::Visual &visual) { visual.Transparency = 1.0f; });
+	built.Write<scene::Visual>(11, [](scene::Visual &visual) { visual.Transparency = 1.0f; });
+	render::DrawList &list = world.Collect(1.0f);
+	std::mt19937 random(20261231);
+	for (int step = 1; step <= 40; step++) {
+		// Each of them leaves the table it stood in and closes its gap with another row.
+		for (int turned = 0; turned < 9; turned++) {
+			const size_t part = random() % PARTS;
+			for (World *each : {&world, &built}) {
+				if (each->Store.Get<scene::Motion>(each->Parts[part]) == nullptr)
+					each->Store.Set(each->Parts[part], scene::Motion{});
+				else
+					each->Store.Remove<scene::Motion>(each->Parts[part]);
+			}
+		}
+		for (World *each : {&world, &built}) {
+			scene::CapturePreviousTransforms(each->Store);
+			for (size_t part = 0; part < PARTS; part += 2)
+				each->Write<scene::Transform>(part, [&](scene::Transform &at) {
+					at.Frame.Position.X = float(step) + float(part);
+				});
+		}
+		const uint64_t made = list.RowsMade;
+		world.Collect(0.5f);
+		CHECK(list.RowsMade == made);
+		CHECK(list.HasInterpolation);
+		CHECK(list.Written.TellsLooks(list.RowsRevision));
+		CHECK(list.Written.Moved);
+		built.Store.SetResource(render::DrawList{});
+		CheckSame(list, built.Collect(0.5f));
+		world.Store.ClearChanges();
+		built.Store.ClearChanges();
+	}
+}
+
+TEST_CASE("many rows take what their ancestors say of distance", "[render][presentation][draw-list]") {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	parallel::Jobs::Start(4);
+	constexpr size_t PARTS = 3000;
+	World world("draw-list-ancestors", PARTS, PARTS + 1);
+	// Every third part stands under another one, and a few say something themselves.
+	for (size_t part = 1; part < PARTS; part += 3)
+		if (part % 100 != 2)
+			REQUIRE(world.Store.SetParent(world.Parts[part], world.Parts[part / 100 * 100 + 2]));
+	world.Store.Set(world.Workspace, scene::LODHider{500.0f});
+	for (size_t part = 2; part < PARTS; part += 200)
+		world.Store.Set(world.Parts[part], scene::LODHider{float(part)});
+	const render::DrawList &list = world.Collect(1.0f);
+	parallel::Jobs::Stop();
+	REQUIRE(list.Instances.size() == PARTS);
+	size_t own = 0;
+	for (const scene::DrawInstance &row : list.Instances) {
+		float expected = 0.0f;
+		for (ecs::Entity at(row.Source); expected == 0.0f; at = world.Store.ParentOf(at))
+			if (const auto *hider = world.Store.Get<scene::LODHider>(at)) expected = hider->Distance;
+		REQUIRE(row.LodHideDistance == expected);
+		own += expected != 500.0f ? 1 : 0;
+	}
+	CHECK(own > 400);
+}
+
 TEST_CASE("a list kept row by row is the one built from nothing", "[render][presentation][draw-list]") {
 	scene::RegisterSceneClasses();
 	render::RegisterPresentationComponents();
@@ -242,7 +313,7 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 	std::mt19937 random(20261227);
 	std::vector<scene::DrawInstance> before;
 	uint64_t beforeRevision = 0;
-	size_t listed = 0;
+	size_t listed = 0, moved = 0;
 	const auto pick = [&random](size_t below) { return static_cast<size_t>(random() % below); };
 
 	for (int step = 0; step < 2000; step++) {
@@ -326,7 +397,15 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 		CheckSame(list, full);
 
 		// What says which rows were written has left none out.
-		if (list.RowsRevision != beforeRevision && list.Written.Tells(list.RowsRevision)) {
+		if (list.RowsRevision != beforeRevision && list.Written.TellsLooks(list.RowsRevision)) {
+			if (list.Written.Moved) {
+				REQUIRE_FALSE(list.Written.Tells(list.RowsRevision));
+				REQUIRE(before.size() == list.Instances.size());
+				for (size_t row = 0; row < before.size(); row++)
+					before[row].Frame = list.Instances[row].Frame;
+				moved++;
+			} else
+				listed++;
 			REQUIRE(list.Written.From == beforeRevision);
 			REQUIRE(before.size() == list.Instances.size());
 			for (const uint32_t row : list.Written.Listed())
@@ -336,12 +415,14 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 					before.data(), list.Instances.data(), before.size() * sizeof(scene::DrawInstance)
 				) == 0
 			);
-			listed++;
 		}
 		before = list.Instances;
 		beforeRevision = list.RowsRevision;
 	}
-	if (limbEach != 4) CHECK(listed > 400);
+	if (limbEach != 4)
+		CHECK(listed > 400);
+	else
+		CHECK(moved > 400);
 	const auto &work = *kept.Store.Resource<render::DrawList>();
 	CHECK(work.RowsMade < built.Store.Resource<render::DrawList>()->RowsMade / 2);
 }
