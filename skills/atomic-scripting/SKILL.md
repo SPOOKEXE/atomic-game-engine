@@ -51,7 +51,7 @@ container and it starts, move it out and it stops with its connections.
 |---|---|---|
 | The tree | `game` (a `DataModel`), `workspace`, `game:GetService`, `Instance` | `Service` is the base class of services. |
 | Group instances | `Folder`, `Configuration` | No members of their own. |
-| A value in the tree | `StringValue`, `BoolValue`, `IntValue`, `NumberValue`, `CFrameValue`, `Color3Value`, `Vector3Value`, `RayValue`, `ObjectValue` | All are `ValueBase` with `Value`. `Changed` passes the property name, not the value. |
+| A value in the tree | `StringValue`, `BoolValue`, `IntValue`, `NumberValue`, `CFrameValue`, `Color3Value`, `Vector3Value`, `RayValue`, `ObjectValue` | All are `ValueBase` with `Value`. `Changed` passes the property name, not the value, and only when the value moved. |
 | Data on any instance | `SetAttribute`, `GetAttribute`, `GetAttributeChangedSignal` | Boolean, number, string, `Vector2/3`, `CFrame`, `Color3`, `UDim/2`, `Rect`, ranges, sequences, `EnumItem`. No instances or tables. `nil` removes. |
 | Label and find things | `AddTag`, `HasTag`, `CollectionService:GetTagged` | Added and removed signals fire on entering or leaving the tree. Lists are in a stable order. |
 | Signals between scripts | `BindableEvent` (`Fire`, `Event`), `BindableFunction` (`Invoke`, `OnInvoke`) | Same runtime side only. Across the network see `atomic-multiplayer`. |

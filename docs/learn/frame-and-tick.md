@@ -70,6 +70,10 @@ One script beat runs in this order:
 3. Remote events, socket events and HTTP answers, then due and deferred tasks.
 4. `Heartbeat`.
 
+`.Changed` names the properties whose value moved. A write of the value that a property already
+has fires nothing. A write of `Position` also names `CFrame`, which shows the same value. It names
+`Orientation` only if the rotation moved.
+
 ```luau
 local RunService = game:GetService("RunService")
 

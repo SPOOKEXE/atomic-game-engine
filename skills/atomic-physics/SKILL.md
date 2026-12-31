@@ -87,6 +87,8 @@ At most 4096 joints and welds are solved; past that the newest sit out and `Acti
 - A new part is found by queries only after the next physics step. Query from `Heartbeat`.
 - A world steps at its tick rate (60 by default) unless its settings give physics its own
   rate. At most 8 steps run per tick; more are dropped.
+- Writing the value a property has does nothing: `Anchored = false` on a loose part keeps its speed.
+- A new `Friction`, `Density` or `Material` of a part wakes the bodies asleep on it.
 - A crowded 64 m region moves only 4096 bodies per tick, in turns. Sleeping bodies cost no step.
 - Physics belongs to the server. A client steps only what `SetNetworkOwner` gave its player.
 - A `ViewportFrame` with `PhysicsEnabled` is its own world. No joint crosses worlds.
