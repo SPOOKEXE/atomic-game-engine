@@ -834,7 +834,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 				end
 				if head.Slot == nil then
 					if least < REEF + 8 then
-						table.insert(bare, { Held = held, Head = head, Number = number, Far = away })
+						table.insert(bare, { Held = held, Head = head, Number = number, Far = away :: number })
 					end
 				elseif least > REEF + 16 then
 					(garden.Bed :: Beds.Bed):Take(head.Slot)
