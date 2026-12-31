@@ -203,7 +203,15 @@ BETTER LIGHT ([what the videos about Nanite, Lumen and path tracing show, and wh
 - [_] Rays: a thousand things that arrive at once cost no long frame, a guide to where light comes from, one shared filter ([plan](docs/system-plans/path-light.md), R0 to R2).
 
 BETTER_FEELS:
-- [_] better shadows in foliage, look at reference videos how much smoother and sharper shadows are, want native
+- [_] better shadows in foliage, look at reference videos how much smoother and sharper shadows are, want native ([extreme foliage](docs/system-plans/extreme_foliage_trees.md), S3)
+
+EXTREME FOLIAGE AND PACKED MATERIALS ([foliage plan](docs/system-plans/extreme_foliage_trees.md), [packed PBR plan](docs/system-plans/extreme_packed_pbr.md)). Judged by turns against today in `WildForest`:
+- [_] Leaves as 16 byte rows on shared sheets, each bent by one curve, with no stored corners and no work for the processor.
+- [_] Curve trees on the card: stem, limb, branch, leaf, with wind, shelter, weight and stiffness. One side of a bush takes the wind while the other holds.
+- [_] Trees built from a small pool of shared limbs, a level of detail for each branch: 2 MB a species where an oak holds 24.6.
+- [_] Leaf pictures with colour, normal, roughness and height, sun through them, wetness as a mix, sharp leaf shadows, no dark blobs under plants.
+- [_] The same for bushes, flowers with many stems, ferns, palms, grass, coral and sea plants. Then motion in one drawing and three rounds of optimisation.
+- [_] Packed PBR: small stored maps that shaders build up again, measured against block textures of equal size, and used by leaves first.
 
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
@@ -271,7 +279,7 @@ PROCEDURAL WORLDS ([shared rules](docs/system-plans/video-features.md)):
 - [_] Layered generation: a kernel for layers that depend on each other, with a map of its running steps in Studio ([plan](docs/system-plans/layered-generation.md)).
 - [_] Layered generation: endless land with wear, rivers and deposit, places and paths over chunk edges, script layers, flight at 300 km/h, live sliders.
 - [_] Plant graph: today's species as graphs with equal plants, steps for shape and dress, a Studio canvas, script steps ([plan](docs/system-plans/plant-graph.md)).
-- [_] Plant graph: branches grown once and drawn many times, cards baked in the engine, forests that age with 527,000 trees round a viewer, trees that fall.
+- [_] Plant graph: shared branches filled from the graph (drawn since [extreme foliage](docs/system-plans/extreme_foliage_trees.md)), cards baked in the engine, forests that age with 527,000 trees round a viewer, trees that fall.
 - [_] Shallow braided water over gravel with wet ground, first from scripts, then from the flow of layered generation ([water plan](docs/system-plans/water-look.md), W7).
 
 BETTER LIGHT ([shared page](docs/system-plans/light-features.md)):
