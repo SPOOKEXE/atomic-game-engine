@@ -263,7 +263,9 @@ namespace client {
 
 		Ui->Begin(frameSeconds);
 		ImGui::SetNextWindowPos(ImVec2(16, 16), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSize(ImVec2(520, 440), ImGuiCond_FirstUseEver);
+		// Wide enough for the names of all tabs, where the window of the game is.
+		const float width = std::clamp(ImGui::GetIO().DisplaySize.x - 32.0f, 320.0f, 900.0f);
+		ImGui::SetNextWindowSize(ImVec2(width, 440), ImGuiCond_FirstUseEver);
 		bool keep = true;
 		static const std::string title =
 			std::format("Debug ({})", GetActionBinding(Action::ToggleDebugPanel));

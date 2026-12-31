@@ -13,7 +13,7 @@ namespace engine::core {
 	uint64_t MemoryReading::CountedBytes() const {
 		uint64_t bytes = TotalBytes();
 		for (const MemoryNode &node : Nodes)
-			if (!node.Counted) bytes -= std::min(bytes, node.Bytes);
+			if (node.Depth == 1 && !node.Counted) bytes -= std::min(bytes, node.Bytes);
 		return bytes;
 	}
 
@@ -24,7 +24,11 @@ namespace engine::core {
 	}
 
 	MemoryReading BuildMemoryReading(
-		std::string_view whole, uint64_t total, std::span<const MemoryRow> rows, bool precise
+		std::string_view whole,
+		uint64_t total,
+		std::span<const MemoryRow> rows,
+		bool precise,
+		std::span<const MemoryRow> rest
 	) {
 		// In the order they were first named. Parents come first here as well.
 		std::vector<MemoryNode> made(1);
@@ -80,15 +84,30 @@ namespace engine::core {
 			made[node.Parent].Count += node.Count;
 		}
 		if (total > made.front().Bytes) {
-			const uint64_t rest = total - made.front().Bytes;
+			const uint64_t uncounted = total - made.front().Bytes;
+			const auto bar = static_cast<uint32_t>(made.size());
 			made.push_back(
 				{.Name = std::string(UNCOUNTED_MEMORY),
 				 .Parent = 0,
 				 .Depth = 1,
-				 .Bytes = rest,
-				 .SelfBytes = rest,
+				 .Bytes = uncounted,
+				 .SelfBytes = uncounted,
 				 .Counted = false}
 			);
+			for (const MemoryRow &row : rest) {
+				if (!precise) break;
+				// Read at another moment than the total, so they can be a little more than it.
+				const uint64_t bytes = std::min(row.Bytes, made[bar].SelfBytes);
+				made[bar].SelfBytes -= bytes;
+				made.push_back(
+					{.Name = row.Name,
+					 .Parent = bar,
+					 .Depth = 2,
+					 .Bytes = bytes,
+					 .SelfBytes = bytes,
+					 .Counted = false}
+				);
+			}
 			made.front().Bytes = total;
 		}
 

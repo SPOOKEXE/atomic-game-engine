@@ -328,6 +328,22 @@ namespace engine::parallel {
 #endif
 	}
 
+	ResidentKinds ReadResidentKinds() {
+		ResidentKinds kinds;
+#if defined(__linux__)
+		std::FILE *file = std::fopen("/proc/self/status", "r");
+		if (file == nullptr) return kinds;
+		char line[256];
+		unsigned long long kibibytes = 0;
+		while (std::fgets(line, sizeof(line), file) != nullptr) {
+			if (std::sscanf(line, "RssFile: %llu", &kibibytes) == 1) kinds.FileBytes = kibibytes * 1024u;
+			if (std::sscanf(line, "RssShmem: %llu", &kibibytes) == 1) kinds.SharedBytes = kibibytes * 1024u;
+		}
+		std::fclose(file);
+#endif
+		return kinds;
+	}
+
 	void ReturnFreeMemory() {
 #if defined(__GLIBC__)
 		(void)malloc_trim(0);

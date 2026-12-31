@@ -383,6 +383,14 @@ TEST_CASE(
 	{ CHECK(engine::parallel::PeakResidentBytes() > 1024u * 1024u); }
 }
 
+TEST_CASE("resident memory is told apart from the files and shared pages in it", "[process]") {
+	const engine::parallel::ResidentKinds kinds = engine::parallel::ReadResidentKinds();
+#if defined(__linux__)
+	CHECK(kinds.FileBytes > 0);
+#endif
+	CHECK(kinds.FileBytes + kinds.SharedBytes <= engine::parallel::PeakResidentBytes());
+}
+
 #if defined(__GLIBC__)
 // Blocks too small for pages of their own, with one kept in every so many, so that the allocator
 // can neither give them back by itself nor give all of them back when it is asked.

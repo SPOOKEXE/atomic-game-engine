@@ -580,6 +580,10 @@ namespace engine::parallel {
 		return counters.WorkingSetSize;
 	}
 
+	ResidentKinds ReadResidentKinds() {
+		return {};
+	}
+
 	// The system does so by itself as blocks are freed.
 	void ReturnFreeMemory() {}
 

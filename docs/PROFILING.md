@@ -239,7 +239,9 @@ they are seen.
   `Engine` is no system: such a scope pays into the one around it. Give a scope the category
   of the system that owns what it makes.
 - The CPU's whole is what the process has in RAM. What no figure accounts for is the bar
-  `not counted`: code, stacks, the graphics driver and what the allocator keeps.
+  `not counted`: code, stacks, the graphics driver and what the allocator keeps. On Linux a
+  precise breakdown shows the files of the program and its libraries, and the shared memory,
+  as bars of their own in it.
 - The allocator hooks give every allocation a system, so read the CPU graph in a dev build.
   A release build has script VMs, worlds, physics, sounds and videos, and the rest is
   `not counted`.

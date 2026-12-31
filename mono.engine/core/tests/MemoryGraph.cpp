@@ -97,6 +97,21 @@ TEST_CASE("a memory reading is one bar to a system, or all that is inside them",
 	CHECK(solver->SelfBytes == 57);
 	CHECK(solver->Depth == 2);
 
+	// What is known of the rest stands under it, never wider than it is.
+	const std::vector<MemoryRow> rest{{.Name = "libraries", .Bytes = 400}, {.Name = "shared", .Bytes = 900}};
+	const MemoryReading told = BuildMemoryReading("client", 1000, rows, true, rest);
+	CheckAddsUp(told);
+	CHECK(told.CountedBytes() == 397);
+	const auto libraries = std::find_if(told.Nodes.begin(), told.Nodes.end(), [](const MemoryNode &node) {
+		return node.Name == "libraries";
+	});
+	REQUIRE(libraries != told.Nodes.end());
+	CHECK_FALSE(libraries->Counted);
+	CHECK(libraries->Bytes == 400);
+	CHECK(told.Nodes[libraries->Parent].Name == UNCOUNTED_MEMORY);
+	CHECK(told.Nodes[libraries->Parent].Bytes == 603);
+	CHECK(BuildMemoryReading("client", 1000, rows, false, rest).Nodes.size() == 4);
+
 	// Less in all than was counted, as when pages are swapped out, is not a negative bar.
 	const MemoryReading swapped = BuildMemoryReading("client", 100, rows, false);
 	CHECK(swapped.TotalBytes() == 397);

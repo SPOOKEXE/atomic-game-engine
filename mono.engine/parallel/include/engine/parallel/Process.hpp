@@ -294,6 +294,17 @@ namespace engine::parallel {
 	// @since v0.26
 	uint64_t ResidentBytes();
 
+	// What of `ResidentBytes` is no allocation of this process. Zero where the platform does not
+	// say, which is everywhere but on Linux.
+	// @since v0.28
+	struct ResidentKinds {
+		// Pages of files: the program, its libraries and what else is mapped from disk.
+		uint64_t FileBytes = 0;
+		// Memory shared with others, such as buffers a graphics driver mapped.
+		uint64_t SharedBytes = 0;
+	};
+	ResidentKinds ReadResidentKinds();
+
 	// Gives the memory that was freed and that the allocator keeps for later back to the system.
 	// Without it a process that has held much for a short while stays that large. Takes some
 	// milliseconds, in which others that allocate may wait: for a task, at a moment such as after

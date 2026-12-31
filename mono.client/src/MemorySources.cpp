@@ -92,6 +92,14 @@ namespace client {
 	engine::core::MemoryReading
 	ReadCpuMemory(std::string_view program, std::vector<MemoryRow> rows, bool precise) {
 		engine::core::AddHeapMemory(rows);
-		return engine::core::BuildMemoryReading(program, engine::parallel::ResidentBytes(), rows, precise);
+		std::vector<MemoryRow> rest;
+		if (precise) {
+			const engine::parallel::ResidentKinds kinds = engine::parallel::ReadResidentKinds();
+			rest.push_back({.Name = "program and library files", .Bytes = kinds.FileBytes});
+			rest.push_back({.Name = "shared memory", .Bytes = kinds.SharedBytes});
+		}
+		return engine::core::BuildMemoryReading(
+			program, engine::parallel::ResidentBytes(), rows, precise, rest
+		);
 	}
 }

@@ -85,9 +85,16 @@ namespace engine::core {
 	// @param total   What the program holds in all, if that is known from elsewhere, or 0. What
 	//                is more than the rows becomes a bar of its own.
 	// @param precise Whether systems are broken down. Otherwise each is one bar.
+	// @param rest    Names and bytes of what is known to be in `total` and in no row. In a
+	//                precise reading they stand under the bar for what is not counted.
 	// @since v0.28
-	MemoryReading
-	BuildMemoryReading(std::string_view whole, uint64_t total, std::span<const MemoryRow> rows, bool precise);
+	MemoryReading BuildMemoryReading(
+		std::string_view whole,
+		uint64_t total,
+		std::span<const MemoryRow> rows,
+		bool precise,
+		std::span<const MemoryRow> rest = {}
+	);
 
 	// Adds rows for heap tags, with the tags they were opened in above them.
 	//

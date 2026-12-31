@@ -5,10 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cfloat>
-#include <cstdio>
 #include <imgui.h>
-#include <iterator>
 #include <utility>
 
 namespace engine::ui {
@@ -178,10 +175,13 @@ namespace engine::ui {
 			ImGui::TextDisabled("waiting for the first reading");
 			return;
 		}
+		const std::vector<float> &totals = Model.Totals();
+		const auto [lowest, highest] = std::minmax_element(totals.begin(), totals.end());
 		ImGui::Text(
-			"%s   counted %s   peak shown %s",
+			"%s   counted %s   lowest %s   peak %s",
 			core::FormatMemory(reading.TotalBytes()).c_str(),
 			core::FormatMemory(reading.CountedBytes()).c_str(),
+			core::FormatMemory(static_cast<uint64_t>(static_cast<double>(*lowest) * 1024.0 * 1024.0)).c_str(),
 			core::FormatMemory(Model.PeakBytes()).c_str()
 		);
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", Text.Meaning);
@@ -196,18 +196,14 @@ namespace engine::ui {
 			ImGui::PopStyleColor();
 		}
 
-		const std::vector<float> &totals = Model.Totals();
 		// From just under the lowest, so that growth of a percent can be seen.
-		const auto [lowest, highest] = std::minmax_element(totals.begin(), totals.end());
 		const float margin = std::max((*highest - *lowest) * 0.1f, *highest * 0.005f);
-		char range[64];
-		std::snprintf(range, sizeof(range), "%.1f to %.1f MiB", *lowest, *highest);
 		ImGui::PlotLines(
 			"##memory over time",
 			totals.data(),
 			static_cast<int>(totals.size()),
 			0,
-			range,
+			nullptr,
 			*lowest - margin,
 			*highest + margin,
 			ImVec2(-1.0f, Scaled(36.0f))
