@@ -342,7 +342,6 @@ namespace studio {
 		std::unique_ptr<engine::parallel::TaskScope> ThumbnailWork;
 		//@}
 		engine::game::GameInfo PendingUniverseOpenInfo;
-		engine::render::ShaderCompiler MaterialPreviewCompiler;
 		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each
 		// frame it draws unless paused.
 		engine::core::GpuTrafficSample GpuTraffic;

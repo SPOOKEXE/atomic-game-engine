@@ -8,19 +8,18 @@
 #include "VegetationPanel.hpp"
 
 #include "EditorState.hpp"
+#include "ShellPicture.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/resources/ShaderAssembly.hpp>
-#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/StockShaders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
@@ -53,7 +52,7 @@ namespace studio {
 
 		// Who owns the picture's mesh, shader and captures in the renderer.
 		const Name PREVIEW_OWNER("studio.vegetation");
-		const Name PREVIEW_SHADER("studio.vegetation/plant");
+		const Name PREVIEW_SHADER(engine::vegetation::PLANT_SHADER);
 		constexpr uint32_t PICTURE_SIDE = 384;
 		// Frames a capture waits after the last, so the draw data that shows the
 		// older one has retired.
@@ -616,31 +615,16 @@ namespace studio {
 			panel.PictureAge < CAPTURE_SPACING)
 			return false;
 		ENGINE_PROFILE_CAT("vegetation preview", core::ProfileCategory::Render);
-		// Compiled here rather than by a world, because no part of any world wears
-		// this one. The wind's vertex stage is left out: the picture is a still.
-		if (!panel.ShaderTried) {
-			panel.ShaderTried = true;
-			const auto modules = [](std::string_view module) -> std::optional<std::string> {
-				if (const auto text = scene::StockShaderModule(module)) return std::string(*text);
-				return std::nullopt;
-			};
-			const render::ShaderAssembly assembled = render::AssembleShader(
-				PREVIEW_SHADER.Text(), *scene::StockSurfaceShader(vegetation::PLANT_SHADER), modules
-			);
-			const auto forward = MaterialPreviewCompiler.Compile(
-				assembled.Forward, render::ShaderStage::Fragment, PREVIEW_SHADER.Text()
-			);
-			const auto gbuffer = MaterialPreviewCompiler.Compile(
-				assembled.GBuffer, render::ShaderStage::Fragment, PREVIEW_SHADER.Text()
-			);
-			if (!assembled.Error.empty())
-				panel.ShaderError = assembled.Error;
-			else if (forward.Failed || gbuffer.Failed)
-				panel.ShaderError = forward.Failed ? forward.Error : gbuffer.Error;
-			else if (!Renderer.AddMaterialShader(PREVIEW_SHADER, forward.SpirV, PREVIEW_OWNER, gbuffer.SpirV))
-				panel.ShaderError = "the renderer refused the plants' shader";
-			if (!panel.ShaderError.empty()) return false;
-		}
+		if (!StockShaderReady(
+				panel.ShaderWorld,
+				PREVIEW_SHADER,
+				PREVIEW_OWNER,
+				Renderer,
+				Shaders,
+				ShaderEditsNow(),
+				panel.ShaderError
+			))
+			return false;
 		(void)EditableMeshes.Refresh(panel.Plant.World(), Renderer, PREVIEW_OWNER);
 		if (LastPostProcessShader.IsValid()) {
 			Renderer.ClearPostProcessShader();
@@ -651,6 +635,13 @@ namespace studio {
 		instance.Mesh = panel.Plant.Mesh();
 		instance.HalfExtent = panel.Plant.HalfExtent();
 		instance.Shader = PREVIEW_SHADER;
+		// The picture is a still, so no wind moves it.
+		static const scene::MaterialLayout layout =
+			scene::ParseMaterialLayout(*scene::StockSurfaceShader(vegetation::PLANT_SHADER));
+		if (const scene::MaterialParameter *const wind = layout.Find("wind")) {
+			instance.MaterialParameters[wind->Offset] = 0.0f;
+			instance.MaterialParameterMask = static_cast<uint16_t>(1u << wind->Offset);
+		}
 		instance.Tint = {vegetation::PLANT_TINT, vegetation::PLANT_TINT, vegetation::PLANT_TINT};
 		const float radius = std::max(0.02f, instance.HalfExtent.Magnitude());
 		const Vector3 direction{std::cos(panel.Orbit), 0.28f, std::sin(panel.Orbit)};

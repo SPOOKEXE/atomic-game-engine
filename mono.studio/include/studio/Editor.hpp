@@ -7655,7 +7655,6 @@ namespace studio {
 		uint32_t MaterialPreviewAge = 0;
 		// Why the graph does not compile, or empty. What compiled last stays drawn.
 		std::string MaterialPreviewError;
-		engine::render::ShaderCompiler &MaterialPreviewCompiler;
 		// Whether the preview shapes are uploaded.
 		bool MaterialPreviewMeshes = false;
 		// Finds the graph the material panels show and compiles it when it, its
@@ -7664,11 +7663,13 @@ namespace studio {
 		//
 		// @return Whether there is a graph.
 		bool UpdateMaterialPreview();
-		// Compiles `document` with `keywords` turned on for the preview, or says why
-		// not in MaterialPreviewError.
+		// Has the surface shader of `document` with `keywords` turned on made for the preview,
+		// or says why not in MaterialPreviewError.
 		void CompileMaterialPreview(
 			engine::ecs::Store &store, const std::string &document, std::string_view keywords
 		);
+		// Takes that shader once it is there, and what was wrong with it.
+		void PrepareMaterialPreview();
 		// Draws the turning picture, at most `side` high.
 		void DrawMaterialPreviewPicture(float side);
 		// Draws the material preview panel.

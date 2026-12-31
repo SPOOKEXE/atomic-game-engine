@@ -65,7 +65,12 @@ namespace studio {
 		std::vector<std::pair<std::string, std::string>> Instances;
 		// What the shown shader was built from.
 		uint64_t PreviewKey = 0;
-		std::string PreviewSource;
+		// A world of its own with the graph's surface and the modules it includes, whose one material
+		// wears it, so that it is made the way the shaders of every other world are.
+		std::unique_ptr<engine::ecs::Store> PreviewWorld;
+		engine::core::Name PreviewShader;
+		// Whether that world holds the graph as it stands, and not the last one that made sense.
+		bool PreviewWritten = false;
 		// Whether a shader of this graph is installed, so there is one to draw.
 		bool PreviewReady = false;
 	};

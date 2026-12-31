@@ -1,5 +1,6 @@
 #include "EditorState.hpp"
 #include "PanelPicture.hpp"
+#include "TexturePicture.hpp"
 
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Texture.hpp>
@@ -18,12 +19,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
 #include <studio/Editor.hpp>
+#include <thread>
 
 TEST_SUITE_ID("studio.materialpreview")
 TEST_DEPENDS("studio.viewports")
@@ -39,7 +42,7 @@ namespace studio {
 		}
 
 		// A graph in the active world, selected.
-		static void SelectGraph(Editor &editor, const char *document) {
+		static engine::ecs::Entity SelectGraph(Editor &editor, const char *document) {
 			engine::ecs::Entity graph{};
 			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
 				graph = store.CreateInstance(engine::scene::MaterialGraphClass(), "Glow");
@@ -48,6 +51,13 @@ namespace studio {
 			editor.SelectionWorld = editor.Active;
 			editor.Selection = std::vector<engine::ecs::Entity>{graph};
 			editor.ShowMaterialPreview = true;
+			return graph;
+		}
+
+		static void Edit(Editor &editor, engine::ecs::Entity graph, const char *document) {
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				REQUIRE(engine::scene::SetShaderSource(store, graph, document));
+			});
 		}
 
 		// One frame of the panel, then the preview slot as the editor's
@@ -134,6 +144,11 @@ namespace studio {
 			editor.Universe->Enter(editor.Active, std::forward<Function>(function));
 		}
 
+		// As in a Studio with a person before it, whose frames do not wait for a shader.
+		static void GoOn(Editor &editor) {
+			editor.Settings.Headless = false;
+		}
+
 		// The flat shape, standing to face the camera.
 		static void Flat(Editor &editor) {
 			editor.MaterialPreviewShape = 2;
@@ -146,51 +161,10 @@ namespace studio {
 
 		// The picture last captured, as 8-bit RGBA (red first), or empty.
 		static engine::assets::TextureData Picture(Editor &editor) {
-			engine::assets::TextureData out;
-			if (editor.MaterialPreviewShown < 0) return out;
-			const engine::core::Name name = editor.MaterialPreviewTextures[editor.MaterialPreviewShown];
-			auto *texture = static_cast<SDL_GPUTexture *>(editor.Renderer.TextureHandle(name));
-			SDL_GPUDevice *device = static_cast<SDL_GPUDevice *>(editor.Renderer.Backend().Device);
-			uint32_t width = 0, height = 0;
-			if (texture == nullptr || device == nullptr ||
-				!editor.Renderer.TextureSize(name, width, height) || width == 0)
-				return out;
-			SDL_GPUTransferBufferCreateInfo info{};
-			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-			info.size = width * height * 4;
-			SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(device, &info);
-			SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
-			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-			SDL_GPUTextureRegion region{};
-			region.texture = texture;
-			region.w = width;
-			region.h = height;
-			region.d = 1;
-			SDL_GPUTextureTransferInfo destination{};
-			destination.transfer_buffer = transfer;
-			destination.pixels_per_row = width;
-			destination.rows_per_layer = height;
-			SDL_DownloadFromGPUTexture(copy, &region, &destination);
-			SDL_EndGPUCopyPass(copy);
-			SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-			SDL_WaitForGPUFences(device, true, &fence, 1);
-			SDL_ReleaseGPUFence(device, fence);
-			const auto format = static_cast<SDL_GPUTextureFormat>(editor.Renderer.Backend().ColourFormat);
-			const bool bgra = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
-							  format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-			out.Width = width;
-			out.Height = height;
-			out.Pixels.resize(size_t(width) * height * 4);
-			if (const auto *mapped =
-					static_cast<const std::byte *>(SDL_MapGPUTransferBuffer(device, transfer, false))) {
-				std::memcpy(out.Pixels.data(), mapped, out.Pixels.size());
-				SDL_UnmapGPUTransferBuffer(device, transfer);
-			}
-			SDL_ReleaseGPUTransferBuffer(device, transfer);
-			if (bgra)
-				for (size_t at = 0; at < out.Pixels.size(); at += 4)
-					std::swap(out.Pixels[at], out.Pixels[at + 2]);
-			return out;
+			if (editor.MaterialPreviewShown < 0) return {};
+			return texturepicture::Read(
+				editor.Renderer, editor.MaterialPreviewTextures[editor.MaterialPreviewShown]
+			);
 		}
 	};
 }
@@ -382,4 +356,56 @@ TEST_CASE("a graph's noise runs on across its cells and around a ball", "[studio
 		CHECK(highest - lowest > 80);
 		CHECK(steepest < 30);
 	}
+}
+
+TEST_CASE(
+	"the material preview waits for a graph's shader without holding a frame", "[studio][material][gpu][.]"
+) {
+	using Probe = studio::MaterialPreviewProbe;
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor));
+	Probe::GoOn(editor);
+	const engine::ecs::Entity first = Probe::SelectGraph(
+		editor, "node n = noise position 5\noutput Albedo = vec3 n 0 0\noutput Emissive = vec3 1 0 0\n"
+	);
+	// Frames until the picture is new. The first call that asks never has the shader yet.
+	const auto drawn = [&] {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (Probe::Frame(editor)) return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return false;
+	};
+	CHECK_FALSE(Probe::Frame(editor));
+	CHECK_FALSE(Probe::Panel(editor).PreviewReady);
+	CHECK(Probe::Error(editor).empty());
+	REQUIRE(drawn());
+	const auto red = [&] {
+		const auto picture = Probe::Picture(editor);
+		const size_t middle = (size_t(picture.Height) / 2 * picture.Width + picture.Width / 2) * 4;
+		return std::to_integer<int>(picture.Pixels[middle]) -
+			   std::to_integer<int>(picture.Pixels[middle + 2]);
+	};
+	CHECK(red() > 50);
+
+	// An edit leaves the last one that made sense there until the new one is made.
+	Probe::Edit(editor, first, "output Albedo = vec3 0 0 1\noutput Emissive = vec3 0 0 1\n");
+	(void)Probe::Frame(editor);
+	CHECK(Probe::Panel(editor).PreviewReady);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+	while (red() > -50 && std::chrono::steady_clock::now() < deadline)
+		REQUIRE(drawn());
+	CHECK(red() < -50);
+	Probe::Edit(editor, first, "node a = add uv normal\n");
+	(void)Probe::Frame(editor);
+	CHECK(Probe::Error(editor).starts_with("1: "));
+	CHECK(Probe::Panel(editor).PreviewReady);
+
+	// Another graph of that name does not start out with this one's shader.
+	Probe::SelectGraph(editor, "output Albedo = vec3 0 1 0\n");
+	(void)Probe::Frame(editor);
+	CHECK_FALSE(Probe::Panel(editor).PreviewReady);
+	CHECK(Probe::Error(editor).empty());
+	REQUIRE(drawn());
 }

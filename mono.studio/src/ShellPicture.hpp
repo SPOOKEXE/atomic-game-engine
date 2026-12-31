@@ -31,6 +31,22 @@ namespace engine::render {
 }
 
 namespace studio {
+	// Whether one of the engine's shaders can be drawn with under `owner`. Asks for it when not, and
+	// says why when it never will be.
+	//
+	// @param world Null at first. A world of its own whose one material names the shader, so that it
+	//              is made the way the shaders of every other world are. There while it is waited for.
+	// @param edits Whether the first call waits for the shader or the later ones find it.
+	bool StockShaderReady(
+		std::unique_ptr<engine::ecs::Store> &world,
+		engine::core::Name shader,
+		engine::core::Name owner,
+		engine::render::Renderer &renderer,
+		engine::render::ShaderLibrary &shaders,
+		engine::render::ShaderEdits edits,
+		std::string &error
+	);
+
 	struct ShellPicture {
 		// @param owner Who owns the meshes, the shader and the captures in the renderer.
 		// @param stock The engine's shader that is shown.
@@ -56,8 +72,7 @@ namespace studio {
 		int PictureShown = -1;
 		void *PictureHandle = nullptr;
 		uint32_t PictureAge = 0;
-		// A world of its own whose one material names the shader, so that it is made the way
-		// the shaders of every other world are. There while the shader is waited for.
+		// Of `StockShaderReady`.
 		std::unique_ptr<engine::ecs::Store> ShaderWorld;
 		bool MeshesAdded = false;
 		std::string ShaderError;

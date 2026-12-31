@@ -2,16 +2,16 @@
 // values of the selected `Material` when that is an instance of one. Drawn by
 // the Material Preview panel and beside the Material Graph panel's canvas.
 //
-// **Compiled here, under a namespace of its own, rather than demanded from the
-// world.** A world compiles the shaders its materials name and nothing else,
-// so a graph no part uses yet would never reach the renderer through it - and
-// asking the world to demand one would be editor state in the world, which
+// **Compiled for a world of its own, under a namespace of its own, rather than
+// demanded from the world.** A world compiles the shaders its materials name and
+// nothing else, so a graph no part uses yet would never reach the renderer through
+// it - and asking the world to demand one would be editor state in the world, which
 // `mono.studio/AGENTS.md` forbids. So the panel compiles the graph's document
-// the way the world would (`CompileMaterialGraph`, then the shader assembly
-// with the world's own modules), installs both stages under
-// `studio.material-preview`, and draws through the shared preview slot under
-// that same name, like the mesh and procedural previews. A document that does not
-// compile leaves the last one that did on the shape.
+// the way the world would (`CompileMaterialGraph`), puts the surface and the world's
+// modules it includes into a world that holds nothing else, and has the shader library
+// make that one's shader behind the frames, as it does for every world. It draws through
+// the shared preview slot under `studio.material-preview`, like the mesh and procedural
+// previews. A document that does not compile leaves the last one that did on the shape.
 //
 // **Two captured images, alternating**, so the picture on screen is never the
 // texture being replaced while the draw data that shows it is still in flight.
@@ -25,8 +25,9 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
-#include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
@@ -39,6 +40,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <imgui.h>
 #include <studio/Editor.hpp>
@@ -47,8 +49,8 @@ namespace studio {
 	namespace {
 		// The namespace the preview's shader and view live under.
 		const engine::core::Name PREVIEW_OWNER("studio.material-preview");
-		// The shader's name inside it.
-		const engine::core::Name PREVIEW_SHADER("studio.material-preview/graph");
+		// What the shader of a graph without a name is called inside it.
+		const engine::core::Name NAMELESS("studio.material-preview/graph");
 		// Frames a capture waits after the last, so the draw data showing the
 		// older image has retired before that image is replaced.
 		constexpr uint32_t CAPTURE_SPACING = 4;
@@ -99,7 +101,10 @@ namespace studio {
 				);
 			});
 		if (graph != engine::ecs::NULL_ENTITY) {
-			if (MaterialPreviewWorld != world || MaterialPreviewGraph != graph) panel.PreviewReady = false;
+			if (MaterialPreviewWorld != world || MaterialPreviewGraph != graph) {
+				panel.PreviewWorld = nullptr;
+				panel.PreviewKey = 0;
+			}
 			MaterialPreviewWorld = world;
 			MaterialPreviewGraph = graph;
 			panel.Material = material;
@@ -147,48 +152,89 @@ namespace studio {
 			panel.PreviewKey = key;
 			CompileMaterialPreview(store, source->Code, keywords.Text());
 		});
-		return MaterialPreviewGraph != engine::ecs::NULL_ENTITY;
+		if (MaterialPreviewGraph == engine::ecs::NULL_ENTITY) return false;
+		PrepareMaterialPreview();
+		return true;
+	}
+
+	void Editor::PrepareMaterialPreview() {
+		MaterialGraphPanel &panel = State->MaterialGraph;
+		panel.PreviewReady = false;
+		if (panel.PreviewWorld == nullptr) return;
+		(void)engine::render::PrepareWorldShaders(
+			*panel.PreviewWorld, PREVIEW_OWNER, Shaders, Renderer, nullptr, false, ShaderEditsNow()
+		);
+		panel.PreviewReady = Renderer.HasShader(panel.PreviewShader, PREVIEW_OWNER);
+		if (!panel.PreviewWritten) return;
+		const auto *const made = Shaders.Find(panel.PreviewShader, PREVIEW_OWNER);
+		MaterialPreviewError = made == nullptr ? std::string() : made->AttemptError;
 	}
 
 	void Editor::CompileMaterialPreview(
 		engine::ecs::Store &store, const std::string &document, std::string_view keywords
 	) {
 		MaterialGraphPanel &panel = State->MaterialGraph;
+		panel.PreviewWritten = false;
 		const std::string name(MaterialPreviewName.Text());
 		engine::scene::CompiledGraph compiled = engine::scene::CompileMaterialGraph(document, name);
 		MaterialPreviewError = compiled.Error;
 		if (!compiled.Error.empty()) return;
 		if (const std::string set = engine::scene::ShaderKeywordSet(compiled.Source, keywords); !set.empty())
 			compiled.Source = engine::scene::ComposeLayers(compiled.Source, {}, set).Source;
-		// The world's own modules, as the world's shader library would resolve them.
-		const engine::render::ShaderModuleResolver modules =
-			[&store](std::string_view module) -> std::optional<std::string> {
+		// The world's own modules, as the world's shader library would resolve them. The engine's
+		// answer to their names in any world.
+		std::vector<std::pair<std::string, std::string>> modules;
+		const engine::render::ShaderModuleResolver resolve =
+			[&](std::string_view module) -> std::optional<std::string> {
 			engine::scene::ShaderText held =
 				engine::scene::ShaderModuleTextOf(store, engine::core::Name(module));
 			if (!held.Found) return std::nullopt;
+			if (held.Source != engine::ecs::NULL_ENTITY) modules.emplace_back(module, held.Code);
 			return std::move(held.Code);
 		};
-		engine::render::ShaderAssembly assembled =
-			engine::render::AssembleShader(PREVIEW_SHADER.Text(), compiled.Source, modules);
-		MaterialPreviewError = assembled.Error;
+		const engine::core::Name shader = name.empty() ? NAMELESS : MaterialPreviewName;
+		MaterialPreviewError = engine::render::AssembleShader(shader.Text(), compiled.Source, resolve).Error;
+		if (!MaterialPreviewError.empty()) return;
+
+		if (panel.PreviewWorld == nullptr || panel.PreviewShader != shader) {
+			// Another graph may have the name of the last one, whose shader goes first.
+			panel.PreviewWorld = std::make_unique<engine::ecs::Store>(PREVIEW_OWNER.Text());
+			(void)engine::render::PrepareWorldShaders(
+				*panel.PreviewWorld, PREVIEW_OWNER, Shaders, Renderer, nullptr, false, ShaderEditsNow()
+			);
+			panel.PreviewShader = shader;
+			engine::scene::MaterialRef material;
+			material.Shader = shader;
+			panel.PreviewWorld->Set(panel.PreviewWorld->Create(), material);
+		}
+		engine::ecs::Store &own = *panel.PreviewWorld;
 		// Moving a node or writing a comment changes the document and not this.
-		if (!assembled.Error.empty() || (panel.PreviewReady && panel.PreviewSource == assembled.Forward))
-			return;
-		MaterialPreviewCompiler.SetOptimise(true);
-		const auto forward =
-			MaterialPreviewCompiler.Compile(assembled.Forward, engine::render::ShaderStage::Fragment, name);
-		const auto gbuffer =
-			MaterialPreviewCompiler.Compile(assembled.GBuffer, engine::render::ShaderStage::Fragment, name);
-		if (forward.Failed || gbuffer.Failed) {
-			MaterialPreviewError = forward.Failed ? forward.Error : gbuffer.Error;
-			return;
-		}
-		if (!Renderer.AddMaterialShader(PREVIEW_SHADER, forward.SpirV, PREVIEW_OWNER, gbuffer.SpirV)) {
-			MaterialPreviewError = "the renderer refused the compiled graph";
-			return;
-		}
-		panel.PreviewSource = std::move(assembled.Forward);
-		panel.PreviewReady = true;
+		const auto write = [&](engine::ecs::ClassId kind, std::string_view called, const std::string &code) {
+			engine::ecs::Entity script = engine::ecs::NULL_ENTITY;
+			own.Each<const engine::scene::ShaderSource>([&](engine::ecs::Entity entity,
+															const engine::scene::ShaderSource &) {
+				if (own.IsA(entity, kind) && own.InstanceNameOf(entity).Text() == called) script = entity;
+			});
+			if (script == engine::ecs::NULL_ENTITY) script = own.CreateInstance(kind, called);
+			if (own.Get<engine::scene::ShaderSource>(script)->Code != code)
+				(void)engine::scene::SetShaderSource(own, script, code);
+		};
+		// One the world has no more is the engine's again, or none.
+		std::vector<engine::ecs::Entity> gone;
+		own.Each<const engine::scene::ShaderSource>([&](engine::ecs::Entity entity,
+														const engine::scene::ShaderSource &) {
+			if (own.IsA(entity, engine::scene::ShaderModuleClass()) &&
+				std::ranges::find(
+					modules, own.InstanceNameOf(entity).Text(), &std::pair<std::string, std::string>::first
+				) == modules.end())
+				gone.push_back(entity);
+		});
+		for (const engine::ecs::Entity entity : gone)
+			own.Destroy(entity);
+		for (const auto &[called, code] : modules)
+			write(engine::scene::ShaderModuleClass(), called, code);
+		write(engine::scene::ShaderScriptClass(), shader.Text(), compiled.Source);
+		panel.PreviewWritten = true;
 	}
 
 	void Editor::DrawMaterialPreviewPicture(float side) {
@@ -259,7 +305,7 @@ namespace studio {
 		);
 		instance.Mesh = ShapeMesh(MaterialPreviewShape);
 		instance.HalfExtent = MaterialPreviewShape == 2 ? core::Vector3{1, 0.01f, 1} : core::Vector3{1, 1, 1};
-		instance.Shader = PREVIEW_SHADER;
+		instance.Shader = State->MaterialGraph.PreviewShader;
 		// The plane (on XZ, facing up) stands to face the camera.
 		const glm::quat turn = glm::angleAxis(MaterialPreviewOrbit, glm::vec3(0, 1, 0));
 		const glm::quat stand = MaterialPreviewShape == 2 ? glm::angleAxis(1.5707963f, glm::vec3(1, 0, 0))

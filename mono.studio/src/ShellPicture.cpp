@@ -21,6 +21,35 @@ namespace studio {
 		constexpr uint32_t PICTURE_SPACING = 4;
 	}
 
+	bool StockShaderReady(
+		std::unique_ptr<engine::ecs::Store> &world,
+		engine::core::Name shader,
+		engine::core::Name owner,
+		engine::render::Renderer &renderer,
+		engine::render::ShaderLibrary &shaders,
+		engine::render::ShaderEdits edits,
+		std::string &error
+	) {
+		using namespace engine;
+		if (!renderer.HasShader(shader, owner)) {
+			if (world == nullptr) {
+				world = std::make_unique<ecs::Store>(owner.Text());
+				scene::MaterialRef material;
+				material.Shader = shader;
+				world->Set(world->Create(), material);
+			}
+			(void)render::PrepareWorldShaders(*world, owner, shaders, renderer, nullptr, false, edits);
+			if (!renderer.HasShader(shader, owner)) {
+				if (const auto *made = shaders.Find(shader, owner)) error = made->Error;
+				if (error.empty() && edits == render::ShaderEdits::Finish)
+					error = "the renderer refused " + std::string(shader.Text());
+				return false;
+			}
+		}
+		world.reset();
+		return true;
+	}
+
 	ShellPicture::ShellPicture(const char *owner, const char *stock, float orbit, float tip)
 		: PictureOwner(owner), PictureShader(stock), Orbit(orbit), Tip(tip) {}
 
@@ -67,24 +96,10 @@ namespace studio {
 	) {
 		using namespace engine;
 		if (!PictureWanted || PictureAge < PICTURE_SPACING) return false;
-		if (!renderer.HasShader(PictureShader, PictureOwner)) {
-			if (ShaderWorld == nullptr) {
-				ShaderWorld = std::make_unique<ecs::Store>(PictureOwner.Text());
-				scene::MaterialRef material;
-				material.Shader = PictureShader;
-				ShaderWorld->Set(ShaderWorld->Create(), material);
-			}
-			(void)render::PrepareWorldShaders(
-				*ShaderWorld, PictureOwner, shaders, renderer, nullptr, false, edits
-			);
-			if (!renderer.HasShader(PictureShader, PictureOwner)) {
-				if (const auto *made = shaders.Find(PictureShader, PictureOwner)) ShaderError = made->Error;
-				if (ShaderError.empty() && edits == render::ShaderEdits::Finish)
-					ShaderError = "the renderer refused " + std::string(PictureShader.Text());
-				return false;
-			}
-			ShaderWorld.reset();
-		}
+		if (!StockShaderReady(
+				ShaderWorld, PictureShader, PictureOwner, renderer, shaders, edits, ShaderError
+			))
+			return false;
 		if (!MeshesAdded) {
 			(void)renderer.AddMesh(
 				PictureName("ball"), assets::MakeBuiltin(assets::BuiltinMesh::Sphere), PictureOwner

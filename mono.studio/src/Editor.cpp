@@ -674,8 +674,7 @@ namespace studio {
 		  ParticleFrames(State->ParticleFrames), AnimationPreviews(State->AnimationPreviews),
 		  FrozenVisibleInstances(State->FrozenVisibleInstances), FreeEyes(State->FreeEyes),
 		  LightPathProbes(State->LightPathProbes), PreparedWorld(State->PreparedWorld),
-		  PendingUniverseOpenInfo(State->PendingUniverseOpenInfo),
-		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
+		  PendingUniverseOpenInfo(State->PendingUniverseOpenInfo) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		PlayedInput->Translator.EnablePresentationInput();
 		PlayedInput->Scripted.EnablePresentationInput();

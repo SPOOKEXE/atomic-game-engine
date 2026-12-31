@@ -125,8 +125,8 @@ namespace studio {
 		int PictureShown = -1;
 		void *PictureHandle = nullptr;
 		uint32_t PictureAge = 0;
-		// Whether the plants' shader was compiled for the picture, and why not.
-		bool ShaderTried = false;
+		// Of `StockShaderReady`: there while the plants' shader is waited for, and why none came.
+		std::unique_ptr<engine::ecs::Store> ShaderWorld;
 		std::string ShaderError;
 
 		bool ShowClimate = false;

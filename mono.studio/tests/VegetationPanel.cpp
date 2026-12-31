@@ -3,6 +3,7 @@
 
 #include "EditorState.hpp"
 #include "PanelPicture.hpp"
+#include "TexturePicture.hpp"
 #include "VegetationLayers.hpp"
 
 #include <engine/core/Name.hpp>
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <studio/Commands.hpp>
@@ -38,6 +40,28 @@ using engine::vegetation::VegetationLayer;
 
 namespace studio {
 	struct VegetationPanelProbe {
+		static bool Initialise(Editor &editor) {
+			Options options;
+			options.Headless = true;
+			options.StartViewports = 1;
+			const bool ready = editor.Initialise(options);
+			editor.ShowVegetation = true;
+			return ready;
+		}
+		// As in a Studio with a person before it, whose frames do not wait for a shader.
+		static void GoOn(Editor &editor) {
+			editor.Settings.Headless = false;
+		}
+		static bool Slot(Editor &editor) {
+			return editor.RenderVegetationPreviewSlot();
+		}
+		// The picture that is shown.
+		static engine::assets::TextureData Picture(Editor &editor) {
+			for (const engine::core::Name name : Panel(editor).Pictures)
+				if (editor.Renderer.TextureHandle(name) == Panel(editor).PictureHandle)
+					return texturepicture::Read(editor.Renderer, name);
+			return {};
+		}
 		static void Open(Editor &editor, engine::world::WorldId world) {
 			editor.Active = world;
 			editor.Commands = std::make_unique<CommandLog>(*editor.Universe);
@@ -305,4 +329,45 @@ TEST_CASE("the vegetation panel makes a layer and grows the shown species", "[st
 	panelpicture::Frame(draw);
 	panel.Plant.Stop();
 	CHECK_FALSE(panel.Plant.Growing());
+}
+
+TEST_CASE(
+	"the picture of a plant waits for its shader without holding a frame", "[studio][vegetation][gpu][.]"
+) {
+	VegetationJobs jobs;
+	studio::Editor editor;
+	REQUIRE(VegetationPanelProbe::Initialise(editor));
+	VegetationPanelProbe::GoOn(editor);
+	studio::VegetationPanel &panel = VegetationPanelProbe::Panel(editor);
+	ImGui::GetIO().DisplaySize = {900.0f, 640.0f};
+	const auto frame = [&] {
+		ImGui::NewFrame();
+		VegetationPanelProbe::Draw(editor);
+		ImGui::Render();
+	};
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
+	while (!panel.PictureWanted && std::chrono::steady_clock::now() < deadline) {
+		frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	REQUIRE(panel.PictureWanted);
+	// The first call asks for the shader and goes on, and a later one draws.
+	CHECK_FALSE(VegetationPanelProbe::Slot(editor));
+	CHECK(panel.ShaderError.empty());
+	CHECK(panel.ShaderWorld != nullptr);
+	bool drawn = false;
+	while (!drawn && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		frame();
+		drawn = VegetationPanelProbe::Slot(editor);
+	}
+	REQUIRE(drawn);
+	CHECK(panel.ShaderWorld == nullptr);
+	// A plant before one plain colour: some of the picture is not as its corner.
+	const engine::assets::TextureData picture = VegetationPanelProbe::Picture(editor);
+	REQUIRE(picture.Pixels.size() > 4);
+	size_t plant = 0;
+	for (size_t at = 0; at < picture.Pixels.size(); at += 4)
+		plant += std::memcmp(&picture.Pixels[at], picture.Pixels.data(), 3) != 0;
+	CHECK(plant > picture.Pixels.size() / 4 / 50);
 }
