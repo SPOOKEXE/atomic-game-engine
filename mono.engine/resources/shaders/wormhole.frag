@@ -118,11 +118,24 @@ const vec2 SEAM_SAMPLES[4] = vec2[4](vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2
 // What a pixel whose ray misses the lens writes in the exit and step outputs.
 const vec4 NOT_LENSED = vec4(-16.0);
 
-// How far the lit picture's surface at `uv` lies along the camera's way. The picture beyond a
-// doorway (Ambient.z -1) has the depth of the device, and sky where that has nothing.
+// Ambient.z says what is drawn into, as in wormhole-ambient.frag: 0 the view, -1 the picture beyond a
+// doorway, and of a cube the number of the face plus one.
+
+// Where `uv` of the picture lies in the images that hold it.
+vec2 PictureUv(vec2 uv) {
+	float face = pass.Ambient.z;
+	return face > 0.5 ? vec2((face - 1.0 + clamp(uv.x, 0.5 * pass.Texel.x, 1.0 - 0.5 * pass.Texel.x)) / 6.0, uv.y) : uv;
+}
+
+vec3 PictureColour(vec2 uv) {
+	return textureLod(sceneColour, PictureUv(uv), 0.0).rgb;
+}
+
+// How far the lit picture's surface at `uv` lies along the camera's way. Only the view has that
+// written down: the others have the depth of the device, and sky where that has nothing.
 float SceneDistance(vec2 uv) {
-	float stored = textureLod(linearDepth, uv, 0.0).r;
-	if (pass.Ambient.z > -0.5) {
+	float stored = textureLod(linearDepth, PictureUv(uv), 0.0).r;
+	if (abs(pass.Ambient.z) < 0.5) {
 		return stored;
 	}
 	if (NothingDrawn(stored)) {
@@ -652,7 +665,7 @@ vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
 	float along;
 	float found;
 	vec3 colour = ExitColour(result, momentum, from, way, along, found);
-	vec3 under = texture(sceneColour, inUv).rgb;
+	vec3 under = PictureColour(inUv);
 	colour = mix(colour, under, sceneWeight);
 	// The frame shows the side the eye is on. Its trees have no place in the other's sky.
 	float side = abs(result.Side) < 0.5 ? result.LastSide : result.Side;
@@ -661,7 +674,7 @@ vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
 		vec2 uv;
 		float seen = SceneSees(from, way, along, uv);
 		if (seen > 0.0) {
-			colour = mix(colour, textureLod(sceneColour, mix(uv, inUv, sceneWeight), 0.0).rgb, seen);
+			colour = mix(colour, PictureColour(mix(uv, inUv, sceneWeight)), seen);
 		}
 	}
 	return colour;

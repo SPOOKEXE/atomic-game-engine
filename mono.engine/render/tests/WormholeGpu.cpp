@@ -1623,6 +1623,88 @@ namespace {
 		CHECK(apart <= inBall / 5);
 	}
 
+	// Another ball stands in what a ball shows, and an eye that is inside a ball sees it as one that
+	// has just come out does.
+	void BallsSeenByBalls(WormholeDevice &device) {
+		constexpr uint32_t SIDE = 256;
+		const core::Vector3 elsewhere{0.0f, 0.0f, 400.0f};
+		const core::Vector3 mouthA{0.0f, 0.0f, 0.0f}, mouthB{8.0f, 0.0f, -14.0f}, green{8.5f, 0.0f, -24.0f};
+		std::vector<scene::DrawInstance> rows;
+		for (const bool there : {false, true}) {
+			scene::DrawInstance row;
+			row.Source = 10 + rows.size();
+			row.Mesh = device.Card;
+			row.Frame.Position =
+				there ? elsewhere + core::Vector3{0.0f, 0.0f, -10.0f} : core::Vector3{0.0f, 0.0f, -45.0f};
+			row.HalfExtent = {90.0f, 90.0f, 0.01f};
+			row.Tint = there ? core::Color3{0.05f, 1.0f, 0.05f} : core::Color3{1.0f, 0.05f, 0.05f};
+			row.CastShadow = false;
+			rows.push_back(row);
+		}
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 4471;
+		view.WorldName = core::Name("wormhole.gpu.balls.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.02f;
+		view.Camera.FarPlane = 400.0f;
+		view.Instances = std::span(rows);
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+		const auto pairOf = [](core::Vector3 from, core::Vector3 to, uint64_t entity) {
+			scene::WormholeState pair;
+			pair.FrameA = core::CFrame{from};
+			pair.FrameB = core::CFrame{to};
+			pair.EntityA = entity;
+			pair.EntityB = entity + 1;
+			pair.Size = {1.0f, 1.0f, 1.0f};
+			pair.Depth = 0.25f;
+			pair.Softness = 0.1f;
+			return pair;
+		};
+		view.Lighting.Wormholes[0] = pairOf(mouthA, mouthB, 1);
+		view.Lighting.Wormholes[1] = pairOf(green, elsewhere, 3);
+		// Green pixels within `within` pixels of the middle.
+		const auto count = [&](core::Vector3 eye, size_t pairs, float within) {
+			view.CameraFrame = core::CFrame{eye};
+			view.Lighting.WormholeCount = pairs;
+			OverlayImage overlay;
+			for (int frame = 0; frame < 10; ++frame) {
+				view.Damage.Scene = true;
+				(void)device.Fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			}
+			const auto picture = CaptureHalf(device.Fixture.Render, OUTPUT, SIDE, SIDE);
+			size_t found = 0;
+			for (uint32_t y = 0; y < SIDE; ++y)
+				for (uint32_t x = 0; x < SIDE; ++x) {
+					const glm::vec4 &pixel = picture[size_t(y) * SIDE + x];
+					const float away = glm::length(glm::vec2(x, y) + 0.5f - 0.5f * float(SIDE));
+					found += away < within && pixel.g > 2.0f * pixel.r ? 1 : 0;
+				}
+			return found;
+		};
+		// Straight into the first ball, whose image is some 40 pixels wide to either side.
+		const size_t none = count({0.0f, 0.0f, 6.0f}, 1, 40.0f);
+		const size_t beyond = count({0.0f, 0.0f, 6.0f}, 2, 40.0f);
+		// From the green ball's side of the second mouth, inside its lens and out of it.
+		const auto lens = float(wormhole::DefaultLensRadius(
+			wormhole::Sanitized(
+				{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+			)
+		));
+		const size_t inside = count(mouthB + core::Vector3{0.0f, 0.0f, -0.9f * lens}, 2, 1e6f);
+		const size_t outside = count(mouthB + core::Vector3{0.0f, 0.0f, -1.02f * lens}, 2, 1e6f);
+		std::cout << "wormhole balls seen by balls: none=" << none << " beyond=" << beyond
+				  << " inside=" << inside << " outside=" << outside << '\n';
+		CHECK(none == 0);
+		CHECK(beyond > 20);
+		REQUIRE(outside > 500);
+		CHECK(inside > outside * 4 / 5);
+		CHECK(inside < outside * 6 / 5);
+	}
+
 	// The no-seam gate (docs/system-plans/wormholes.md, Acceptance): a square
 	// doorway with a 1 mm throat against one continuous room. A striped floor
 	// runs up to mouth A on side A and on from mouth B on side B; the reference
@@ -2620,6 +2702,7 @@ TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render
 	for (const auto &[width, height] : {std::pair{512u, 512u}, std::pair{640u, 360u}})
 		DoorwaySeam(device, width, height, ++world);
 	BallPastDoorway(device);
+	BallsSeenByBalls(device);
 	GrazingWall(device);
 	PillarStreaks(device);
 	DoorwayFromAbove(device);
