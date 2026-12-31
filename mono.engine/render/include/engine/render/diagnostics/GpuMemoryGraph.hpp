@@ -25,4 +25,11 @@ namespace engine::render {
 	// @since v0.28
 	// @client
 	void AddGpuMemory(const Renderer &renderer, bool precise, std::vector<core::MemoryRow> &rows);
+
+	// Adds a row for the CPU's copy of every mesh, for the graph of the CPU. It comes from the
+	// system and not from the heap, so no heap tag has it.
+	//
+	// @since v0.28
+	// @client
+	void AddMeshCopies(const Renderer &renderer, std::vector<core::MemoryRow> &rows);
 }

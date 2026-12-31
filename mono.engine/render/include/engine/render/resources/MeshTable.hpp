@@ -14,6 +14,7 @@
 // @tier L12 · client
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/GrowingArray.hpp>
 #include <engine/core/Name.hpp>
 
 #include <array>
@@ -511,6 +512,11 @@ namespace engine::render {
 		size_t HostPackedByteCount() const {
 			return HostPackedVertices.size();
 		}
+		// What the CPU's copies of all meshes take of its memory.
+		size_t HostHeldBytes() const {
+			return HostVertices.HeldBytes() + HostIndices.HeldBytes() + HostPackedVertices.HeldBytes() +
+				   HostAttributeValues.HeldBytes();
+		}
 		size_t PackedResidentBytes() const {
 			return PackedCapacity;
 		}
@@ -806,12 +812,13 @@ namespace engine::render {
 		// How many slots a list of spans covers.
 		static size_t Total(const std::vector<Span> &spans);
 
-		std::vector<assets::MeshVertex> HostVertices;
-		std::vector<uint32_t> HostIndices;
-		std::vector<std::byte> HostPackedVertices;
+		// They grow in the middle of a frame, so growing may not copy them.
+		core::GrowingArray<assets::MeshVertex> HostVertices{MAXIMUM_VERTICES};
+		core::GrowingArray<uint32_t> HostIndices{MAXIMUM_INDICES};
+		core::GrowingArray<std::byte> HostPackedVertices{MAXIMUM_VERTICES * sizeof(assets::MeshVertex)};
 		// Channel values, four floats per record; free lists and dirty spans
 		// count records.
-		std::vector<float> HostAttributeValues;
+		core::GrowingArray<float> HostAttributeValues{MAXIMUM_ATTRIBUTE_RECORDS * 4};
 		std::unordered_map<uint64_t, MeshEntry> Entries;
 		// The runs that a mesh with the same bytes may share, by `MeshEntry::Content`.
 		std::unordered_map<uint64_t, SharedRun> Shared;

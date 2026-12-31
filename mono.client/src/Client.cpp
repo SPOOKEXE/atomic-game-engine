@@ -6556,6 +6556,7 @@ namespace client {
 					AddScriptMemory(*runtime, name, rows);
 			});
 		});
+		engine::render::AddMeshCopies(Renderer, rows);
 		if (HeapTagsCountAll()) return;
 		AddSoundMemory(Audible, rows);
 		AddVideoMemory(Videos.Catalogue(), rows);

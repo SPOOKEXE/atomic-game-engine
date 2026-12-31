@@ -43,6 +43,7 @@ namespace studio {
 			client::AddSoundMemory(State->Sounds.Catalogue, rows);
 			client::AddVideoMemory(State->Videos.Catalogue(), rows);
 		}
+		engine::render::AddMeshCopies(Renderer, rows);
 		for (const ProfiledRuntime &run : ProfiledRuntimes())
 			client::AddScriptMemory(*run.Runtime, run.Client ? run.Name + " (client)" : run.Name, rows);
 	}

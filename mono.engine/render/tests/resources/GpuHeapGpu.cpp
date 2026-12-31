@@ -41,6 +41,11 @@ TEST_CASE("the memory of the graphics card is broken down by system, family and 
 		const auto held = fixture.Render.MemoryStatistics();
 		return held.BufferBytes + held.TextureBytes + held.TransferBufferBytes;
 	};
+	std::vector<core::MemoryRow> copies;
+	render::AddMeshCopies(fixture.Render, copies);
+	REQUIRE(copies.size() == 1);
+	// The engine's own meshes are always there.
+	CHECK(copies.front().Bytes > 0);
 	const uint64_t before = total();
 	REQUIRE(before > 0);
 	CHECK(Read(fixture.Render, false).TotalBytes() == before);

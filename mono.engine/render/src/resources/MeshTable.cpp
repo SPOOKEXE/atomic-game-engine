@@ -1290,12 +1290,8 @@ namespace engine::render {
 			if (records != 0 && !growAttributes) Release(FreeAttributes, room.Attribute, records, Generation);
 			return false;
 		}
-		// By a quarter, not by the double that `resize` takes: a forest's table is some
-		// hundred megabytes, and twice that stood empty.
 		const auto append = [](auto &host, size_t count) {
 			const size_t at = host.size();
-			if (at + count > host.capacity())
-				host.reserve(std::max(at + count, host.capacity() + host.capacity() / 4));
 			host.resize(at + count);
 			return at;
 		};

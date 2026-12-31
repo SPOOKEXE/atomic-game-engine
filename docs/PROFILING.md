@@ -249,6 +249,7 @@ they are seen.
   `not counted`.
 - The GPU graph is the same in every build. Its bytes are the logical ones above. A render
   target that waits in the pool belongs to `render`.
+- `mesh copies` is what the CPU keeps of every mesh. It is taken from the system and no heap tag has it.
 - The heap panels stay the place for growth, peaks and leaks. A memory graph says what is
   held now.
 
