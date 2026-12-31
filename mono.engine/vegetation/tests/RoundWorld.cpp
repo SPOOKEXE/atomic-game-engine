@@ -813,6 +813,35 @@ TEST_CASE("a layer of a whole planet grows each biome where the planet has it") 
 	CHECK(plain.Biomes == std::vector<uint32_t>{0, 0});
 }
 
+namespace {
+	// The linear colour in one page of the table of a planet, zero where no tree stands.
+	core::Color3 LeavesFromAfar(
+		const scene::FarWoods &far,
+		const scene::PlanetGround &land,
+		const PlanetPlace &here,
+		double height,
+		size_t page
+	) {
+		using scene::FarWoods;
+		const scene::PlanetClimate climate = land.ClimateAt(here, height);
+		const auto texel = [](float at, uint32_t count) {
+			return size_t(std::clamp(at, 0.0f, 1.0f) * float(count - 1) + 0.5f);
+		};
+		const size_t warmth = texel(
+						 (climate.Temperature - FarWoods::COLDEST) / (FarWoods::WARMEST - FarWoods::COLDEST),
+						 FarWoods::WARMTHS
+					 ),
+					 damp = texel(climate.Moisture, FarWoods::DAMPS),
+					 water = texel(
+						 scene::PlanetOverWaterAt(land, here, height) / FarWoods::HIGHEST, FarWoods::WATERS
+					 );
+		const std::array<uint8_t, 4> &kept = (*far.Pages)
+			[FarWoods::PAGE * page + (water * FarWoods::DAMPS + damp) * FarWoods::WARMTHS + warmth];
+		const auto lit = [](uint8_t part) { return float(part) * float(part) / 65025.0f; };
+		return core::Color3{lit(kept[0]), lit(kept[1]), lit(kept[2])};
+	}
+}
+
 // What draws woods from afar takes them from `PlanetWoods`, so its numbers are held against trees that
 // stand: every biome on some of its places, a grid of points on each, under a crown or not.
 TEST_CASE("forests of a planet close their roof, open land is open, and both are as PlanetWoods says") {
@@ -845,25 +874,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 	const std::shared_ptr<const scene::FarWoods> far =
 		MakeFarWoods(species.Recipes, species.Biomes, settings, {56.0f, 160.0f, 1600.0f}, cancelled);
 	REQUIRE(far->Planets == 1);
-	// The linear colour in one page of the table.
 	const auto tableAt = [&](const PlanetPlace &here, double height, size_t page) {
-		using scene::FarWoods;
-		const scene::PlanetClimate climate = land.ClimateAt(here, height);
-		const auto texel = [](float at, uint32_t count) {
-			return size_t(std::clamp(at, 0.0f, 1.0f) * float(count - 1) + 0.5f);
-		};
-		const size_t warmth = texel(
-						 (climate.Temperature - FarWoods::COLDEST) / (FarWoods::WARMEST - FarWoods::COLDEST),
-						 FarWoods::WARMTHS
-					 ),
-					 damp = texel(climate.Moisture, FarWoods::DAMPS),
-					 water = texel(
-						 scene::PlanetOverWaterAt(land, here, height) / FarWoods::HIGHEST, FarWoods::WATERS
-					 );
-		const std::array<uint8_t, 4> &kept = (*far->Pages)
-			[FarWoods::PAGE * page + (water * FarWoods::DAMPS + damp) * FarWoods::WARMTHS + warmth];
-		const auto lit = [](uint8_t part) { return float(part) * float(part) / 65025.0f; };
-		return core::Color3{lit(kept[0]), lit(kept[1]), lit(kept[2])};
+		return LeavesFromAfar(*far, land, here, height, page);
 	};
 	// The last is for places where several biomes meet and none has much.
 	std::array<Seen, scene::PLANET_BIOMES + 1> biomes{};
@@ -1044,7 +1056,12 @@ TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says
 	struct Band {
 		float From, To;
 		double Points = 0.0, Under = 0.0, Told = 0.0;
+		// The linear colour of the crowns, and what the table has for steep land and for the whole wood.
+		core::Color3 Leaves{0.0f, 0.0f, 0.0f}, Steep{0.0f, 0.0f, 0.0f}, All{0.0f, 0.0f, 0.0f};
 	};
+	const std::atomic<bool> cancelled{false};
+	const std::shared_ptr<const scene::FarWoods> far =
+		MakeFarWoods(species.Recipes, species.Biomes, settings, {56.0f, 160.0f, 1600.0f}, cancelled);
 	std::array<Band, 3> bands{{{0.0f, 27.0f}, {38.0f, 46.0f}, {52.0f, 90.0f}}};
 	constexpr int SHIFT = 3, POINTS = 14, PLACES = 260;
 	int places = 0;
@@ -1115,14 +1132,23 @@ TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says
 									  slope,
 									  scene::PlanetOverWaterAt(land, here, height))
 								  .Cover;
+				const PlantInstance *top = nullptr;
+				float topmost = 0.0f;
 				for (size_t index = 0; index < plants.size(); ++index) {
 					const PlantInstance &plant = plants[index];
-					const double crown =
-						CrownRadius(species.Recipes[plant.Species], plant.Variant, plant.Scale);
+					const SpeciesRecipe &recipe = species.Recipes[plant.Species];
+					const double crown = CrownRadius(recipe, plant.Variant, plant.Scale);
 					if (SquaredBetween(feet[index], foot) > crown * crown) continue;
-					++band->Under;
-					break;
+					if (top != nullptr && recipe.Height * plant.Scale <= topmost) continue;
+					top = &plant;
+					topmost = recipe.Height * plant.Scale;
 				}
+				if (top == nullptr) continue;
+				++band->Under;
+				band->Leaves = band->Leaves + SeenLeaves(species.Recipes[top->Species]) * top->Tint;
+				band->Steep =
+					band->Steep + LeavesFromAfar(*far, land, here, height, scene::FarWoods::PAGES - 1);
+				band->All = band->All + LeavesFromAfar(*far, land, here, height, 1);
 			}
 	}
 	for (const Band &band : bands) {
@@ -1133,6 +1159,16 @@ TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says
 		CHECK(band.Points > 100.0);
 		CHECK(std::abs(band.Under - band.Told) / band.Points < 0.08);
 	}
+	// Few kinds stand on steep land, and the table knows which.
+	const auto offBy = [&](const core::Color3 &told, const Band &band) {
+		const auto one = static_cast<float>(1.0 / band.Under);
+		const core::Color3 is = EncodedColour(band.Leaves * one), said = EncodedColour(told * one);
+		return std::max({std::abs(is.R - said.R), std::abs(is.G - said.G), std::abs(is.B - said.B)});
+	};
+	CAPTURE(offBy(bands[1].Steep, bands[1]), offBy(bands[1].All, bands[1]), offBy(bands[0].All, bands[0]));
+	CHECK(offBy(bands[1].Steep, bands[1]) < 0.045f);
+	CHECK(offBy(bands[1].Steep, bands[1]) < 0.6f * offBy(bands[1].All, bands[1]));
+	CHECK(offBy(bands[0].All, bands[0]) < 0.03f);
 	CHECK(bands[0].Under / bands[0].Points > 0.5);
 	CHECK(bands[2].Under / bands[2].Points < 0.15);
 }

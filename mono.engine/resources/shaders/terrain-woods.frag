@@ -57,7 +57,13 @@ void main() {
 	if (wood.Cover * crowned < 0.01 || wood.Height < 1.0) discard;
 	CoverOn(CoverTiles(inPlace).First, inPlace);
 	float pixel = away / terrainWoods.Eye.x * terrainColours.Kind.y;
-	WoodCrown crown = WoodCrownAlong(CoverMetres(inPlace), CoverTo(way), CoverTo(normal), min(bend * BEND_SURE, falls * falls / (BEND_MOST * inAbove)), inAbove, wood, crowned, pixel);
+	// What a way meets late on a slope lies behind the brow, where the ground is no more what it is here. Far off, crowns
+	// of a pixel or two would stand in the sky there.
+	float brow = smoothstep(0.15, 0.3, pixel / wood.Height) * smoothstep(0.985, 0.94, dot(normal, up));
+	WoodCrown crown = WoodCrownAlong(
+		CoverMetres(inPlace), CoverTo(way), CoverTo(normal), min(bend * BEND_SURE, falls * falls / (BEND_MOST * inAbove)), inAbove,
+		wood, crowned, pixel, 2.0 * wood.Height / max(brow, 1e-6)
+	);
 	if (crown.Along < 0.0) discard;
 	// Among the last trees where it is. Past them nearer, or the swells of the ground would come before it,
 	// which it was not looked for behind. Depth goes by one over the distance.

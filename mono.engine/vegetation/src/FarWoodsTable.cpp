@@ -76,7 +76,11 @@ namespace engine::vegetation {
 				Color3 Leaves{0.0f, 0.0f, 0.0f};
 				float Pointed = 0.0f;
 			};
-			using Stretches = std::array<Stretch, FarWoods::KINDS>;
+			struct Stretches {
+				std::array<Stretch, FarWoods::KINDS> Kinds{};
+				// Of all those that stand on steep land.
+				Stretch Steep;
+			};
 
 			TreeRow(
 				std::span<const SpeciesRecipe> species,
@@ -107,7 +111,7 @@ namespace engine::vegetation {
 				sample.WaterDistance = water;
 				const Color3 ground = GroundColour(Settings.Palette, sample, 1.0f, 0.0f);
 				struct Grown {
-					float Weight;
+					float Weight, OnSteep;
 					Stretch Looks;
 				};
 				std::vector<Grown> row;
@@ -140,20 +144,27 @@ namespace engine::vegetation {
 						std::max((1.0f - health) * 0.1f, AutumnInSeason(recipe, Settings.Season) * 0.8f);
 					row.push_back(
 						{weight,
+						 weight * Suitability(recipe.Slope, FarWoods::STEEP),
 						 {MixPerceptual(LeavesOnGround(recipe, ground), recipe.AutumnColour, turned),
 						  recipe.Crown == CrownShape::Cone ? 1.0f : 0.0f}}
 					);
 				}
-				Stretches all{};
+				Stretches all;
+				float steep = 0.0f;
+				for (const Grown &tree : row)
+					steep += tree.OnSteep;
 				float upTo = 0.0f;
 				for (const Grown &tree : row) {
 					const float from = upTo;
 					upTo += tree.Weight / whole * float(FarWoods::KINDS);
-					for (size_t kind = 0; kind < all.size(); ++kind) {
+					const float by = steep > 0.0f ? tree.OnSteep / steep : tree.Weight / whole;
+					all.Steep.Leaves = all.Steep.Leaves + tree.Looks.Leaves * by;
+					all.Steep.Pointed += tree.Looks.Pointed * by;
+					for (size_t kind = 0; kind < all.Kinds.size(); ++kind) {
 						const float in =
 							std::max(std::min(upTo, float(kind + 1)) - std::max(from, float(kind)), 0.0f);
-						all[kind].Leaves = all[kind].Leaves + tree.Looks.Leaves * in;
-						all[kind].Pointed += tree.Looks.Pointed * in;
+						all.Kinds[kind].Leaves = all.Kinds[kind].Leaves + tree.Looks.Leaves * in;
+						all.Kinds[kind].Pointed += tree.Looks.Pointed * in;
 					}
 				}
 				return all;
@@ -240,7 +251,8 @@ namespace engine::vegetation {
 						}
 						if (whole <= 0.0f) continue;
 						const float by = 1.0f / whole;
-						const TreeRow::Stretches row = trees.At(woody, climate, over);
+						const TreeRow::Stretches grows = trees.At(woody, climate, over);
+						const auto &row = grows.Kinds;
 						// No tree of these biomes bears it there.
 						if (row[0].Leaves.G <= 0.0f) continue;
 						TreeRow::Stretch all;
@@ -260,6 +272,8 @@ namespace engine::vegetation {
 						pages[at + FarWoods::PAGE] =
 							Texel(all.Leaves, wood.CrownWidth * by / FarWoods::WIDEST);
 						pages[at + LOWS + FarWoods::PAGE * 4][3] = Part(all.Pointed);
+						pages[at + LOWS + FarWoods::PAGE * 5] =
+							Texel(grows.Steep.Leaves, grows.Steep.Pointed);
 					}
 		}
 

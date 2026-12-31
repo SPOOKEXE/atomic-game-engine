@@ -72,7 +72,9 @@ namespace engine::scene {
 		static constexpr size_t PAGE = size_t{WARMTHS} * DAMPS * WATERS;
 		// How many stretches of the row of its trees, as `GroveShare` has it, have a colour of their own.
 		static constexpr uint32_t KINDS = 6;
-		static constexpr uint32_t PAGES = 7 + KINDS;
+		static constexpr uint32_t PAGES = 8 + KINDS;
+		// Degrees from level on which few kinds of trees still stand. Those have a page of their own.
+		static constexpr float STEEP = 40.0f;
 		// What the ends of the table stand for. Moisture goes from 0 to 1.
 		//@{
 		static constexpr float COLDEST = -20.0f, WARMEST = 44.0f;
@@ -106,7 +108,8 @@ namespace engine::scene {
 		// 11. the square root of that of the darker shrubs, and how much of the outlines are theirs;
 		// 12. the square root of that of ground cover, and its metres by `GRASS_TALLEST`;
 		// 13. how much of it is desert, how much is hot coast, whose beaches are bare in stretches, how much
-		//    of the outlines of its shrubs gather in bushes, and how much of all its crowns are cones.
+		//    of the outlines of its shrubs gather in bushes, and how much of all its crowns are cones;
+		// 14. as in 3., of those trees alone that stand on land `STEEP` degrees steep.
 		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
 		// Of all of that. Never zero.
 		uint64_t Signature = 0;
