@@ -395,6 +395,82 @@ TEST_CASE("an emitter edit moves the layout only when a batch field changes", "[
 	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 4);
 }
 
+// Emitters are refreshed in the middle of a tick. What moves after that is cleared before
+// they are refreshed again, and only the emitters it carries may become other ones by it.
+TEST_CASE("an emitter whose parent stands is left alone while other things move", "[effects]") {
+	Store store("effects_test");
+	const Entity emitter = MakeEmitter(store);
+	const Entity part = store.ParentOf(emitter);
+	Settings(store, emitter).Rate = 10.0f;
+	Settings(store, emitter).VelocityInheritance = 1.0f;
+	engine::scene::PartDesc desc;
+	desc.Simulated = false;
+	const Entity stranger = engine::scene::MakePart(store, desc);
+	const auto place = [&](Entity moved, float x) {
+		store.GetMutable<engine::scene::Transform>(moved)->Frame.Position.X = x;
+	};
+	const auto tick = [&](auto &&late) {
+		engine::scene::ResolveAttachments(store);
+		engine::effects::RefreshEmitters(store);
+		late();
+		store.ClearChanges();
+	};
+	const auto nothing = [] {};
+	tick(nothing);
+	tick(nothing);
+	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
+	REQUIRE(slot != NO_SLOT);
+	const auto block = [&]() -> const engine::effects::EmitterBlock & {
+		return store.Resource<ParticleSystem>()->Blocks[slot];
+	};
+	const auto resident = [&] { return store.Resource<ParticleSystem>()->ResidentRevision; };
+
+	uint32_t revision = block().Revision;
+	const uint64_t sent = resident();
+	for (int step = 1; step <= 5; ++step)
+		tick([&] { place(stranger, float(step)); });
+	CHECK(block().Revision == revision);
+	CHECK(resident() == sent);
+
+	// Its own part moved in the same way is seen in the next tick, and once.
+	tick([&] { place(part, 7.0f); });
+	CHECK(block().Frame.Position.X == 0.0f);
+	tick(nothing);
+	CHECK(block().Frame.Position.X == 7.0f);
+	CHECK(block().Revision != revision);
+	revision = block().Revision;
+	tick([&] { place(stranger, 0.0f); });
+	tick(nothing);
+	CHECK(block().Revision == revision);
+
+	// So are its size and its speed, which leave the frame as it was.
+	tick([&] { store.GetMutable<engine::scene::Bounds>(part)->HalfExtent.X = 4.0f; });
+	tick(nothing);
+	CHECK(store.Resource<ParticleSystem>()->SpawnStates[slot].Half.X == 4.0f);
+	CHECK(block().Revision != revision);
+	revision = block().Revision;
+	engine::scene::Motion rising;
+	rising.Linear.Y = 3.0f;
+	tick([&] { store.Set(part, rising); });
+	tick(nothing);
+	CHECK(store.Resource<ParticleSystem>()->SpawnStates[slot].Inherited.Y == 3.0f);
+	CHECK(block().Revision != revision);
+
+	// A field the emitter lies in moves with its part, which is not the emitter's parent.
+	engine::scene::VectorField3D wind;
+	wind.Vector = {1.0f, 0.0f, 0.0f};
+	store.Set(stranger, wind);
+	store.SetParent(part, stranger);
+	tick(nothing);
+	tick(nothing);
+	REQUIRE(block().ForceField.Source == stranger);
+	revision = block().Revision;
+	tick([&] { place(stranger, 12.0f); });
+	tick(nothing);
+	CHECK(block().ForceField.Frame.Position.X == 12.0f);
+	CHECK(block().Revision != revision);
+}
+
 TEST_CASE("a pool that is full refuses blocks rather than overlapping them", "[effects]") {
 	Store store("effects_test");
 	engine::effects::RegisterEffectClasses();

@@ -23,6 +23,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -578,6 +579,35 @@ namespace engine::effects {
 				   left.QuaternionW == right.QuaternionW;
 		}
 
+		bool SameField(const scene::VectorFieldSample &left, const scene::VectorFieldSample &right) {
+			return left.Source == right.Source && SameFrame(left.Frame, right.Frame) &&
+				   left.Vector == right.Vector && left.HalfExtent == right.HalfExtent &&
+				   left.Axis == right.Axis && left.Radial == right.Radial &&
+				   left.Tangential == right.Tangential && left.Falloff == right.Falloff &&
+				   left.LocalSpace == right.LocalSpace && left.TwoDimensional == right.TwoDimensional;
+		}
+
+		// Adds the rows of `T` written since `seen` to `moved` and advances `seen`.
+		//
+		// This runs in the middle of a tick, and what is written after it is cleared before it
+		// runs again. So in a world that moves the list is incomplete in every tick, and looking
+		// at every row instead costs more than asking each emitter for its own parent.
+		//
+		// @param most As many rows as are worth listing.
+		// @return `false` when the rows are not known or too many. Any row may have moved then.
+		template <class T>
+		bool ListWritten(ecs::Store &store, uint64_t &seen, size_t most, std::vector<uint64_t> &moved) {
+			const uint64_t version = store.ComponentChangeVersion<T>();
+			const uint64_t before = std::exchange(seen, version);
+			if (version == before) return true;
+			if (version < before || before < store.ComponentClearedChangeVersion<T>()) return false;
+			const std::span<const ecs::Entity> written = store.ChangedEntitiesOf<T>();
+			if (written.size() > most) return false;
+			for (const ecs::Entity entity : written)
+				moved.push_back(entity.Id);
+			return true;
+		}
+
 		// Settles what the pool's sixteen-bit halves mean for this emitter, and how wide it is drawn.
 		//
 		// @return Whether it changed.
@@ -912,15 +942,20 @@ namespace engine::effects {
 	}
 
 	namespace {
-		void RefreshSpawnParentState(const ecs::Store &store, ecs::Entity entity, EmitterSpawnState &state) {
-			state.Half = HalfExtentOf(store, entity);
-			state.Inherited = {};
+		// @return Whether the parent gives something else than it did.
+		bool RefreshSpawnParentState(const ecs::Store &store, ecs::Entity entity, EmitterSpawnState &state) {
+			const core::Vector3 half = HalfExtentOf(store, entity);
+			core::Vector3 inherited;
 			// A trail's particles take after the ones they are laid along instead.
 			if (state.VelocityInheritance != 0.0f && !state.Trails) {
 				if (const scene::Motion *motion = ParentMotion(store, entity)) {
-					state.Inherited = motion->Linear * state.VelocityInheritance;
+					inherited = motion->Linear * state.VelocityInheritance;
 				}
 			}
+			const bool changed = half != state.Half || inherited != state.Inherited;
+			state.Half = half;
+			state.Inherited = inherited;
+			return changed;
 		}
 
 		void RefreshSpawnState(
@@ -945,7 +980,7 @@ namespace engine::effects {
 			state.EvenCount = static_cast<uint32_t>(std::max(emitter.EvenCount, 0));
 			state.EvenTurned = emitter.EvenTurned;
 			state.Trails = emitter.TrailOf != ecs::NULL_ENTITY;
-			RefreshSpawnParentState(store, entity, state);
+			(void)RefreshSpawnParentState(store, entity, state);
 		}
 
 	}
@@ -1333,41 +1368,27 @@ namespace engine::effects {
 			return 0;
 		}
 
-		// Parent frames are stable far more often than emitters spawn. Gather the
-		// moved rows once, then leave every unchanged block's cached frame alone.
-		// A sorted id list stays cheap both for the ordinary empty case and for a
-		// world moving many parents at once.
+		// Parent frames are stable far more often than emitters spawn. List the moved
+		// rows once while they are few, then leave every unchanged block's cached frame
+		// alone. Otherwise each block compares its own parent with what it kept.
 		static thread_local std::vector<uint64_t> movedParents;
 		static thread_local std::vector<uint64_t> changedFields;
-		ENGINE_DELTA("effects.emitters.refresh");
 		movedParents.clear();
 		changedFields.clear();
 		bool fieldComponentsChanged = false;
+		bool askParents = false;
+		size_t moved = 0;
 		{
 			ENGINE_PROFILE_CAT("emitters.changed-parents", core::ProfileCategory::Particles);
-			VisitWrittenSince<const scene::Transform>(
-				store, system->TransformChangeVersion, [](ecs::Entity entity, const scene::Transform &) {
-					movedParents.push_back(entity.Id);
-				}
-			);
-
-			VisitWrittenSince<const scene::Attachment>(
-				store, system->AttachmentChangeVersion, [](ecs::Entity entity, const scene::Attachment &) {
-					movedParents.push_back(entity.Id);
-				}
-			);
-
-			VisitWrittenSince<const scene::Bounds>(
-				store, system->BoundsChangeVersion, [](ecs::Entity entity, const scene::Bounds &) {
-					movedParents.push_back(entity.Id);
-				}
-			);
-
-			VisitWrittenSince<const scene::Motion>(
-				store, system->MotionChangeVersion, [](ecs::Entity entity, const scene::Motion &) {
-					movedParents.push_back(entity.Id);
-				}
-			);
+			const size_t most = store.CountMatching<EmitterSlot>();
+			const auto list = [&]<class T>(uint64_t &seen) {
+				askParents = !ListWritten<T>(store, seen, most, movedParents) || askParents;
+			};
+			list.template operator()<scene::Transform>(system->TransformChangeVersion);
+			list.template operator()<scene::Attachment>(system->AttachmentChangeVersion);
+			list.template operator()<scene::Bounds>(system->BoundsChangeVersion);
+			list.template operator()<scene::Motion>(system->MotionChangeVersion);
+			if (askParents) movedParents.clear();
 
 			fieldComponentsChanged = VisitWrittenSince<const scene::VectorField2D>(
 										 store,
@@ -1648,8 +1669,8 @@ namespace engine::effects {
 		const bool membershipChanged =
 			std::exchange(system->OutsideWorldMembership, outsideMembership) != outsideMembership;
 		if (!membershipChanged && changedEmitters == 0 && !gradesChanged && !emitterHierarchyChanged &&
-			movedParents.empty() && changedFields.empty() && !catalogueChanged && !activationChanged &&
-			!retryRefused && !queuedOperations && !explicitlyRequested &&
+			!askParents && movedParents.empty() && changedFields.empty() && !catalogueChanged &&
+			!activationChanged && !retryRefused && !queuedOperations && !explicitlyRequested &&
 			emitterRows == system->EmitterRows) {
 			return system->Statistics.Blocks;
 		}
@@ -1847,10 +1868,11 @@ namespace engine::effects {
 						emitterHierarchyChanged ? store.ParentOf(entity) : system->FrameParents[slot.Index];
 					const bool parentChanged = system->FrameParents[slot.Index] != parent;
 					const bool parentMoved =
-						std::binary_search(movedParents.begin(), movedParents.end(), parent.Id);
+						askParents || std::binary_search(movedParents.begin(), movedParents.end(), parent.Id);
 					if (parentChanged || parentMoved) {
 						const core::CFrame frame = FrameOfParent(store, parent);
-						if (!SameFrame(frame, block.Frame)) {
+						const bool placed = !SameFrame(frame, block.Frame);
+						if (placed) {
 							const uint32_t cuts = CutsOf(store, parent);
 							const bool cut =
 								std::exchange(system->FrameCuts[slot.Index], cuts) != cuts && !parentChanged;
@@ -1866,18 +1888,22 @@ namespace engine::effects {
 								}
 							}
 							block.Frame = frame;
+						}
+						const bool given =
+							RefreshSpawnParentState(store, entity, system->SpawnStates[slot.Index]);
+						if (placed || given || parentChanged) {
+							moved++;
 							block.Revision++;
 							residentChanged = true;
 						}
-						RefreshSpawnParentState(store, entity, system->SpawnStates[slot.Index]);
-						block.Revision++;
-						residentChanged = true;
 						system->FrameParents[slot.Index] = parent;
 					}
 
 					const ecs::Entity field = block.ForceField.Source;
 					const bool fieldMoved =
-						std::binary_search(movedParents.begin(), movedParents.end(), field.Id);
+						field != ecs::NULL_ENTITY &&
+						(askParents ||
+						 std::binary_search(movedParents.begin(), movedParents.end(), field.Id));
 					const bool fieldChanged =
 						std::binary_search(changedFields.begin(), changedFields.end(), field.Id);
 					// A new, nearer field is not in the retained sample yet. Walk only
@@ -1898,9 +1924,12 @@ namespace engine::effects {
 														 : store.Get<scene::VectorField3D>(field) == nullptr);
 					if (emitterHierarchyChanged || parentChanged || fieldMoved || fieldChanged ||
 						changedFieldAncestor || fieldRemoved) {
-						block.ForceField = scene::ResolveVectorField(store, entity);
-						block.Revision++;
-						residentChanged = true;
+						const scene::VectorFieldSample found = scene::ResolveVectorField(store, entity);
+						if (!SameField(found, block.ForceField)) {
+							block.ForceField = found;
+							block.Revision++;
+							residentChanged = true;
+						}
 					}
 					return;
 				}
@@ -2145,6 +2174,12 @@ namespace engine::effects {
 		if (residentChanged) {
 			system->ResidentRevision++;
 		}
+		// The emitters looked at, and those whose parent moved. One may change for another reason.
+		ENGINE_DELTA_ROWS(
+			"effects.emitters.refresh",
+			emitterRows,
+			std::max<size_t>(moved, layoutChanged || residentChanged ? 1 : 0)
+		);
 		return live;
 	}
 
