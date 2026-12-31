@@ -70,11 +70,17 @@ void main() {
 		float radius = length(inTexCoord - vec2(0.5)) * 2.0;
 		result.a *= 1.0 - smoothstep(0.42, 1.0, radius);
 	}
-	vec3 lit = mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
-	result.rgb *= lit;
-
 	// Its own light, which is added whatever the picture does.
 	bool haloed = inAround.z > 1.0;
+#ifndef CONTENT_HOOK
+	// Most of a soft picture is empty, and lamps are dear. What follows adds no coverage.
+	if (result.a < 0.001 && !haloed) discard;
+#endif
+	vec3 lit = vec3(1.0);
+	if (material.Flags.z > 0.0)
+		lit = mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
+	result.rgb *= lit;
+
 	vec3 halo = haloed ? inColour.rgb * lit * (inColour.a * material.Fade.w * Halo()) : vec3(0.0);
 
 	result = ApplyContentHook(

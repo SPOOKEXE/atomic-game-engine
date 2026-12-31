@@ -48,7 +48,12 @@ void main() {
 		float radius = length(inTexCoord - vec2(0.5)) * 2.0;
 		result.a *= 1.0 - smoothstep(0.42, 1.0, radius);
 	}
-	result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
+#ifndef CONTENT_HOOK
+	// Most of a soft picture is empty, and lamps are dear. What follows adds no coverage.
+	if (result.a < 0.001) discard;
+#endif
+	if (material.Flags.z > 0.0)
+		result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
 	result = ApplyContentHook(
 		result, inTexCoord, inWorldPosition, normalize(inWorldPosition - material.Eye.xyz), material.Fog.w
 	);
