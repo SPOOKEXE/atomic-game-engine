@@ -114,6 +114,7 @@
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <format>
 #include <fstream>
 #include <map>
 #include <network/SessionKey.hpp>
@@ -382,6 +383,7 @@ namespace client {
 		BundledFontsAttempted = false;
 		Settings = options;
 		ScriptInput.Allowed = Settings.AllowScriptInput;
+		ScriptInput.Key = GetActionBinding(Action::ToggleScriptInput);
 		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
 			ENGINE_ERROR("the process this client was told to follow has already ended");
 			return false;
@@ -3270,6 +3272,9 @@ namespace client {
 					continue;
 				}
 
+				// A chat line, a filter of the debug panel and a control that waits
+				// for its new key all own the letters.
+				Actions.SetTyping(TextInputActive || Debug.IsTypedIn() || Controls.Listening());
 				Actions.SetProfilerKeys(
 					Settings.ShowFrameGraph && !TextInputActive && !debugPanelConsumedEvent
 				);
@@ -3455,7 +3460,10 @@ namespace client {
 			if (Connection == nullptr) {
 				if (!ReportedNoNetwork) {
 					ReportedNoNetwork = true;
-					ENGINE_INFO("F4: no network panel - this client was not given --connect");
+					ENGINE_INFO(
+						"{}: no network panel - this client was not given --connect",
+						GetActionBinding(Action::ToggleNetwork)
+					);
 				}
 			} else {
 				Settings.ShowNetwork = !Settings.ShowNetwork;
@@ -3705,8 +3713,9 @@ namespace client {
 			// closed has nothing to write.
 			ENGINE_WARN(
 				"no snapshot written to {} - nothing retained. The frame graph only records "
-				"while it is open, so press F5 first.",
-				path.string()
+				"while it is open, so press {} first.",
+				path.string(),
+				GetActionBinding(Action::ToggleFrameGraph)
 			);
 			return;
 		}
@@ -4740,6 +4749,16 @@ namespace client {
 				panels.ShowStatistics = Settings.ShowStatistics;
 				panels.ShowNetwork = Settings.ShowNetwork;
 				panels.ShowFrameGraph = Settings.ShowFrameGraph;
+				static const std::string tabKeys = std::format(
+					"{}/{} TAB  PGUP/PGDN  -/= DEPTH  {} SNAP",
+					GetActionBinding(Action::NextProfilerTab),
+					GetActionBinding(Action::PreviousProfilerTab),
+					GetActionBinding(Action::WriteProfilerSnapshot)
+				);
+				static const std::string statisticKeys =
+					std::format("Q/E PICK  {} SAVE ALL", GetActionBinding(Action::WriteProfilerReport));
+				panels.TabKeys = tabKeys;
+				panels.StatisticKeys = statisticKeys;
 				panels.Tab = Settings.Tab;
 				panels.Scroll = ProfilerScroll;
 				panels.DepthLimit = ProfilerDepth;

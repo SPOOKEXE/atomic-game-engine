@@ -133,7 +133,10 @@ if (options.resize) {
 	const [width, height] = options.resize.split("x").map(Number);
 	await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, session);
 }
-const KEYS = { space: ["Space", " ", 32], w: ["KeyW", "w", 87], a: ["KeyA", "a", 65], s: ["KeyS", "s", 83], d: ["KeyD", "d", 68] };
+const KEYS = { space: ["Space", " ", 32], enter: ["Enter", "Enter", 13], esc: ["Escape", "Escape", 27], slash: ["Slash", "/", 191] };
+for (const letter of "abcdefghijklmnopqrstuvwxyz") {
+	KEYS[letter] = [`Key${letter.toUpperCase()}`, letter, letter.toUpperCase().charCodeAt(0)];
+}
 await sleep(Number(options.settle));
 const mouse = (type, x, y, more) => send("Input.dispatchMouseEvent", { type, x, y, ...more }, session);
 for (const act of options.mouse.split(",").filter(Boolean)) {
@@ -157,8 +160,11 @@ for (const act of options.mouse.split(",").filter(Boolean)) {
 	}
 	await sleep(0.3);
 }
+// As a keyboard sends them, so that a letter that is also a shortcut of the client is seen as one.
+const named = new Map(Object.values(KEYS).map((entry) => [entry[1], entry]));
 for (const text of options.type) {
-	const event = { key: text, windowsVirtualKeyCode: text.toUpperCase().charCodeAt(0) };
+	const [code, , windowsVirtualKeyCode] = named.get(text) ?? ["", text, text.toUpperCase().charCodeAt(0)];
+	const event = { code, key: text, windowsVirtualKeyCode };
 	await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...event }, session);
 	await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, session);
 	await sleep(0.05);

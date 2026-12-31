@@ -162,6 +162,9 @@ namespace client {
 		// @return `true` when ImGui wants it and the game should not see it.
 		bool ProcessEvent(const SDL_Event &event);
 
+		// Whether somebody is writing in one of its filters.
+		bool IsTypedIn() const;
+
 		// Builds this frame's window. Call once per frame before `Render`.
 		//
 		// @return What was asked of the simulated network this frame.

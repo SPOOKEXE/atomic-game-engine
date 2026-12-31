@@ -48,7 +48,7 @@ it, and `game:GetService("AutomationService")` raises there.
 While a script plays, the client says so at the bottom of the picture, and
 Studio at the top of the panel. **F11** stops every script at once, lets go of
 all it holds, and refuses more until F11 is pressed again. The key is an action
-in both programs, so it can be bound to something else. `--no-script-input`
+in both programs, so it can be bound to something else. In a browser it is **L**. `--no-script-input`
 starts the client with automation refused.
 
 Everything is also let go when the window or the panel loses the focus, when the

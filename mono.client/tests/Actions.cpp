@@ -1,5 +1,6 @@
 #include <engine/testing/Suite.hpp>
 
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_keycode.h>
 #include <catch2/catch_test_macros.hpp>
 
@@ -135,6 +136,41 @@ TEST_CASE("the frame graph's letters are the game's while it is closed", "[input
 		actions.HandleEvent(KeyEvent(key, false));
 		CHECK_FALSE(actions.Held(action));
 	}
+}
+
+TEST_CASE("a key that writes a character is no action while somebody types", "[input]") {
+	Actions actions;
+	actions.SetProfilerKeys(true);
+	for (const auto key : {SDLK_MINUS, SDLK_EQUALS, SDLK_E, SDLK_Q}) {
+		INFO(SDL_GetKeyName(key));
+		actions.SetTyping(true);
+		actions.BeginFrame();
+		CHECK_FALSE(actions.HandleEvent(KeyEvent(key, true)));
+
+		// Ctrl+E is a shortcut and not the letter.
+		actions.SetTyping(false);
+		SDL_Event shortcut = KeyEvent(key, true);
+		shortcut.key.mod = SDL_KMOD_LCTRL;
+		CHECK_FALSE(actions.HandleEvent(shortcut));
+		for (uint8_t index = 0; index < static_cast<uint8_t>(Action::Count); index++) {
+			CHECK_FALSE(actions.Fired(static_cast<Action>(index)));
+			CHECK_FALSE(actions.Held(static_cast<Action>(index)));
+		}
+
+		CHECK(actions.HandleEvent(KeyEvent(key, true)));
+		CHECK(actions.HandleEvent(KeyEvent(key, false)));
+	}
+
+	// No text box wants these, and a key let go while typing does not stay held.
+	actions.HandleEvent(KeyEvent(SDLK_MINUS, true));
+	actions.SetTyping(true);
+	actions.HandleEvent(KeyEvent(SDLK_MINUS, false));
+	CHECK_FALSE(actions.Held(Action::DecreaseProfilerDepth));
+	actions.BeginFrame();
+	CHECK(actions.HandleEvent(KeyEvent(SDLK_F5, true)));
+	CHECK(actions.Fired(Action::ToggleFrameGraph));
+	CHECK(actions.HandleEvent(KeyEvent(SDLK_ESCAPE, true)));
+	CHECK(actions.Fired(Action::ToggleSettings));
 }
 
 TEST_CASE("focus loss clears physical and synthetic action holds", "[input]") {

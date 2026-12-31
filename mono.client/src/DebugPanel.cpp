@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <client/Actions.hpp>
 #include <client/DebugPanel.hpp>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <imgui.h>
 
 namespace client {
@@ -131,7 +133,9 @@ namespace client {
 		}
 		if (Ui == nullptr) {
 			if (window == nullptr) {
-				ENGINE_INFO("F9: no debug panel without a window");
+				ENGINE_INFO(
+					"{}: no debug panel without a window", GetActionBinding(Action::ToggleDebugPanel)
+				);
 				return false;
 			}
 			auto made = std::make_unique<engine::ui::Interface>();
@@ -140,7 +144,10 @@ namespace client {
 			settings.Scale =
 				SDL_GetWindowDisplayScale(window) > 0.0f ? SDL_GetWindowDisplayScale(window) : 1.0f;
 			if (!made->Initialise(renderer, window, settings)) {
-				ENGINE_WARN("F9: the debug panel could not start its interface");
+				ENGINE_WARN(
+					"{}: the debug panel could not start its interface",
+					GetActionBinding(Action::ToggleDebugPanel)
+				);
 				return false;
 			}
 			Ui = std::move(made);
@@ -159,6 +166,10 @@ namespace client {
 		const bool keyboard = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
 							  event.type == SDL_EVENT_TEXT_INPUT;
 		return (mouse && Ui->WantsMouse()) || (keyboard && Ui->WantsKeyboard());
+	}
+
+	bool DebugPanel::IsTypedIn() const {
+		return Open && Ui != nullptr && Ui->WantsText();
 	}
 
 	engine::render::FrameOverlayHook *DebugPanel::Hook() {
@@ -259,7 +270,9 @@ namespace client {
 		ImGui::SetNextWindowPos(ImVec2(16, 16), ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSize(ImVec2(520, 440), ImGuiCond_FirstUseEver);
 		bool keep = true;
-		if (ImGui::Begin("Debug (F9)", &keep)) {
+		static const std::string title =
+			std::format("Debug ({})", GetActionBinding(Action::ToggleDebugPanel));
+		if (ImGui::Begin(title.c_str(), &keep)) {
 			ImGui::Checkbox("Pause", &Paused);
 			ImGui::SameLine();
 			ImGui::Text(

@@ -31,7 +31,7 @@ and the server all keep the last ten frames and read them four ways:
 
 | Program | Where |
 | --- | --- |
-| Client | The F5 overlay. `E` and `Q` step to the next and previous reading, and `F1` saves the report. The keys belong to the overlay only while it is open, and the game still sees them. `--profile-seconds` opens it too, but not with `--headless`: there it would only be part of what is measured, so ask with `--graph`. |
+| Client | The F5 overlay. `E` and `Q` step to the next and previous reading, and `F1` saves the report. The keys belong to the overlay only while it is open, and the game still sees them. `--profile-seconds` opens it too, but not with `--headless`: there it would only be part of what is measured, so ask with `--graph`. In a browser `O` opens it and `I` saves the report. |
 | Studio | The frame graph panels, client and server. The same keys work while the panel has the keyboard, and the mode list and Save report button do the same. |
 | Server | `server --graph` in a terminal. `E` and `Q` print the next and previous reading, and `F1` saves the report. Without a terminal, call the control tool `frame_statistics`. |
 

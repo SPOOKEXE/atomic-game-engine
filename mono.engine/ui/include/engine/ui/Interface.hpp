@@ -214,6 +214,12 @@ namespace engine::ui {
 		//         camera.
 		bool WantsKeyboard() const;
 
+		// Whether somebody is writing in one of its text fields. `WantsKeyboard`
+		// is also true for a panel that only has the focus.
+		//
+		// @return `true` when a letter is text.
+		bool WantsText() const;
+
 		// --- render::FrameOverlayHook ---------------------------------------
 
 		// Uploads this frame's vertices and indices. See `FrameOverlayHook`.

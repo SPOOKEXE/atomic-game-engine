@@ -515,6 +515,12 @@ namespace engine::ui {
 		return ImGui::GetIO().WantCaptureKeyboard;
 	}
 
+	bool Interface::WantsText() const {
+		if (!State->Ready) return false;
+		const ScopedContext context(State->Context);
+		return ImGui::GetIO().WantTextInput;
+	}
+
 	render::OverlayRecordStatus Interface::LayerAvailability(render::OverlayLayer layer) const {
 		return layer == render::OverlayLayer::Spatial ? State->Spatial.LayerAvailability(layer)
 													  : render::OverlayRecordStatus::Unknown;

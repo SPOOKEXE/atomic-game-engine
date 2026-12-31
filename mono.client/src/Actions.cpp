@@ -1,4 +1,4 @@
-#include <SDL3/SDL_keycode.h>
+#include "ActionBindings.hpp"
 
 #include <client/Actions.hpp>
 
@@ -6,43 +6,11 @@ namespace client {
 
 	namespace {
 
-		struct Binding {
-			client::Action Bound;
-			SDL_Keycode Key;
-			std::string_view Display;
-			// Read only while `SetProfilerKeys` says so, for a key games use.
-			bool ProfilerOnly = false;
-		};
-
-		// The one table in this program that names a key. Everything else asks
-		// for an action, which is what makes rebinding a table edit rather than
-		// a search. `input::KeyOf` is the only other place an `SDLK_` appears,
-		// and it answers a different question: what a script sees.
-		constexpr Binding BINDINGS[] = {
-			{client::Action::Quit, SDLK_F12, "F12"},
-			{client::Action::ToggleSettings, SDLK_ESCAPE, "Esc"},
-			{client::Action::SettingsUp, SDLK_UP, "Up"},
-			{client::Action::SettingsDown, SDLK_DOWN, "Down"},
-			{client::Action::SettingsActivate, SDLK_RETURN, "Enter"},
-			{client::Action::SettingsClear, SDLK_DELETE, "Delete"},
-			{client::Action::ToggleStatistics, SDLK_F3, "F3"},
-			{client::Action::ToggleNetwork, SDLK_F4, "F4"},
-			{client::Action::ToggleFrameGraph, SDLK_F5, "F5"},
-			{client::Action::NextProfilerTab, SDLK_F6, "F6"},
-			{client::Action::PreviousProfilerTab, SDLK_F7, "F7"},
-			{client::Action::ScrollProfilerUp, SDLK_PAGEUP, "PgUp"},
-			{client::Action::ScrollProfilerDown, SDLK_PAGEDOWN, "PgDn"},
-			{client::Action::DecreaseProfilerDepth, SDLK_MINUS, "-"},
-			{client::Action::IncreaseProfilerDepth, SDLK_EQUALS, "="},
-			{client::Action::WriteProfilerSnapshot, SDLK_F8, "F8"},
-			{client::Action::NextProfilerStatistic, SDLK_E, "E", true},
-			{client::Action::PreviousProfilerStatistic, SDLK_Q, "Q", true},
-			{client::Action::WriteProfilerReport, SDLK_F1, "F1", true},
-			{client::Action::ToggleWireframe, SDLK_F10, "F10"},
-			{client::Action::ToggleDebugPanel, SDLK_F9, "F9"},
-			{client::Action::TakeScreenshot, SDLK_F2, "F2"},
-			{client::Action::ToggleScriptInput, SDLK_F11, "F11"},
-		};
+		// Whether a key writes a character, and so belongs to a text box that is
+		// being typed in.
+		bool IsCharacter(SDL_Keycode key) {
+			return key >= SDLK_SPACE && key <= SDLK_TILDE;
+		}
 	}
 
 	std::string_view GetActionName(client::Action action) {
@@ -100,7 +68,7 @@ namespace client {
 	}
 
 	std::string_view GetActionBinding(client::Action action) {
-		for (const auto &binding : BINDINGS) {
+		for (const auto &binding : ActionBindings()) {
 			if (binding.Bound == action) {
 				return binding.Display;
 			}
@@ -125,6 +93,10 @@ namespace client {
 
 	void Actions::SetProfilerKeys(bool enabled) {
 		ProfilerKeys = enabled;
+	}
+
+	void Actions::SetTyping(bool typing) {
+		Typing = typing;
 	}
 
 	void Actions::CancelSyntheticInput() {
@@ -153,13 +125,19 @@ namespace client {
 			return false;
 		}
 
-		for (const auto &binding : BINDINGS) {
+		for (const auto &binding : ActionBindings()) {
 			if (binding.Key != event.key.key) {
 				continue;
 			}
 			// A release still counts, so a key held while the panel closes does
 			// not stay held.
 			if (binding.ProfilerOnly && !ProfilerKeys && down) {
+				return false;
+			}
+			// A letter somebody types, or one half of a shortcut such as Ctrl+P,
+			// asks for nothing here.
+			constexpr SDL_Keymod SHORTCUT = SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI;
+			if (down && IsCharacter(binding.Key) && (Typing || (event.key.mod & SHORTCUT) != 0)) {
 				return false;
 			}
 

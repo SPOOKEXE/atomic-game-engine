@@ -365,12 +365,11 @@ namespace engine::render {
 
 			// Right-aligned, and only when it fits. A hint that overlaps the tab
 			// it is explaining is worse than no hint.
-			constexpr std::string_view HINT = "F6/F7 TAB  PGUP/PGDN  -/= DEPTH  F8 SNAP";
-			const int hintWidth = DebugText::Measure(HINT, scale);
+			const int hintWidth = DebugText::Measure(data.TabKeys, scale);
 			const int hintRight = std::min(x + width, closeButton.X - gap);
 			if (pen + gap + hintWidth <= hintRight) {
 				DebugText::Draw(
-					image, hintRight - hintWidth, y, HINT, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale
+					image, hintRight - hintWidth, y, data.TabKeys, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale
 				);
 			}
 		}
@@ -389,9 +388,11 @@ namespace engine::render {
 			}
 			// Short enough for the narrowest panel, and left out where it is not.
 			const std::string hint = Format(
-				"OF %zu %s  Q/E PICK  F1 SAVE ALL",
+				"OF %zu %s  %.*s",
 				core::FRAME_WINDOW_FRAMES,
-				data.Tab == ProfilerTab::Heap ? "SAMPLES" : "FRAMES"
+				data.Tab == ProfilerTab::Heap ? "SAMPLES" : "FRAMES",
+				static_cast<int>(data.StatisticKeys.size()),
+				data.StatisticKeys.data()
 			);
 			if (pen + DebugText::Measure(hint, scale) <= x + width)
 				DebugText::Draw(image, pen, y, hint, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale);

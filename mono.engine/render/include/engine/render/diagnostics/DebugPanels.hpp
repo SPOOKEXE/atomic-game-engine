@@ -196,6 +196,13 @@ namespace engine::render {
 		// Whether to draw the F5 profiler panel.
 		bool ShowFrameGraph = false;
 
+		// The keys the profiler panel names beside its tabs and beside the
+		// statistic. A host with other keys says which.
+		//@{
+		std::string_view TabKeys = "F6/F7 TAB  PGUP/PGDN  -/= DEPTH  F8 SNAP";
+		std::string_view StatisticKeys = "Q/E PICK  F1 SAVE ALL";
+		//@}
+
 		// Profiler view to draw.
 		ProfilerTab Tab = ProfilerTab::Frame;
 
