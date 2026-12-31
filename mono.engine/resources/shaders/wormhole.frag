@@ -679,6 +679,11 @@ vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
 	if (found > 0.0 && side * eyeSide > 0.0) {
 		vec2 uv;
 		float seen = SceneSees(from, way, along, uv);
+		// In the middle of a throat the eye's side changes, and with it the frame. It comes and goes by the
+		// way from there, or all that the frame has and a cube has not would change at once.
+		if (int(pass.Mode.z + 0.5) == 3) {
+			seen *= smoothstep(0.0, pass.Size.w, abs(pass.EyeState.w));
+		}
 		if (seen > 0.0) {
 			colour = mix(colour, PictureColour(mix(uv, inUv, sceneWeight)), seen);
 		}
