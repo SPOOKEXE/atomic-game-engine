@@ -22,6 +22,9 @@ local TAU = 2 * math.pi
 -- An animal eases after its place, that many seconds behind it, so its feet do not slide where the way bends. So it is
 -- told the place it should have by then. In the air there are no feet, and it is faster.
 local LAG, LAG_ALOFT = 1 / 6, 1 / 25
+-- A bird's feet leave the ground no earlier than its wings are open: where on the line of `Rig` that is, and where they
+-- beat while the legs still hang, to push off or to land. Before a move through the air they open that many seconds early.
+local OPEN, HANGS, EARLY = 0.7, 0.725, 0.55
 
 export type Member = {
 	Index: number,
@@ -269,6 +272,11 @@ local function place(herd: Herd, index: number, leg: number): (number, number)
 	return x, z
 end
 
+-- How far two stops lie apart when what flies goes from one to the other through the air.
+local function afar(species: Kinds.Species): number
+	return max(species.Length * 8, 6)
+end
+
 -- The move an animal is in at a second, as a bend that begins and ends the way it looks there.
 local function startLeg(herd: Herd, one: Member, leg: number)
 	local index = one.Index
@@ -301,7 +309,7 @@ local function startLeg(herd: Herd, one: Member, leg: number)
 	one.Length = far
 	one.Starts = (leg + one.Late) * seconds
 	local speed = herd.Species.Speed[1] * one.Size
-	one.Flies = herd.Species.Way == "Flock" and far > max(herd.Species.Length * 8, 6)
+	one.Flies = herd.Species.Way == "Flock" and far > afar(herd.Species)
 	if one.Flies then
 		speed = (herd.Species.Air :: any).Speed
 	end
@@ -501,12 +509,15 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 	local lag = if one.Flies then LAG_ALOFT else LAG
 	local x, z, heading, part = own(herd, one, if one.Placed and delta > 0 then clock + lag else clock)
 	local height, want = 0, Rig.Stands
-	local flying = false
+	-- Whether it is about to take off, and the metres a second it may rise and sink.
+	local lifts, rise, sink = false, 8, 6
 	if one.Flies and part < 1 then
 		-- From one stop to the next through the air, higher the further it is.
 		local air = species.Air :: any
 		height = min(air.Height[1] + (air.Height[2] - air.Height[1]) * Chance(herd.Home.Seed, one.Index, 87), one.Length * 0.22) * (4 * part * (1 - part)) ^ 0.7
-		flying = height > 0.12
+		lifts = part < 0.5 or height > 0.6
+	elseif way == "Flock" and (one.Leg + 1 + one.Late) * one.Beat - clock < EARLY then
+		lifts = sqrt((one.DX - one.CX) ^ 2 + (one.DZ - one.CZ) ^ 2) > afar(species)
 	end
 	local dx, dz = one.X - ex, one.Z - ez
 	local far = sqrt(dx * dx + dz * dz)
@@ -554,7 +565,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			local turn = atan2(dz, dx) + (Chance(herd.Home.Seed, one.Index, 85) - 0.5) * 0.9
 			local tx, tz = one.X + cos(turn) * 9, one.Z + sin(turn) * 9
 			for try = 1, 4 do
-				if flying or species.Air ~= nil or herd.Land:Fit(tx, tz, herd.Steepest * 1.5, herd.Wade) then
+				if species.Air ~= nil or herd.Land:Fit(tx, tz, herd.Steepest * 1.5, herd.Wade) then
 					break
 				end
 				local aside = turn + (if try % 2 == 0 then 0.9 else -0.9) * math.ceil(try / 2)
@@ -564,7 +575,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 				end
 			end
 			steer(herd, one, tx, tz, pace, delta)
-		elseif clock < one.Away and not flying then
+		elseif clock < one.Away then
 			-- It stands off and watches.
 			steer(herd, one, one.X - sin(one.Heading), one.Z - cos(one.Heading), 0, delta)
 		else
@@ -574,26 +585,38 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			end
 		end
 		if species.Air ~= nil then
-			-- A bird takes to the air to get away, and comes down again where it belongs.
+			-- A bird takes to the air to get away, and comes down again where it belongs. The last step it walks.
 			local air = species.Air :: any
 			local left = sqrt((x - one.X) ^ 2 + (z - one.Z) ^ 2)
-			local to = if runs then air.Height[1] else min(left * 0.35, air.Height[1])
-			one.High = max(one.High + clamp(to - one.High, -2.2 * delta, (if one.Gait < Rig.Walks then 1 else 3) * delta), 0)
-			if one.High > 0.3 then
-				one.Speed = max(one.Speed, air.Speed * 0.6)
+			height = if runs then air.Height[1] else min(left * 0.35, air.Height[1])
+			lifts = runs or clock >= one.Away and height > 0.6
+			rise, sink = 3, 2.2
+			if one.High > 0 then
+				local flies = air.Speed * 0.6
+				if not runs and clock >= one.Away then
+					flies = min(flies, left * 1.2)
+				end
+				one.Speed += clamp(flies - one.Speed, 0, 12 * delta)
 			end
-			flying = one.High > 0.12
 		end
 	else
 		local share = 1 - math.exp(-delta / lag)
 		one.X += (x - one.X) * share
 		one.Z += (z - one.Z) * share
-		one.High = height
 		local went = if delta > 0 then sqrt((one.X - before) ^ 2 + (one.Z - bz) ^ 2) / delta else 0
 		one.Speed = went
 		local most = (if went > 0.1 then 4 else 1.2) * delta
 		one.Heading += clamp(near(one.Heading, heading), -most, most)
 	end
+
+	if one.Placed and species.Air ~= nil then
+		if one.High <= 0 and not (lifts and one.Gait >= OPEN) then
+			height = 0
+		end
+		-- It pushes off softly.
+		one.High += clamp(height - one.High, -sink * delta, min(rise, 1 + 5 * one.High) * delta)
+	end
+	local flying = one.High > 0
 
 	-- Round the trunks: far from one nothing moves.
 	local px, pz = one.X, one.Z
@@ -610,14 +633,21 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 
 	-- What the body does.
 	local speed = one.Speed
-	if flying then
+	if flying or lifts then
 		local air = species.Air :: any
-		want = Rig.Flaps
-		one.Turn = (one.Turn + air.Beat * delta) % 1
-		-- The wings are open before the ground is far below.
-		one.Gait += clamp(want - one.Gait, -1.2 * delta, 3 * delta)
+		want = if one.High < (if height < one.High then max(1.2 * species.Length, 0.6) else 0.15 * species.Length) then HANGS else Rig.Flaps
+		-- Steps until the wings open, and beats from then on.
+		local open = flying or one.Gait > 0.62
+		one.Turn = (one.Turn + (if open then air.Beat else speed / (Rig.Stride(species.Stride, one.Gait) * one.Size)) * delta) % 1
+		-- Up from the ground at once, the wings within an eighth of a second, and then the legs back or down again.
+		local quick = if one.Gait >= OPEN then 0.3 elseif open then 0.65 elseif runs or one.Gait >= Rig.Stands then 3 else 1.5
+		one.Gait += clamp(want - one.Gait, -0.3 * delta, quick * delta)
 	elseif speed > 0.04 then
 		want = Rig.Gait(species.Speed, speed / one.Size)
+		if species.Air ~= nil then
+			-- Faster on foot it takes quicker steps: past a walk its wings would open.
+			want = min(want, Rig.Walks)
+		end
 		if one.Gait < Rig.Stands then
 			one.Gait = min(one.Gait + delta, want)
 		else

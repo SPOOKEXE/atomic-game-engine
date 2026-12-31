@@ -72,7 +72,8 @@ void Vertex(inout VertexInput v) {
 	float goes = smoothstep(0.4, 0.45, go), a = clamp((go - 0.4) / 0.2, 0.0, 1.0), b = clamp((go - 0.6) / 0.2, 0.0, 1.0);
 	float c = clamp((go - 0.8) / 0.2, 0.0, 1.0), stands = (1.0 - goes) * (1.0 - lies);
 	bool bird = rig > 0.5 && rig < 1.5, wings = bird && mod(floor(pose.w / 16.0), 2.0) < 0.5;
-	float flies = wings ? smoothstep(0.62, 0.7, go) : 0.0, glides = wings ? c : 0.0, rolls = 0.02 * floor(pose.w / 32.0);
+	// The wings are open before the feet leave the ground, and the legs go back once they have.
+	float flies = wings ? smoothstep(0.62, 0.69, go) : 0.0, trails = wings ? smoothstep(0.73, 0.79, go) : 0.0, glides = wings ? c : 0.0, rolls = 0.02 * floor(pose.w / 32.0);
 	if (wings) c = 0.0;
 	float metres = mix(mix(stride.x * (0.8 + 0.2 * a), stride.y, b), stride.z, c), round_ = 6.2831853 * turn;
 
@@ -209,7 +210,8 @@ void Vertex(inout VertexInput v) {
 			float along = p < down ? metres * (p - 0.5 * down) : metres * down * (0.5 - air * air * (3.0 - 2.0 * air));
 			float high = p < down ? 0.0 : sin(3.14159 * pow(air, 0.8)) * stride.w * (1.0 + 0.8 * b + 1.6 * c);
 			float heel = p < down ? 0.55 * smoothstep(0.55, 1.0, p / down) : mix(0.55, -0.15, smoothstep(0.35, 1.0, air)) + 0.7 * sin(3.14159 * air) * (0.6 + 0.6 * c);
-			along *= goes; high *= goes; heel *= goes;
+			float steps = goes * (1.0 - flies);
+			along *= steps; high *= steps; heel *= steps;
 			float sprawl = three.w;
 			// The trunk carries the hip with it.
 			vec2 from = pin + TURN(hip - pin, bows.x, bows.y) + vec2(sink + heave - pitch * hip.y, 0.0);
@@ -221,10 +223,10 @@ void Vertex(inout VertexInput v) {
 			vec2 lower = ankle - toe;
 			lower = TURN(lower, cos(-heel), sin(-heel));
 			vec2 to = foot + lower;
-			if (flies > 0.0) {
+			if (trails > 0.0) {
 				// In the air the legs trail behind.
-				to = mix(to, hip + vec2(-0.12, 0.93) * hip.x, flies);
-				heel = mix(heel, 2.7, flies);
+				to = mix(to, hip + vec2(-0.12, 0.93) * hip.x, trails);
+				heel = mix(heel, 2.7, trails);
 			}
 			// Two bones that reach there, with the joint on the side where it is at rest.
 			float upper0 = length(knee - hip), lower0 = length(ankle - knee);
