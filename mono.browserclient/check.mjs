@@ -166,6 +166,8 @@ for (const text of options.type) {
 	const [code, , windowsVirtualKeyCode] = named.get(text) ?? ["", text, text.toUpperCase().charCodeAt(0)];
 	const event = { code, key: text, windowsVirtualKeyCode };
 	await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...event }, session);
+	// Let go within one frame, a key is one the game never saw held.
+	await sleep(0.08);
 	await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, session);
 	await sleep(0.05);
 }

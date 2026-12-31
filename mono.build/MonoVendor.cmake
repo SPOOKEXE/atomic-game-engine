@@ -642,9 +642,14 @@ target_include_directories(vendor_pl_mpeg SYSTEM INTERFACE "${MONO_VENDOR}/pl_mp
 if(MONO_BUILD_CLIENT)
 	# Studio's history observes the selection before ImGui processes edits.
 	include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedImgui.cmake")
-	mono_prepare_patched_imgui(MONO_IMGUI_VENDOR)
+	set(imgui_page_patches "")
+	if(EMSCRIPTEN)
+		set(imgui_page_patches "${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/webgpu-shaders.patch")
+	endif()
+	mono_prepare_patched_imgui(MONO_IMGUI_VENDOR ${imgui_page_patches})
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/before-input-callback.patch"
+		${imgui_page_patches}
 		"${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedImgui.cmake")
 
 	# imgui ships no CMakeLists either, and the backends are deliberately not

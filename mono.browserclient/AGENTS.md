@@ -35,9 +35,10 @@ the small amount of JavaScript around it, the shader translator, and what packs 
   `render.traced-light=false`. `&arg=--flag&arg=render.traced-light=true` turns it on again.
 - The browser acts on F5, F3, F12 and Ctrl shortcuts itself, and the client on its worker hears of them too late to refuse.
   So a page has its own key table, `mono.client/src/platform/web/ActionBindings.cpp`: J statistics, N network, O frame
-  graph, K debug panel, M wireframe, P screenshot, L script input. With the frame graph open also `[` and `]` for tabs, I for
-  the report and U for the snapshot. None acts while a text box has the keyboard. A game that reads one of these letters
-  gets it too.
+  graph, K debug panel, M wireframe (WebGPU has none, so nothing changes), P screenshot, L script input. With the frame
+  graph open also `[` and `]` for tabs, I for the report and U for the snapshot. None acts while a text box has the
+  keyboard. A game that reads one of these letters gets it too.
+- A picture of `check.mjs` can be seconds old on a busy machine. End `--keys` with a harmless key held long, as `y:12000`.
 - A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as one of a WebTransport session when the
   address has `&cert=`, and as a WebSocket message to the TCP port with the same number when it has not or that session
   does not open. A server opens both with `--page-origin` and `--page-webtransport`.
