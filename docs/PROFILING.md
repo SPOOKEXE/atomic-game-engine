@@ -66,6 +66,10 @@ and the server all keep the last ten frames and read them four ways:
   scope around it. Linux alone says so: `FrameGraph` asks in each scope of a quarter of
   a millisecond or more once a program called `SetCoreWaitsRecorded`, as Studio and the
   client do. Without it, a long block in another place each frame is the same thing.
+- `precise breakdown` in the CPU FrameGraph switches between every scope and one bar for
+  each system. The bar of a system then holds the time of all inside it, so the frame is
+  as long either way. A scope of another category inside a system stays a bar of its own.
+  The rule is `core::FoldToSystems`. A saved report always has every scope.
 - The GPU frame graph holds frames that drew a world. Repaints of Studio's own panels
   are not timed. A still world is drawn for a moment when the graph opens, and then its
   last reading stays.
@@ -217,6 +221,32 @@ benchmark binary reads only the environment.
 - Use `Metrics::Count` for a per-frame byte or operation total, and a gauge for
   a current level. Counters are drained rates; gauges are not. Read metrics to
   report them, never to steer engine behaviour.
+
+## Memory graphs
+
+`CPU Memory Graph` and `GPU Memory Graph` show who holds how much, as a flame graph with a
+bar as wide as its bytes. They are under Profilers in Studio, below the frame graphs, and in
+F9 of the client. A click on a bar zooms in and a right click goes back up. The line above
+the bars is the total over the last two minutes. They read twice a second, and only while
+they are seen.
+
+| `precise breakdown` | CPU | GPU |
+|---|---|---|
+| Off | One bar for each system | One bar for each system |
+| On | The scopes the memory was asked for in, or the components, buffers and VMs that state their size | Render targets, textures, buffers and transfer buffers, by shape, format and use |
+
+- The system is the category of the innermost `ENGINE_PROFILE_CAT` around the allocation.
+  `Engine` is no system: such a scope pays into the one around it. Give a scope the category
+  of the system that owns what it makes.
+- The CPU's whole is what the process has in RAM. What no figure accounts for is the bar
+  `not counted`: code, stacks, the graphics driver and what the allocator keeps.
+- The allocator hooks give every allocation a system, so read the CPU graph in a dev build.
+  A release build has script VMs, worlds, physics, sounds and videos, and the rest is
+  `not counted`.
+- The GPU graph is the same in every build. Its bytes are the logical ones above. A render
+  target that waits in the pool belongs to `render`.
+- The heap panels stay the place for growth, peaks and leaks. A memory graph says what is
+  held now.
 
 ## What the card is sent and what it draws
 

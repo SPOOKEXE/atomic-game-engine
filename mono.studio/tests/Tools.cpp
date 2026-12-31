@@ -1830,6 +1830,13 @@ TEST_CASE("the view menu and top bar list every panel and binding once", "[studi
 		};
 		REQUIRE(find("Profilers", "GPU FrameGraph") != nullptr);
 		CHECK(std::string_view(find("Profilers", "GPU FrameGraph")->Section) == "Frame Graphs");
+		for (const std::string_view graph : {"CPU Memory Graph", "GPU Memory Graph"}) {
+			REQUIRE(find("Profilers", graph) != nullptr);
+			CHECK(std::string_view(find("Profilers", graph)->Section) == "Frame Graphs");
+			// Right below the two frame graphs.
+			CHECK(find("Profilers", graph) - find("Profilers", "GPU FrameGraph") <= 2);
+			CHECK(find("Profilers", graph) > find("Profilers", "GPU FrameGraph"));
+		}
 		REQUIRE(find("Profilers", "Updates") != nullptr);
 		CHECK(std::string_view(find("Profilers", "Updates")->Section) == "Frame Graphs");
 		CHECK(std::string_view(find("Profilers", "GPU Heap")->Section) == "Heaps");

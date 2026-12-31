@@ -356,9 +356,11 @@ namespace studio {
 		engine::core::ProfileOwner OwnerFilter = engine::core::ProfileOwner::All;
 		engine::core::ProfileDomain DomainFilter = engine::core::ProfileDomain::All;
 		uint32_t HiddenCategories = 0;
+		// Whether what is inside a system is shown. Otherwise its time stays in one bar.
+		bool Precise = true;
 		//@}
 
-		// Worked out from the two above by `BuildFrameGraphDisplay`.
+		// Worked out from the ones above by `BuildFrameGraphDisplay`.
 		//@{
 		std::vector<DiagnosticSpan> FilteredSpans;
 		// Display-only copy laid out to be drawn: its starts and lengths are places
@@ -379,7 +381,7 @@ namespace studio {
 
 		// Whether a filter is narrowing `Spans` into `FilteredSpans`.
 		bool Filtering() const {
-			return HiddenCategories != 0 || OwnerFilter != engine::core::ProfileOwner::All ||
+			return !Precise || HiddenCategories != 0 || OwnerFilter != engine::core::ProfileOwner::All ||
 				   DomainFilter != engine::core::ProfileDomain::All;
 		}
 		// The spans the graph is built from.

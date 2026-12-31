@@ -41,19 +41,7 @@ namespace client {
 	}
 
 	std::string FormatBytes(uint64_t bytes) {
-		static constexpr const char *UNITS[] = {"B", "KiB", "MiB", "GiB", "TiB"};
-		double value = static_cast<double>(bytes);
-		size_t unit = 0;
-		while (value >= 1024.0 && unit + 1 < std::size(UNITS)) {
-			value /= 1024.0;
-			++unit;
-		}
-		char text[32];
-		if (unit == 0)
-			std::snprintf(text, sizeof(text), "%llu B", static_cast<unsigned long long>(bytes));
-		else
-			std::snprintf(text, sizeof(text), "%.1f %s", value, UNITS[unit]);
-		return text;
+		return engine::core::FormatMemory(bytes);
 	}
 
 	void DrawTrafficBreakdown(
@@ -240,6 +228,13 @@ namespace client {
 		ImGui::EndTable();
 	}
 
+	void DebugPanel::DrawMemoryGraph(engine::ui::MemoryGraphPanel &panel) {
+		// One switch holds every tab, whichever of its two boxes was pressed.
+		panel.Paused = Paused;
+		panel.Draw();
+		Paused = panel.Paused;
+	}
+
 	NetworkPanelChoice DebugPanel::Draw(const DebugPanelSample &sample) {
 		NetworkPanelChoice choice;
 		if (!Open || Ui == nullptr) return choice;
@@ -281,6 +276,10 @@ namespace client {
 			if (ImGui::BeginTabBar("debug tabs")) {
 				if (ImGui::BeginTabItem("CPU FrameGraph")) {
 					CpuTabShown = true;
+					ImGui::Checkbox("precise breakdown", &CpuPreciseBreakdown);
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("Every scope. Off, one line for each system that ran.");
+					ImGui::SameLine();
 					ImGui::SetNextItemWidth(160);
 					ImGui::InputTextWithHint("##filter", "filter", SpanFilter.data(), SpanFilter.size());
 					ImGui::SameLine();
@@ -288,8 +287,13 @@ namespace client {
 					ImGui::SliderFloat("min ms", &MinimumMilliseconds, 0.0f, 2.0f, "%.2f");
 					ImGui::SameLine();
 					ImGui::SetNextItemWidth(90);
+					// The systems are few, and stand deeper than many scopes.
+					ImGui::BeginDisabled(!CpuPreciseBreakdown);
 					ImGui::SliderInt("depth", &DepthLimit, 1, 16);
-					if (shown.Spans.empty()) ImGui::TextUnformatted("no spans recorded yet");
+					ImGui::EndDisabled();
+					const std::vector<DebugSpan> &spans =
+						CpuPreciseBreakdown ? shown.Spans : shown.SystemSpans;
+					if (spans.empty()) ImGui::TextUnformatted("no spans recorded yet");
 					const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
 												  ImGuiTableFlags_SizingStretchProp |
 												  ImGuiTableFlags_Resizable;
@@ -299,8 +303,8 @@ namespace client {
 						ImGui::TableSetupColumn("ms");
 						ImGui::TableSetupColumn("self ms");
 						ImGui::TableHeadersRow();
-						for (const DebugSpan &span : shown.Spans) {
-							if (static_cast<int>(span.Depth) >= DepthLimit) continue;
+						for (const DebugSpan &span : spans) {
+							if (CpuPreciseBreakdown && static_cast<int>(span.Depth) >= DepthLimit) continue;
 							if (span.Milliseconds < MinimumMilliseconds) continue;
 							if (!Contains(span.Name, SpanFilter.data())) continue;
 							ImGui::TableNextRow();
@@ -359,6 +363,14 @@ namespace client {
 							ImGui::EndTable();
 						}
 					}
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("CPU Memory Graph")) {
+					DrawMemoryGraph(CpuMemory);
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("GPU Memory Graph")) {
+					DrawMemoryGraph(GpuMemory);
 					ImGui::EndTabItem();
 				}
 				if (ImGui::BeginTabItem("Updates")) {

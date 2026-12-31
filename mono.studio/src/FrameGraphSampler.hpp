@@ -25,6 +25,7 @@ namespace studio {
 			engine::core::ProfileOwner OwnerFilter = engine::core::ProfileOwner::All;
 			engine::core::ProfileDomain DomainFilter = engine::core::ProfileDomain::All;
 			uint32_t HiddenCategories = 0;
+			bool Precise = true;
 		};
 
 		void Configure(const Controls &controls);

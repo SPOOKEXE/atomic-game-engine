@@ -8,6 +8,7 @@
 // @tier L13 · client
 
 #include <engine/script/BreakpointHost.hpp>
+#include <engine/ui/FlameBars.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -85,16 +86,7 @@ namespace studio {
 	// Which cost a flame graph's widths stand for.
 	enum class FlameValue : uint8_t { Time, Allocated };
 
-	// One bar of a flame graph, in fractions of the graph's width.
-	//
-	// @since v0.28
-	struct FlameBar {
-		// Index into the tree it came from.
-		uint32_t Node = 0;
-		uint32_t Depth = 0;
-		float Left = 0.0f;
-		float Width = 0.0f;
-	};
+	using engine::ui::FlameBar;
 
 	// Lays a flame tree out, parents before children. Children fill their
 	// parent from its left in the order they first ran, and what is left of it is

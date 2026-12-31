@@ -166,6 +166,13 @@ call `Enter` from a tree node.
 - A pinned moment is a copy. Do not work it out again from the history, which goes on changing.
 - The panel reads the work log and asks an origin only while it is drawn.
 
+## Memory graphs
+
+- The panel is `engine::ui::MemoryGraphPanel`, which the client's F9 window draws too. Change it there.
+- `MemoryGraphs.cpp` and `Client::SampleMemoryGraphs` take the readings. A new owner of much memory gets a function in
+  `client/MemorySources.hpp` and a call in both. It is called only without the allocator hooks, unless the memory comes
+  from an allocator of its own, as that of a script VM does.
+
 ## Updates
 
 - `core::DeltaProfile` has one switch for the whole process. In Studio only `CountUpdates` and `KeepCountingUpdates`

@@ -416,6 +416,8 @@ namespace studio {
 		// --- Profilers ------------------------------------------------------
 		command("Profilers", "Frame Graphs", "CPU FrameGraph", Action::ShowFrameGraph, ShowFrameGraph);
 		command("Profilers", "Frame Graphs", "GPU FrameGraph", Action::ShowGpuFrameGraph, ShowGpuFrameGraph);
+		toggle("Profilers", "Frame Graphs", "CPU Memory Graph", &State->Memory.ShowCpu);
+		toggle("Profilers", "Frame Graphs", "GPU Memory Graph", &State->Memory.ShowGpu);
 		toggle("Profilers", "Frame Graphs", "GPU Traffic", &ShowGpuTraffic);
 		toggle("Profilers", "Frame Graphs", "Updates", &State->Updates.Show);
 

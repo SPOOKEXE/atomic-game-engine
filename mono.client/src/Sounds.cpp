@@ -106,12 +106,17 @@ namespace client {
 		return true;
 	}
 
-	bool SoundCatalogue::Fits(size_t bytes) const {
+	size_t SoundCatalogue::HeldBytes() const {
 		size_t held = 0;
 		for (const auto &[id, samples] : ByName)
 			held += samples->Data().size_bytes();
 		for (const auto &samples : Retired)
 			held += samples->Data().size_bytes();
+		return held;
+	}
+
+	bool SoundCatalogue::Fits(size_t bytes) const {
+		const size_t held = HeldBytes();
 		return bytes <= MAXIMUM_SOUND_HELD_BYTES && held <= MAXIMUM_SOUND_HELD_BYTES - bytes;
 	}
 

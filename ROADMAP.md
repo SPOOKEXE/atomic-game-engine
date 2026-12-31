@@ -65,6 +65,7 @@ ENGINE:
 - [x] go thorugh the engine and lets build a "delta change profiler" which tracks when we 'update' something due to a change. this way we can find spots that are always-updating when it should be delta-updating only. we keep finding lag issues where its always updating every frame, or its scanning over several worlds in sequential lists instead of a full batched call across each world for vectorised. basically its the same as frame graph but its a per-frame COUNTER instead, whenever its 'hit' we increment a string id for that location, then we can track it using the string dot hierarchy for the bar chart, showing what updated that frame. ([guide](docs/PROFILING.md))
 - [x] go through v0.28 additions and revisit and improve computations and code where you can. "delta change profiler" would be useful here.
 - [x] add documentation and code rules/tools for the "delta change profiler" as well to identify areas if possible.
+- [x] CPU and GPU Memory Graphs below the frame graphs, in Studio and the client: who holds how much memory, by system. A "precise breakdown" switch there and in the CPU FrameGraph goes between one bar for each system and all inside it.
 
 RENDERING:
 - [x] 2D Particle Emitters (no physics ones)

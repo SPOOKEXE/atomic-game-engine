@@ -1618,6 +1618,7 @@ namespace studio {
 					ENGINE_PROFILE_CAT("memory sample", engine::core::ProfileCategory::Engine);
 					SampleFrameRows();
 					SampleHeaps();
+					SampleMemoryGraphs();
 				}
 
 				{

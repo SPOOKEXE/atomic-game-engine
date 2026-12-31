@@ -9,12 +9,12 @@
 // What the panel caches is keyed by the records' identities.
 
 #include "EditorState.hpp"
-#include "FlameBars.hpp"
 
 #include <engine/ecs/Store.hpp>
 #include <engine/script/BreakHistory.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/ui/FlameBars.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>
@@ -819,7 +819,7 @@ namespace studio {
 						const auto symbolOf = [&](uint32_t node) -> const FlameSymbol & {
 							return symbols.At(tree.Nodes[node].Symbol);
 						};
-						const FlameBar *bar = DrawFlameBars(
+						const FlameBar *bar = engine::ui::DrawFlameBars(
 							laid,
 							[&](uint32_t node) { return std::string_view(symbolOf(node).Function); },
 							[&](uint32_t node) { return FlameColour(symbolOf(node).Kind); }

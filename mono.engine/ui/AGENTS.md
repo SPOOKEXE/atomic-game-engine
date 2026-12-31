@@ -38,6 +38,8 @@ It is the editor's toolkit. A game's interface is `gui`.
   snapshot.
 - A panel reads what the store owns every frame. A cached name is wrong after a
   rename.
+- `MemoryGraphPanel` and `FlameBars` are for every program's profilers. They draw what they
+  are given and read no world, renderer or clock.
 - Studio chrome is its own presentation layer. Its signature may dirty the Studio
   composition and never a viewport's scene image or the game's compiled interface.
 - The signature covers commands and resources, not texture handles whose number can

@@ -25,6 +25,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/SystemSpans.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -60,6 +61,7 @@
 #include <engine/physics/OwnedStep.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
+#include <engine/render/diagnostics/GpuMemoryGraph.hpp>
 #include <engine/render/interface/DebugText.hpp>
 #include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/presentation/DeviceLoss.hpp>
@@ -109,6 +111,7 @@
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/GuiInput.hpp>
+#include <client/MemorySources.hpp>
 #include <client/Replicated.hpp>
 #include <client/Screenshot.hpp>
 #include <cmath>
@@ -4925,6 +4928,7 @@ namespace client {
 		}
 
 		if (Debug.IsOpen()) {
+			SampleMemoryGraphs();
 			const NetworkPanelChoice choice = Debug.Draw(SampleDebugPanel());
 			if (choice.Change) SimulateNetwork(*choice.Change);
 			if (choice.InterruptSeconds > 0.0) InterruptNetwork(choice.InterruptSeconds);
@@ -6521,6 +6525,38 @@ namespace client {
 		return heapStatus != 0 ? heapStatus : profileArtifactsWritten ? 0 : EXIT_PROFILE_ARTIFACT;
 	}
 
+	void Client::SampleMemoryGraphs() {
+		const double now = engine::core::Clock::Seconds();
+		if (Debug.CpuMemory.Due(now)) {
+			ENGINE_PROFILE_CAT("memory graph.cpu", engine::core::ProfileCategory::Engine);
+			std::vector<engine::core::MemoryRow> rows;
+			Universe_->EachWorld([&](engine::world::WorldId id) {
+				const std::string_view name = Universe_->NameOf(id).Text();
+				Universe_->Enter(id, [&](engine::ecs::Store &store) {
+					if (!HeapTagsCountAll()) AddWorldMemory(store, name, rows);
+					if (const engine::script::Runtime *runtime = RuntimeOf(id); runtime != nullptr)
+						AddScriptMemory(*runtime, name, rows);
+				});
+			});
+			if (!HeapTagsCountAll()) {
+				AddSoundMemory(Audible, rows);
+				AddVideoMemory(Videos.Catalogue(), rows);
+			}
+			Debug.CpuMemory.Model.Take(
+				ReadCpuMemory("client", std::move(rows), Debug.CpuMemory.IsPrecise())
+			);
+		}
+		if (Debug.GpuMemory.Due(now)) {
+			ENGINE_PROFILE_CAT("memory graph.gpu", engine::core::ProfileCategory::Render);
+			std::vector<engine::core::MemoryRow> rows;
+			const bool precise = Debug.GpuMemory.IsPrecise();
+			engine::render::AddGpuMemory(Renderer, precise, rows);
+			Debug.GpuMemory.Model.Take(
+				engine::core::BuildMemoryReading("graphics card", 0, rows, precise)
+			);
+		}
+	}
+
 	DebugPanelSample Client::SampleDebugPanel() {
 		DebugPanelSample sample;
 		if (Debug.RecordsCpu()) {
@@ -6528,6 +6564,12 @@ namespace client {
 			sample.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
 			for (const engine::core::FrameSpan &span : FrameGraph::Spans())
 				sample.Spans.push_back(
+					{std::string(span.Name), span.Depth, span.Milliseconds, span.SelfMilliseconds}
+				);
+			std::vector<engine::core::FrameSpan> systems;
+			engine::core::FoldToSystems(FrameGraph::Spans(), systems);
+			for (const engine::core::FrameSpan &span : systems)
+				sample.SystemSpans.push_back(
 					{std::string(span.Name), span.Depth, span.Milliseconds, span.SelfMilliseconds}
 				);
 		}

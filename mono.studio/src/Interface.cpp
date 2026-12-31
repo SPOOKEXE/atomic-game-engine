@@ -88,6 +88,8 @@ namespace studio {
 		constexpr const char *STATISTICS = "Statistics";
 		constexpr const char *FRAMEGRAPH = "CPU FrameGraph###Frame Graph";
 		constexpr const char *GPU_FRAMEGRAPH = "GPU FrameGraph";
+		constexpr const char *CPU_MEMORY_GRAPH = "CPU Memory Graph";
+		constexpr const char *GPU_MEMORY_GRAPH = "GPU Memory Graph";
 		constexpr const char *GPU_TRAFFIC = "GPU Traffic";
 		constexpr const char *UPDATES = "Updates";
 		constexpr const char *HEAP = "CPU Heap###Heap";
@@ -116,6 +118,8 @@ namespace studio {
 			{STATISTICS, PluginDock::Right},
 			{FRAMEGRAPH, PluginDock::Bottom},
 			{GPU_FRAMEGRAPH, PluginDock::Bottom},
+			{CPU_MEMORY_GRAPH, PluginDock::Bottom},
+			{GPU_MEMORY_GRAPH, PluginDock::Bottom},
 			{GPU_TRAFFIC, PluginDock::Bottom},
 			{UPDATES, PluginDock::Bottom},
 			{HEAP, PluginDock::Bottom},
@@ -601,6 +605,8 @@ namespace studio {
 			ENGINE_PROFILE_CAT("frame graph", engine::core::ProfileCategory::Render);
 			Skinned(FRAMEGRAPH, [&] { DrawFrameGraph(); });
 			Skinned(GPU_FRAMEGRAPH, [&] { DrawGpuFrameGraph(); });
+			Skinned(CPU_MEMORY_GRAPH, [&] { DrawMemoryGraph(false); });
+			Skinned(GPU_MEMORY_GRAPH, [&] { DrawMemoryGraph(true); });
 			Skinned(GPU_TRAFFIC, [&] { DrawGpuTraffic(); });
 			Skinned(UPDATES, [&] { DrawUpdates(); });
 		}
@@ -1822,6 +1828,8 @@ namespace studio {
 			{"statistics", "Statistics", &ShowStatistics},
 			{"frameGraph", "CPU FrameGraph", &ShowFrameGraph},
 			{"gpuFrameGraph", "GPU FrameGraph", &ShowGpuFrameGraph},
+			{"memoryGraph", "CPU Memory Graph", &State->Memory.ShowCpu},
+			{"gpuMemoryGraph", "GPU Memory Graph", &State->Memory.ShowGpu},
 			{"gpuTraffic", "GPU Traffic", &ShowGpuTraffic},
 			{"updates", "Updates", &State->Updates.Show},
 			{"heap", "CPU Heap", &ShowHeap},

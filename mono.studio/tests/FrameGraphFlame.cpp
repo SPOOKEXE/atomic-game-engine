@@ -8,6 +8,7 @@
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/ui/FlameBars.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -211,7 +212,7 @@ namespace studio {
 		FlameBarCentre(engine::core::ProfileCategory category = engine::core::ProfileCategory::ECS) {
 			const auto *window = ImGui::FindWindowByName("CPU FrameGraph###Frame Graph");
 			REQUIRE(window != nullptr);
-			const auto colour = frame_graph_detail::FlameCategoryPalette(
+			const auto colour = engine::ui::SystemPalette(
 				engine::ui::AccentColour()
 			)[static_cast<size_t>(category)];
 			const auto &vertices = window->DrawList->VtxBuffer;
@@ -601,26 +602,6 @@ TEST_CASE(
 		click(ImGuiMouseButton_Left);
 		click(ImGuiMouseButton_Left);
 		CHECK(studio::ToolsProbe::FlameFocused(editor));
-	}
-
-	SECTION("the flame palette keeps exact category rounding and refreshes on accent changes") {
-		using engine::core::ProfileCategory;
-		for (const unsigned int accent :
-			 {IM_COL32(0, 0, 0, 255),
-			  IM_COL32(70, 120, 210, 255),
-			  IM_COL32(255, 255, 255, 255),
-			  IM_COL32(0, 0, 0, 255)}) {
-			const auto &palette = studio::frame_graph_detail::FlameCategoryPalette(accent);
-			for (size_t index = 0; index < palette.size(); index++) {
-				const auto category = static_cast<ProfileCategory>(index);
-				CHECK(palette[index] == studio::frame_graph_detail::UncachedFlameColour(category, accent));
-			}
-			CHECK(palette[static_cast<size_t>(ProfileCategory::Idle)] == IM_COL32(70, 74, 86, 190));
-			CHECK(
-				studio::frame_graph_detail::UncachedFlameColour(static_cast<ProfileCategory>(255), accent) ==
-				studio::frame_graph_detail::UncachedFlameColour(ProfileCategory::Engine, accent)
-			);
-		}
 	}
 
 	SECTION("retained flame indices rebase and command boundaries decline reuse") {

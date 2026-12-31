@@ -182,6 +182,7 @@ namespace studio {
 		Building.OwnerFilter = Used.OwnerFilter;
 		Building.DomainFilter = Used.DomainFilter;
 		Building.HiddenCategories = Used.HiddenCategories;
+		Building.Precise = Used.Precise;
 		BuildFrameGraphDisplay(Building);
 
 		const std::lock_guard lock(Guard);
@@ -206,10 +207,11 @@ namespace studio {
 		// The filters are the panel's, and so is the painted geometry, which is
 		// reused when nothing under it moved.
 		dirty = shown.OwnerFilter != Published.OwnerFilter || shown.DomainFilter != Published.DomainFilter ||
-				shown.HiddenCategories != Published.HiddenCategories;
+				shown.HiddenCategories != Published.HiddenCategories || shown.Precise != Published.Precise;
 		shown.OwnerFilter = Published.OwnerFilter;
 		shown.DomainFilter = Published.DomainFilter;
 		shown.HiddenCategories = Published.HiddenCategories;
+		shown.Precise = Published.Precise;
 		shown.Flame.Geometry = std::move(Published.Flame.Geometry);
 		shown.Flame.Revision = Published.Flame.Revision + 1;
 		return true;

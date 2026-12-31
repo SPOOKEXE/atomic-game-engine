@@ -2,9 +2,7 @@
 
 // Snapshot-owned flame metadata and row buckets. Painting keeps original span order.
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <imgui.h>
 #include <span>
 #include <studio/Diagnostics.hpp>
 
@@ -107,86 +105,4 @@ namespace studio::frame_graph_detail {
 		// Rows do not overlap vertically, but preserve original command and hover priority too.
 		std::sort(pass.Visible.begin(), pass.Visible.end());
 	}
-	inline unsigned int
-	UncachedFlameColour(engine::core::ProfileCategory category, unsigned int packedAccent) {
-		const ImVec4 accent = ImGui::ColorConvertU32ToFloat4(packedAccent);
-
-		float hue = 0.0f;
-		float saturation = 0.0f;
-		float value = 0.0f;
-		ImGui::ColorConvertRGBtoHSV(accent.x, accent.y, accent.z, hue, saturation, value);
-
-		// Keep idle subdued so a long display wait does not dominate the graph.
-		if (category == engine::core::ProfileCategory::Idle) {
-			return IM_COL32(70, 74, 86, 190);
-		}
-
-		// Spread neighbouring categories around the accent hue. The enum-sized
-		// check requires an explicit colour choice when a category is added.
-		constexpr float TURN[] = {
-			0.00f, // engine
-			0.52f, // render
-
-			// Device work must be easy to distinguish from CPU recording.
-			0.22f, // GPU
-
-			0.14f, // ECS
-			0.86f, // physics
-			0.72f, // simulation
-			0.30f, // script
-			0.42f, // network
-			0.62f, // assets
-			0.95f, // gui
-			0.06f, // particles
-			0.79f, // animation
-			0.18f, // bones
-			0.47f, // cloth
-			0.35f, // audio
-			0.57f, // weather
-			0.10f, // terrain
-			0.91f, // images
-			0.67f, // portals
-			0.00f, // idle - returned above, and here so the array lines up
-		};
-		static_assert(
-			std::size(TURN) == static_cast<size_t>(engine::core::ProfileCategory::Count),
-			"A ProfileCategory was added without a hue turn in TURN."
-		);
-
-		const auto index = static_cast<size_t>(category);
-		hue += TURN[index < std::size(TURN) ? index : 0];
-		hue -= static_cast<float>(static_cast<int>(hue));
-
-		float red = 0.0f;
-		float green = 0.0f;
-		float blue = 0.0f;
-		ImGui::ColorConvertHSVtoRGB(
-			hue, std::max(saturation, 0.45f), std::max(value, 0.70f), red, green, blue
-		);
-
-		return IM_COL32(
-			static_cast<int>(red * 255.0f),
-			static_cast<int>(green * 255.0f),
-			static_cast<int>(blue * 255.0f),
-			235
-		);
-	}
-
-	inline const auto &FlameCategoryPalette(unsigned int accent) {
-		struct Palette {
-			std::array<unsigned int, static_cast<size_t>(engine::core::ProfileCategory::Count)> Colours{};
-			unsigned int Accent = 0;
-			bool Ready = false;
-		};
-		static thread_local Palette palette;
-		if (!palette.Ready || palette.Accent != accent) {
-			for (size_t index = 0; index < palette.Colours.size(); index++)
-				palette.Colours[index] =
-					UncachedFlameColour(static_cast<engine::core::ProfileCategory>(index), accent);
-			palette.Accent = accent;
-			palette.Ready = true;
-		}
-		return palette.Colours;
-	}
-
 }

@@ -81,6 +81,7 @@ lists every hook, also the observation hooks that benchmarks and tools read.
 | Panels in Studio | F7 statistics, F8 frame graph (`--stats`, `--graph`, `--all-panels`) |
 | Server frame graph | `server --graph` in a terminal |
 | Flame graph | `--profile-folded PATH` (client, studio), `--profile-out PATH` (server), then `scripts/flamegraph.py` |
+| Who holds memory now | CPU and GPU Memory Graph in Studio and in F9 of the client; `precise breakdown` for all inside a system. Use a dev build for the CPU |
 | Heap | `--heap-report PATH`, `--heap-growth-limit` (client exits 3) |
 | Tracy | attach to a `dev` or `release` build; client `--enable-profiler SECONDS` waits for it |
 | Per-frame CSV | client `--frame-timings PATH` |

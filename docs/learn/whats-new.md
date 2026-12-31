@@ -16,6 +16,7 @@ of the site. The build makes that page from the release tags.
 | A client script that plays the game, F11 stops it | `AutomationService` | [AUTOMATION.md](../engine/AUTOMATION.md) |
 | Breakpoint history, profiles and flame graphs | `BreakpointService` (existing) | [BREAKPOINTS.md](../engine/BREAKPOINTS.md) |
 | One benchmark tool | `just bench` | [PROFILING.md](../PROFILING.md) |
+| CPU and GPU memory graphs, and frame graphs by system or in full | (no new names) | [PROFILING.md](../PROFILING.md#memory-graphs) |
 | Update profiler: what runs again in every frame although nothing changed | `just updates`, `just updates-audit` | [PROFILING.md](../PROFILING.md#what-is-updated-in-a-frame) |
 | Audit of what scripts reach outside | `HttpService` (existing), `WebSocketService`, `WebSocket`, `WebSocketServer` | [HTTP](../engine/SCRIPT_HTTP.md), [WebSockets](../engine/SCRIPT_WEBSOCKETS.md) |
 

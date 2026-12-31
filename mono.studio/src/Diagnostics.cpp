@@ -38,6 +38,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
+#include <engine/ui/FlameBars.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
@@ -1376,7 +1377,7 @@ namespace studio {
 		}
 
 		const uint32_t before = view.HiddenCategories;
-		const auto &palette = frame_graph_detail::FlameCategoryPalette(engine::ui::AccentColour());
+		const auto palette = engine::ui::SystemPalette(engine::ui::AccentColour());
 		const auto toggle = [&](size_t index) {
 			// Shift keeps this one alone, and again brings the rest back.
 			const uint32_t bit = 1u << index;
@@ -1683,6 +1684,16 @@ namespace studio {
 			if (ImGui::RadioButton("Cascaded Cache Hits", view.ShowCascadedCaches)) {
 				view.ShowCascadedCaches = true;
 			}
+			if (!view.ShowCascadedCaches) {
+				ImGui::SameLine();
+				if (ImGui::Checkbox("precise breakdown", &view.Precise)) view.DisplayDirty = true;
+				if (ImGui::IsItemHovered()) {
+					ImGui::SetTooltip(
+						"Every scope. Off, one bar for each system that ran, with the time of all inside it.\n"
+						"A saved report has every scope either way."
+					);
+				}
+			}
 		}
 
 		if (view.ShowCascadedCaches) {
@@ -1958,6 +1969,7 @@ namespace studio {
 				.OwnerFilter = view.OwnerFilter,
 				.DomainFilter = view.DomainFilter,
 				.HiddenCategories = view.HiddenCategories,
+				.Precise = view.Precise,
 			});
 
 			if (!gpu) {
@@ -2655,7 +2667,7 @@ namespace studio {
 			uint32_t hoveredSource = FrameGraph::NO_PARENT;
 			uint32_t clickedSource = FrameGraph::NO_PARENT;
 
-			const auto &palette = frame_graph_detail::FlameCategoryPalette(engine::ui::AccentColour());
+			const auto palette = engine::ui::SystemPalette(engine::ui::AccentColour());
 			const auto colourOf = [&palette](ProfileCategory category) {
 				const auto index = static_cast<size_t>(category);
 				return palette[index < palette.size() ? index : 0];

@@ -22,13 +22,13 @@
 //
 // Every runtime of a run is here: the authority's and each Play client's.
 
-#include "FlameBars.hpp"
 #include "ScriptProfileModel.hpp"
 #include "TimelineBar.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/ui/FlameBars.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
@@ -298,7 +298,7 @@ namespace studio {
 							ScriptProfileSource[0] = '\0';
 						}
 					} else {
-						std::vector<FlameBar> bars;
+						std::vector<engine::ui::FlameBar> bars;
 						std::function<void(size_t, float, float, uint32_t)> layFlame;
 						layFlame = [&](size_t index, float left, float width, uint32_t depth) {
 							if (visibleNanoseconds[index] == 0) {
@@ -322,7 +322,7 @@ namespace studio {
 							layFlame(root, left, width, 0);
 							left += width;
 						}
-						const FlameBar *bar = DrawFlameBars(
+						const engine::ui::FlameBar *bar = engine::ui::DrawFlameBars(
 							bars,
 							[&](uint32_t node) {
 								return nodes[node].Function.empty() ? std::string_view(nodes[node].Source)

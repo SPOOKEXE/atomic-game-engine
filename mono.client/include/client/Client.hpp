@@ -762,6 +762,8 @@ namespace client {
 		// Reused buffer the GPU FrameGraph tab drains into.
 		engine::core::GpuFrameSample GpuSample;
 
+		// Takes the readings of memory its graphs are due.
+		void SampleMemoryGraphs();
 		// Gathers what the F9 panel shows this frame.
 		DebugPanelSample SampleDebugPanel();
 

@@ -1,12 +1,12 @@
 #include "UpdatesPanel.hpp"
 
 #include "EditorState.hpp"
-#include "FlameBars.hpp"
 
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ui/Fields.hpp>
+#include <engine/ui/FlameBars.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 
@@ -295,7 +295,7 @@ namespace studio {
 			} else if (open) {
 				const ImVec2 origin = ImGui::GetCursorScreenPos();
 				const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
-				const FlameBar *under = DrawFlameBars(
+				const FlameBar *under = engine::ui::DrawFlameBars(
 					model.Bars(),
 					[&model](uint32_t node) -> std::string_view {
 						return node == UpdatesModel::WHOLE_FRAME

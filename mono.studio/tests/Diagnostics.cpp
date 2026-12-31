@@ -1576,6 +1576,44 @@ TEST_CASE("hiding a category takes its time out of the frame and closes the gap"
 	);
 }
 
+TEST_CASE("the frame graph shows one bar to a system or all that is inside", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	constexpr uint32_t ROOT = FrameGraph::NO_PARENT;
+	studio::FrameGraphDisplay display;
+	display.FrameMilliseconds = 12;
+	display.Spans = {
+		Measured("tick", 0, ROOT, 0, 10, 1, ProfileCategory::Simulation),
+		Measured("ecs.systems", 1, 0, 1, 9, 0, ProfileCategory::ECS),
+		Measured("Simulation", 2, 1, 1, 9, 1, ProfileCategory::ECS),
+		Measured("Physics", 3, 2, 1, 8, 1, ProfileCategory::Physics),
+		Measured("solver", 4, 3, 2, 7, 4, ProfileCategory::Physics),
+		Measured("contacts", 5, 4, 2, 3, 3, ProfileCategory::Physics),
+	};
+	studio::BuildFrameGraphDisplay(display);
+	CHECK(display.Selected().size() == 6);
+
+	display.Precise = false;
+	studio::BuildFrameGraphDisplay(display);
+	REQUIRE(display.Selected().size() == 4);
+	const DiagnosticSpan &physics = display.Selected().back();
+	CHECK(physics.Name == "Physics");
+	CHECK(physics.Milliseconds == Catch::Approx(8));
+	CHECK(physics.SelfMilliseconds == Catch::Approx(8));
+	// What was left out on purpose is not drawn as work nobody marked.
+	CHECK(display.DisplaySpans.size() == 4);
+	CHECK(display.DisplayRows == 4);
+	// The reading is whole, so the switch goes back without another frame.
+	CHECK(display.Spans.size() == 6);
+
+	// Hidden work inside a system is not in its bar.
+	display.Spans[5].Category = ProfileCategory::Script;
+	display.HiddenCategories = Bit(ProfileCategory::Script);
+	studio::BuildFrameGraphDisplay(display);
+	REQUIRE(display.Selected().size() == 4);
+	CHECK(display.Selected().back().Milliseconds == Catch::Approx(5));
+	CHECK(display.Selected().back().SelfMilliseconds == Catch::Approx(5));
+}
+
 namespace {
 	// What holds for a tree drawn from figures of several frames.
 	void CheckNested(const std::vector<DiagnosticSpan> &spans, float whole) {
@@ -1912,5 +1950,14 @@ TEST_CASE("the sampler builds readings from finished frames", "[studio][diagnost
 		REQUIRE(sampler.Take(shown, dirty, fired));
 		CHECK(dirty);
 		CHECK(shown.HiddenCategories == Bit(ProfileCategory::Cloth));
+
+		// So does one built with everything in it, after the panel went over to systems.
+		shown.HiddenCategories = 0;
+		sampler.Restart(true);
+		add(11.0, 2);
+		shown.Precise = false;
+		REQUIRE(sampler.Take(shown, dirty, fired));
+		CHECK(dirty);
+		CHECK_FALSE(shown.Precise);
 	}
 }

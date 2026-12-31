@@ -2,6 +2,7 @@
 
 #include "FrameGraphFlame.hpp"
 
+#include <engine/core/SystemSpans.hpp>
 #include <engine/core/WorkerLanes.hpp>
 
 #include <algorithm>
@@ -169,6 +170,11 @@ namespace studio {
 				from.swap(display.FilteredSpans);
 				FilterDiagnosticSpans(from, display.DomainFilter, display.FilteredSpans);
 			}
+			// Last, so that hidden work inside a system is not in its bar.
+			if (!display.Precise) {
+				from.swap(display.FilteredSpans);
+				engine::core::FoldToSystems(from, display.FilteredSpans);
+			}
 		}
 
 		display.OwnerMilliseconds.fill(0.0f);
@@ -194,7 +200,8 @@ namespace studio {
 			PackWorkerLanes(display.DisplaySpans);
 		}
 		FitReportedDiagnosticTimeline(display.DisplaySpans, display.TimelineMilliseconds);
-		AppendUnaccountedDiagnosticSpans(display.DisplaySpans);
+		// The gaps of a coarse graph are the work left out on purpose, which its bars hold.
+		if (display.Precise) AppendUnaccountedDiagnosticSpans(display.DisplaySpans);
 		display.DisplayRows = LayoutDiagnosticRows(display.DisplaySpans, display.Rows);
 		frame_graph_detail::BuildFlameCache(
 			display.DisplaySpans, display.Rows, {}, selected.size(), display.DisplayRows, display.Flame

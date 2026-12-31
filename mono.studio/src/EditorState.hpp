@@ -26,6 +26,7 @@
 #include "LightProbeBaking.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
+#include "MemoryGraphs.hpp"
 #include "NetworkTotals.hpp"
 #include "PanelImages.hpp"
 #include "PhysicsSettings.hpp"
@@ -407,5 +408,6 @@ namespace studio {
 		// flies it until the keyboard goes elsewhere or a left click chooses a panel.
 		size_t FlownViewport = NO_VIEWPORT;
 		UpdatesPanel Updates;
+		MemoryGraphs Memory;
 	};
 }

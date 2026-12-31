@@ -1203,6 +1203,13 @@ namespace studio {
 		// "Updates": what was updated in each frame, by place, from
 		// `core::DeltaProfile`. See `UpdatesPanel.hpp`.
 		void DrawUpdates();
+		// "CPU Memory Graph" and "GPU Memory Graph": who holds how much, by system. See
+		// `engine/ui/MemoryGraphPanel.hpp`.
+		//@{
+		void DrawMemoryGraph(bool gpu);
+		// Takes the readings they are due, after the frame.
+		void SampleMemoryGraphs();
+		//@}
 
 		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each
 		// world's ECS storage, in any build. Precise: the allocator tag tree,

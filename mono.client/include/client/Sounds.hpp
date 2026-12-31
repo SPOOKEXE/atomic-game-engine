@@ -108,6 +108,11 @@ namespace client {
 		// @since v0.28
 		bool Fits(size_t bytes) const;
 
+		// What the samples hold in memory, those a last voice still plays included.
+		//
+		// @since v0.28
+		size_t HeldBytes() const;
+
 		// What a `SoundId` resolves to.
 		//
 		// @param name The name a script wrote.

@@ -99,6 +99,8 @@ namespace studio {
 			{"jobs.join", "Waits for the other threads to finish their share of a loop."},
 			{"jobs.join.assigned", "Waits for the threads that step worlds of their own."},
 			{"make view record", "Builds the row that describes this view to its shaders."},
+			{"memory graph.cpu", "Reads who holds memory, for the CPU Memory Graph panel."},
+			{"memory graph.gpu", "Reads who holds buffers and textures, for the GPU Memory Graph panel."},
 			{"mesh deform", "Bends skinned, soft and edited meshes on the graphics card."},
 			{"mesh deform cloth", "Collects the sheets of cloth that are solved on the graphics card."},
 			{"mesh deform record", "Records the shaders that bend meshes into commands of their own."},
