@@ -140,6 +140,15 @@ namespace engine::world {
 		// @since v0.27
 		std::span<std::byte> Open(size_t bytes);
 
+		// Which of the `SLOTS` slots `Open` returned, for a producer that notes what it
+		// left in each of them. `SLOTS` when none is open. A slot opened again at the size
+		// it had holds the bytes it was closed with.
+		//
+		// @since v0.28
+		uint32_t OpenedSlot() const {
+			return Opened == NONE ? SLOTS : Opened;
+		}
+
 		// Publishes the slot `Open` returned.
 		//
 		// @param header What the frame is. `Serial` is overwritten.

@@ -220,10 +220,13 @@ TEST_CASE("a frame filled in place comes back whole", "[world]") {
 	// Nothing is open yet, and a slot larger than the limit is refused.
 	REQUIRE_FALSE(channel.Close(Frame(1)));
 	REQUIRE(channel.Open(17).empty());
+	CHECK(channel.OpenedSlot() == ViewChannel::SLOTS);
 	REQUIRE_FALSE(channel.Close(Frame(1)));
 
 	std::span<std::byte> opened = channel.Open(6);
 	REQUIRE(opened.size() == 6);
+	const uint32_t first = channel.OpenedSlot();
+	CHECK(first < ViewChannel::SLOTS);
 	std::memcpy(opened.data(), "filled", 6);
 	REQUIRE_FALSE(channel.Ready());
 	REQUIRE(channel.Close(Frame(7, 0.5f)));
@@ -241,6 +244,7 @@ TEST_CASE("a frame filled in place comes back whole", "[world]") {
 	for (uint64_t tick = 8; tick <= 12; tick++) {
 		std::span<std::byte> next = channel.Open(2);
 		REQUIRE(next.size() == 2);
+		CHECK(channel.OpenedSlot() != first);
 		std::memcpy(next.data(), "zz", 2);
 		REQUIRE(channel.Close(Frame(tick)));
 		REQUIRE(Text(payload) == "filled");

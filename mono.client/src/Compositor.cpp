@@ -182,6 +182,9 @@ namespace client {
 		const engine::core::Name world = slot->State.World;
 		return slot->Channel->PublishInPlace(header, bytes, [&](std::span<std::byte> out) {
 			Keep(*slot, out, rows, list.size(), joints.size());
+			// Nothing says which of the slots this is, so none is known any more.
+			for (Slot::Standing &standing : slot->Stand)
+				standing.Missed.From = 0;
 			std::memcpy(out.data(), &prefix, sizeof(Prefix));
 			auto *rowsOut = reinterpret_cast<engine::scene::DrawInstance *>(out.data() + sizeof(Prefix));
 			engine::parallel::Jobs::For(list.size(), PUBLISH_GRAIN, [&](size_t begin, size_t end) {
@@ -217,7 +220,20 @@ namespace client {
 		if (slot->Opened.empty()) return {};
 		slot->OpenedRows = rows;
 		slot->OpenedJoints = joints;
+		// Whoever opened the slot may write to it and never close it.
+		Slot::Standing &standing = slot->Stand[slot->Channel->OpenedSlot()];
+		slot->OpenedMissed = standing.Missed;
+		if (standing.Rows != rows || standing.Joints != joints) slot->OpenedMissed.From = 0;
+		standing.Missed.From = 0;
 		return {reinterpret_cast<engine::scene::DrawInstance *>(slot->Opened.data() + sizeof(Prefix)), rows};
+	}
+
+	const engine::render::WrittenRows *Compositor::MissedRows(engine::world::WorldId id) const {
+		const auto found = std::find_if(Slots.begin(), Slots.end(), [id](const Slot &slot) {
+			return slot.State.Id.Index == id.Index;
+		});
+		if (found == Slots.end() || found->Opened.empty() || found->OpenedMissed.From == 0) return nullptr;
+		return &found->OpenedMissed;
 	}
 
 	bool Compositor::CloseRows(
@@ -234,6 +250,19 @@ namespace client {
 		Slot *slot = Find(id);
 		if (slot == nullptr || slot->Opened.empty()) return false;
 		const std::span<std::byte> out = std::exchange(slot->Opened, {});
+		const uint32_t closed = slot->Channel->OpenedSlot();
+		if (written != nullptr && !written->TellsLooks(rows)) written = nullptr;
+		for (uint32_t index = 0; index < slot->Stand.size(); index++) {
+			Slot::Standing &standing = slot->Stand[index];
+			if (index != closed) {
+				if (standing.Missed.From != 0) standing.Missed.Follow(written);
+				continue;
+			}
+			standing.Missed = {};
+			standing.Missed.From = standing.Missed.To = rows;
+			standing.Rows = slot->OpenedRows;
+			standing.Joints = slot->OpenedJoints;
+		}
 		// The slot has room for the joints `OpenRows` was told of and no more.
 		joints = joints.first(std::min(joints.size(), slot->OpenedJoints));
 

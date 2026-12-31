@@ -194,6 +194,7 @@ namespace client {
 						held = !last.empty();
 						return last;
 					},
+				.Missed = [&] { return views->MissedRows(world); },
 			};
 			const bool copied = CopyActiveCamera(store, extent, frozen, scene, &sink);
 			if (!copied || !(opened || held) || scene.Frame->Rows.data() == scene.Frame->Instances.data())

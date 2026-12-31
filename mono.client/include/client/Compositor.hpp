@@ -36,6 +36,7 @@
 #include <engine/world/ViewChannel.hpp>
 #include <engine/world/World.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -138,6 +139,14 @@ namespace client {
 		// @return The rows to fill, or empty for an untracked world.
 		std::span<engine::scene::DrawInstance>
 		OpenRows(engine::world::WorldId id, size_t rows, size_t joints);
+
+		// What was written since the rows that still stand in the slot `OpenRows` opened, up
+		// to those published last, for `render::DrawRowSink::Missed`. A world's channel hands
+		// its slots out in turn, so an opened one holds the rows of a frame or two ago.
+		//
+		// @return It, good until `CloseRows`, or null when the slot holds nothing that
+		//         as many rows and joints could be made from.
+		const engine::render::WrittenRows *MissedRows(engine::world::WorldId id) const;
 
 		// Publishes the rows `OpenRows` opened, with `Publish`'s other fields.
 		// Joints past the count `OpenRows` was given are left out.
@@ -287,6 +296,17 @@ namespace client {
 			std::span<std::byte> Opened;
 			size_t OpenedRows = 0;
 			size_t OpenedJoints = 0;
+			engine::render::WrittenRows OpenedMissed;
+
+			// What each slot of the channel was closed with by `CloseRows`, by its rows and
+			// joints, and what was written since. `Missed.From` is zero for a slot of which
+			// nothing is known.
+			struct Standing {
+				engine::render::WrittenRows Missed;
+				size_t Rows = 0;
+				size_t Joints = 0;
+			};
+			std::array<Standing, engine::world::ViewChannel::SLOTS> Stand;
 
 			// The rows of the last publish, with their revision and how many joints follow.
 			// They stay readable until the publish after the next.

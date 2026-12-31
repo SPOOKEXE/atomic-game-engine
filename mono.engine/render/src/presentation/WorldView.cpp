@@ -483,9 +483,17 @@ namespace engine::render {
 		// that a batch is still in cache when it is stamped.
 		constexpr size_t STAMP_BATCH = 64;
 
-		// Copies a draw list into a sink's rows, stamping each as
-		// `client::Compositor::Publish` does: a row naming no world takes
-		// `world`, and a skin range past `joints` is dropped.
+		// Stamps a copied row as `client::Compositor::Publish` does: one that names no
+		// world takes `world`, and a skin range past `joints` is dropped.
+		void StampDrawRow(scene::DrawInstance &row, core::Name world, size_t joints) {
+			if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
+			if (row.SkinCount != 0 && static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints) {
+				row.SkinFirst = 0;
+				row.SkinCount = 0;
+			}
+		}
+
+		// Copies a draw list into a sink's rows and stamps each.
 		void StampDrawRows(
 			std::span<const scene::DrawInstance> source,
 			std::span<scene::DrawInstance> rows,
@@ -500,16 +508,35 @@ namespace engine::render {
 						rows.data() + first, source.data() + first, count * sizeof(scene::DrawInstance)
 					);
 					for (size_t at = first; at < first + count; at++) {
-						scene::DrawInstance &row = rows[at];
-						if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
-						if (row.SkinCount != 0 &&
-							static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints) {
-							row.SkinFirst = 0;
-							row.SkinCount = 0;
-						}
+						StampDrawRow(rows[at], world, joints);
 					}
 				}
 			});
+		}
+
+		// Makes `rows`, which hold an earlier state of `source`, what `StampDrawRows` would
+		// make them. `missed` and `written` tell what was written since, and what they do not
+		// list has another `Frame` at most.
+		void RenewDrawRows(
+			std::span<const scene::DrawInstance> source,
+			std::span<scene::DrawInstance> rows,
+			core::Name world,
+			size_t joints,
+			const WrittenRows &missed,
+			const WrittenRows &written
+		) {
+			if (missed.Moved || written.Moved) {
+				ENGINE_DELTA("render.world.rows.move");
+				parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++)
+						rows[at].Frame = source[at].Frame;
+				});
+			}
+			for (const WrittenRows *report : {&missed, &written})
+				for (const uint32_t row : report->Listed()) {
+					std::memcpy(&rows[row], &source[row], sizeof(scene::DrawInstance));
+					StampDrawRow(rows[row], world, joints);
+				}
 		}
 	}
 
@@ -631,6 +658,8 @@ namespace engine::render {
 		const auto *draw = store.Resource<DrawList>();
 		// Whether `Rows` are what this would copy and assign, from the collect before.
 		bool held = false;
+		// Whether every row has the surface slot assigned to it.
+		bool assigned = false;
 		if (draw == nullptr) {
 			frame.Instances.clear();
 			frame.Rows = frame.Instances;
@@ -655,7 +684,20 @@ namespace engine::render {
 				const std::span<scene::DrawInstance> sunk =
 					sinks ? sink->Open(count, joints) : std::span<scene::DrawInstance>{};
 				if (!sunk.empty() && sunk.size() == count) {
-					StampDrawRows(draw->Instances, sunk, sink->SourceWorld, joints);
+					// A frame's revision is known by now only without deformers, and those
+					// write to rows that nobody lists.
+					const WrittenRows *const missed =
+						frame.InstanceRevision != 0 && sink->Missed ? sink->Missed() : nullptr;
+					if (missed != nullptr && draw->Written.TellsLooks(draw->RowsRevision) &&
+						missed->TellsLooks(revisionOf(draw->Written.From, UNDEFORMED))) {
+						RenewDrawRows(
+							draw->Instances, sunk, sink->SourceWorld, joints, *missed, draw->Written
+						);
+						// The rows that stood have the slots of this revision already.
+						assigned = missed->Count == 0 && draw->Written.Count == 0;
+					} else {
+						StampDrawRows(draw->Instances, sunk, sink->SourceWorld, joints);
+					}
 					// Emptied but not freed: a later collect without room refills it.
 					frame.Instances.clear();
 					frame.Rows = sunk;
@@ -676,7 +718,7 @@ namespace engine::render {
 			"render.world_view.rows_held", held ? static_cast<double>(frame.Rows.size()) : 0
 		);
 		if (!held) {
-			ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
+			if (!assigned) ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
 			const uint64_t deformed = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
 			frame.InstanceRevision = draw != nullptr ? revisionOf(draw->RowsRevision, deformed) : 0;
 			frame.Written = {};

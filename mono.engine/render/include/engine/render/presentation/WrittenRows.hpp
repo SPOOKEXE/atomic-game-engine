@@ -55,6 +55,20 @@ namespace engine::render {
 			return From != 0 && revision != 0 && To == revision && Count <= MOST;
 		}
 
+		// Also tells what `next` tells, for rows that missed both. Knows of nothing any more
+		// when `next` is null, starts at another revision than this one ends at, or no room
+		// is left for its rows.
+		void Follow(const WrittenRows *next) {
+			if (next == nullptr || !next->TellsLooks(next->To) || !TellsLooks(next->From)) {
+				From = 0;
+				return;
+			}
+			for (const uint32_t row : next->Listed())
+				Add(row);
+			Moved = Moved || next->Moved;
+			To = next->To;
+		}
+
 		std::span<const uint32_t> Listed() const {
 			return {Rows.data(), Count <= MOST ? Count : 0};
 		}

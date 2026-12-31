@@ -284,6 +284,11 @@ namespace engine::render {
 		// frames of this nonzero `WorldViewFrame::InstanceRevision`. Nothing is copied then.
 		// Empty when it has others. Unset for a sink that keeps none.
 		std::function<std::span<scene::DrawInstance>(uint64_t revision, size_t rows, size_t joints)> Held;
+		// What was written since the rows that still stand in what `Open` just gave, up to
+		// the last `WorldViewFrame::InstanceRevision` the sink took. Only that and what the
+		// list says it wrote since is copied then. Null when nobody knows what stands there,
+		// and unset for a sink that never does.
+		std::function<const WrittenRows *()> Missed;
 	};
 
 	// `CollectWorldView` copying the rows into `sink` when it has room.
