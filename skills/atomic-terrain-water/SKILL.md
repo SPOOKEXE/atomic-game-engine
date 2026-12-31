@@ -120,6 +120,11 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   waves; `Position` and `Size` do nothing. Rivers run down to a lake or the sea, carry what floats
   and cannot be moved: only a new `Map` changes them. Their water gets browner than the look you set the wider,
   slower and warmer they are. No breakers, no swimming.
+- `planet:GetClimateAt(p)` gives warmth, moisture and rock, and `planet:GetBiomeAt(p)` the biomes
+  by name with their shares, which add up to one. Both are nil while the `Map` is on its way.
+- Before a camera or player is set down far off, look there with a small `RenderCamera`
+  and wait for its `GroundFineWithin` to reach 200. `GroundReady` says all of the ground is there, and
+  comes later ([RENDER_CAMERAS.md](../../docs/engine/RENDER_CAMERAS.md)). `PlanetTravel` of the demo does it.
 - `ReadHeights` gives zeros on a planet. A layer's heights and slopes count from the planet.
 - The origin follows the players. Keep places as `WorldStreamingService:ToAbsolute` tables, or
   add the shift of `OriginMoved`.

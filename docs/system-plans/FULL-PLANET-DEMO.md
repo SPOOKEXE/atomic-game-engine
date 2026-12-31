@@ -1,9 +1,9 @@
 # Full planet demo
 
-**Status: a scene, planned for after the [planets plan](PLAN-procedural-planets.md).** Revised 2026-12-30.
+**Status: built since 2026-12-31**, as slice P12 of the [planets plan](PLAN-procedural-planets.md).
 
 The engine makes the ground, the sky, the sea and the pull of a planet. This page holds only the scene that shows them, and
-what a player does in it. Slice P12 of that plan builds it.
+what a player does in it.
 
 ## Goal
 
@@ -61,10 +61,10 @@ and one map file for Aurelia. Khepri and the asteroids need no map: they are a b
 
 | # | what | how it is shown |
 |---|---|---|
-| F1 | one flight from 60,000 km to a stand on Aurelia's shore, with no hole and never more than 2 levels too coarse for over 1 s | a suite beside `mono.engine/examples/tests/e2e/Planet.cpp`, on a recorded path |
-| F2 | travel to Khepri and back 20 times: the camera is over the ground each time, and memory ends within 5 % of where it was after the first | the same suite |
-| F3 | a player walks right round an asteroid and falls through a tunnel dug through its middle | the same suite |
-| F4 | a hole dug on Aurelia is there after travel, after a save and for a player who joins later | the same suite with a second client |
+| F1 | one flight from 60,000 km to a stand on Aurelia's shore, with no hole and never more than 2 levels too coarse for over 1 s | `mono.engine/render/tests/e2e/PlanetSystem.cpp`, along the demo's own flight |
+| F2 | travel to Khepri and back 20 times: the camera is over the ground each time, and memory ends within 5 % of where it was after the first | the same suite; the memory by hand, in the client |
+| F3 | a player walks right round an asteroid and falls through a tunnel dug through its middle | `mono.engine/game/tests/RoundCharacters.cpp` |
+| F4 | a hole dug on Aurelia is there after travel, after a save and for a player who joins later | travel in the first suite, saving in `mono.engine/game/tests/PlanetEdits.cpp`, a player who joins later in `mono.engine/replication/tests/PlanetEdits.cpp` |
 | F5 | the budgets of the planets plan | `just bench demo.planet` in `release`, reported and not a gate |
 | F6 | the three views, and Aurelia and Khepri from eight sides | the [eight pictures](PLAN-procedural-planets.md#instruments) and their list, checked by the builder |
 
