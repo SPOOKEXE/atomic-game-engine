@@ -12,6 +12,8 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -140,6 +142,7 @@ namespace engine::render {
 			// tick's own frame lets the row carry its bones along.
 			const scene::Transform *stands = store.Get<scene::Transform>(source);
 			const core::CFrame placed = stands == nullptr ? core::CFrame() : stands->Frame;
+			const glm::quat back = glm::conjugate(placed.Rotation());
 			instance.SkinFirst = static_cast<uint32_t>(drawList.JointFrames.size());
 			instance.SkinCount = skeleton->JointCount;
 			drawList.JointFrames.resize(drawList.JointFrames.size() + skeleton->JointCount);
@@ -169,8 +172,9 @@ namespace engine::render {
 					}
 					// The part's place comes off before anything is turned. Far from the world's
 					// zero every other order rounds each bone by itself, by millimetres at 8 km.
-					core::CFrame held = placed.ToObjectSpace(posed);
-					held.Position = placed.PointToObjectSpace(posed.Position);
+					const core::CFrame held(
+						placed.PointToObjectSpace(posed.Position), glm::normalize(back * posed.Rotation())
+					);
 					auto frame = held * bone->InverseBind * ride;
 					frame.Position = frame.Position * (1.0f / poseScale);
 					drawList.JointFrames[instance.SkinFirst + bone->Joint] = frame;
