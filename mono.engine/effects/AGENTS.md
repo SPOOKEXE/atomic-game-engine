@@ -14,6 +14,10 @@ number rules out.
 - Nothing per frame walks the `ParticleEmitter` column, which is over 1 KB a row.
   `RefreshEmitters` derives the small `EmitterBlock`, and the step reads that. Move a
   field you need into the block.
+- When parts only moved, `RefreshEmitters` asks each parent once and claims only the
+  emitters below one that went elsewhere. An emitter that anything else can change is told
+  by `AsksForItself`. A block written anywhere else moves its `RowRevisions` or
+  `AllRowsRevision`, or readers keep the old row.
 - Particles never leave their block. Retirement swaps with the last live one in the
   block, so `StepParticles` needs no lock. A global compaction would end the
   parallel step.

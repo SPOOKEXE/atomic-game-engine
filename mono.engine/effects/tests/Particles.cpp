@@ -471,6 +471,130 @@ TEST_CASE("an emitter whose parent stands is left alone while other things move"
 	CHECK(block().Revision != revision);
 }
 
+// Most ticks ask only the emitters that something was done to. A second world that asks all of
+// them in every tick has to come to the same rows, and a reader has to be told of each that changed.
+TEST_CASE("asking only the emitters that something concerns changes no block", "[effects]") {
+	using engine::effects::EmitterBlock;
+	constexpr size_t PARTS = 12;
+	struct World {
+		Store Rows{"effects_test"};
+		std::vector<Entity> Parts, Points, Emitters;
+		std::map<uint32_t, std::array<uint32_t, 3>> Seen;
+	};
+	std::array<World, 2> worlds;
+	const auto kind = engine::ecs::Classes::Find;
+	for (World &world : worlds) {
+		Store &store = world.Rows;
+		world.Emitters.push_back(MakeEmitter(store));
+		store.ResourceMutable<ParticleSystem>()->DeviceStepped = true;
+		world.Parts.push_back(store.ParentOf(world.Emitters[0]));
+		while (world.Parts.size() < PARTS) {
+			engine::scene::PartDesc desc;
+			desc.Simulated = false;
+			world.Parts.push_back(engine::scene::MakePart(store, desc));
+		}
+		for (size_t part = 0; part < PARTS; part++) {
+			const Entity point = store.CreateInstance(kind(engine::core::Name("Attachment")));
+			store.SetParent(point, world.Parts[part]);
+			world.Points.push_back(point);
+			for (int each = 0; each < 4; each++) {
+				const Entity emitter = store.CreateInstance(kind(engine::core::Name("ParticleEmitter")));
+				store.SetParent(emitter, each < 3 ? world.Parts[part] : point);
+				ParticleEmitter &settings = Settings(store, emitter);
+				settings.Rate = 5.0f;
+				settings.Lifetime = NumberRange{0.2f, 0.4f};
+				settings.VelocityInheritance = part % 3 == 0 && each == 1 ? 1.0f : 0.0f;
+				settings.RateOverDistance = part % 4 == 0 && each == 2 ? 3.0f : 0.0f;
+				if (part % 5 == 1 && each == 2) settings.TrailOf = world.Emitters.back();
+				world.Emitters.push_back(emitter);
+			}
+		}
+		engine::scene::VectorField3D wind;
+		wind.Vector = {1.0f, 0.0f, 0.0f};
+		store.Set(world.Parts[2], wind);
+	}
+
+	uint32_t dice = 7;
+	const auto roll = [&](uint32_t sides) {
+		dice = dice * 1664525u + 1013904223u;
+		return (dice >> 8) % sides;
+	};
+	size_t narrower = 0;
+	uint64_t told = 0;
+	for (int tick = 0; tick < 600; tick++) {
+		const uint32_t what = roll(12), which = roll(1000), late = roll(PARTS);
+		const float value = float(roll(100)) * 0.1f;
+		for (size_t at = 0; at < worlds.size(); at++) {
+			Store &store = worlds[at].Rows;
+			const Entity part = worlds[at].Parts[which % PARTS];
+			const Entity emitter = worlds[at].Emitters[which % worlds[at].Emitters.size()];
+			const auto turned = [&](Entity moved) {
+				auto &frame = store.GetMutable<engine::scene::Transform>(moved)->Frame;
+				frame.Position.X = value;
+			};
+			if (what < 4) turned(part);
+			if (what == 4)
+				store.GetMutable<engine::scene::Attachment>(worlds[at].Points[which % PARTS])
+					->Frame.Position.Y = value;
+			if (what == 5) Settings(store, emitter).Rate = value * 4.0f;
+			if (what == 6) Settings(store, emitter).Enabled = !Settings(store, emitter).Enabled;
+			if (what == 7) (void)engine::effects::EmitParticles(store, emitter, 3);
+			if (what == 8) store.GetMutable<engine::scene::Bounds>(part)->HalfExtent.X = value;
+			if (what == 9) {
+				engine::scene::Motion motion;
+				motion.Linear.Y = value;
+				store.Set(part, motion);
+			}
+			if (what == 10 && which % 5 == 0) store.SetParent(emitter, part);
+			if (what == 11 && which % 5 == 0) Settings(store, emitter).MaxParticles = int(which % 40);
+
+			auto &system = *store.ResourceMutable<ParticleSystem>();
+			if (at == 1) system.RefreshRequested = true;
+			engine::scene::ResolveAttachments(store);
+			const uint32_t generation = system.ClaimGeneration;
+			engine::effects::RefreshEmitters(store);
+			if (at == 0) narrower += system.ClaimGeneration == generation;
+			(void)engine::effects::StepParticles(store, 1.0f / 60.0f);
+			// Something moves after them, so that no list of what was written is whole.
+			if (tick % 3 != 0) turned(worlds[at].Parts[late]);
+			store.ClearChanges();
+		}
+
+		const auto &some = *worlds[0].Rows.Resource<ParticleSystem>();
+		const auto &all = *worlds[1].Rows.Resource<ParticleSystem>();
+		INFO("tick " << tick << " did " << what << " to " << which);
+		REQUIRE(some.Blocks.size() == all.Blocks.size());
+		REQUIRE(some.Statistics.Blocks == all.Statistics.Blocks);
+		REQUIRE(some.LayoutRevision == all.LayoutRevision);
+		REQUIRE(some.ResidentRevision == all.ResidentRevision);
+		for (uint32_t index = 0; index < some.Blocks.size(); index++) {
+			const EmitterBlock &one = some.Blocks[index], &other = all.Blocks[index];
+			INFO("block " << index);
+			REQUIRE(one.Capacity == other.Capacity);
+			const std::array<uint32_t, 3> now{one.Generation, one.Revision, one.CurveRevision};
+			if (worlds[0].Seen[index] != now) REQUIRE(some.RowChangedSince(index, told));
+			worlds[0].Seen[index] = now;
+			REQUIRE(now == std::array{other.Generation, other.Revision, other.CurveRevision});
+			if (one.Capacity == 0) continue;
+			REQUIRE(one.First == other.First);
+			REQUIRE(one.Owner == other.Owner);
+			REQUIRE(one.Frame.Position == other.Frame.Position);
+			REQUIRE(one.Source == other.Source);
+			REQUIRE(one.TrailRate == other.TrailRate);
+			REQUIRE(one.ForceField.Source == other.ForceField.Source);
+			REQUIRE(some.SpawnStates[index].Half == all.SpawnStates[index].Half);
+			REQUIRE(some.SpawnStates[index].Inherited == all.SpawnStates[index].Inherited);
+			REQUIRE(some.RuntimeStates[index].Requested == all.RuntimeStates[index].Requested);
+			REQUIRE(some.RuntimeStates[index].Live == all.RuntimeStates[index].Live);
+			REQUIRE(some.RuntimeStates[index].ContinuousRate == all.RuntimeStates[index].ContinuousRate);
+			REQUIRE(some.RuntimeStates[index].DeviceRetiring == all.RuntimeStates[index].DeviceRetiring);
+		}
+		told = some.ResidentRevision;
+	}
+	// Otherwise this compared a thing with itself.
+	CHECK(narrower > 100);
+}
+
 TEST_CASE("a pool that is full refuses blocks rather than overlapping them", "[effects]") {
 	Store store("effects_test");
 	engine::effects::RegisterEffectClasses();

@@ -930,15 +930,16 @@ namespace engine::effects {
 		}
 	}
 
+	namespace {
+		core::Vector3 HalfOfParent(const ecs::Store &store, ecs::Entity parent) {
+			if (parent == ecs::NULL_ENTITY) return {};
+			const scene::Bounds *bounds = store.Get<scene::Bounds>(parent);
+			return bounds == nullptr ? core::Vector3{} : bounds->HalfExtent;
+		}
+	}
+
 	core::Vector3 HalfExtentOf(const ecs::Store &store, ecs::Entity emitter) {
-		const ecs::Entity parent = store.ParentOf(emitter);
-		if (parent == ecs::NULL_ENTITY) {
-			return {0.0f, 0.0f, 0.0f};
-		}
-		if (const scene::Bounds *bounds = store.Get<scene::Bounds>(parent)) {
-			return bounds->HalfExtent;
-		}
-		return {0.0f, 0.0f, 0.0f};
+		return HalfOfParent(store, store.ParentOf(emitter));
 	}
 
 	namespace {
@@ -1000,6 +1001,14 @@ namespace engine::effects {
 		bool EmitsByItself(const EmitterBlock &block, const EmitterRuntime &runtime) {
 			return runtime.Enabled && (runtime.ContinuousRate > 0.0f || block.RateOverDistance > 0.0f ||
 									   (block.Source != NO_SLOT && block.TrailRate > 0.0f));
+		}
+
+		// Whether what an emitter's parent says is not all that can change it: how fast the part
+		// goes, a field it lies in or the emitter whose particles it follows.
+		bool
+		AsksForItself(const EmitterBlock &block, const EmitterSpawnState &spawn, const EmitterSlot &slot) {
+			return slot.Trail || spawn.VelocityInheritance != 0.0f ||
+				   block.ForceField.Source != ecs::NULL_ENTITY;
 		}
 
 		// Particles a second that an emitter with `TrailOf` lays along each of the other's.
@@ -1440,17 +1449,6 @@ namespace engine::effects {
 		uint32_t newPoolRefusals = 0;
 		const bool retryRefused = std::exchange(system->RetryRefused, false);
 
-		// A generation stamp makes the claim walk itself mark survivors. Only the
-		// once-per-four-billion wrap needs to clear the retained stamps.
-		system->ClaimGeneration++;
-		if (system->ClaimGeneration == 0) {
-			for (EmitterBlock &block : system->Blocks) {
-				block.ClaimedAt = 0;
-			}
-			system->ClaimGeneration = 1;
-		}
-		const uint32_t claimGeneration = system->ClaimGeneration;
-
 		const auto releaseBlock = [&](EmitterSlot &slot) {
 			if (slot.Index == NO_SLOT || slot.Index >= system->Blocks.size()) {
 				slot.Index = NO_SLOT;
@@ -1483,6 +1481,8 @@ namespace engine::effects {
 			std::erase(system->RetiringBlocks, index);
 			block.Owner = ecs::NULL_ENTITY;
 			block.ClaimedAt = 0;
+			system->AskedAlone[index] = false;
+			system->FrameParents[index] = ecs::NULL_ENTITY;
 			system->FreeSlots.push_back(index);
 			slot.Index = NO_SLOT;
 			slot.ClearRequested = false;
@@ -1537,10 +1537,17 @@ namespace engine::effects {
 			residentChanged = true;
 		};
 
+		// Whether something was asked of an emitter on its own row. The edits below write
+		// those rows too.
+		const bool queuedBefore =
+			store.ComponentChangeVersion<EmitterSlot>() != system->EmitterSlotChangeVersion;
+
 		// Pull authored data only for rows that changed. The steady claim pass
 		// below walks `EmitterSlot`, which is a small runtime row instead of the
 		// roughly 1.5 KiB authored component.
 		size_t changedEmitters = 0;
+		static thread_local std::vector<ecs::Entity> edited;
+		edited.clear();
 		{
 			ENGINE_PROFILE_CAT("emitters.changed-authored", core::ProfileCategory::Particles);
 			{
@@ -1557,6 +1564,7 @@ namespace engine::effects {
 						slot->Refused = false;
 						const bool wasTrail = slot->Trail;
 						slot->Trail = emitter.TrailOf != ecs::NULL_ENTITY;
+						edited.push_back(entity);
 
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
@@ -1674,7 +1682,56 @@ namespace engine::effects {
 			emitterRows == system->EmitterRows) {
 			return system->Statistics.Blocks;
 		}
-		system->Statistics.EmittersRefused = 0;
+
+		// Most ticks only move a few parts or edit a few emitters. Then only those that this
+		// can concern are claimed again, and the blocks of all others stand as they are.
+		static thread_local std::vector<uint32_t> asked;
+		asked.clear();
+		bool narrow = system->DeviceStepped && !membershipChanged && !gradesChanged &&
+					  !emitterHierarchyChanged && !fieldComponentsChanged && changedFields.empty() &&
+					  !catalogueChanged && !activationChanged && !retryRefused && !queuedBefore &&
+					  !explicitlyRequested && emitterRows == system->EmitterRows;
+		for (size_t at = 0; narrow && at < edited.size(); at++) {
+			const EmitterSlot *slot = store.Get<EmitterSlot>(edited[at]);
+			if (slot == nullptr) continue;
+			if (slot->Index < system->Blocks.size())
+				system->AskedAlone[slot->Index] = true;
+			else
+				// One that is off and has no block gets none.
+				narrow = !slot->Enabled && slot->Requested == 0;
+		}
+		if (narrow) {
+			ENGINE_PROFILE_CAT("emitters.ask", core::ProfileCategory::Particles);
+			ecs::Entity parent;
+			bool parentMoved = false;
+			for (uint32_t index = 0; index < system->Blocks.size(); index++) {
+				if (system->AskedAlone[index]) {
+					asked.push_back(index);
+					continue;
+				}
+				if (system->FrameParents[index] == ecs::NULL_ENTITY) continue;
+				if (system->FrameParents[index] != parent) {
+					parent = system->FrameParents[index];
+					parentMoved =
+						askParents ? !SameFrame(FrameOfParent(store, parent), system->Blocks[index].Frame) ||
+										 HalfOfParent(store, parent) != system->SpawnStates[index].Half
+								   : std::binary_search(movedParents.begin(), movedParents.end(), parent.Id);
+				}
+				if (parentMoved) asked.push_back(index);
+			}
+		} else {
+			// A generation stamp makes the claim walk itself mark survivors. Only the
+			// once-per-four-billion wrap needs to clear the retained stamps.
+			system->ClaimGeneration++;
+			if (system->ClaimGeneration == 0) {
+				for (EmitterBlock &block : system->Blocks) {
+					block.ClaimedAt = 0;
+				}
+				system->ClaimGeneration = 1;
+			}
+			system->Statistics.EmittersRefused = 0;
+		}
+		const uint32_t claimGeneration = system->ClaimGeneration;
 
 		// A catalogue revision is rare and is the one steady-state event that
 		// needs the emitter's texture sequence without an authored row changing.
@@ -1931,6 +1988,8 @@ namespace engine::effects {
 							residentChanged = true;
 						}
 					}
+					system->AskedAlone[slot.Index] =
+						AsksForItself(block, system->SpawnStates[slot.Index], slot);
 					return;
 				}
 
@@ -2075,7 +2134,9 @@ namespace engine::effects {
 					system->FrameParents.push_back(parent);
 					system->FrameCuts.push_back(CutsOf(store, parent));
 					system->BatchKeys.push_back(BatchKeyOf(store, entity, *emitter));
+					system->AskedAlone.push_back(false);
 				}
+				system->AskedAlone[slot.Index] = AsksForItself(block, spawnState, slot);
 				resolveBirths(entity, slot.Index, 0, runtime.Requested);
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;
@@ -2089,8 +2150,7 @@ namespace engine::effects {
 			// Those that follow others come after them, so that they see the blocks they got.
 			static thread_local std::vector<ecs::Entity> trails;
 			trails.clear();
-			store.Query<EmitterSlot>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																			   EmitterSlot &slot) {
+			const auto claimOrWait = [&](ecs::Entity entity, EmitterSlot &slot) {
 				if (!slot.Configured) {
 					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
 					if (emitter == nullptr) {
@@ -2104,7 +2164,15 @@ namespace engine::effects {
 					trails.push_back(entity);
 				else
 					claim(entity, slot);
-			});
+			};
+			if (narrow) {
+				for (const uint32_t index : asked) {
+					const ecs::Entity entity = system->Blocks[index].Owner;
+					if (EmitterSlot *slot = store.GetMutable<EmitterSlot>(entity)) claimOrWait(entity, *slot);
+				}
+			} else {
+				store.Query<EmitterSlot>().Without<scene::OutsideWorld>().Each(claimOrWait);
+			}
 			for (const ecs::Entity entity : trails)
 				if (EmitterSlot *slot = store.GetMutable<EmitterSlot>(entity)) claim(entity, *slot);
 		}
@@ -2132,8 +2200,10 @@ namespace engine::effects {
 		// deleting one is for.
 		ENGINE_PROFILE_CAT("emitters.reclaim", core::ProfileCategory::Particles);
 
-		size_t live = 0;
-		for (size_t index = 0; index < system->Blocks.size(); index++) {
+		// Nothing went when only some were asked, unless one of them gave its block back.
+		const bool sweep = !narrow || layoutChanged;
+		size_t live = sweep ? 0 : system->Statistics.Blocks;
+		for (size_t index = 0; sweep && index < system->Blocks.size(); index++) {
 			EmitterBlock &block = system->Blocks[index];
 			EmitterRuntime &runtime = system->RuntimeStates[index];
 			if (block.ClaimedAt != claimGeneration && block.Capacity > 0) {
@@ -2144,6 +2214,8 @@ namespace engine::effects {
 				runtime.DeviceRetiring = false;
 				std::erase(system->RetiringBlocks, static_cast<uint32_t>(index));
 				block.Owner = ecs::NULL_ENTITY;
+				system->AskedAlone[index] = false;
+				system->FrameParents[index] = ecs::NULL_ENTITY;
 
 				// **And the row itself, which used to be abandoned.** See
 				// `ParticleSystem::FreeSlots`: the particles came back and the
@@ -2173,11 +2245,15 @@ namespace engine::effects {
 		}
 		if (residentChanged) {
 			system->ResidentRevision++;
+			system->RowRevisions.resize(system->Blocks.size());
+			if (sweep) system->AllRowsRevision = system->ResidentRevision;
+			for (const uint32_t index : asked)
+				system->RowRevisions[index] = system->ResidentRevision;
 		}
 		// The emitters looked at, and those whose parent moved. One may change for another reason.
 		ENGINE_DELTA_ROWS(
 			"effects.emitters.refresh",
-			emitterRows,
+			narrow ? asked.size() : emitterRows,
 			std::max<size_t>(moved, layoutChanged || residentChanged ? 1 : 0)
 		);
 		return live;

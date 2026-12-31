@@ -737,6 +737,11 @@ namespace engine::effects {
 		// block index. At another count the emitter has gone no way.
 		std::vector<uint32_t> FrameCuts;
 
+		// Whether a block's emitter has to be asked for itself when anything moved, by block
+		// index. The others under one parent all became what that parent said last, so one of
+		// them speaks for all.
+		std::vector<uint8_t> AskedAlone;
+
 		// A fold of the authored fields `render::CollectParticleBatches` copies
 		// into each batch, by block index. An authored edit moves
 		// `LayoutRevision` only when this key changes, so a script that rewrites
@@ -794,6 +799,18 @@ namespace engine::effects {
 		// therefore advance for any number of ticks without making presentation
 		// scan every block to rediscover that all per-block revisions still match.
 		uint64_t ResidentRevision = 1;
+
+		// The `ResidentRevision` that last may have changed a block's rows, by block index,
+		// and the one that may have changed all of them. A reader that remembers the last
+		// revision it saw reads these and not every wide row.
+		//@{
+		std::vector<uint64_t> RowRevisions;
+		uint64_t AllRowsRevision = 1;
+
+		bool RowChangedSince(uint32_t index, uint64_t seen) const {
+			return AllRowsRevision > seen || index >= RowRevisions.size() || RowRevisions[index] > seen;
+		}
+		//@}
 
 		// The current block-claim generation. Zero remains the unclaimed marker.
 		uint32_t ClaimGeneration = 0;

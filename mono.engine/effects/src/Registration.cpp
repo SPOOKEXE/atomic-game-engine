@@ -244,6 +244,8 @@ namespace engine::effects {
 				systems[index].Blocks.clear();
 				systems[index].FrameParents.clear();
 				systems[index].FrameCuts.clear();
+				systems[index].AskedAlone.clear();
+				systems[index].RowRevisions.clear();
 				systems[index].BatchKeys.clear();
 				systems[index].TextureRevision = 0;
 				systems[index].Free.clear();
@@ -372,6 +374,7 @@ namespace engine::effects {
 					block.NoisePhase = NoisePhaseAt(origin, block.NoiseFrequency);
 					if (block.NoiseStrength != 0.0f) block.Revision++;
 				}
+				particles->AllRowsRevision = ++particles->ResidentRevision;
 				for (ParticleBirths &burst : particles->Births)
 					burst.Start.Position = burst.Start.Position + delta;
 			}
