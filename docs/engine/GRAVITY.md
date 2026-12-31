@@ -96,6 +96,7 @@ takes out what is half a kilometre deep in the ground, on any side.
 | Height over a planet's zero | `planet:GetAltitudeAt(position)` |
 | Warmth and moisture | `planet:GetClimateAt(position)` |
 | Which biomes, and how much of each | `planet:GetBiomeAt(position)` |
+| Whether it rains or snows there | `planet:GetWeatherAt(position)` |
 
 A character controller module needs no change. Its `ctx` is told all directions and velocities
 with +Y as the character's own up, and `ctx.Upright` turns one of them to the world. See the

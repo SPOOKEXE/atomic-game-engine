@@ -296,6 +296,23 @@ namespace engine::scene {
 		bool operator==(const CloudShadows &) const = default;
 	};
 
+	// What the clouds round a planet drop. A `CloudCompute` gets this row when one of its rain
+	// properties is first written. Absent, these defaults apply. A world without a `TerrainPlanet`
+	// has its rain from a `WeatherCompute` and does not read it.
+	//
+	// @since v0.28
+	struct CloudRain {
+		// Multiplies how much falls, 0 to `MAX_CLOUD_RAIN`. At 1 the heaviest showers are cloudbursts.
+		float Strength = 1.0f;
+		bool Enabled = true;
+
+		// Explicit padding, for the reason `Components.hpp` opens with.
+		uint8_t Reserved[3] = {};
+
+		bool operator==(const CloudRain &) const = default;
+	};
+	inline constexpr float MAX_CLOUD_RAIN = 4.0f;
+
 	// Extra scattering controls carried by an `AtmosphereProcedural` instance.
 	// The common authored appearance remains the `Atmosphere` component.
 	//
@@ -348,6 +365,8 @@ namespace engine::scene {
 		PlanetSet Planets;
 		Clouds CloudLayer;
 		CloudCompute CloudVolume;
+		// Of the drawn cloud, for the weather round a planet.
+		CloudRain Rain;
 		// The drawn weather. Its shadow settings also hold for a cloud without
 		// weather, which leaves the rest at their defaults and `Enabled` false.
 		WeatherCompute Weather;
@@ -413,6 +432,7 @@ namespace engine::scene {
 	// The nearest settings that mean something: what a file, a peer or a script gave may
 	// be out of range or no number at all, and a value that is none becomes the default.
 	CloudShadows Clamped(CloudShadows shadows);
+	CloudRain Clamped(CloudRain rain);
 
 	// Copies the settings of a retired `CloudShadows` instance onto the cloud it hangs
 	// under, where they are read. A document is folded as it loads, and the instance

@@ -350,6 +350,8 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
   ones only when the change of shape is meant.
 - Round ground a body needs is baked in the tick that needs it (`StreamGround`). Only ground round a
   lone camera may come late. Do not let a budget of time decide where something loose ends up.
+- `PlanetWeather` has the same bits everywhere too (`same_bits`), and golden ones in `tests/planets/PlanetWeather.cpp`.
+  Its sines and noise are its own, and shaders follow it: see `render/AGENTS.md`.
 - What grows at a place is one call, `PlanetSiteAt`: the climate, the water and the numbers for
   `PlanetBiomesOf`. Asked for one by one they look at the map again each time.
 - Ask `PlanetLandOf` for the map of a body, never `PlanetMapOf`: a map that is not there yet is no

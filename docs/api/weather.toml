@@ -21,7 +21,7 @@ Put it under `Lighting`. The first cloud in tree order wins. `Height`, `Thicknes
 
 Set `Source` to a `WeatherCompute` to draw that weather. The weather then stops drawing itself.
 
-In a world with a `TerrainPlanet` that has air, a cloud without `Source` is weather round the whole planet. It follows the planet's climate and is the same for every player.
+In a world with a `TerrainPlanet` that has air, a cloud without `Source` is weather round the whole planet. It follows the planet's climate and is the same for every player. Thick, tall clouds rain there, or snow where it is cold. `RainEnabled` turns that off, `RainStrength` sets how much falls, and `TerrainPlanet:GetWeatherAt` tells a script what falls where.
 """
 example = '''
 --!strict

@@ -1286,6 +1286,24 @@ namespace engine::scene {
 			}
 		}
 
+		void WriteCloudRain(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rains = static_cast<const CloudRain *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteFloat(rains[index].Strength);
+				writer.WriteBool(rains[index].Enabled);
+			}
+		}
+
+		void ReadCloudRain(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rains = static_cast<CloudRain *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				CloudRain rain;
+				rain.Strength = reader.ReadFloat();
+				rain.Enabled = reader.ReadBool();
+				rains[index] = Clamped(rain);
+			}
+		}
+
 		void WriteAtmosphereProcedural(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *atmospheres = static_cast<const AtmosphereProcedural *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -2834,6 +2852,9 @@ namespace engine::scene {
 		 "Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn "
 		 "weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast "
 		 "no shadow."},
+		{"scene.CloudRain",
+		 "What the clouds round a planet drop: whether they rain and snow, and how much. Added when a rain "
+		 "property of a `CloudCompute` is written; without it they rain at a strength of one."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
@@ -4906,6 +4927,8 @@ namespace engine::scene {
 		RegisterUnsaved<CameraGround>("scene.CameraGround");
 		// Appended for the same reason: the wind an author sets for the world.
 		RegisterGlobalWindComponent();
+		// Appended for the same reason: what the clouds of a planet drop.
+		ecs::Components::Register<CloudRain>("scene.CloudRain", WriteCloudRain, ReadCloudRain);
 		// Appended for the same reason: what is reflected indoors.
 		RegisterReflectionProbeComponent();
 	}

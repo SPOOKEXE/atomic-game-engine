@@ -6,11 +6,13 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetWeather.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -162,6 +164,21 @@ namespace engine::script {
 					);
 			call.ReturnValue(out);
 		}
+
+		void GetWeatherAt(ScriptCall &call) {
+			LandUnder under = SubjectLand(call, "GetWeatherAt");
+			if (under.Land == nullptr) return call.ReturnNil();
+			const scene::TerrainPlanet planet = under.Land->Planet();
+			const auto weather =
+				scene::PlanetWeather::Of(scene::EnvironmentOf(call.World()), planet, std::move(under.Land));
+			const scene::PlanetWeatherAt at =
+				weather ? weather->At(under.Way, under.Altitude) : scene::PlanetWeatherAt{};
+			ScriptValue out(ValueTag::Map);
+			out.Entries.emplace_back("Cloud", Plain(at.Cloud));
+			out.Entries.emplace_back("LiquidMillimetresPerHour", Plain(at.RainMillimetresPerHour));
+			out.Entries.emplace_back("SnowMillimetresPerHour", Plain(at.SnowMillimetresPerHour));
+			call.ReturnValue(out);
+		}
 	}
 
 	std::span<const InstanceMethod> GravityInstanceMethods() {
@@ -174,6 +191,7 @@ namespace engine::script {
 			{"PointAt", PointAt, PLANET_CLASS},
 			{"GetClimateAt", GetClimateAt, PLANET_CLASS},
 			{"GetBiomeAt", GetBiomeAt, PLANET_CLASS},
+			{"GetWeatherAt", GetWeatherAt, PLANET_CLASS},
 		};
 		return METHODS;
 	}

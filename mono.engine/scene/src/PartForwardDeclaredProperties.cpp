@@ -12,10 +12,10 @@
 
 namespace engine::scene::part_detail {
 
-	// A property of a cloud's `CloudShadows`, which the first write adds. A cloud
+	// A property of a cloud's `CloudShadows` or `CloudRain`, which the first write adds. A cloud
 	// without one reads the value a new one would have.
-	template <auto Member> PropertyDescriptor ShadowProperty(std::string_view name) {
-		using Value = std::remove_reference_t<decltype(std::declval<CloudShadows &>().*Member)>;
+	template <class Row, auto Member> PropertyDescriptor CloudRowProperty(std::string_view name) {
+		using Value = std::remove_reference_t<decltype(std::declval<Row &>().*Member)>;
 		PropertyDescriptor property;
 		property.Name = core::Name(name);
 		property.Type = std::is_same_v<Value, float>  ? PropertyType::Float
@@ -23,24 +23,24 @@ namespace engine::scene::part_detail {
 													  : PropertyType::Int32;
 		property.Size = sizeof(Value);
 		property.Kind = PropertyKind::Structural;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CloudShadows>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const CloudShadows *shadows = store.Get<CloudShadows>(instance);
-			*static_cast<Value *>(out) = shadows == nullptr ? CloudShadows{}.*Member : shadows->*Member;
+			const Row *row = store.Get<Row>(instance);
+			*static_cast<Value *>(out) = row == nullptr ? Row{}.*Member : row->*Member;
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			CloudShadows shadows;
-			if (const CloudShadows *held = store.Get<CloudShadows>(instance)) shadows = *held;
+			Row row;
+			if (const Row *held = store.Get<Row>(instance)) row = *held;
 			const Value next = *static_cast<const Value *>(value);
 			if constexpr (std::is_same_v<Value, float>) {
 				if (!std::isfinite(next)) return false;
 			} else if constexpr (std::is_same_v<Value, uint32_t>) {
 				if (*static_cast<const int32_t *>(value) < 0) return false;
 			}
-			shadows.*Member = next;
-			ecs::WriteComponent(store, instance, Clamped(shadows));
+			row.*Member = next;
+			ecs::WriteComponent(store, instance, Clamped(row));
 			return true;
 		};
 		return property;
@@ -292,6 +292,11 @@ namespace engine::scene::part_detail {
 		{"ShadowResolution", "Width of the cloud shadow map, in texels, 32 to 2048."},
 		{"ShadowCascades", "How many shadow cascades cover the distance, 1 to 4."},
 		{"ShadowUpdateSeconds", "Seconds between cloud shadow refreshes."},
+		{"RainEnabled",
+		 "Whether the clouds round a planet rain and snow. A flat world's clouds never do: that takes a "
+		 "WeatherCompute."},
+		{"RainStrength",
+		 "How much the clouds round a planet rain and snow, 0 to 4; 1 is up to 60 mm an hour."},
 	};
 
 	constexpr ecs::PropertyDoc SKYBOX_TEXTURES_PROPERTY_DOCS[] = {
@@ -650,19 +655,33 @@ namespace engine::scene::part_detail {
 		// them over these.
 		// Saved whenever the cloud has settings of its own, so that ones left at their
 		// defaults still replace the weather's in the loaded world.
-		PropertyDescriptor shadowsEnabled = ShadowProperty<&CloudShadows::Enabled>("ShadowsEnabled");
+		PropertyDescriptor shadowsEnabled =
+			CloudRowProperty<CloudShadows, &CloudShadows::Enabled>("ShadowsEnabled");
 		shadowsEnabled.DocumentsPresence = true;
 		ecs::Classes::Computed(cloudComputeClass, shadowsEnabled);
-		ecs::Classes::Computed(cloudComputeClass, ShadowProperty<&CloudShadows::Strength>("ShadowStrength"));
 		ecs::Classes::Computed(
-			cloudComputeClass, ShadowProperty<&CloudShadows::DistanceMetres>("ShadowDistanceMetres")
+			cloudComputeClass, CloudRowProperty<CloudShadows, &CloudShadows::Strength>("ShadowStrength")
 		);
 		ecs::Classes::Computed(
-			cloudComputeClass, ShadowProperty<&CloudShadows::Resolution>("ShadowResolution")
+			cloudComputeClass,
+			CloudRowProperty<CloudShadows, &CloudShadows::DistanceMetres>("ShadowDistanceMetres")
 		);
-		ecs::Classes::Computed(cloudComputeClass, ShadowProperty<&CloudShadows::Cascades>("ShadowCascades"));
 		ecs::Classes::Computed(
-			cloudComputeClass, ShadowProperty<&CloudShadows::UpdateSeconds>("ShadowUpdateSeconds")
+			cloudComputeClass, CloudRowProperty<CloudShadows, &CloudShadows::Resolution>("ShadowResolution")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudShadows, &CloudShadows::Cascades>("ShadowCascades")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass,
+			CloudRowProperty<CloudShadows, &CloudShadows::UpdateSeconds>("ShadowUpdateSeconds")
+		);
+
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudRain, &CloudRain::Enabled>("RainEnabled")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudRain, &CloudRain::Strength>("RainStrength")
 		);
 
 		ecs::Classes::ClampedProperty<&CloudShadows::Strength, 0.0f, 1.0f>(cloudShadowsClass, "Strength");

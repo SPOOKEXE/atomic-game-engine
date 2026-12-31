@@ -5497,6 +5497,8 @@ declare task: {
 				out << "\t-- The biomes of the ground there by name, whose shares add up to one. Nil "
 					   "likewise.\n";
 				out << "\tfunction GetBiomeAt(self, position: Vector3): { [string]: number }?\n";
+				out << "\tfunction GetWeatherAt(self, position: Vector3): { Cloud: number, "
+					   "LiquidMillimetresPerHour: number, SnowMillimetresPerHour: number }?\n";
 			}
 			if (name == "TerrainRoad") {
 				out << "\t-- The points it runs through. Y is not read.\n";
@@ -9938,6 +9940,8 @@ declare const task: {
 				out << "\t// The biomes of the ground there by name, whose shares add up to one. Null "
 					   "likewise.\n";
 				out << "\tGetBiomeAt(position: Vector3): Record<string, number> | null;\n";
+				out << "\tGetWeatherAt(position: Vector3): { Cloud: number; LiquidMillimetresPerHour: "
+					   "number; SnowMillimetresPerHour: number } | null;\n";
 			}
 			if (name == "TerrainRoad") {
 				out << "\t// The points it runs through. Y is not read.\n";

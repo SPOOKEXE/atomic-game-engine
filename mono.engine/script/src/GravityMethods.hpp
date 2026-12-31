@@ -27,5 +27,7 @@ namespace engine::script {
 	//   not there.
 	// - `GetBiomeAt(position)` -> { [name]: share } of the ground under or over the position, or nil
 	//   likewise. The shares add up to one.
+	// - `GetWeatherAt(position)` -> { Cloud, LiquidMillimetresPerHour, SnowMillimetresPerHour }: what
+	//   the clouds round it drop there, or nil likewise. All are zero without such clouds.
 	std::span<const InstanceMethod> GravityInstanceMethods();
 }

@@ -111,6 +111,31 @@ end
 assert(math.abs(total - 1) < 1e-3, 'all of a place is some biome')
 local low, high = planet:GetBiomeAt(pole), planet:GetBiomeAt(planet:PointAt(90, 0, 900))
 assert(low.Ice == high.Ice and low.Ice > 0.5, 'the air over it does not count')
+assert(planet:GetWeatherAt(side).Cloud == 0, 'no clouds, no weather')
+local clouds = Instance.new("CloudCompute")
+clouds.Cover = 0.9
+clouds.Parent = game:GetService("Lighting")
+local function falls(): (number, number, number)
+	local rain, snow, dry = 0, 0, 0
+	for latitude = -80, 80, 8 do
+		for longitude = -180, 170, 10 do
+			local at = planet:GetWeatherAt(planet:PointAt(latitude, longitude, 100))
+			assert(at.Cloud >= 0 and at.Cloud <= 1)
+			rain += at.LiquidMillimetresPerHour
+			snow += at.SnowMillimetresPerHour
+			dry += if at.LiquidMillimetresPerHour + at.SnowMillimetresPerHour == 0 then 1 else 0
+		end
+	end
+	return rain, snow, dry
+end
+local rain, snow, dry = falls()
+assert(rain > 1 and snow > 0.1 and dry > 100, `{rain} rain, {snow} snow, {dry} dry`)
+assert(clouds.RainEnabled == true and clouds.RainStrength == 1, 'on by itself')
+clouds.RainStrength = 0.5
+assert(math.abs(falls() / rain - 0.5) < 1e-3, 'half as much')
+clouds.RainEnabled = false
+assert(falls() == 0, 'none')
+clouds:Destroy()
 local crate = (workspace :: any).Crate
 assert(near(crate:GetGravityUp(), -Vector3.xAxis, 1e-5), 'the controller has it')
 assert(near(crate:GetGravity(), Vector3.new(30, 0, 0), 1e-3))
@@ -136,6 +161,7 @@ assert(near(crate:GetGravity(), Vector3.new(30, 0, 0), 1e-3))
 	for (const share of Object.values(planet.GetBiomeAt(side))) total += share;
 	check(Math.abs(total - 1) < 1e-3, 'all of a place is some biome');
 	check(planet.GetBiomeAt(pole).Ice > 0.5, 'ice');
+	check(planet.GetWeatherAt(side).SnowMillimetresPerHour === 0, 'no clouds, no weather');
 	const crate = workspace.FindFirstChild("Crate");
 	check(near(crate.GetGravityUp(), [-1, 0, 0], 1e-5), 'the controller has it');
 	check(near(crate.GetGravity(), [30, 0, 0], 1e-3), 'its pull');
@@ -152,6 +178,7 @@ local planet = (workspace.Terrain :: any).Ball
 planet.Map = "worlds/nowhere.planet"
 assert(planet:GetClimateAt(planet:PointAt(10, 20)) == nil, 'no map, no climate')
 assert(planet:GetBiomeAt(planet:PointAt(10, 20)) == nil, 'and no biome')
+assert(planet:GetWeatherAt(planet:PointAt(10, 20)) == nil, 'and no weather')
 )"
 				 : R"(
 workspace.Terrain.FindFirstChild("Ball").Map = "worlds/nowhere.planet";

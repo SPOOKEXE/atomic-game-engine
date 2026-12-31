@@ -273,6 +273,8 @@ namespace engine::scene {
 					if (const CloudShadows *shadows = store.Get<CloudShadows>(descendant))
 						PutShadows(*shadows, environment.Weather);
 					environment.Weather = ClampedWeatherCompute(environment.Weather);
+					if (const CloudRain *rain = store.Get<CloudRain>(descendant))
+						environment.Rain = Clamped(*rain);
 				}
 			}
 		});
@@ -291,6 +293,12 @@ namespace engine::scene {
 		shadows.Resolution = std::clamp(shadows.Resolution, 32u, 2048u);
 		shadows.Cascades = std::clamp(shadows.Cascades, 1u, 4u);
 		return shadows;
+	}
+
+	CloudRain Clamped(CloudRain rain) {
+		rain.Strength = std::isfinite(rain.Strength) ? std::clamp(rain.Strength, 0.0f, MAX_CLOUD_RAIN)
+													 : CloudRain{}.Strength;
+		return rain;
 	}
 
 	bool FoldCloudShadows(ecs::Store &store, ecs::Entity shadows) {
