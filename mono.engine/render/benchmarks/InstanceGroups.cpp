@@ -193,8 +193,10 @@ BENCH("what many small groups cost that change", 1) {
 					for (InstanceGroupView &group : groups)
 						group.Blocks[0].Key = ++crowd.Key;
 				bool changed = false;
+				uint64_t revision = 0;
+				WrittenRows written;
 				const auto start = std::chrono::steady_clock::now();
-				AddGroups(*state, crowd.Eye, {}, 0, changed);
+				AddGroups(*state, crowd.Eye, {}, 0, changed, revision, written);
 				const std::chrono::duration<double, std::micro> took =
 					std::chrono::steady_clock::now() - start;
 				if (frame >= 60) calls.push_back(took.count());

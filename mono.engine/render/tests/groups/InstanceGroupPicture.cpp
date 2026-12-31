@@ -15,6 +15,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Part.hpp>
@@ -28,6 +29,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <random>
 #include <string>
@@ -443,6 +445,89 @@ TEST_CASE("points that change are drawn anew, and only where they changed", "[re
 	stage.Many.Weights.clear();
 	stage.Many.Finish();
 	CHECK(DisplayError(stage.Take(Shown::Points, "empty"), nothing) < 0.001f);
+}
+
+// The rows and the carriers behind them are kept as one list, of which only what was written is
+// read again.
+TEST_CASE("rows that are promised beside a group draw as those that are not", "[render][groups][gpu]") {
+	const auto course = [](bool promised) {
+		GroupStage stage;
+		if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+		stage.Use(Raster());
+		stage.Sun();
+		stage.Scatter(90);
+		for (int at = 0; at < 40; ++at) {
+			scene::DrawInstance box;
+			box.Source = uint64_t(100 + at);
+			box.Texture = core::Name("stage.white");
+			box.Frame.Position = {float(at % 8) * 2.5f - 9.0f, 0.4f, float(at / 8) * 2.5f - 7.0f};
+			box.HalfExtent = {0.4f, 0.4f, 0.4f};
+			box.Tint = {float(at % 5) / 5.0f, 0.5f, float(at % 3) / 3.0f};
+			stage.Rows.push_back(box);
+		}
+		stage.View.Groups = {&stage.Many.View, 1};
+		uint64_t revision = 1;
+		WrittenRows written;
+		std::vector<HdrImage> pictures;
+		const auto shoot = [&] {
+			stage.View.InstanceRevision = promised ? revision : 0;
+			stage.View.Written = promised ? &written : nullptr;
+			for (int frame = 0; frame < 3; ++frame)
+				REQUIRE(stage.Draw().Submitted);
+			pictures.push_back(stage.Capture("image-export"));
+		};
+		const auto tell = [&](std::initializer_list<uint32_t> rows, size_t had) {
+			written = {};
+			written.From = revision;
+			written.To = ++revision;
+			written.Had = uint32_t(had);
+			written.Replaced = had != stage.Rows.size();
+			for (const uint32_t row : rows)
+				written.Add(row);
+		};
+		shoot();
+		stage.Rows[20].Tint = {1.0f, 0.0f, 0.0f};
+		tell({20}, stage.Rows.size());
+		shoot();
+		const size_t all = stage.Rows.size();
+		stage.Rows[12] = stage.Rows.back();
+		stage.Rows.pop_back();
+		tell({12}, all);
+		shoot();
+		// One comes while the group has another mesh, and so another number of carriers.
+		scene::DrawInstance tower = stage.Rows[20];
+		tower.Source = 500;
+		tower.Frame.Position = {0.0f, 2.0f, 4.0f};
+		tower.HalfExtent = {0.3f, 2.0f, 0.3f};
+		stage.Rows.push_back(tower);
+		stage.Many.View.Meshes[1].Look.Mesh = Builtin(assets::BuiltinMesh::Sphere);
+		stage.Many.Finish();
+		tell({uint32_t(stage.Rows.size() - 1)}, stage.Rows.size() - 1);
+		shoot();
+		stage.Rows.back().Frame.Position.X = 2.0f;
+		stage.Many.View.Frame.Position.X += 1.0f;
+		tell({uint32_t(stage.Rows.size() - 1)}, stage.Rows.size());
+		shoot();
+		stage.View.Groups = {};
+		shoot();
+		stage.Rows[21].Transparency = 0.5f;
+		tell({21}, stage.Rows.size());
+		stage.View.Groups = {&stage.Many.View, 1};
+		shoot();
+		// Nobody says what was written.
+		stage.Rows[22].Tint = {0.0f, 1.0f, 0.0f};
+		written = {};
+		++revision;
+		shoot();
+		return pictures;
+	};
+	const std::vector<HdrImage> promised = course(true), plain = course(false);
+	REQUIRE(promised.size() == plain.size());
+	for (size_t at = 0; at < plain.size(); ++at) {
+		INFO("picture " << at);
+		CHECK(DisplayError(promised[at], plain[at]) < 0.0005f);
+		if (at > 0) CHECK(DisplayError(plain[at], plain[at - 1]) > 0.0005f);
+	}
 }
 
 // Many groups go to the device together, so what is wrong with one shows in another's rows.

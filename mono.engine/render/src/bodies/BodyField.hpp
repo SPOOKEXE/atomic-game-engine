@@ -18,6 +18,7 @@
 #include "BodyWorld.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "capture/CarriedRows.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
@@ -503,8 +504,7 @@ namespace engine::render {
 		};
 		std::vector<SteppedWorld> Stepped;
 
-		// The view being prepared: its rows with the carriers after them, and
-		// which field and shape each carrier stands for.
+		// The view being prepared: its carriers, and which field and shape each stands for.
 		//@{
 		struct Carrier {
 			BodyField *Field = nullptr;
@@ -512,8 +512,13 @@ namespace engine::render {
 		};
 		std::vector<scene::DrawInstance> Rows;
 		std::vector<Carrier> Carriers;
-		// A signature of the carriers each target slot had last.
-		std::vector<uint64_t> TargetCarriers;
+		// For each target slot, the view's rows with the carriers after them, and a signature
+		// of the carriers it had last.
+		struct Target {
+			CarriedRows Rows;
+			uint64_t Carriers = 0;
+		};
+		std::vector<Target> Targets;
 		// One more than a slot's carrier, or zero. Empty when there are none.
 		std::vector<uint8_t> SlotCarriers;
 		//@}
@@ -537,13 +542,16 @@ namespace engine::render {
 
 	// Steps the fields of a view's world, once a renderer frame, and answers the
 	// view's rows with a carrier after them for each shape to draw. `changed` is
-	// set when the carriers are not the ones the slot had last.
+	// set when the carriers are not the ones the slot had last. `revision` and
+	// `written` are those of `rows`, and then those of the answer.
 	std::span<const scene::DrawInstance> AddBodies(
 		RendererAccess::Impl &state,
 		const View &view,
 		std::span<const scene::DrawInstance> rows,
 		size_t targetSlot,
-		bool &changed
+		bool &changed,
+		uint64_t &revision,
+		WrittenRows &written
 	);
 
 	// Gives each carrier's draw slots the mesh of its shape, once slots are known.

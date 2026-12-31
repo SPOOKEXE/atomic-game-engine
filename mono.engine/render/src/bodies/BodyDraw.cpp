@@ -353,7 +353,9 @@ namespace engine::render {
 		const View &view,
 		std::span<const scene::DrawInstance> rows,
 		size_t targetSlot,
-		bool &changed
+		bool &changed,
+		uint64_t &revision,
+		WrittenRows &written
 	) {
 		changed = false;
 		if (state.Bodies == nullptr && view.Bodies.empty()) return rows;
@@ -377,12 +379,14 @@ namespace engine::render {
 				device.Carriers.push_back({held.Field.get(), uint32_t(device.Rows[row].Variant & 0xFF) - 1});
 		}
 		const uint64_t signature = CarrierSignature(device.Rows);
-		if (device.TargetCarriers.size() <= targetSlot) device.TargetCarriers.resize(targetSlot + 1, 0);
-		changed = std::exchange(device.TargetCarriers[targetSlot], signature) != signature;
-		if (device.Rows.empty()) return rows;
-		ENGINE_DELTA("render.bodies.rows.join");
-		device.Rows.insert(device.Rows.begin(), rows.begin(), rows.end());
-		return device.Rows;
+		if (device.Targets.size() <= targetSlot) device.Targets.resize(targetSlot + 1);
+		BodyDevice::Target &target = device.Targets[targetSlot];
+		changed = std::exchange(target.Carriers, signature) != signature;
+		if (device.Rows.empty()) {
+			target.Rows.Clear();
+			return rows;
+		}
+		return target.Rows.Join(rows, device.Rows, revision, written);
 	}
 
 	void PlaceBodySlots(RendererAccess::Impl &state, uint32_t sceneCount, uint32_t slotCount) {

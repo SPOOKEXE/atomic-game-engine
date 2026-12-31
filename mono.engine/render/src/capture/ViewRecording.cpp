@@ -867,12 +867,25 @@ namespace engine::render {
 			}
 		}
 
-		const scene::DrawInstance *const own = Prepared.Instances.data();
 		bool groupsChanged = false, bodiesChanged = false;
-		Prepared.Instances = AddGroups(*State, source, Prepared.Instances, Input.TargetSlot, groupsChanged);
-		Prepared.Instances = AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
-		// Rows with carriers behind them are another list, whose carriers nobody promises.
-		if (Prepared.Instances.data() != own) Prepared.InstanceRevision = 0;
+		Prepared.Instances = AddGroups(
+			*State,
+			source,
+			Prepared.Instances,
+			Input.TargetSlot,
+			groupsChanged,
+			Prepared.InstanceRevision,
+			Prepared.Written
+		);
+		Prepared.Instances = AddBodies(
+			*State,
+			source,
+			Prepared.Instances,
+			Input.TargetSlot,
+			bodiesChanged,
+			Prepared.InstanceRevision,
+			Prepared.Written
+		);
 		Prepared.Damage.Objects = Prepared.Damage.Objects || groupsChanged || bodiesChanged;
 	}
 

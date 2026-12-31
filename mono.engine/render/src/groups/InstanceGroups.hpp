@@ -17,6 +17,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "capture/CarriedRows.hpp"
 
 #include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -359,13 +360,9 @@ namespace engine::render {
 		std::vector<InstanceGroupField *> Shown;
 		// The scene row of the first carrier.
 		uint32_t FirstRow = 0;
-		// The view's rows with the carriers after them, kept for each target so that rows
-		// that stay are copied once.
+		// The view's rows with the carriers after them, kept for each target.
 		struct Joined {
-			std::vector<scene::DrawInstance> Rows;
-			const scene::DrawInstance *From = nullptr;
-			size_t Count = 0;
-			uint64_t Revision = 0;
+			CarriedRows Rows;
 			// Of the carriers it had last and all they stand for.
 			uint64_t Signature = 0;
 		};
@@ -391,13 +388,16 @@ namespace engine::render {
 	};
 
 	// Brings a view's groups up to date and answers its rows with a carrier after them for
-	// each mesh. `changed` is set when the slot shows other ones than it did last.
+	// each mesh. `changed` is set when the slot shows other ones than it did last. `revision`
+	// and `written` are those of `rows`, and then those of the answer.
 	std::span<const scene::DrawInstance> AddGroups(
 		RendererAccess::Impl &state,
 		const View &view,
 		std::span<const scene::DrawInstance> rows,
 		size_t targetSlot,
-		bool &changed
+		bool &changed,
+		uint64_t &revision,
+		WrittenRows &written
 	);
 
 	// Finds each carrier's draw slots, once slots are known.

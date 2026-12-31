@@ -638,7 +638,9 @@ namespace engine::render {
 		const View &view,
 		std::span<const scene::DrawInstance> rows,
 		size_t targetSlot,
-		bool &changed
+		bool &changed,
+		uint64_t &revision,
+		WrittenRows &written
 	) {
 		changed = false;
 		if (state.Groups == nullptr && view.Groups.empty()) return rows;
@@ -708,23 +710,10 @@ namespace engine::render {
 		});
 		changed = std::exchange(joined.Signature, signature) != signature;
 		if (carriers.empty()) {
-			joined.Rows = {};
-			joined.From = nullptr;
+			joined.Rows.Clear();
 			return rows;
 		}
-		const bool same = view.InstanceRevision != 0 && rows.data() == view.Instances.data() &&
-						  joined.From == rows.data() && joined.Count == rows.size() &&
-						  joined.Revision == view.InstanceRevision;
-		if (!same) {
-			ENGINE_DELTA("render.groups.rows.join");
-			joined.Rows.assign(rows.begin(), rows.end());
-			joined.From = rows.data();
-			joined.Count = rows.size();
-			joined.Revision = rows.data() == view.Instances.data() ? view.InstanceRevision : 0;
-		}
-		joined.Rows.resize(rows.size());
-		joined.Rows.insert(joined.Rows.end(), carriers.begin(), carriers.end());
-		return joined.Rows;
+		return joined.Rows.Join(rows, carriers, revision, written);
 	}
 
 	void PlaceGroupSlots(RendererAccess::Impl &state, uint32_t sceneCount, uint32_t slotCount) {
