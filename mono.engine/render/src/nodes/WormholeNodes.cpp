@@ -1089,6 +1089,9 @@ namespace engine::render {
 		size_t planned = live;
 		// Balls that a flat doorway on screen shows beyond it, drawn into its picture as the view draws
 		// its own, or they stand there only from the frame on in which the eye is through.
+		// Most are some dozen pixels wide, where what moves in their cubes is not made out, and two cubes
+		// cost as much as the rest of the doorway.
+		constexpr uint32_t SMALL_FACE = 128, SMALL_INTERVAL = 8;
 		std::array<bool, MAX_LIVE_WORMHOLE_PAIRS> beyondDoorway{};
 		for (size_t index = 0; index < live; ++index) {
 			const scene::WormholeState &door = pairs[plans[index].Pair];
@@ -1120,7 +1123,9 @@ namespace engine::render {
 					} else if (planned < plans.size()) {
 						beyondDoorway[planned] = true;
 						plans[planned++] = {
-							.Pair = plan.Pair, .Face = plan.Face, .RefreshInterval = plan.RefreshInterval
+							.Pair = plan.Pair,
+							.Face = plan.Face,
+							.RefreshInterval = plan.Face <= SMALL_FACE ? SMALL_INTERVAL : plan.RefreshInterval
 						};
 					}
 				}
