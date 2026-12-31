@@ -26,6 +26,7 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/Media.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
@@ -926,32 +927,94 @@ namespace engine::render {
 	}
 
 	namespace {
-		// The row signature of `view.Instances`. A revised list is hashed once
-		// and remembered per thread by (rows, count, revision), so a batch of
-		// cameras over one world pays one pass and an unchanged batch pays a
-		// lookup. A few entries cover a frame's distinct lists; the oldest is
-		// replaced first.
+		// Rows that are signed together, so that a written one does not have the whole list
+		// signed again.
+		constexpr size_t SIGNED_ROWS = 64;
+
+		// Signs the stretches of `rows` that are asked for, and folds all of them in order. The
+		// value depends on the rows alone, and not on which stretches were signed before.
+		//
+		// @param due     The stretches to sign.
+		// @param signs   One signature for each stretch, those not in `due` as they were.
+		uint64_t SignStretches(
+			std::span<const scene::DrawInstance> rows,
+			std::span<const uint32_t> due,
+			std::vector<uint64_t> &signs
+		) {
+			// The rows at which `scene::SignatureOf` asks for help, and its share of them.
+			constexpr size_t GRAIN = 4096 / SIGNED_ROWS, ALONE = 16'384 / SIGNED_ROWS;
+			parallel::Jobs::For(
+				due.size(),
+				GRAIN,
+				[&](size_t first, size_t last) {
+					for (const uint32_t at : due.subspan(first, last - first)) {
+						const size_t begin = size_t(at) * SIGNED_ROWS;
+						signs[at] = scene::SignatureOf(
+							rows.subspan(begin, std::min(SIGNED_ROWS, rows.size() - begin))
+						);
+					}
+				},
+				ALONE
+			);
+			uint64_t signature = scene::MixSignature(signs.size(), rows.size());
+			for (const uint64_t sign : signs)
+				signature = scene::MixSignature(signature, sign);
+			return signature;
+		}
+
+		// The row signature of `view.Instances`. A revised list is signed once and remembered
+		// per thread by (rows, count, revision), so a batch of cameras over one world pays one
+		// pass and an unchanged batch pays a lookup. Where the view says which rows were written
+		// since a remembered revision, only the stretches around those are signed again. A few
+		// entries cover a frame's distinct lists; the oldest is replaced first.
 		uint64_t InstanceRowsSignature(const View &view) {
-			if (view.InstanceRevision == 0) return scene::SignatureOf(view.Instances);
 			struct Remembered {
 				const scene::DrawInstance *Rows = nullptr;
 				size_t Count = 0;
 				uint64_t Revision = 0;
 				uint64_t Signature = 0;
+				std::vector<uint64_t> Stretches;
 			};
 			constexpr size_t ENTRIES = 8;
 			static thread_local std::array<Remembered, ENTRIES> remembered{};
 			static thread_local size_t next = 0;
-			for (const Remembered &entry : remembered)
-				if (entry.Revision == view.InstanceRevision && entry.Rows == view.Instances.data() &&
-					entry.Count == view.Instances.size())
-					return entry.Signature;
-			const uint64_t signature = scene::SignatureOf(view.Instances);
-			remembered[next] = {
-				view.Instances.data(), view.Instances.size(), view.InstanceRevision, signature
-			};
-			next = (next + 1) % ENTRIES;
-			return signature;
+			// For a list that nobody promises anything about.
+			static thread_local Remembered passing;
+			static thread_local std::vector<uint32_t> due;
+			const std::span<const scene::DrawInstance> rows = view.Instances;
+			const uint64_t revision = view.InstanceRevision;
+			if (revision != 0)
+				for (const Remembered &entry : remembered)
+					if (entry.Revision == revision && entry.Rows == rows.data() && entry.Count == rows.size())
+						return entry.Signature;
+
+			const size_t stretches = (rows.size() + SIGNED_ROWS - 1) / SIGNED_ROWS;
+			due.clear();
+			Remembered *known = nullptr;
+			if (view.Written != nullptr && view.Written->Tells(revision))
+				for (Remembered &entry : remembered)
+					if (entry.Revision == view.Written->From && entry.Count == rows.size()) known = &entry;
+			if (known != nullptr) {
+				for (const uint32_t row : view.Written->Listed())
+					if (row < rows.size()) due.push_back(row / uint32_t(SIGNED_ROWS));
+				std::ranges::sort(due);
+				due.erase(std::ranges::unique(due).begin(), due.end());
+			} else {
+				known = &passing;
+				if (revision != 0) {
+					known = &remembered[next];
+					next = (next + 1) % ENTRIES;
+				}
+				known->Stretches.resize(stretches);
+				for (uint32_t at = 0; at < stretches; ++at)
+					due.push_back(at);
+			}
+			ENGINE_DELTA_ROWS("render.view.rows.sign", stretches, due.size());
+			known->Signature = SignStretches(rows, due, known->Stretches);
+			known->Rows = rows.data();
+			known->Count = rows.size();
+			known->Revision = revision;
+			return known->Signature;
 		}
 	}
 

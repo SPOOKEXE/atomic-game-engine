@@ -207,6 +207,20 @@ TEST_CASE("the sun's near map holds what is round an eye that flies on", "[rende
 	stage.Draw();
 	check();
 	CHECK(near() == about);
+	// What moves in every frame is followed, and nothing else is looked at for it.
+	const uint32_t followed = state->SunPicks->Searches();
+	for (int step = 0; step < 8; ++step) {
+		stage.Rows.back().Frame.Position = here + core::Vector3{0.3f * float(step), 0.0f, 0.0f};
+		stage.Rows[size_t(step)].Frame.Position.Y += 0.25f;
+		stage.Draw();
+		check();
+		CHECK(near() == about + 1);
+	}
+	stage.Rows.back().Frame.Position = home;
+	stage.Draw();
+	check();
+	CHECK(near() == about);
+	CHECK(state->SunPicks->Searches() == followed);
 	// The sun turns, and what casts to here is something else.
 	stage.View.Lighting.Direction = core::Vector3{-0.62f, -0.45f, 0.35f}.Unit();
 	stage.Draw();

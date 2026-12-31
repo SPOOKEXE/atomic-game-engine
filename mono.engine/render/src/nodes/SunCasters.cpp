@@ -212,6 +212,39 @@ namespace engine::render {
 		return content.Value();
 	}
 
+	bool SunCasters::TakeWritten(const RendererAccess::Impl &state) {
+		if (Nearby.Stamp == state.LastSlotStamp) return true;
+		// Past so many a search costs less.
+		constexpr size_t MOST = 256;
+		constexpr size_t STRETCH = RendererAccess::Impl::SLOT_STRETCH;
+		if (state.SlotStamps.size() < state.SceneOrder.size()) return false;
+		// The numbers go round, so it is how far apart two are that says which is newer.
+		const auto newer = [&](uint32_t stamp) { return int32_t(stamp - Nearby.Stamp) > 0; };
+		static thread_local std::vector<uint32_t> written;
+		written.clear();
+		for (size_t stretch = 0; stretch < state.StretchStamps.size(); ++stretch) {
+			if (!newer(state.StretchStamps[stretch])) continue;
+			const size_t end = std::min((stretch + 1) * STRETCH, state.SlotStamps.size());
+			for (size_t slot = stretch * STRETCH; slot < end; ++slot)
+				if (newer(state.SlotStamps[slot])) written.push_back(uint32_t(slot));
+			if (written.size() > MOST) return false;
+		}
+		// Kept wherever it went: the map asks each box anyway, and what moves once moves again.
+		for (const uint32_t slot : written) {
+			if (slot >= state.SlotBox.size()) continue;
+			const auto at = std::ranges::lower_bound(Nearby.Slots, slot);
+			const auto box = Nearby.Boxes.begin() + (at - Nearby.Slots.begin());
+			if (at != Nearby.Slots.end() && *at == slot) {
+				*box = state.SlotBox[slot];
+			} else {
+				Nearby.Slots.insert(at, slot);
+				Nearby.Boxes.insert(box, state.SlotBox[slot]);
+			}
+		}
+		Nearby.Stamp = state.LastSlotStamp;
+		return true;
+	}
+
 	bool SunCasters::FindNearby(RendererAccess::Impl &state, const Map &map) {
 		constexpr float WHOLE = 1.0f + Around::ROOM;
 		std::array<glm::vec4, 2> axes;
@@ -235,7 +268,7 @@ namespace engine::render {
 			}
 			return true;
 		};
-		if (!bodies && Nearby.Farthest > 0.0f && Nearby.Stamp == state.LastSlotStamp && within()) return true;
+		if (!bodies && Nearby.Farthest > 0.0f && within() && TakeWritten(state)) return true;
 
 		glm::mat4 roomy = map.Light;
 		for (int column = 0; column < 4; ++column)
@@ -256,6 +289,7 @@ namespace engine::render {
 		};
 		Nearby.Farthest = 0.0f;
 		++SearchCount;
+		ENGINE_DELTA("render.sun.casters.search");
 		if (!state.SlotsTouching(touches, Nearby.Slots)) return false;
 		// Slots that come after the boxes were made have none.
 		std::erase_if(Nearby.Slots, [&](uint32_t slot) { return slot >= state.SlotBox.size(); });

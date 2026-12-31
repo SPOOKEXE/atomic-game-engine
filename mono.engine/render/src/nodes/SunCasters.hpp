@@ -307,6 +307,10 @@ namespace engine::render {
 		//
 		// @return `false` when any slot may be in the map.
 		bool FindNearby(RendererAccess::Impl &state, const Map &map);
+		// Puts the slots that were written since into `Nearby`.
+		//
+		// @return `false` when they are too many, or not known.
+		bool TakeWritten(const RendererAccess::Impl &state);
 		bool Reserve(Stream &stream, uint32_t rows);
 		bool Send(Stream &stream, SDL_GPUCommandBuffer *command);
 		// `ContentHash` of the mesh a slot casts, or zero if it may change by itself.

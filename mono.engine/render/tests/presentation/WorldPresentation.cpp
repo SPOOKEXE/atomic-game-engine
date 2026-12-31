@@ -16,6 +16,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -204,6 +205,39 @@ TEST_CASE(
 	const uint64_t reread = objects(revised);
 	CHECK(reread != edited);
 	CHECK(objects(first) == reread);
+
+	// Rows that are known to be written are read alone, and the list signs as one read whole.
+	std::vector<scene::DrawInstance> many(1000);
+	for (size_t index = 0; index < many.size(); index++)
+		many[index].Source = index + 1;
+	render::View crowd;
+	crowd.Instances = many;
+	crowd.InstanceRevision = render::NextDrawRowsRevision();
+	uint64_t crowded = objects(crowd);
+	for (const uint32_t row : {0u, 63u, 64u, 700u, 999u}) {
+		render::WrittenRows written;
+		written.From = crowd.InstanceRevision;
+		written.To = crowd.InstanceRevision = render::NextDrawRowsRevision();
+		written.Add(row);
+		many[row].Tint.R = 0.5f;
+		crowd.Written = &written;
+		const uint64_t signature = objects(crowd);
+		CHECK(signature != crowded);
+		crowded = signature;
+		crowd.Written = nullptr;
+		render::View whole = crowd;
+		whole.InstanceRevision = 0;
+		CHECK(objects(whole) == crowded);
+	}
+	{
+		// A note that begins at a list nobody signed says nothing.
+		render::WrittenRows written;
+		written.From = render::NextDrawRowsRevision();
+		written.To = crowd.InstanceRevision = render::NextDrawRowsRevision();
+		many[5].Tint.R = 0.5f;
+		crowd.Written = &written;
+		CHECK(objects(crowd) != crowded);
+	}
 
 	const uint64_t original = render::ScenePresentationSignature(first, state);
 	joints[0].Position.X = 1.0f;
