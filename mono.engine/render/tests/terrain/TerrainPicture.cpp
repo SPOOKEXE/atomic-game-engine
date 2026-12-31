@@ -1,6 +1,7 @@
 // Smooth ground drawn: closed from near to the horizon while it streams, edited,
 // made of its layers, and the same in a mirror.
 
+#include "../PictureScenes.hpp"
 #include "../StageFixture.hpp"
 #include "../foliage/FoliageShapes.hpp"
 #include "../upscale/UpscaleFrame.hpp"
@@ -461,6 +462,41 @@ TEST_CASE(
 	// Grass in front of a stone hides its foot.
 	CHECK(stoneApart < stone / 4);
 	CHECK(nearApart == 0);
+
+	// Through a doorway high over this place, from a hand before its plane, whoever steps through
+	// has seen the same land already: as much grass and in the same light.
+	const core::CFrame below = world.Seen.CameraFrame;
+	const core::Vector3 up{0.0f, 60.0f, 0.0f};
+	const core::CFrame above(below.Position + up, below.Rotation());
+	const core::CFrame opening({0.0f, 0.0f, -0.3f});
+	scene::WormholeState &pair = world.Seen.Lighting.Wormholes[0];
+	pair = PassageScene(scene::WormholeShape::Box, {}, {}, {3.0f, 1.9f});
+	pair.FrameA = above * opening;
+	pair.FrameB = below * opening;
+	world.Seen.Lighting.WormholeCount = 1;
+	world.Seen.CameraFrame = above;
+	world.Settle();
+	const auto through = world.Take("terrain-turf-doorway.bmp");
+	CHECK(counts.PictureTurfTriangles > 0);
+	double greenThrough = 0.0, roughThrough = 0.0;
+	for (int row = 0; row + 1 < HIGH; ++row)
+		for (int column = 0; column + 1 < WIDE; ++column) {
+			const size_t at = size_t(row * WIDE + column) * 4;
+			const auto lit = [&](size_t pixel) {
+				return int(through[pixel]) + through[pixel + 1] + through[pixel + 2];
+			};
+			if (!(bare[at + 1] > bare[at] + 40)) continue;
+			greenThrough += lit(at);
+			roughThrough += std::abs(lit(at) - lit(at + size_t(WIDE) * 4));
+		}
+	INFO(
+		"through a doorway light " << greenThrough / double(green) << ", rough "
+								   << roughThrough / double(green)
+	);
+	CHECK(greenThrough > greenAfter * 0.96);
+	CHECK(greenThrough < greenAfter * 1.04);
+	CHECK(roughThrough > roughAfter * 0.85);
+	CHECK(roughThrough < roughAfter * 1.15);
 }
 
 TEST_CASE(
