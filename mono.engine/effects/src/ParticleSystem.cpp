@@ -23,6 +23,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -944,8 +945,10 @@ namespace engine::effects {
 
 	namespace {
 		// @return Whether the parent gives something else than it did.
-		bool RefreshSpawnParentState(const ecs::Store &store, ecs::Entity entity, EmitterSpawnState &state) {
-			const core::Vector3 half = HalfExtentOf(store, entity);
+		// @param half Half the size of its parent.
+		bool RefreshSpawnParentState(
+			const ecs::Store &store, ecs::Entity entity, const core::Vector3 &half, EmitterSpawnState &state
+		) {
 			core::Vector3 inherited;
 			// A trail's particles take after the ones they are laid along instead.
 			if (state.VelocityInheritance != 0.0f && !state.Trails) {
@@ -981,7 +984,7 @@ namespace engine::effects {
 			state.EvenCount = static_cast<uint32_t>(std::max(emitter.EvenCount, 0));
 			state.EvenTurned = emitter.EvenTurned;
 			state.Trails = emitter.TrailOf != ecs::NULL_ENTITY;
-			(void)RefreshSpawnParentState(store, entity, state);
+			(void)RefreshSpawnParentState(store, entity, HalfExtentOf(store, entity), state);
 		}
 
 	}
@@ -1700,6 +1703,22 @@ namespace engine::effects {
 				// One that is off and has no block gets none.
 				narrow = !slot->Enabled && slot->Requested == 0;
 		}
+
+		// What a part or an attachment says to the emitters below it. They mostly come one after
+		// another, so it is asked once for all of them.
+		struct ParentSays {
+			ecs::Entity Parent;
+			core::CFrame Frame;
+			core::Vector3 Half;
+			std::optional<uint32_t> Cuts;
+		};
+		ParentSays last;
+		const auto ask = [&](ecs::Entity parent) -> ParentSays & {
+			if (parent != last.Parent)
+				last = {parent, FrameOfParent(store, parent), HalfOfParent(store, parent), std::nullopt};
+			return last;
+		};
+
 		if (narrow) {
 			ENGINE_PROFILE_CAT("emitters.ask", core::ProfileCategory::Particles);
 			ecs::Entity parent;
@@ -1713,8 +1732,8 @@ namespace engine::effects {
 				if (system->FrameParents[index] != parent) {
 					parent = system->FrameParents[index];
 					parentMoved =
-						askParents ? !SameFrame(FrameOfParent(store, parent), system->Blocks[index].Frame) ||
-										 HalfOfParent(store, parent) != system->SpawnStates[index].Half
+						askParents ? !SameFrame(ask(parent).Frame, system->Blocks[index].Frame) ||
+										 ask(parent).Half != system->SpawnStates[index].Half
 								   : std::binary_search(movedParents.begin(), movedParents.end(), parent.Id);
 				}
 				if (parentMoved) asked.push_back(index);
@@ -1927,10 +1946,12 @@ namespace engine::effects {
 					const bool parentMoved =
 						askParents || std::binary_search(movedParents.begin(), movedParents.end(), parent.Id);
 					if (parentChanged || parentMoved) {
-						const core::CFrame frame = FrameOfParent(store, parent);
+						ParentSays &says = ask(parent);
+						const core::CFrame &frame = says.Frame;
 						const bool placed = !SameFrame(frame, block.Frame);
 						if (placed) {
-							const uint32_t cuts = CutsOf(store, parent);
+							if (!says.Cuts) says.Cuts = CutsOf(store, parent);
+							const uint32_t cuts = *says.Cuts;
 							const bool cut =
 								std::exchange(system->FrameCuts[slot.Index], cuts) != cuts && !parentChanged;
 							if (!cut && continuouslyEnabled && block.RateOverDistance > 0.0f) {
@@ -1946,8 +1967,9 @@ namespace engine::effects {
 							}
 							block.Frame = frame;
 						}
-						const bool given =
-							RefreshSpawnParentState(store, entity, system->SpawnStates[slot.Index]);
+						const bool given = RefreshSpawnParentState(
+							store, entity, says.Half, system->SpawnStates[slot.Index]
+						);
 						if (placed || given || parentChanged) {
 							moved++;
 							block.Revision++;
