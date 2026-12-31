@@ -40,8 +40,12 @@ namespace {
 
 	Names Take(ecs::Store &store, script::ChangeQueue &changes) {
 		store.FlushSignals();
+		changes.Poll(store);
 		Names told;
-		changes.Drain([&](ecs::Entity, core::Name name) { told.insert(name.Text()); });
+		changes.Drain([&](ecs::Entity, core::Name name) {
+			// Once for one change, whichever way it was found.
+			CHECK(told.insert(name.Text()).second);
+		});
 		store.ClearChanges();
 		return told;
 	}
@@ -118,6 +122,62 @@ TEST_CASE("a body that moves tells of its place and of nothing else", "[script][
 	Write(store, part, "Kinematic", true);
 	CHECK(Take(store, changes).contains("Kinematic"));
 	changes.Detach(store);
+}
+
+TEST_CASE("a part that is fixed or let go is told of once each way", "[script][changes]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("changes_test");
+	const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
+	const ecs::Entity other = store.CreateInstance(scene::PartClass(), "Other");
+	script::ChangeQueue all;
+	script::ChangeQueue one;
+	all.Watch(store, part);
+	one.Watch(store, part, core::Name("Anchored"));
+	(void)all.Poll(store);
+	(void)one.Poll(store);
+	(void)Take(store, all);
+	const auto both = [&](const Names &heard) {
+		store.FlushSignals();
+		one.Poll(store);
+		Names told;
+		one.Drain([&](ecs::Entity, core::Name name) { CHECK(told.insert(name.Text()).second); });
+		CHECK(told == (heard.empty() ? Names{} : Names{"Anchored"}));
+		CHECK(Take(store, all) == heard);
+	};
+
+	// To fix a part takes a component away, which writes nothing.
+	for (int round = 0; round < 3; round++) {
+		Write(store, part, "Anchored", false);
+		both({"Anchored", "Mass"});
+		Write(store, part, "Anchored", false);
+		both({});
+		Write(store, part, "Anchored", true);
+		both({"Anchored", "Mass"});
+		Write(store, part, "Anchored", true);
+		both({});
+	}
+
+	// Another part's is no news of this one, nor is one that ended as it began.
+	Write(store, other, "Anchored", false);
+	both({});
+	Write(store, other, "Anchored", true);
+	Write(store, part, "Anchored", false);
+	Write(store, part, "Anchored", true);
+	both({});
+
+	// Asked for between the write and its barrier, it is told then and not again at the barrier.
+	Write(store, part, "Anchored", false);
+	all.Poll(store);
+	Names told;
+	all.Drain([&](ecs::Entity, core::Name name) { told.insert(name.Text()); });
+	CHECK(told == Names{"Anchored", "Mass"});
+	CHECK(Take(store, all).empty());
+
+	// The other queue hears of it all the same.
+	one.Poll(store);
+	CHECK_FALSE(one.Empty());
+	all.Detach(store);
+	one.Detach(store);
 }
 
 TEST_CASE("a change queue keeps what a listener of one property needs to know", "[script][changes]") {

@@ -138,6 +138,12 @@ namespace engine::ecs {
 		ComponentId without = {}
 	);
 
+	// Forgets a reader that takes no more, so that nothing is listed for it.
+	//
+	// @param store  The world.
+	// @param reader The name it took under. One that is not known is ignored.
+	void DropMembership(Store &store, core::Name reader);
+
 	// Registers the journal under an explicit name. Idempotent.
 	void RegisterMembershipJournal();
 }

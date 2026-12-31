@@ -640,6 +640,71 @@ TEST_CASE("a disabled script arrives disabled", "[client][replication][scripting
 	CHECK(link.Log().empty());
 }
 
+TEST_CASE("a client hears a part of the server being fixed and let go", "[client][replication][scripting]") {
+	Link link;
+
+	// Of two parts that are treated alike the script listens to one.
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const auto part = [&](std::string_view name) {
+		const Entity made = link.World.CreateInstance(engine::scene::PartClass(), name);
+		REQUIRE(link.World.SetParent(made, workspace));
+		return made;
+	};
+	const Entity heard = part("Heard");
+	const Entity twin = part("Twin");
+	link.Program(
+		"Listener",
+		link.ContainerOf(engine::scene::PLAYER_SCRIPTS_NAME),
+		"local log = Instance.new('Folder', workspace)\n"
+		"log.Name = 'ClientScriptLog'\n"
+		"log:SetAttribute('log', '')\n"
+		"local part = workspace:WaitForChild('Heard')\n"
+		"local function note(text) log:SetAttribute('log', log:GetAttribute('log') .. text .. ' ') end\n"
+		"part.Changed:Connect(function(name)\n"
+		"	if name == 'Anchored' then note('changed=' .. tostring(part.Anchored)) end\n"
+		"end)\n"
+		"part:GetPropertyChangedSignal('Anchored'):Connect(function()\n"
+		"	note('signal=' .. tostring(part.Anchored))\n"
+		"end)\n"
+	);
+	REQUIRE(link.Join());
+	link.Settle();
+	INFO(link.ReplicaScripts->LastError());
+	REQUIRE(link.Log().empty());
+
+	const auto components = [&](Entity entity) {
+		const auto held = link.Replica.ComponentsOf(entity);
+		return std::vector(held.begin(), held.end());
+	};
+	const auto still = components(heard);
+	CHECK(still == components(twin));
+
+	std::string expected;
+	for (const bool anchored : {false, true, true, false, false, true}) {
+		const bool moves = anchored == link.World.Has<engine::scene::Simulated>(heard);
+		link.Tick([&] {
+			for (const Entity each : {heard, twin})
+				REQUIRE(link.World.SetProperty(each, Name("Anchored"), &anchored, sizeof(anchored)));
+		});
+		link.Settle(20);
+		if (moves) {
+			const std::string value = anchored ? "true " : "false ";
+			expected += "changed=" + value + "signal=" + value;
+		}
+		CHECK(link.Log() == expected);
+
+		// To be told is all that differs: the client holds the same rows of both,
+		// so it steps, puts to sleep and draws them alike.
+		CHECK(link.Replica.Has<engine::scene::Simulated>(heard) == !anchored);
+		CHECK(components(heard) == components(twin));
+		if (anchored) CHECK(components(heard) == still);
+		const auto *here = link.Replica.Get<engine::scene::Transform>(heard);
+		const auto *there = link.Replica.Get<engine::scene::Transform>(twin);
+		REQUIRE((here != nullptr && there != nullptr));
+		CHECK(here->Frame.Position == there->Frame.Position);
+	}
+}
+
 TEST_CASE("an effect authored on the authority arrives with its settings", "[client][replication][effects]") {
 	Link link;
 

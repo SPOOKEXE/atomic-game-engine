@@ -162,8 +162,12 @@ namespace engine::script {
 		// what it names was arriving, once that is there. No component is written
 		// then, and a script waiting for the value would never wake.
 		//
+		// A property may show that a component is there, as `Anchored` does, and
+		// taking a component away writes nothing. So each watched instance that
+		// gained or lost one since the last poll is compared too.
+		//
 		// @param store The world.
-		void Poll(const ecs::Store &store);
+		void Poll(ecs::Store &store);
 
 		// Hands over everything the last barrier recorded and empties the queue.
 		//
@@ -197,12 +201,40 @@ namespace engine::script {
 		// than one call with the value it ended at.
 		static uint64_t KeyOf(ecs::Entity instance, core::Name property);
 
+		// What one property last read, for the instances watched.
+		struct Reading {
+			core::Name Property;
+			// Of the value's bytes. Two values that share one are not told apart, once in 2^64.
+			uint64_t Value = 0;
+			// The round it last moved in. The one after for a move `Poll` told, which
+			// the barrier has yet to report the write of, if there was one.
+			uint64_t Moved = 0;
+			bool Listened = false;
+			// Whether `Value` answers: an opaque value has no bytes to compare.
+			bool Known = false;
+		};
+		struct WatchedInstance {
+			// `.Changed` rather than one property's signal.
+			bool All = false;
+			// Each property that shares a component with one listened to.
+			std::vector<Reading> Readings;
+		};
+
 		// Fans one component write out to the property names listened to that read
 		// it, and of those to the ones whose value moved. One whose value cannot
 		// be compared is told each time. When no value moved, all of them are: a
 		// script may have set one and set it back, or the engine a field that no
 		// property shows. Not a structural one, which shows that a component is there.
 		void Fan(const ecs::Store &store, ecs::Entity instance, ecs::ComponentId component);
+
+		// Compares the watched instances that gained or lost a component read here.
+		void CompareMembers(ecs::Store &store);
+
+		// Tells what of one instance reads other than it last did.
+		void Compare(const ecs::Store &store, ecs::Entity instance, WatchedInstance &watched);
+
+		// Queues one that `Poll` does not compare by itself.
+		void Tell(ecs::Entity instance, core::Name property);
 
 		// The keys queued since the last drain. Open addressed over a power of
 		// two and emptied by advancing a stamp, so a tick of records allocates
@@ -228,23 +260,6 @@ namespace engine::script {
 			size_t Count = 0;
 		};
 
-		// What one property last read, for the instances watched.
-		struct Reading {
-			core::Name Property;
-			// Of the value's bytes. Two values that share one are not told apart, once in 2^64.
-			uint64_t Value = 0;
-			// The round it last moved in.
-			uint64_t Moved = 0;
-			bool Listened = false;
-			// Whether `Value` answers: an opaque value has no bytes to compare.
-			bool Known = false;
-		};
-		struct WatchedInstance {
-			// `.Changed` rather than one property's signal.
-			bool All = false;
-			// Each property that shares a component with one listened to.
-			std::vector<Reading> Readings;
-		};
 		static bool Read(
 			const ecs::Store &store,
 			ecs::Entity instance,
@@ -266,6 +281,11 @@ namespace engine::script {
 		// One per component, not one per watched instance.
 		std::vector<ecs::Store::Connection> Subscriptions;
 		std::unordered_set<uint32_t> Subscribed;
+		// The same components as a list, and the name their gains and losses are
+		// kept under: two runtimes of one world each read all of them.
+		std::vector<ecs::ComponentId> Subjects;
+		core::Name Membership;
+		std::vector<ecs::Entity> Moved;
 
 		// Attributes a script listens to, with the revision last seen. By
 		// instance, because a destroy forgets one instance among thousands.

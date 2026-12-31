@@ -1,11 +1,13 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Changes.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -153,6 +155,7 @@ namespace engine::script {
 				if (!Subscribed.insert(component.Index).second) {
 					continue;
 				}
+				Subjects.push_back(component);
 
 				Subscriptions.push_back(store.OnChangedComponent(
 					component, [this, component](Store &world, Entity changed, const void *) {
@@ -179,7 +182,38 @@ namespace engine::script {
 			   std::ranges::find(held->second, property, &WatchedValue::Property) != held->second.end();
 	}
 
-	void ChangeQueue::Poll(const Store &store) {
+	void ChangeQueue::CompareMembers(Store &store) {
+		if (Subjects.empty()) return;
+		if (!Membership.IsValid()) {
+			static std::atomic<uint64_t> queues{0};
+			Membership = core::Name("script.ChangeQueue." + std::to_string(++queues));
+		}
+		if (!ecs::TakeMembership(store, Membership, Subjects, Moved)) {
+			for (auto &[id, watched] : Watched)
+				Compare(store, Entity{id}, watched);
+			return;
+		}
+		for (const Entity instance : Moved)
+			if (const auto held = Watched.find(instance.Id); held != Watched.end())
+				Compare(store, instance, held->second);
+	}
+
+	void ChangeQueue::Compare(const Store &store, Entity instance, WatchedInstance &watched) {
+		if (!store.Alive(instance)) return;
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+			uint64_t now = 0;
+			if (held == watched.Readings.end() || !held->Known || !Read(store, instance, property, now) ||
+				now == held->Value)
+				continue;
+			held->Value = now;
+			held->Moved = Round + 1;
+			if (held->Listened) Tell(instance, property.Name);
+		}
+	}
+
+	void ChangeQueue::Poll(Store &store) {
+		CompareMembers(store);
 		std::erase_if(Awaited, [&](const AwaitedReference &each) {
 			Entity named;
 			if (!store.Alive(each.Instance) || !each.Get(store, each.Instance, &named)) return true;
@@ -258,11 +292,6 @@ namespace engine::script {
 
 	void ChangeQueue::Fan(const Store &store, Entity instance, ComponentId component) {
 		WatchedInstance &watched = Watched.find(instance.Id)->second;
-		const auto tell = [&](const PropertyDescriptor &property) {
-			// One compared by value is reported by `Poll`, and only when it moved.
-			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name)))
-				Pending.push_back(Change{instance, property.Name});
-		};
 		const auto reads = [&](const PropertyDescriptor &property) {
 			return property.Reads != nullptr && property.Reads->Contains(component);
 		};
@@ -277,10 +306,10 @@ namespace engine::script {
 			if (!same) {
 				held->Value = now;
 				if (held->Known) held->Moved = Round;
-				if (held->Listened && reads(property)) tell(property);
+				if (held->Listened && reads(property)) Tell(instance, property.Name);
 			}
 			// One that moved with another component of it explains this one as well.
-			moved = moved || held->Moved == Round;
+			moved = moved || held->Moved >= Round;
 			if (held->Listened && reads(property)) Await(store, instance, property);
 		}
 		if (moved) return;
@@ -290,8 +319,13 @@ namespace engine::script {
 		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
 			if (!reads(property) || property.Kind == ecs::PropertyKind::Structural) continue;
 			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
-			if (held != watched.Readings.end() && held->Listened) tell(property);
+			if (held != watched.Readings.end() && held->Listened) Tell(instance, property.Name);
 		}
+	}
+
+	void ChangeQueue::Tell(Entity instance, core::Name property) {
+		// One compared by value is reported by `Poll`, and only when it moved.
+		if (!Compared(instance, property)) Record(instance, property);
 	}
 
 	void ChangeQueue::Record(Entity instance, core::Name name) {
@@ -333,6 +367,8 @@ namespace engine::script {
 
 		Subscriptions.clear();
 		Subscribed.clear();
+		Subjects.clear();
+		if (Membership.IsValid()) ecs::DropMembership(store, Membership);
 		Watched.clear();
 		Values.clear();
 		Attributes.clear();

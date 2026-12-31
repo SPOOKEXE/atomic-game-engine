@@ -72,7 +72,8 @@ One script beat runs in this order:
 
 `.Changed` names the properties whose value moved. A write of the value that a property already
 has fires nothing. A write of `Position` also names `CFrame`, which shows the same value. It names
-`Orientation` only if the rotation moved.
+`Orientation` only if the rotation moved. A client hears what the server changed in the
+same way.
 
 ```luau
 local RunService = game:GetService("RunService")

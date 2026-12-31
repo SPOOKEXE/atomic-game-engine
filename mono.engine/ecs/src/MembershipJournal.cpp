@@ -74,6 +74,13 @@ namespace engine::ecs {
 		return complete;
 	}
 
+	void DropMembership(Store &store, core::Name reader) {
+		if (auto *journal = store.ResourceMutable<MembershipJournal>(); journal != nullptr)
+			std::erase_if(journal->Readers, [&](const MembershipJournal::Reader &at) {
+				return at.Name == reader;
+			});
+	}
+
 	RowStamp MembershipStamp(Store &store, std::span<const ComponentId> subjects) {
 		const auto *journal = store.Resource<MembershipJournal>();
 		if (journal == nullptr || journal->Serial == 0) {
