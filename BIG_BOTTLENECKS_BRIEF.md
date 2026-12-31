@@ -161,3 +161,20 @@ Counted with 20,366 still parts, 60 bodies that move and 200 that sleep, on a cl
 - [x] **K11** The server keeps the bytes it signed and signs only the rows that differ: 600 to 100 us a tick with 23,842 still entities (one run after). It still reads the rows of `Transform` each tick, for about 20 places hand it out to be written.
 - [_] **K12** The draw list and the mesh of a whole `ScreenGui` are built again for a new `Name` or another look, and not one byte of the mesh may differ.
 - [x] **K13** `Anchored` fired no `.Changed` when a part was fixed, and none at all on clients, for it shows whether a component is there and only written ones were listened to. Told once a change now, on both sides, and `Mass` with it (d6c63c0b4).
+
+## L. On a laptop with a small card
+
+An i5-1135G7 with only its built-in Iris Xe, 1920x1080, release build, on mains, 8f9e49980 against 1a04f1e1e by turns, three rounds each. The card is the limit in all four demos: the main thread waits for it 80 to 96 % of a frame. Every frame, pass, picture and flame graph lies on that laptop in `~/Documents/atomic-game-engine/laptop-profiles`.
+
+| Demo | Before | After | After, with the demo files of before |
+|---|---|---|---|
+| Planet | 2.03 fps | 1.32 fps | 1.31 fps |
+| Rally | 7.57 fps | 7.65 fps | 7.64 fps |
+| Tuft | 6.60 fps | 6.57 fps | 6.48 fps |
+| Fur | 2.10 fps | 4.05 fps, for its camera stands further off | 1.91 fps |
+
+- [_] **L1** Planet is 35 % slower there with the same picture: `water-surface` 375 to 557 ms and `terrain` 92 to 177. On the RTX 4090 the same change of builds made `terrain` faster (2.56 to 2.00 ms) and left the water as it was. The cause is being looked for.
+- [_] **L2** The fur is 10 % slower on the same scene: `gbuffer` 464 to 512 ms.
+- [_] **L3** Island: 0.97 to 2.10 fps, `foliage` 536 to 54 ms, but from one run before and two after, and a first cold run after stayed at 1 fps. To be raced again.
+- [_] **L4** The first start of a big world compiles shaders for minutes: Island drew one frame in 120 s before and none after.
+- [_] **L5** `foliage` of Rally hardly follows the size of the picture: 31 ms at 1080p and 23 at 360p, so a smaller picture does not help it.
