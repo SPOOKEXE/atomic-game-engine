@@ -175,6 +175,16 @@ ENGINE:
 - [_] different type of game shaders; cartoon, outlines only, anime-aesthetic, toy-cartoon, cell-shaded, etc. these are built-in shaders which can be applied directly to the local camera (server and client and studio) that apply the effect on all rendering - works for wormholes/portals, foliage and all that.
 - [_] built-in color picker, gradient builder, etc. roblox reference but nicer looking and support algorithmic generation (via scripts, scripting bindings like ColorGradient.new/fromKeypoints, etc).
 
+STUDIO:
+- [_] create tooling for each new addition in v0.28;
+* fur-creator dock widget -> export to luau / json, import too, save in world file
+* planet-creator dock widget -> export to luau / json, import too, save in world file
+* biome mixing -> export to luau / json, import too, save in world file
+- [_] add two types of world files; aworld = with studio data (all-world), sworld = without studio data (stripped-world)
+* aworld is with all studio data like profiles and presets saved.
+* sworld is with all studio stuff stripped out, i.e. for distribution.
+* add to export world menu
+
 ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the client and in Studio Play, written in scripts at a level that no game script or plugin can reach:
 - [_] The `Engine` script level: the menu's own universe, a capability that only the host grants, and a second interface pass on top of the game's.
 - [_] One table of player settings, changed live and saved: ray tracing, upscaling, vertical sync, sizes, fullscreen, volume. A player's choice goes before the game's, and a game may name what is drawn when ray tracing is off. The old keyboard menu goes.
