@@ -8,6 +8,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "portal/WormholeLens.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/render/Renderer.hpp>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -122,6 +124,15 @@ namespace engine::render {
 		static constexpr uint8_t NO_WATER = 0xFF;
 		std::vector<uint8_t> UnderWater;
 		//@}
+		// The signs of a view that shows mouths, see `ViewRecording::SignsBeforeMouths`.
+		struct MouthSigns {
+			std::vector<MouthInWay> Mouths;
+			// Where the parts of the bodies in a throat are.
+			std::vector<core::Vector3> Riders;
+		};
+		std::optional<MouthSigns> SignsAtMouths;
+		// Whether the mouths of this view are drawn, after which none of its signs waits for them.
+		bool MouthsDrawn = false;
 		// Whether an authored pass of this view has drawn, which empties the images
 		// the passes name before the first one does.
 		bool PassImagesCleared = false;

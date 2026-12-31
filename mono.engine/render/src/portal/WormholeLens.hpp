@@ -340,6 +340,26 @@ namespace engine::render {
 	// far world shows a `DoorwayPicture` there instead.
 	bool IsFlatDoorway(const scene::WormholeState &pair);
 
+	// A mouth as what may stand in the way of a sign: the sphere it bends light in, and for a thin
+	// one which way it faces.
+	struct MouthInWay {
+		core::Vector3 Centre;
+		core::Vector3 Axis;
+		float Radius = 0.0f;
+		bool Thin = false;
+	};
+	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs);
+	// Whether a sign, a sphere about its middle, covers part of a mouth for `eye` and stands before
+	// every mouth it covers. A lens is drawn over all that has no depth, so such a sign is drawn
+	// after it. One between two mouths that lie behind each other is not: the nearer one hides it.
+	bool StandsBeforeMouths(
+		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
+	);
+	// How far from a part of a body the sign over it may be, in metres.
+	inline constexpr float SIGN_OVER_BODY = 4.0f;
+	// Whether a sign at `middle` is over a body whose parts are at `parts`.
+	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle);
+
 	// The view's camera carried through one mouth of a flat doorway.
 	struct DoorwayView {
 		// The opening's pixels in the view; empty when none of it is on screen.

@@ -600,7 +600,6 @@ namespace engine::render {
 		static size_t RunOf(std::span<const BatchRun> runs, size_t batch);
 		std::vector<BatchRun> BatchRuns;
 		bool RunsKnown = false;
-		// Takes the canvases of a store over.
 		// Where each collector is in `SpatialCollectors`.
 		std::unordered_map<ecs::Entity, uint32_t> CanvasPlaces;
 		bool PlacesKnown = false;

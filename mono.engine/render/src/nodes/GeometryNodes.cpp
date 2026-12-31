@@ -1678,9 +1678,10 @@ namespace engine::render {
 			const auto frameUniforms = FrameUniforms::OfScene(viewProjection, Prepared.LightViewProjection);
 
 			OverlayRecordStatus worldStatus = OverlayRecordStatus::Complete;
+			const auto waits = Live.MouthsDrawn ? nullptr : SignsBeforeMouths();
 			const auto recordWorld = [&](bool alwaysOnTop) {
 				ENGINE_PROFILE_CAT("draw world interface", core::ProfileCategory::Interface);
-				const WorldInterfaceCapture capture{
+				WorldInterfaceCapture capture{
 					Live.Command,
 					pass,
 					viewProjection,
@@ -1693,6 +1694,10 @@ namespace engine::render {
 					0,
 					formats
 				};
+				if (waits)
+					capture.Takes = [&](const core::Vector3 &middle, float reach) {
+						return !waits(middle, reach);
+					};
 				uint32_t draws = 0;
 				const auto status =
 					Input.GameInterfaceHook->RecordWorldChecked(capture, alwaysOnTop, worldTarget, draws);

@@ -63,6 +63,18 @@ namespace engine::render {
 		uint32_t Height = 0;
 	};
 
+	// How a sign turns in a picture that is one side of a cube about its eye, as those in a
+	// wormhole's mouth are. It faces the eye itself and is as large as its distance says, so one
+	// that lies across an edge of the cube is the same sign on both sides.
+	struct InterfaceAround {
+		// Which way is up for who looks at the cube.
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
+		// The vertical scale of the projection they look through.
+		float Zoom = 1.0f;
+		// How far they are from the cube's eye, which counts for how far a sign is seen.
+		float Before = 0.0f;
+	};
+
 	// Where and how world-space interface records into an open pass: the main
 	// view, a mirror or surface capture, or one batch's RGBA16F/D32F scratch
 	// attachments. Device handles stay local to the frame-owning renderer.
@@ -92,6 +104,13 @@ namespace engine::render {
 		// The attachments' formats as the renderer packs them, or zero when they are
 		// the ones `WorldColourTarget` states over D32F.
 		uint64_t Formats = 0;
+		// Set for a side of a cube.
+		std::optional<InterfaceAround> Around = {};
+		// Which signs are drawn, by the middle of each and how far it reaches from there. All
+		// without it.
+		std::function<bool(const core::Vector3 &middle, float reach)> Takes = {};
+		// Whether signs that the world hides leave their depth, for a picture that is moved by it.
+		bool KeepsDepth = false;
 	};
 
 	// Whether an overlay can attest to a complete recorded layer.

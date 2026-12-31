@@ -35,6 +35,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -952,6 +953,12 @@ namespace engine::render {
 		bool RecordNodeFog(const graph::RunContext &context);
 		bool RecordNodeShaderLenses(const graph::RunContext &context);
 		bool RecordNodeWormholes(const graph::RunContext &context);
+		// Which signs of the view itself `transparent` leaves to `wormholes`, by the middle of each
+		// and its reach: those that stand before a mouth, which would be drawn over them, and those
+		// over a body in a throat. Empty when none waits.
+		std::function<bool(const core::Vector3 &middle, float reach)> SignsBeforeMouths();
+		// Where the parts of the bodies in a throat are.
+		std::vector<core::Vector3> RiderParts() const;
 		// The strength of bloom in this view, or 0 for one that draws none.
 		float BloomStrength() const;
 		// The world's own shader for the last step to the screen, or null for the engine's.

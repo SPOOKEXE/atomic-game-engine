@@ -707,6 +707,54 @@ namespace engine::render {
 		return count;
 	}
 
+	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs) {
+		std::vector<MouthInWay> mouths;
+		for (const scene::WormholeState &pair : pairs) {
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const float radius = float(EffectiveLensRadius(pair, shape));
+			for (const core::CFrame *const placed : {&pair.FrameA, &pair.FrameB})
+				mouths.push_back(
+					{placed->Position,
+					 placed->VectorToWorldSpace({0.0f, 0.0f, 1.0f}),
+					 radius,
+					 wormhole::IsThinShape(shape)}
+				);
+		}
+		return mouths;
+	}
+
+	bool StandsBeforeMouths(
+		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
+	) {
+		const core::Vector3 toSign = middle - eye;
+		const float signAway = toSign.Magnitude();
+		const auto halfAngle = [](float radius, float away) {
+			return std::asin(std::min(radius / std::max(away, 1.0e-6f), 1.0f));
+		};
+		bool covers = false;
+		for (const MouthInWay &mouth : mouths) {
+			const core::Vector3 toMouth = mouth.Centre - eye;
+			const float away = toMouth.Magnitude();
+			if (away > mouth.Radius && signAway > reach) {
+				const float apart =
+					std::acos(std::clamp(toSign.Dot(toMouth) / (signAway * away), -1.0f, 1.0f));
+				if (apart > halfAngle(mouth.Radius, away) + halfAngle(reach, signAway)) continue;
+			}
+			covers = true;
+			const core::Vector3 fromMouth = middle - mouth.Centre;
+			const bool before = mouth.Thin ? fromMouth.Dot(mouth.Axis) * toMouth.Dot(mouth.Axis) < 0.0f
+										   : fromMouth.Dot(toMouth) < 0.0f;
+			if (!before) return false;
+		}
+		return covers;
+	}
+
+	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle) {
+		return std::ranges::any_of(parts, [&](const core::Vector3 &part) {
+			return (part - middle).MagnitudeSquared() <= SIGN_OVER_BODY * SIGN_OVER_BODY;
+		});
+	}
+
 	size_t KeepTrailingLimbs(
 		std::span<const scene::DrawInstance> instances,
 		std::span<const uint32_t> order,

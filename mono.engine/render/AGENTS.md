@@ -183,6 +183,8 @@ find what breaks them. What is there to use:
   or signs are drawn at each other's places.
 - `ResolveSpatialCanvases` writes a canvas in place and then marks the written rows in one go. Keep both
   halves: a row without its mark leaves a stale sign, and a mutable `Each` marks every sign in every frame.
+- Where a sign stands is not in the stamp of the compiled list. A host that submits only a list that changed
+  calls `InterfacePass::PlaceCanvases` in every other frame, or a name plate stays behind when its body walks.
 - Fog and the maps of lamps for it are skipped by `FogDraws`, which asks for a volume in view. One out of
   view still shades the ones in it, so do not drop single volumes.
 - A set of round ground takes over unseen only when `TerrainChunks::Slides` has already slid what the
@@ -321,6 +323,10 @@ find what breaks them. What is there to use:
 
 ## Wormholes and adornments
 
+- A sign has no depth, so a lens would be drawn over one that stands before the mouth. `transparent` leaves
+  those to the `wormholes` node (`ViewRecording::SignsBeforeMouths`), which draws them last. A new picture
+  that shows the world records its signs itself. One that is a side of a cube sets
+  `WorldInterfaceCapture::Around`, or a sign breaks at the cube's edges.
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens. A cube that is only a source of light is drawn a
   face a frame and timed as `wormholes.far`. The pair the eye is inside has larger cubes

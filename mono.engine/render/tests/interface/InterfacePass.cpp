@@ -314,7 +314,6 @@ TEST_CASE(
 	stand(green, 0, .02f);
 	expect("all of it is under a pixel", 0, NOTHING);
 
-	// Shown at a quarter in the corner of its canvas, it leaves the middle to the other one.
 	// A frame that keeps its list tells only where the signs are. The eye behind a mouth or a mirror
 	// asks the same pass: what it sees is one number while the signs stand, and another when one moves.
 	const auto show = [&](size_t draws, const std::array<float, 3> &middle) {
@@ -343,6 +342,7 @@ TEST_CASE(
 	CHECK(interface.PlaceCanvases(world));
 	show(2, GREEN);
 
+	// Shown at a quarter in the corner of its canvas, it leaves the middle to the other one.
 	stand(green, 0);
 	stand(blue, 0);
 	std::ranges::rotate(list.Commands, list.Commands.begin() + 4);

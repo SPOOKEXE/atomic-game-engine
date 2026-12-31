@@ -80,6 +80,12 @@
 // front of the cube wherever a ray went through. A part halfway through a
 // doorway is such a body at both mouths: it and its twin
 // (`AppendDoorwayTwins`).
+//
+// World-space signs, `SurfaceGui` and `BillboardGui`, are in every cube, layer and far world too. In a
+// cube they leave their depth, by which the lens moves what it shows, and face the cube's eye
+// (`InterfaceAround`). One over a body goes where that body goes. Those of the view itself that stand
+// before a mouth have no depth to keep the lens off them, so they are drawn after it
+// (`ViewRecording::SignsBeforeMouths`).
 
 #include "../RendererTestHooks.hpp"
 #include "ContentHash.hpp"
@@ -872,6 +878,49 @@ namespace engine::render {
 		frameNodes.Set(core::Name("wormholes"), &ViewRecording::RecordNodeWormholes);
 	}
 
+	std::function<bool(const core::Vector3 &middle, float reach)> ViewRecording::SignsBeforeMouths() {
+		const auto &lighting = Prepared.CurrentLighting;
+		if (!Prepared.DrawInterface || Input.GameInterfaceHook == nullptr || Input.Source == nullptr ||
+			!Input.GameInterfaceHook->AffectsScene() || !GraphEnabled(core::Name("wormholes")) ||
+			lighting.WormholeCount == 0 || lighting.WormholeEye.Inside ||
+			Input.Source->SpatialSnapshotSequence != 0 || State->WormholePipeline == nullptr)
+			return nullptr;
+		const core::Vector3 eye{
+			Prepared.LensPassData.Eye.x, Prepared.LensPassData.Eye.y, Prepared.LensPassData.Eye.z
+		};
+		if (!Live.SignsAtMouths) {
+			auto &signs = Live.SignsAtMouths.emplace();
+			signs.Mouths = MouthsInWay(
+				std::span(lighting.Wormholes)
+					.first(std::min(lighting.WormholeCount, lighting.Wormholes.size()))
+			);
+			const graph::Frustum shown = graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+			std::erase_if(signs.Mouths, [&](const MouthInWay &mouth) {
+				return !shown.Intersects(mouth.Centre, mouth.Radius);
+			});
+			if (!signs.Mouths.empty()) signs.Riders = RiderParts();
+		}
+		if (Live.SignsAtMouths->Mouths.empty()) return nullptr;
+		return [eye, &signs = *Live.SignsAtMouths](const core::Vector3 &middle, float reach) {
+			return SignOver(signs.Riders, middle) || StandsBeforeMouths(signs.Mouths, eye, middle, reach);
+		};
+	}
+
+	std::vector<core::Vector3> ViewRecording::RiderParts() const {
+		std::vector<core::Vector3> parts;
+		const auto &lighting = Prepared.CurrentLighting;
+		const auto riders = std::span(lighting.WormholeRiders)
+								.first(std::min(lighting.WormholeRiderCount, lighting.WormholeRiders.size()));
+		for (const scene::WormholeRiderState &rider : riders) {
+			uint64_t rig = 0;
+			for (const scene::DrawInstance &row : State->SceneInstances)
+				if (row.Source != 0 && row.Source == rider.Entity) rig = row.Rig;
+			for (const scene::DrawInstance &row : State->SceneInstances)
+				if (InRiderBody(row, rider.Entity, rig)) parts.push_back(row.Frame.Position);
+		}
+		return parts;
+	}
+
 	bool ViewRecording::RecordNodeWormholes(const graph::RunContext &context) {
 		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (!node || (context.Reads.size() != 2 && context.Reads.size() != 3) || context.Writes.size() != 1)
@@ -939,7 +988,10 @@ namespace engine::render {
 		);
 		resources.Evict(frame);
 		Live.Activity.Wormholes = live != 0;
-		if (live == 0) return PublishIdentity(context, sourceId, targetId);
+		// Signs that `transparent` left to this pass are drawn with no mouth as well.
+		const auto waiting = SignsBeforeMouths();
+		Live.MouthsDrawn = true;
+		if (live == 0 && !waiting) return PublishIdentity(context, sourceId, targetId);
 		// Pairs with no mouth on screen whose light may still fall where a drawn
 		// mouth's cube looks, in the free plan slots at the smallest face. They
 		// are never drawn; their cubes only light the ground beside their mouths
@@ -1197,24 +1249,82 @@ namespace engine::render {
 						WorldColourTarget::Hdr
 					);
 			};
+		// Draws the world's signs into an open picture, those on top of all or the others, and leaves
+		// the pass ready for scene rows. `area` is what later draws are kept in.
+		const bool signs = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
+						   Input.GameInterfaceHook->AffectsScene();
+		struct SignPicture {
+			core::CFrame Camera;
+			SDL_Rect Whole;
+			SDL_Rect Area;
+			std::optional<InterfaceAround> Around;
+			std::function<bool(const core::Vector3 &, float)> Takes;
+		};
+		const auto drawSigns = [&](SDL_GPURenderPass *pass,
+								   const glm::mat4 &viewProjection,
+								   const SignPicture &picture,
+								   TargetFormats formats,
+								   bool onTop) {
+			Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
+				WorldInterfaceCapture{
+					Live.Command,
+					pass,
+					viewProjection,
+					picture.Camera,
+					core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+					core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+					uint32_t(picture.Whole.w),
+					uint32_t(picture.Whole.h),
+					uint32_t(picture.Whole.x),
+					uint32_t(picture.Whole.y),
+					formats,
+					picture.Around,
+					picture.Takes,
+					picture.Around.has_value()
+				},
+				onTop,
+				WorldColourTarget::Hdr
+			);
+			SDL_SetGPUScissor(pass, &picture.Area);
+			State->ActivePipeline = {};
+			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
+		};
+		const std::vector<core::Vector3> riderParts = signs ? RiderParts() : std::vector<core::Vector3>{};
+		// The parts of the bodies in the doorway of mouth `mouth`, over which signs go with them.
+		const auto doorwayParts = [&](size_t index, size_t mouth) {
+			std::vector<core::Vector3> parts;
+			const std::vector<uint8_t> &marked = doorway[index][mouth];
+			for (size_t slot = 0; slot < marked.size() && slot < State->SceneOrder.size(); ++slot)
+				if (const uint32_t row = State->SceneOrder[slot]; marked[slot] != 0 &&
+																  row < State->SceneInstances.size() &&
+																  State->SceneInstances[row].Rig != 0)
+					parts.push_back(State->SceneInstances[row].Frame.Position);
+			return parts;
+		};
 		// Draws the rows left in `blendOrder`, in that order, as `eye` sees them in an open picture
-		// of `size` pixels. None for one that lies over another, which has the sky.
+		// of `size` pixels. None for one that lies over another, which has the sky. `shown` is how
+		// signs are seen in it, or null for a picture without them.
 		const auto drawBlended = [&](SDL_GPURenderPass *pass,
 									 const FrameUniforms &camera,
 									 const LightingUniforms &lighting,
 									 const glm::mat4 &viewProjection,
 									 const core::Vector3 &eye,
-									 const glm::uvec2 &size) {
+									 const glm::uvec2 &size,
+									 const SignPicture *shown) {
+			if (!signs) shown = nullptr;
 			// A picture over another has these from the one below it.
 			const bool floating = size.x > 0 && (Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0);
-			if (blendOrder.empty() && !floating) return;
+			if (blendOrder.empty() && !floating && shown == nullptr) return;
 			ENGINE_PROFILE_CAT("picture.blended", core::ProfileCategory::Portals);
 			// The lens puts the sky where a picture has nothing, and would know nothing of the
-			// glass, or of the particles, before it.
-			if (floating || (size.x > 0 && std::ranges::any_of(blendOrder, colours))) {
+			// glass, or of the particles and the signs, before it.
+			if (floating || (size.x > 0 && shown != nullptr) ||
+				(size.x > 0 && std::ranges::any_of(blendOrder, colours))) {
 				DrawCaptureSky(pass, environment, viewProjection, eye, size.x, size.y);
 				PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, State->ActiveFormats);
 			}
+			const TargetFormats formats = State->ActiveFormats;
+			if (shown != nullptr) drawSigns(pass, viewProjection, *shown, formats, false);
 			const auto shadow = ShadowBindings();
 			State->BindPipeline(
 				pass,
@@ -1250,6 +1360,7 @@ namespace engine::render {
 				order += count;
 			}
 			if (floating) drawFloating(pass, viewProjection, eye);
+			if (shown != nullptr) drawSigns(pass, viewProjection, *shown, formats, true);
 		};
 		// Where the cubes of a pair are to be seen from now.
 		const auto standsOf = [&](size_t index) -> std::array<glm::vec3, 2> {
@@ -1438,6 +1549,29 @@ namespace engine::render {
 				);
 				if (!pass) return false;
 				const LightingUniforms lighting = LightingAt({.Position = seenFrom.Position}, 0, 1);
+				// A sign in the cube stands upright for who looks into the partner, or into this mouth
+				// when that is the one on screen. One over a body that is not in the cube is not either.
+				SignPicture sign;
+				if (signs && !lightOnly) {
+					const bool through = plan.Mouths[1 - mouth].Visible;
+					const core::Vector3 up = Input.VisibilityCameraFrame.UpVector();
+					const glm::vec3 turned =
+						through
+							? glm::vec3(ThroughDoorway(pair, 1 - mouth) * glm::vec4(up.X, up.Y, up.Z, 0.0f))
+							: glm::vec3(up.X, up.Y, up.Z);
+					const core::CFrame &looked = through == (mouth == 0) ? pair.FrameB : pair.FrameA;
+					sign.Around = InterfaceAround{
+						.Up = {turned.x, turned.y, turned.z},
+						.Zoom = Prepared.Matrices.Projection[1][1],
+						.Before = (looked.Position - eye).Magnitude()
+					};
+					if (doorwayRows || !riderParts.empty())
+						sign.Takes = [&riderParts,
+									  bodies = doorwayRows ? doorwayParts(index, mouth)
+														   : std::vector<core::Vector3>{}](
+										 const core::Vector3 &middle, float
+									 ) { return !SignOver(riderParts, middle) && !SignOver(bodies, middle); };
+				}
 				for (size_t place = 0; place < faceCount; ++place) {
 					const glm::mat4 &viewProjection = cameras[place];
 					const SDL_GPUViewport viewportRect{
@@ -1481,8 +1615,16 @@ namespace engine::render {
 					);
 					blendOrder = blends;
 					KeepSeen(State->SceneInstances, sight, blendOrder);
+					sign.Camera = WormholeCubeFaceFrame(seenFrom, uint8_t(firstFace + place));
+					sign.Whole = sign.Area = scissor;
 					drawBlended(
-						pass, faceFrame, lighting, viewProjection, seenFrom.Position, glm::uvec2(cube->Face)
+						pass,
+						faceFrame,
+						lighting,
+						viewProjection,
+						seenFrom.Position,
+						glm::uvec2(cube->Face),
+						lightOnly ? nullptr : &sign
 					);
 					// The next face's opaque rows are drawn with what the pass was opened with.
 					if (place + 1 < faceCount)
@@ -1649,7 +1791,16 @@ namespace engine::render {
 				return eyeSide * glm::dot(centre - partnerCentre, partnerAxis) > radius;
 			});
 			KeepSeen(State->SceneInstances, CaptureSight::Of(view, output.Width, output.Height), blendOrder);
-			drawBlended(pass, through, lighting, view, {beyond.x, beyond.y, beyond.z}, glm::uvec2(0));
+			SignPicture sign;
+			const core::CFrame &looked = draw.Mouth == 0 ? pair.FrameA : pair.FrameB;
+			sign.Camera =
+				(partner == 0 ? pair.FrameA : pair.FrameB) * (looked.Inverse() * Input.VisibilityCameraFrame);
+			sign.Whole = sign.Area = {0, 0, int(output.Width), int(output.Height)};
+			if (signs)
+				sign.Takes = [bodies = doorwayParts(planIndex, partner)](const core::Vector3 &middle, float) {
+					return SignOver(bodies, middle);
+				};
+			drawBlended(pass, through, lighting, view, {beyond.x, beyond.y, beyond.z}, glm::uvec2(0), &sign);
 			SDL_EndGPURenderPass(pass);
 			State->ActivePipeline = {};
 			bodyLayers[index] = layer.Colour;
@@ -1707,7 +1858,10 @@ namespace engine::render {
 			const bool trails =
 				partnerRows &&
 				KeepTrailingLimbs(State->SceneInstances, State->SceneOrder, view.Plane, trailing) != 0;
-			const bool floating = Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0;
+			// Rays go by signs as they do by particles.
+			const InterfaceSight signSight{view.Clipped, view.Camera, output.Height};
+			const bool floating = Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0 ||
+								  (rays && signs && Input.GameInterfaceHook->WorldContent(&signSight) != 0);
 			drawn = !rays || trails || floating;
 			if (!drawn) return true;
 
@@ -1729,6 +1883,14 @@ namespace engine::render {
 			const LightingUniforms lighting = LightingAt({.Position = beyond}, 0, 1);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
+			SignPicture sign;
+			sign.Camera = view.Camera;
+			sign.Whole = {0, 0, int(output.Width), int(output.Height)};
+			sign.Area = opening;
+			if (!riderParts.empty())
+				sign.Takes = [&](const core::Vector3 &middle, float) {
+					return !SignOver(riderParts, middle);
+				};
 			// One pass over the layer: the opaque slots in `mask`, which loses those
 			// an impostor stands for, then the blended rows `blends` keeps, far to near.
 			const auto draw = [&](const glm::mat4 &viewProjection,
@@ -1792,7 +1954,7 @@ namespace engine::render {
 					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height, 0);
 				}
 				const glm::uvec2 size = over ? glm::uvec2(0) : glm::uvec2(output.Width, output.Height);
-				drawBlended(pass, camera, lighting, viewProjection, beyond, size);
+				drawBlended(pass, camera, lighting, viewProjection, beyond, size, over ? nullptr : &sign);
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};
 				return true;
@@ -1834,7 +1996,10 @@ namespace engine::render {
 				);
 				if (!pass) return false;
 				SDL_SetGPUScissor(pass, &opening);
+				const TargetFormats formats = State->ActiveFormats;
+				if (signs) drawSigns(pass, view.Clipped, sign, formats, false);
 				drawFloating(pass, view.Clipped, beyond);
+				if (signs) drawSigns(pass, view.Clipped, sign, formats, true);
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};
 			}
@@ -2240,6 +2405,39 @@ namespace engine::render {
 			}
 		}
 		SDL_EndGPURenderPass(pass);
+		if (waiting) {
+			EnterNamedPass(context.Name);
+			colour.load_op = SDL_GPU_LOADOP_LOAD;
+			colour.cycle = false;
+			const Impl::NamedTexture &sceneDepth =
+				Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+			SDL_GPUDepthStencilTargetInfo hidden = Live.DepthTarget;
+			hidden.load_op = SDL_GPU_LOADOP_LOAD;
+			hidden.store_op = SDL_GPU_STOREOP_STORE;
+			hidden.cycle = false;
+			SDL_GPUTextureFormat depthFormat = Live.DepthFormat;
+			// A frame whose mouths are of another size than its scene has no depth that fits, and
+			// no wall hides these signs in it.
+			if (sceneDepth.Width != output.Width || sceneDepth.Height != output.Height) {
+				if (!EnsureLayer(
+						resources, resources.FarWorld, output.Width, output.Height, State->DepthFormat
+					))
+					return false;
+				hidden.texture = resources.FarWorld.Depth;
+				hidden.clear_depth = SceneDepth::EMPTY;
+				hidden.load_op = SDL_GPU_LOADOP_CLEAR;
+				depthFormat = State->DepthFormat;
+			}
+			SDL_GPURenderPass *over = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &hidden);
+			if (!over) return false;
+			SDL_SetGPUViewport(over, &viewportRect);
+			SignPicture sign{Input.VisibilityCameraFrame, whole, whole, {}, waiting};
+			const TargetFormats formats = PackTargetFormats(output.Format, depthFormat);
+			for (const bool onTop : {false, true})
+				drawSigns(over, Prepared.Matrices.ViewProjection, sign, formats, onTop);
+			SDL_EndGPURenderPass(over);
+			State->ActivePipeline = {};
+		}
 		Result.DrawCalls += 1 + drawCount;
 
 		Count(RenderCounter::WormholeMouths, drawCount);

@@ -1662,14 +1662,18 @@ namespace engine::render {
 	}
 
 	struct InterfacePass::Looker {
-		explicit Looker(const InterfaceSight &sight)
+		explicit Looker(const InterfaceSight &sight, const std::optional<InterfaceAround> &around = {})
 			: ViewProjection(sight.ViewProjection), Camera(sight.Camera),
-			  Viewer(scene::ViewerOf(Camera, ViewProjection * Camera.ToMatrix())), Afar(Viewer.Afar()),
-			  Height(static_cast<float>(sight.Height)) {}
+			  Viewer(scene::ViewerOf(Camera, ViewProjection * Camera.ToMatrix())), Around(around),
+			  Height(static_cast<float>(sight.Height)) {
+			if (Around) Viewer.Zoom = Around->Zoom;
+			Afar = Viewer.Afar();
+		}
 
 		glm::mat4 ViewProjection;
 		core::CFrame Camera;
 		scene::Viewer Viewer, Afar;
+		std::optional<InterfaceAround> Around;
 		float Height;
 	};
 
@@ -1750,7 +1754,9 @@ namespace engine::render {
 	std::optional<SpatialQuad>
 	InterfacePass::QuadOf(const gui::SpatialCanvas &canvas, const Looker &from) const {
 		if (!canvas.Visible || canvas.Size.X <= 0.0f || canvas.Size.Y <= 0.0f) return std::nullopt;
-		const float distance = (from.Afar.Position - canvas.Origin).Magnitude() * from.Afar.DistanceScale();
+		const float before = from.Around ? from.Around->Before : 0.0f;
+		const float distance =
+			((from.Afar.Position - canvas.Origin).Magnitude() + before) * from.Afar.DistanceScale();
 		if (canvas.MaxDistance > 0.0f && distance > canvas.MaxDistance) return std::nullopt;
 		const core::Vector3 toCamera = from.Viewer.Position - canvas.Origin;
 		if (canvas.Kind == gui::SpatialCanvasKind::Surface) {
@@ -1761,6 +1767,26 @@ namespace engine::render {
 		// holds that it is centred on its anchor, and that its normal is *not* the cross product
 		// of its axes.
 		const float canvasHeight = Canvas.Y > 0.0f ? Canvas.Y : from.Height;
+		if (from.Around) {
+			const float away = toCamera.Magnitude();
+			if (away < 1.0e-3f) return std::nullopt;
+			const core::Vector3 ahead = toCamera * (-1.0f / away);
+			core::Vector3 right = ahead.Cross(from.Around->Up);
+			// Straight overhead no way is up, and any will do.
+			if (right.MagnitudeSquared() < 1.0e-6f) right = ahead.Cross(from.Camera.LookVector());
+			if (right.MagnitudeSquared() < 1.0e-6f) right = from.Camera.RightVector();
+			right = right.Unit();
+			return BillboardQuad(
+				canvas.Origin,
+				right,
+				right.Cross(ahead),
+				toCamera,
+				canvas.BillboardStuds,
+				canvas.BillboardPixels,
+				canvasHeight * 0.5f * from.Around->Zoom / away,
+				ahead * -1.0f
+			);
+		}
 		return BillboardQuad(
 			canvas.Origin,
 			from.Camera.RightVector(),
@@ -1859,7 +1885,7 @@ namespace engine::render {
 			graph::SmallestSeen::Of(viewProjection, static_cast<float>(height), graph::SMALLEST_PIXELS);
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
 		const PassClip clip = PassClip::OfScene(viewProjection);
-		const Looker from({viewProjection, capture.Camera, height});
+		const Looker from({viewProjection, capture.Camera, height}, capture.Around);
 		const std::span<const BatchRun> runs = Runs();
 		for (size_t next = RunOf(runs, firstBatch); next < runs.size() && runs[next].First < endBatch;
 			 ++next) {
@@ -1905,6 +1931,9 @@ namespace engine::render {
 			// Most signs of a town are out of the picture, with all that is on them.
 			const bool several = run.End - run.First > 1;
 			if (several && !shows(run.Clip)) continue;
+			if (capture.Takes &&
+				!capture.Takes(origin + axisX * 0.5f + axisY * 0.5f, (axisX + axisY).Magnitude() * 0.5f))
+				continue;
 
 			const core::Vector3 light =
 				sun.MagnitudeSquared() > 0.0f ? sun.Unit() * -1.0f : core::Vector3::YAxis;
@@ -1961,7 +1990,9 @@ namespace engine::render {
 				}
 				SDL_GPUGraphicsPipeline *const wantedPipeline =
 					set == nullptr ? nullptr
-					: captureDepth ? set->HdrCapture
+					: captureDepth ||
+							(capture.KeepsDepth && !spatial.AlwaysOnTop && target == WorldColourTarget::Hdr)
+						? set->HdrCapture
 					: target == WorldColourTarget::Hdr
 						? (spatial.AlwaysOnTop ? set->HdrSpatialTop : set->HdrSpatial)
 						: (spatial.AlwaysOnTop ? set->SpatialTop : set->Spatial);
