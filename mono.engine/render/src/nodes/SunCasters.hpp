@@ -15,7 +15,8 @@
 // near map is left to that one, so somebody who walks beside the eye does not end it.
 // The outer map leaves all that stands well inside the middle one to that. The small points of
 // an `InstanceGroup` that moves are left out of the wide maps altogether, and of one that only
-// a shader bends they keep the shade of when the map was drawn.
+// a shader bends they keep the shade of when the map was drawn. So does a part that wears the engine's
+// shader for grown plants, whose sway is far below a texel of theirs.
 //
 // They follow the eye in steps, and both would be drawn again in the same frame. So the far
 // one goes a frame later (`PlaceFar`). Until then all of it is that of the earlier place:
@@ -33,6 +34,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -246,6 +248,21 @@ namespace engine::render {
 			uint32_t Wide = 0;
 		};
 		std::vector<Known> Remembered;
+		// Where each slot was when its `Known::Place` was made. While a thing keeps within `Slack`
+		// of that it keeps the number, so a boat that rocks at its quay ends no map. It lies apart
+		// as only what was written asks for it.
+		struct Stand {
+			uint64_t Place = 0;
+			core::CFrame Frame;
+			core::Vector3 HalfExtent;
+			// Whether it is a little off that now.
+			bool Drifts = false;
+		};
+		std::vector<Stand> Stands;
+		// In metres: an eighth of the finest wide map's texel.
+		float Slack = 0.0f;
+		// The maps, a bit each, of whatever went farther than that in this frame.
+		std::atomic<uint32_t> Left{0};
 		// Counts how often the wide maps moved, and where they were last.
 		uint32_t WidePlaces = 1;
 		Maps WideTold;
@@ -314,7 +331,6 @@ namespace engine::render {
 		bool Reserve(Stream &stream, uint32_t rows);
 		bool Send(Stream &stream, SDL_GPUCommandBuffer *command);
 		// `ContentHash` of the mesh a slot casts, or zero if it may change by itself.
-		static uint64_t
-		ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident, Known &known);
+		uint64_t ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident, Known &known);
 	};
 }

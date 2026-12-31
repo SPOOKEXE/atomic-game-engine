@@ -145,6 +145,19 @@ TEST_CASE("a wide map of the sun is drawn again only for what changes in it", "[
 		{"it walks on", [&] { stage.View.CameraFrame.Position.X += 9.0f; }, {0, 1}},
 		{"a house gets other paint", [&] { rows[WideStage::HOUSE].Tint = {0.9f, 0.3f, 0.2f}; }, {0, 0}},
 		{"a post moves", [&] { rows[WideStage::POST].Frame.Position.X += 3.0f; }, {0, 1}},
+		{"it rocks a little", [&] { rows[WideStage::POST].Frame.Position.X += 0.08f; }, {0, 0}},
+		{"and back", [&] { rows[WideStage::POST].Frame.Position.X -= 0.08f; }, {0, 0}},
+		{"it creeps on", [&] { rows[WideStage::POST].Frame.Position.X += 0.16f; }, {0, 1}},
+		// Whoever has a map drawn takes the others that are off their places along.
+		{"it rocks again", [&] { rows[WideStage::POST].Frame.Position.X += 0.08f; }, {0, 0}},
+		{"a house moves", [&] { rows[WideStage::HOUSE].Frame.Position.X += 3.0f; }, {1, 1}},
+		{"and the post rocks as far", [&] { rows[WideStage::POST].Frame.Position.X += 0.08f; }, {0, 0}},
+		{"a house turns by a hair",
+		 [&] {
+			 rows[WideStage::HOUSE].Frame =
+				 rows[WideStage::HOUSE].Frame * core::CFrame::Angles(0.0f, 0.004f, 0.0f);
+		 },
+		 {0, 0}},
 		{"a tower far off moves", [&] { rows[WideStage::TOWER].Frame.Position.X -= 200.0f; }, {1, 0}},
 		{"a house grows", [&] { rows[WideStage::HOUSE].HalfExtent.X = 14.0f; }, {1, 1}},
 		{"a house turns",
@@ -422,6 +435,8 @@ TEST_CASE(
 	};
 	install("kept.stone", "PassObjectSpace(v);");
 	install("kept.bent", "PassObjectSpace(v); MoveLocal(v, vec3(0.0, 0.3 * sin(v.Time), 0.0));");
+	install("engine.Vegetation", "PassObjectSpace(v); MoveLocal(v, vec3(0.02 * sin(v.Time), 0.0, 0.0));");
+	install("kept.coat", "GrowShell(v, 0.3, vec3(sin(v.Time + v.Position.x), 0.0, 0.0));");
 	install("kept.sliding", "v.UV.x += v.Time;");
 
 	scene::DrawInstance &house = stage.Rows[WideStage::HOUSE];
@@ -436,6 +451,14 @@ TEST_CASE(
 	CHECK(wears("kept.sliding") == Drawn{0, 0});
 	// What else changes in it still counts.
 	house.Frame.Position.X += 5.0f;
+	CHECK(stage.Frames(1) == Drawn{1, 1});
+	CHECK(stage.Stale() < 0.001f);
+	// A coat stirs, and casts nothing.
+	CHECK(wears("kept.coat") == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
+	// A grown plant sways, by less than a texel, and has to count when it is moved.
+	CHECK(wears("engine.Vegetation") == Drawn{0, 0});
+	house.Frame.Position.X -= 5.0f;
 	CHECK(stage.Frames(1) == Drawn{1, 1});
 	CHECK(stage.Stale() < 0.001f);
 	house.Alpha = scene::AlphaMode::Transparency;

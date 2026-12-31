@@ -1748,6 +1748,10 @@ namespace engine::render {
 			bool Deformed() const {
 				return Places;
 			}
+			// Whether that goes for its shadow as well: a coat stands off its skin and casts none.
+			bool BendsShadow() const {
+				return Places && Outlines;
+			}
 			// Which authored texture slots are arrays; see `MaterialArraySlots`.
 			uint8_t ArraySlots = 0;
 			// How it is drawn in layers, and the pipelines that stand its edges up at the

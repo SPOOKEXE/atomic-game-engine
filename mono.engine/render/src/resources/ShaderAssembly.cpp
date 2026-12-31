@@ -209,6 +209,31 @@ namespace engine::render {
 			return Names(hook, {"Position", "MoveLocal", "Inflate", "Blow", "GrowShell"});
 		}
 
+		// Whether it gives this field of the vertex another value, a part of it as well.
+		bool Writes(std::string_view hook, std::string_view field) {
+			constexpr std::string_view BLANK = " \t\r\n";
+			for (size_t at = hook.find(field); at != std::string_view::npos; at = hook.find(field, at + 1)) {
+				size_t end = at + field.size();
+				if ((at != 0 && IsWord(hook[at - 1])) || (end < hook.size() && IsWord(hook[end]))) continue;
+				end = std::min(hook.find_first_not_of(BLANK, end), hook.size());
+				if (end < hook.size() && hook[end] == '[') return true;
+				if (end < hook.size() && hook[end] == '.')
+					while (++end < hook.size() &&
+						   (IsWord(hook[end]) || BLANK.find(hook[end]) != std::string_view::npos)) {}
+				const std::string_view next = hook.substr(end, 2);
+				if ((next.starts_with('=') && next != "==") || next == "+=" || next == "-=" || next == "*=" ||
+					next == "/=" || next == "++" || next == "--")
+					return true;
+			}
+			return false;
+		}
+		// Whether what it casts is not the outline of its mesh. A coat casts none, so what only
+		// grows one casts its skin; see docs/engine/SHELLS.md.
+		bool MovesOutline(std::string_view hook) {
+			return Names(hook, {"MoveLocal", "Inflate", "Blow"}) || Writes(hook, "Position") ||
+				   Writes(hook, "Shell");
+		}
+
 		struct Expansion {
 			const ShaderModuleResolver &Modules;
 			bool Surface = false;
@@ -519,7 +544,7 @@ namespace engine::render {
 			const std::string hook = WithoutComments(vertex);
 			const bool places = PlacesVertices(hook);
 			// The outline a part casts is that of its vertices and of the holes its picture cuts.
-			const bool outlines = places || Names(hook, {"UV"});
+			const bool outlines = MovesOutline(hook) || Names(hook, {"UV"});
 			const std::array<std::pair<std::string_view, int>, VERTEX_STAGE_COUNT> stages{{
 				{OPAQUE_VERTEX_GLSL, 1},
 				{PACKED_OPAQUE_VERTEX_GLSL, 2},

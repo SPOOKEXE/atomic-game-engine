@@ -118,11 +118,13 @@ middle map.
 So an animal has its shade in the near map, some 96 metres each way of the camera, and costs the
 wide maps nothing. 30 frames after the group's last change its points are in the wide maps again. Points that
 only a `Vertex` bends stay in them as they stood when the map was drawn. A longer mover, such as
-a ship, has the map drawn in every frame.
+a ship, has the map drawn again each time it has gone or turned an eighth of a texel of the middle map, 12 centimetres,
+since it was last drawn anew for that. One that rocks at its quay costs nothing.
 
-A `ShaderScript` with a `Vertex` counts as one that bends if that names a place (`Position`,
-`MoveLocal`, `Inflate`, `Blow`, `GrowShell`). If it names `UV` it counts for parts whose picture
-cuts holes. One that only hands values on, such as a tone for each board, keeps the maps.
+A `ShaderScript` with a `Vertex` counts as one that bends if that gives `Position` another value or names `MoveLocal`,
+`Inflate` or `Blow`. If it names `UV` it counts for parts whose picture cuts holes. One that only hands values on, such as a
+tone for each board, keeps the maps, and so does one that grows a coat (`GrowShell`), which casts no shadow. The engine's own
+`engine.Vegetation` sways by less than a texel, so its plants stand still in the wide maps.
 
 Where rays light the picture, plants cast into the maps within 512 metres at most, and rays
 shade what is further.

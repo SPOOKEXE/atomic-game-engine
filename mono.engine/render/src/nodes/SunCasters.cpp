@@ -18,11 +18,28 @@
 #include <engine/render/View.hpp>
 #include <engine/scene/content/TileSets.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace engine::render {
+	namespace {
+		// What the plants of VegetationService wear.
+		const core::Name PLANT_SHADER("engine.Vegetation");
+
+		// The farthest that any point within `radius` of a frame's middle went, or a little more.
+		float MovedBy(const core::CFrame &from, const core::CFrame &to, float radius) {
+			const glm::quat before(from.QuaternionW, from.QuaternionX, from.QuaternionY, from.QuaternionZ);
+			const glm::quat after(to.QuaternionW, to.QuaternionX, to.QuaternionY, to.QuaternionZ);
+			const float turned =
+				glm::length(glm::dot(before, after) < 0.0f ? before + after : before - after);
+			return (to.Position - from.Position).Magnitude() + 2.0f * turned * radius;
+		}
+	}
+
 	SunCasters::~SunCasters() {
 		for (const Stream *stream : {&Close, &Wide}) {
 			if (stream->Buffer != nullptr) gpu::ReleaseBuffer(Device, stream->Buffer);
@@ -169,9 +186,10 @@ namespace engine::render {
 		if (const core::Name shader = state.SlotShader[slot]; shader.IsValid()) {
 			const auto variant =
 				state.ShaderVariants.find(state.ShaderVariantKey(shader, state.SlotShaderOwner[slot]));
-			// One that leaves its vertices alone may still slide what cuts its holes.
+			// One that leaves its vertices alone may still slide what cuts its holes. A grown plant
+			// sways by less than a texel of the wide maps, and stands still in them as planted ones do.
 			if (variant != state.ShaderVariants.end() &&
-				(variant->second.Deformed() ||
+				((variant->second.BendsShadow() && shader != PLANT_SHADER) ||
 				 (variant->second.Outlines && state.SlotShadowDetail[slot] != 0)))
 				return 0;
 		}
@@ -179,9 +197,20 @@ namespace engine::render {
 		const auto row = [&]() -> const GpuInstance & {
 			return state.ActiveInstanceWorld->Instances.Row(resident);
 		};
-		if (known.Place == 0)
+		if (known.Place == 0) {
 			known.Place =
 				ContentHash().AddRow(row().Position).AddRow(row().Rotation).AddRow(row().Scale).Value();
+			const RendererAccess::Impl::Box &box = state.SlotBox[slot];
+			Stand &stand = Stands[slot];
+			if (stand.Place != 0 && stand.HalfExtent == box.HalfExtent &&
+				MovedBy(stand.Frame, box.Frame, box.Radius) < Slack) {
+				stand.Drifts = stand.Place != known.Place;
+				known.Place = stand.Place;
+			} else {
+				if (stand.Place != 0) Left |= known.Wide & ((1u << size_t(SunMap::Count)) - 1u);
+				stand = {known.Place, box.Frame, box.HalfExtent};
+			}
+		}
 		ContentHash content;
 		content.Add(known.Place).Add(mesh->Revision).Add(state.SlotTwoSided[slot] ? 1 : 0);
 		if (state.SlotShadowDetail[slot] == 0) return content.Value();
@@ -481,6 +510,12 @@ namespace engine::render {
 				steady || !looks || !simple ? uint32_t(RendererAccess::Impl::SLOT_STRETCH) : 1024;
 			const size_t ranges = (size_t(end) + range - 1) / range;
 			if (Remembered.size() < end) Remembered.resize(end);
+			if (Stands.size() < end) Stands.resize(end);
+			Left = 0;
+			Slack = std::numeric_limits<float>::max();
+			for (size_t map = 1; map < MAPS; ++map)
+				if ((wide >> map & 1) != 0)
+					Slack = std::min(Slack, 0.125f * SunTexel(maps[map].Light, maps[map].Texels));
 			Kept.resize(ranges);
 			Ranges.resize(ranges);
 			const Question question{
@@ -552,6 +587,19 @@ namespace engine::render {
 				},
 				3
 			);
+			// A map is drawn for whoever left, so the others in it that are off their places take the
+			// ones they have now. Else each part of a boat would have it drawn at another time.
+			if (const uint32_t drawn = Left; drawn != 0)
+				for (size_t at = 0; at < ranges; ++at)
+					for (Pick &picked : Kept[at]) {
+						if (!Stands[picked.Slot].Drifts || (picked.Mesh & ~drawn) != 0) continue;
+						Stands[picked.Slot] = {};
+						Remembered[picked.Slot].Stamp = 0;
+						bool plain = true;
+						picked = {.Slot = picked.Slot};
+						pick(picked, plain);
+						Ranges[at].Stamp = 0;
+					}
 			// What was left out for moving comes in when it rests, though nothing else tells so then.
 			if (state.Groups != nullptr && state.ActiveSlot < Places.size() &&
 				std::ranges::any_of(

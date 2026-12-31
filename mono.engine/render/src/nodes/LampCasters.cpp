@@ -35,7 +35,7 @@ namespace engine::render {
 			if (!shader.IsValid()) return true;
 			const auto variant =
 				state.ShaderVariants.find(state.ShaderVariantKey(shader, state.SlotShaderOwner[slot]));
-			return variant == state.ShaderVariants.end() || !variant->second.Deformed();
+			return variant == state.ShaderVariants.end() || !variant->second.BendsShadow();
 		}
 	}
 

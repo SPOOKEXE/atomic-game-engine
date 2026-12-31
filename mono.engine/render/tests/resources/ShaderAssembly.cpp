@@ -650,6 +650,23 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 	CHECK_FALSE(outlines);
 	CHECK_FALSE(placing("v.UV.x += v.Time;"));
 	CHECK(outlines);
+	// A coat casts no shadow, and reading where the vertex is moves nothing.
+	CHECK(
+		placing("vec3 skin = v.Position; GrowShell(v, 0.1 + 0.01 * sin(dot(v.Position, skin)), vec3(0.0));")
+	);
+	CHECK_FALSE(outlines);
+	for (const char *moved : {
+			 "v.Position.y += 0.1;",
+			 "v.Position = v.Origin;",
+			 "v . Position . xz *= 1.1;",
+			 "v.Position[1] = 0.0;",
+			 "v.Shell = 1.0;",
+			 "MoveLocal(v, vec3(0.1));",
+		 }) {
+		INFO(moved);
+		CHECK(placing(std::string(moved) + " GrowShell(v, 0.1, vec3(0.0));"));
+		CHECK(outlines);
+	}
 	// The fragment stages are untouched by it.
 	Compiles(assembled);
 	// A mistake in Vertex names the author's line.
@@ -705,6 +722,11 @@ TEST_CASE("a surface of shells knows its layer in every stage and stands up fins
 	ShaderCompiler compiler;
 	for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage) {
 		INFO("stage " << stage);
+		// Its shadow is that of the skin.
+		if (stage == size_t(VertexStage::Shadow) || stage == size_t(VertexStage::PackedShadow)) {
+			CHECK(assembled.Vertex[stage].empty());
+			continue;
+		}
 		REQUIRE_FALSE(assembled.Vertex[stage].empty());
 		const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, "coat");
 		INFO(compiled.Error);
