@@ -634,6 +634,10 @@ namespace engine::render {
 		PackedMeshDescriptor packedDescriptor{};
 		// Whether the pipeline `bindMesh` last chose is an authored shader's.
 		bool authoredPipeline = false;
+		// Whether the pass asks for places alone. A deformed part finds its places by its vertices'
+		// own numbers.
+		bool placesOnly = false;
+		const bool deforms = MeshDeform != nullptr && MeshDeform->HasDeformed();
 		// The vertex uniform slot a deforming surface's values go to, or -1.
 		int vertexValuesSlot = -1;
 		// Which authored texture slots the bound shader reads as arrays.
@@ -643,7 +647,8 @@ namespace engine::render {
 								  const core::Name &shader,
 								  core::Name owner,
 								  uint32_t &materialSamplerCount,
-								  bool twoSided) {
+								  bool twoSided,
+								  bool simpleShadow) {
 			TargetPipeline want = native;
 			bool authoredMaterial = native != base;
 			if (mesh.Packed) {
@@ -652,6 +657,10 @@ namespace engine::render {
 				want = variant != nullptr ? variant : packedPipeline(base);
 				authoredMaterial = variant != nullptr;
 			}
+			placesOnly = simpleShadow && !authoredMaterial && base == ShadowPipeline;
+			if (placesOnly)
+				want = mesh.Packed ? EnsureDeferredPipeline(PackedMeshSolidShadowPipeline, ActiveFormats)
+								   : SolidShadowPipeline;
 			if (want == nullptr) return false;
 			if (twoSided)
 				if (const TargetPipeline twin = TwoSidedFor(want, ActiveFormats)) want = twin;
@@ -1489,7 +1498,7 @@ namespace engine::render {
 								  uint32_t materialSamplerCount) {
 			if (mesh.DrawnWhole()) {
 				emit(
-					mesh.Whole,
+					placesOnly && !deforms && mesh.Corners.IndexCount != 0 ? mesh.Corners : mesh.Whole,
 					texture,
 					{1.0f, 1.0f, 1.0f, 1.0f},
 					at,
@@ -1570,7 +1579,8 @@ namespace engine::render {
 				for (uint32_t level = 0; level < BODY_DRAW_LEVELS; ++level) {
 					const MeshEntry &mesh = bodies->Field->DrawMesh(*this, bodies->Shape, level);
 					uint32_t materialSamplerCount = 12;
-					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false)) continue;
+					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false, lighting == nullptr))
+						continue;
 					emit(
 						mesh.Whole,
 						SlotTexture[slot],
@@ -1625,7 +1635,8 @@ namespace engine::render {
 							shader,
 							owner,
 							materialSamplerCount,
-							SlotTwoSided[slot]
+							SlotTwoSided[slot],
+							simpleShadow
 						))
 						continue;
 					const bool whole = mesh.DrawnWhole();
@@ -1717,7 +1728,8 @@ namespace engine::render {
 							shader,
 							SlotShaderOwner[slot],
 							materialSamplerCount,
-							SlotTwoSided[slot]
+							SlotTwoSided[slot],
+							simpleShadow
 						))
 						continue;
 					dress(coat, slot, levelDraw.Billboard ? CoatSeen{} : seen);
@@ -1866,7 +1878,13 @@ namespace engine::render {
 			const TargetPipeline native = wanted != nullptr ? wanted : base;
 			uint32_t materialSamplerCount = 12;
 			if (!bindMesh(
-					*mesh, native, shader, SlotShaderOwner[slot], materialSamplerCount, SlotTwoSided[slot]
+					*mesh,
+					native,
+					shader,
+					SlotShaderOwner[slot],
+					materialSamplerCount,
+					SlotTwoSided[slot],
+					simpleShadow
 				)) {
 				slotRun++;
 				slot += run;
@@ -1937,7 +1955,8 @@ namespace engine::render {
 							shader,
 							owner,
 							materialSamplerCount,
-							SlotTwoSided[run.Slot]
+							SlotTwoSided[run.Slot],
+							run.SimpleShadow
 						))
 						continue;
 					// Each start has moved on to the end of its run.
@@ -1976,7 +1995,8 @@ namespace engine::render {
 							shader,
 							owner,
 							materialSamplerCount,
-							SlotTwoSided[look.Slot]
+							SlotTwoSided[look.Slot],
+							false
 						))
 						continue;
 					dress(look.Coat, look.Slot, draw.Seen);

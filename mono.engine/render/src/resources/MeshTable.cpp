@@ -188,7 +188,9 @@ namespace engine::render {
 		// Register all built-ins before content arrives.
 		for (uint8_t index = 0; index < assets::BUILTIN_MESH_COUNT; index++) {
 			const auto builtin = static_cast<assets::BuiltinMesh>(index);
-			if (!Add(core::Name(assets::BuiltinName(builtin)), assets::MakeBuiltin(builtin))) {
+			const core::Name name(assets::BuiltinName(builtin));
+			const assets::MeshData mesh = assets::MakeBuiltin(builtin);
+			if (!Add(name, mesh) || !AddCorners(Entries.at(MeshKey(name, {})), mesh)) {
 				ENGINE_ERROR("mesh table: built-in {} was refused", assets::BuiltinName(builtin));
 				return false;
 			}
@@ -205,6 +207,31 @@ namespace engine::render {
 			return false;
 		}
 		Fallback = found->second;
+		return true;
+	}
+
+	bool MeshTable::AddCorners(MeshEntry &entry, const assets::MeshData &mesh) {
+		std::vector<assets::MeshVertex> corners;
+		std::vector<uint32_t> indices;
+		indices.reserve(mesh.Indices.size());
+		for (const uint32_t index : mesh.Indices) {
+			const assets::MeshVertex &vertex = mesh.Vertices[index];
+			const auto same = std::ranges::find_if(corners, [&](const assets::MeshVertex &corner) {
+				return std::ranges::equal(corner.Position, vertex.Position);
+			});
+			indices.push_back(uint32_t(same - corners.begin()));
+			if (same == corners.end()) corners.push_back(vertex);
+		}
+		// A smooth shape shares its corners already.
+		if (corners.size() * 4 > mesh.Vertices.size() * 3) return true;
+		Room room;
+		if (!Reserve(corners.size(), indices.size(), 0, room)) return false;
+		std::ranges::copy(corners, HostVertices.begin() + ptrdiff_t(room.Vertex));
+		std::ranges::copy(indices, HostIndices.begin() + ptrdiff_t(room.Index));
+		MarkDirty(DirtyVertices, room.Vertex, corners.size());
+		MarkDirty(DirtyIndices, room.Index, indices.size());
+		Dirty = true;
+		entry.Corners = {uint32_t(room.Index), uint32_t(indices.size()), int32_t(room.Vertex)};
 		return true;
 	}
 
@@ -657,6 +684,8 @@ namespace engine::render {
 			entry.UvDensity = 0.0f;
 			std::fill(entry.RunUvDensity.begin(), entry.RunUvDensity.end(), 0.0f);
 		}
+		// The corners would stand where the shape was.
+		if (!patch.Positions.empty()) entry.Corners = {};
 		entry.Revision = ++ContentRevision;
 		Dirty = true;
 		return &entry;

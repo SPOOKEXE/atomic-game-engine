@@ -329,6 +329,8 @@ namespace engine::render {
 		SDL_GPUShader *packedShadowVertex =
 			LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 		SDL_GPUShader *shadowFragment = LoadShader("shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		SDL_GPUShader *solidShadowFragment =
+			LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 		SDL_GPUShader *bakeVertex = LoadShader("bake.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 5);
 		SDL_GPUShader *overlayVertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		SDL_GPUShader *imageFragment = LoadShader("image.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
@@ -376,6 +378,7 @@ namespace engine::render {
 			  shadowVertex,
 			  packedShadowVertex,
 			  shadowFragment,
+			  solidShadowFragment,
 			  bakeVertex,
 			  gbufferFragment,
 			  depthPeelFragment}) {
@@ -386,11 +389,11 @@ namespace engine::render {
 		}
 
 		if (!opaqueVertex || !packedOpaqueVertex || !opaqueFragment || !shadowVertex || !packedShadowVertex ||
-			!shadowFragment || !overlayVertex || !imageFragment || !overlayFragment || !gbufferFragment ||
-			!depthPeelFragment || !depthLinearFragment || !cameraMotionFragment || !ssaoFragment ||
-			!ssaoUpsampleFragment || !packChannelsFragment || !deferredLightingFragment || !skyFragment ||
-			!volumeFragment || !volumeCompositeFragment || !bloomFragment || !depthOfFieldFragment ||
-			!godRaysFragment || !tonemapFragment) {
+			!shadowFragment || !solidShadowFragment || !overlayVertex || !imageFragment || !overlayFragment ||
+			!gbufferFragment || !depthPeelFragment || !depthLinearFragment || !cameraMotionFragment ||
+			!ssaoFragment || !ssaoUpsampleFragment || !packChannelsFragment || !deferredLightingFragment ||
+			!skyFragment || !volumeFragment || !volumeCompositeFragment || !bloomFragment ||
+			!depthOfFieldFragment || !godRaysFragment || !tonemapFragment) {
 			return false;
 		}
 
@@ -772,6 +775,9 @@ namespace engine::render {
 		shadow.target_info.num_color_targets = 0;
 
 		startup.Add(ShadowPipeline, "ShadowPipeline", shadow);
+		SDL_GPUGraphicsPipelineCreateInfo solidShadow = shadow;
+		solidShadow.fragment_shader = solidShadowFragment;
+		startup.Add(SolidShadowPipeline, "SolidShadowPipeline", solidShadow);
 
 		// --- transparent ----------------------------------------------------
 		//
@@ -895,6 +901,9 @@ namespace engine::render {
 			"PackedWireframeTransparentPipeline"
 		);
 		packedPipeline(PackedMeshShadowPipeline, shadow, packedShadowVertex, "PackedMeshShadowPipeline");
+		packedPipeline(
+			PackedMeshSolidShadowPipeline, solidShadow, packedShadowVertex, "PackedMeshSolidShadowPipeline"
+		);
 		if (hdrSupported) {
 			SDL_GPUGraphicsPipelineCreateInfo packedHdrOpaque = opaque;
 			packedHdrOpaque.target_info.color_target_descriptions = &hdrTarget;
@@ -952,6 +961,7 @@ namespace engine::render {
 		if (!DeferredPipelineReady(PackedOpaquePipeline) || !DeferredPipelineReady(PackedForwardPipeline) ||
 			!DeferredPipelineReady(PackedTransparentPipeline) ||
 			!DeferredPipelineReady(PackedMeshShadowPipeline) ||
+			!DeferredPipelineReady(PackedMeshSolidShadowPipeline) ||
 			(pbrSupported && (!DeferredPipelineReady(PackedGBufferPipeline) ||
 							  !DeferredPipelineReady(PackedGBufferTransparentPipeline) ||
 							  !DeferredPipelineReady(PackedDepthPeelPipeline))) ||
@@ -1281,8 +1291,10 @@ namespace engine::render {
 			   DeferredPipelineReady(PackedOpaquePipeline) && DeferredPipelineReady(PackedForwardPipeline) &&
 			   DeferredPipelineReady(PackedTransparentPipeline) &&
 			   DeferredPipelineReady(PackedMeshShadowPipeline) &&
+			   DeferredPipelineReady(PackedMeshSolidShadowPipeline) &&
 			   (!hdrSupported || (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr)) &&
-			   ShadowPipeline != nullptr && ImagePipeline != nullptr && OverlayPipeline != nullptr &&
+			   ShadowPipeline != nullptr && SolidShadowPipeline != nullptr && ImagePipeline != nullptr &&
+			   OverlayPipeline != nullptr &&
 			   (!pbrSupported ||
 				(GBufferPipeline != nullptr && GBufferTransparentPipeline != nullptr &&
 				 DepthPeelPipeline != nullptr && DepthLinearPipeline != nullptr &&

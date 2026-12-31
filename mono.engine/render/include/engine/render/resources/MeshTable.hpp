@@ -187,6 +187,11 @@ namespace engine::render {
 		// shadow pass draws this and binds nothing.
 		MeshRange Whole;
 
+		// The same triangles over corners that meet once in each place, for a pass that asks for
+		// places alone: a cube has 8 of them and not 24. Only the built-in shapes have one, as a
+		// world holds a hundred thousand of those. No indices where there is none.
+		MeshRange Corners;
+
 		// One run per material, in the order the mesh declared them.
 		//
 		// Empty for a mesh with no submeshes, which is every built-in: a
@@ -670,6 +675,9 @@ namespace engine::render {
 		MeshEntry *AdmitPatch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner);
 		void WritePatch(MeshEntry &entry, const MeshVertexPatch &patch);
 		//@}
+
+		// Fills in `MeshEntry::Corners` where that saves enough. False with no room for them.
+		bool AddCorners(MeshEntry &entry, const assets::MeshData &mesh);
 		bool AttributesPending() const {
 			return AttributeRowsDirty || !DirtyAttributes.empty();
 		}

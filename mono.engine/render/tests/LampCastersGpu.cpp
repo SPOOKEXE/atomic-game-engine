@@ -1,9 +1,12 @@
 // Which things a lamp's shadow map draws: all that can darken what the lamp lights, and
 // nothing beyond its reach or outside the face drawn.
 
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "StageFixture.hpp"
 #include "capture/LocalShadowFaces.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
@@ -11,9 +14,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -207,6 +213,110 @@ TEST_CASE("a lamp's shadow map draws what can darken its light and no more", "[r
 	brought.Frame.Position.X += 60.0f;
 	brought.Shader = core::Name("lamp.brought");
 	CHECK(wallAt(stage.Capture("image-export"), {2, 0}) < 0.02f * wallAt(open, {2, 0}));
+}
+
+// The corners a built-in shape casts its shadow with stand for the triangles of its picture.
+TEST_CASE("the corners of a built-in shape make its own triangles", "[render][gpu][lamp][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const MeshTable &table = RendererAccess::State(fixture.Render)->Meshes;
+	size_t shared = 0;
+	for (uint8_t index = 0; index < assets::BUILTIN_MESH_COUNT; ++index) {
+		const auto shape = assets::BuiltinMesh(index);
+		INFO(assets::BuiltinName(shape));
+		const MeshEntry &entry = table.Resolve(core::Name(assets::BuiltinName(shape)));
+		const std::span<const uint32_t> corners = table.HostIndicesOf(entry.Corners);
+		if (corners.empty()) continue;
+		++shared;
+		const assets::MeshData mesh = assets::MakeBuiltin(shape);
+		REQUIRE(corners.size() == mesh.Indices.size());
+		const uint32_t count = *std::ranges::max_element(corners) + 1;
+		CHECK(count * 4 <= mesh.Vertices.size() * 3);
+		if (shape == assets::BuiltinMesh::Cube) CHECK(count == 8);
+		MeshEntry at = entry;
+		at.Whole = entry.Corners;
+		at.VertexCount = count;
+		const std::span<const assets::MeshVertex> places = table.HostVerticesOf(at);
+		REQUIRE(places.size() == count);
+		size_t moved = 0;
+		for (size_t corner = 0; corner < corners.size(); ++corner)
+			moved += !std::ranges::equal(
+				places[corners[corner]].Position, mesh.Vertices[mesh.Indices[corner]].Position
+			);
+		CHECK(moved == 0);
+	}
+	CHECK(shared >= 3);
+}
+
+// Solid things are drawn without the shader that cuts holes, among others that need it.
+TEST_CASE(
+	"solid casters and those with holes keep their own shadows side by side", "[render][gpu][lamp][.]"
+) {
+	Stage stage(128, 128);
+	stage.Add({0, 0, -AWAY}, glm::quat(1, 0, 0, 0), {40, 40}, {1, 1, 1}).CastShadow = false;
+	SceneLight &lamp = stage.Lights.emplace_back();
+	lamp.Position = {LAMP.x, LAMP.y, LAMP.z};
+	lamp.Range = 12.0f;
+	lamp.Shadows = true;
+	lamp.Colour = {6.0f, 6.0f, 6.0f};
+	stage.Use(Raster());
+	// The right half of it is a hole.
+	assets::TextureData half;
+	half.Width = 32;
+	half.Height = 1;
+	half.Format = assets::TextureFormat::RGBA8;
+	for (int texel = 0; texel < 32 * 4; ++texel)
+		half.Pixels.push_back(std::byte(texel % 4 == 3 && texel >= 16 * 4 ? 0 : 255));
+	REQUIRE(stage.Fixture.Render.AddTexture(core::Name("lamp.half"), half));
+
+	enum class Kind { Solid, Whole, Half };
+	enum class Shape { Panel, OwnMesh, Block };
+	// Four in a row between the lamp and the wall, whose shadows are a unit wide there, so far
+	// apart that none hides the shadow of another.
+	constexpr std::array AT{-4.6f, -1.9f, 1.9f, 4.6f};
+	const auto draw = [&](const std::array<Kind, 4> &kinds, Shape shape) {
+		stage.Rows.resize(1);
+		for (size_t panel = 0; panel < kinds.size(); ++panel) {
+			const glm::vec3 middle = glm::mix(LAMP, glm::vec3(AT[panel], 0, -AWAY), 0.5f);
+			scene::DrawInstance &row = stage.Add(middle, glm::quat(1, 0, 0, 0), {0.5f, 0.5f}, {0, 0, 0});
+			if (kinds[panel] != Kind::Solid) {
+				row.Alpha = scene::AlphaMode::Transparency;
+				row.AlphaCutoff = 0.5f;
+			}
+			if (kinds[panel] == Kind::Half) row.Texture = core::Name("lamp.half");
+			if (shape == Shape::OwnMesh) AddOwnMesh(stage, stage.Rows.size() - 1);
+			if (shape == Shape::Block) {
+				row.Mesh = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
+				row.HalfExtent.Z = 0.01f;
+			}
+		}
+		stage.Draw();
+		return stage.Capture("image-export");
+	};
+	const auto same = [](const HdrImage &one, const HdrImage &other) { return one.Pixels == other.Pixels; };
+	const auto wallAt = [](const HdrImage &image, float x) {
+		return image.At(uint32_t((0.5f + x / (2 * AWAY)) * float(image.Width)), image.Height / 2).r;
+	};
+	stage.Draw();
+	const HdrImage open = stage.Capture("image-export");
+	constexpr Kind S = Kind::Solid, W = Kind::Whole, H = Kind::Half;
+	for (const Shape shape : {Shape::Panel, Shape::OwnMesh, Shape::Block}) {
+		INFO("shape " << int(shape));
+		const HdrImage solid = draw({S, S, S, S}, shape);
+		// A cutout without a hole in it is drawn by the other pipeline into the same places.
+		CHECK(same(solid, draw({W, W, W, W}, shape)));
+		CHECK(same(solid, draw({S, W, S, W}, shape)));
+		for (const float x : AT)
+			CHECK(wallAt(solid, x) < 0.1f * wallAt(open, x));
+		// The far side of a block has its picture the other way round and shuts the hole.
+		if (shape == Shape::Block) continue;
+		const HdrImage mixed = draw({S, H, S, H}, shape);
+		for (const size_t half : {1, 3}) {
+			CHECK(wallAt(mixed, AT[half - 1] + 0.25f) == wallAt(solid, AT[half - 1] + 0.25f));
+			CHECK(wallAt(mixed, AT[half] - 0.25f) == wallAt(solid, AT[half] - 0.25f));
+			CHECK(wallAt(mixed, AT[half] + 0.25f) > 0.8f * wallAt(open, AT[half] + 0.25f));
+		}
+	}
 }
 
 TEST_CASE("the map of what the rain reaches draws what stands in it alone", "[render][gpu][rain][.]") {

@@ -4111,6 +4111,10 @@ namespace engine::render {
 		// more draw over data that is already on the device.
 		TargetPipeline ShadowPipeline;
 		TargetPipeline PackedMeshShadowPipeline;
+		// The same for what has no holes. A shader that may discard keeps the device from
+		// writing depth before it has run, so solid things are drawn without one.
+		TargetPipeline SolidShadowPipeline;
+		TargetPipeline PackedMeshSolidShadowPipeline;
 		// One shadow map in each depth format the installed documents ask for, so two
 		// views of different documents do not make it again every frame.
 		struct ShadowMaps {
