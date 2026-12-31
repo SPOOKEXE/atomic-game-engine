@@ -15,10 +15,11 @@ worked out at a time (goal 6) `[M]`; the ground within 200 m is there after 1.9 
 A single height on a map's mountain costs about 0.7 µs and one of eight together 0.2 to 0.3 (goal 1) `[M]`.
 
 Missed `[M]`: the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
-costs 0.61 ms a tick on average with 64 players who walk and 2.2 ms at p95, and one tick stalls for 1 s if all of them jump at once. A ball of
-4 m dug on a mountain costs 1.6 to 2.5 ms at p95 (goal 2; not yet measured on a quiet machine), one of 100 m at most 73 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
-Biomes differ by up to 0.24 over 100 m beside lakes (goal 0.05, which 99.9 % of 10,000 places hold), and a look up of biomes with height and
-climate takes 3.3 to 3.8 µs, of which the table of biomes takes 0.05 (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
+costs 0.63 to 0.77 ms a tick on average with 64 players who walk and 1.1 to 1.5 at p95 (goal 1). If all of them jump at once the longest tick takes 2.7 ms, 4.3
+once, the last has the edits near it after 1 s, and their colliders can still take one tick 265 ms. A ball of 4 m dug on a mountain takes 0.5 ms of the tick at p95 and its
+colliders 1.3 (goal 2); one of 100 m by a script lands in 1.2 ms ten ticks later, its colliders over some 40 ticks more, and with three workers it holds the tick up for as much as 38 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
+Biomes differ by up to 0.23 over 100 m beside lakes (goal 0.05, which 99 % of the places there hold and 99.9 % of all land), and a look up of biomes takes 1.0 to
+1.2 µs, 4.1 with the height (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
 machine and not on six threads, which keep up at 15. Mirrors, doorways and wormholes show no woods from afar, and clouds drop no
 rain.
 
