@@ -1012,14 +1012,13 @@ namespace engine::gui {
 			return Fold(running, value.ItemLine);
 		}
 
-		// Layout measures text but never reads its paint colours. Keeping those
-		// fields out lets a text tint edit replace commands without reshaping.
+		// Layout measures text but never reads its paint colours, nor where in its
+		// rectangle it stands. Keeping those fields out lets a text tint edit replace
+		// commands without reshaping.
 		uint64_t FoldLayout(uint64_t running, const Label &value) {
 			running = Fold(running, value.Text);
 			running = Fold(running, value.Size);
 			running = Fold(running, value.Font);
-			running = Fold(running, value.XAlignment);
-			running = Fold(running, value.YAlignment);
 			running = Fold(running, value.Wrapped);
 			running = Fold(running, value.Scaled);
 			running = Fold(running, value.Truncate);
@@ -1028,23 +1027,40 @@ namespace engine::gui {
 			return Fold(running, value.Rich);
 		}
 
+		// What stands in front, and what a pointer or a pad does with an element, place nothing.
+		uint64_t FoldLayout(uint64_t running, const Element &value) {
+			running = Fold(running, value.Position);
+			running = Fold(running, value.Size);
+			running = Fold(running, value.AnchorPoint);
+			running = Fold(running, value.Rotation);
+			running = Fold(running, value.LayoutOrder);
+			running = Fold(running, value.Visible);
+			running = Fold(running, value.ClipsDescendants);
+			running = Fold(running, value.Constraint);
+			return Fold(running, value.Automatic);
+		}
+
+		// The corners and the outline are drawn over a rectangle and move none.
+		uint64_t FoldLayout(uint64_t running, const ElementModifiers &value) {
+			running = Fold(running, value.Inset);
+			running = Fold(running, value.List);
+			running = Fold(running, value.Grid);
+			running = Fold(running, value.Aspect);
+			running = Fold(running, value.Size);
+			running = Fold(running, value.Text);
+			running = Fold(running, value.Zoom);
+			running = Fold(running, value.Padded);
+			running = Fold(running, value.Arrange);
+			running = Fold(running, value.Shape);
+			return Fold(running, value.Limits);
+		}
+
 		// A row's identity and its place in the tree.
 		uint64_t FoldPlace(Entity entity, const Hierarchy &node) {
 			uint64_t row = Fold(uint64_t{0}, entity);
 			row = Fold(row, node.Parent);
 			row = Fold(row, node.FirstChild);
 			return Fold(row, node.NextSibling);
-		}
-
-		uint64_t SumLayoutLabels(Store &store) {
-			uint64_t rows = 0;
-			store.Each<const Label, const Hierarchy>(
-				[&](Entity entity, const Label &label, const Hierarchy &node) {
-					if (SourceRow(store, entity)) return;
-					rows += RowTerm(FoldLayout(FoldPlace(entity, node), label));
-				}
-			);
-			return rows;
 		}
 
 		uint64_t FoldLayout(uint64_t running, const PresentationState &value) {
@@ -1059,12 +1075,13 @@ namespace engine::gui {
 			return running;
 		}
 
-		uint64_t SumLayoutPresentation(Store &store) {
+		// The rows of a component that holds fields only paint reads.
+		template <class T> uint64_t SumLayoutRows(Store &store) {
 			uint64_t rows = 0;
-			store.Each<const PresentationState, const Hierarchy>(
-				[&](Entity entity, const PresentationState &state, const Hierarchy &node) {
+			store.Each<const T, const Hierarchy>(
+				[&](Entity entity, const T &component, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					rows += RowTerm(FoldLayout(FoldPlace(entity, node), state));
+					rows += RowTerm(FoldLayout(FoldPlace(entity, node), component));
 				}
 			);
 			return rows;
@@ -3611,14 +3628,27 @@ namespace engine::gui {
 			return core::Name(now.size() < last.size() ? "gui rebuilt by removal" : "gui rebuilt by motion");
 		}
 
+		// Only a container that sorts by name reads the names of what it holds.
 		uint64_t SumLayoutNames(Store &store) {
 			uint64_t names = 0;
-			store.Each<const Element, const InstanceName>(
-				[&](Entity entity, const Element &, const InstanceName &label) {
-					if (SourceRow(store, entity)) return;
-					names += RowTerm(Fold(Fold(uint64_t{0}, entity), label.Value));
-				}
-			);
+			const auto add = [&](Entity container) {
+				if (container == ecs::NULL_ENTITY || SourceRow(store, container)) return;
+				store.EachChild(container, [&](Entity child) {
+					if (store.Has<Element>(child))
+						names += RowTerm(Fold(Fold(uint64_t{0}, child), store.InstanceNameOf(child)));
+				});
+			};
+			const auto child = [&](Entity layout, const auto &order) {
+				if (order.Order == SortOrder::Name) add(store.ParentOf(layout));
+			};
+			store.Each<const ListLayout>(child);
+			store.Each<const GridLayout>(child);
+			store.Each<const TableLayout>(child);
+			store.Each<const PageLayout>(child);
+			store.Each<const ElementModifiers>([&](Entity element, const ElementModifiers &own) {
+				const SortOrder order = own.Arrange == ArrangeMode::Grid ? own.Grid.Order : own.List.Order;
+				if (own.Arrange != ArrangeMode::None && order == SortOrder::Name) add(element);
+			});
 			return names;
 		}
 
@@ -3629,11 +3659,23 @@ namespace engine::gui {
 		};
 		template <class T>
 		constexpr LayoutStep LAYOUT_ROWS{SumRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+		template <class T>
+		constexpr LayoutStep LAYOUT_PARTS{SumLayoutRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
 
 		constexpr LayoutStep LAYOUT_STEPS[] = {
-			{SumLayoutNames, WrittenOf<Element, InstanceName, Hierarchy, PlayerGuiSource>},
-			LAYOUT_ROWS<Element>,
-			{SumLayoutLabels, WrittenOf<Label, Hierarchy, PlayerGuiSource>},
+			{SumLayoutNames,
+			 WrittenOf<
+				 Element,
+				 InstanceName,
+				 ListLayout,
+				 GridLayout,
+				 TableLayout,
+				 PageLayout,
+				 ElementModifiers,
+				 Hierarchy,
+				 PlayerGuiSource>},
+			LAYOUT_PARTS<Element>,
+			LAYOUT_PARTS<Label>,
 			LAYOUT_ROWS<LabelPresentation>,
 			LAYOUT_ROWS<LabelShaping>,
 			LAYOUT_ROWS<LabelLocalizationArguments>,
@@ -3653,12 +3695,12 @@ namespace engine::gui {
 			LAYOUT_ROWS<PageLayout>,
 			LAYOUT_ROWS<PageMotion>,
 			LAYOUT_ROWS<ScrollMotion>,
-			{SumLayoutPresentation, WrittenOf<PresentationState, Hierarchy, PlayerGuiSource>},
+			LAYOUT_PARTS<PresentationState>,
 			LAYOUT_ROWS<AspectRatio>,
 			LAYOUT_ROWS<SizeLimits>,
 			LAYOUT_ROWS<TextSizeLimits>,
 			LAYOUT_ROWS<Scale>,
-			LAYOUT_ROWS<ElementModifiers>,
+			LAYOUT_PARTS<ElementModifiers>,
 			LAYOUT_ROWS<FlexItem>,
 		};
 

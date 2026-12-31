@@ -18,6 +18,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -879,6 +881,91 @@ TEST_CASE(
 	CHECK(std::any_of(events.begin(), events.end(), [&](const GuiEvent &event) {
 		return event.Kind == EventKind::InputBegan && event.Instance == copyButton;
 	}));
+}
+
+// Layout is run anew after each write that it was not run for, and has to find every rectangle where it
+// was. A field that layout starts to read and `FoldLayout` leaves out fails here.
+TEST_CASE(
+	"a property that layout does not run for moves no rectangle", "[gui][compile][layout][properties]"
+) {
+	static constexpr std::string_view SUBJECTS[] = {
+		"Frame",
+		"CanvasGroup",
+		"ScrollingFrame",
+		"TextButton",
+		"ImageButton",
+		"TextLabel",
+		"ImageLabel",
+		"TextBox",
+		"ViewportFrame",
+		"UIListLayout",
+		"UIGridLayout",
+		"UITableLayout",
+		"UIAspectRatioConstraint",
+		"UISizeConstraint",
+		"UITextSizeConstraint",
+		"UIPadding",
+		"UICorner",
+		"UIStroke",
+		"UIScale",
+		"UIFlexItem",
+	};
+	std::set<std::string> silent;
+	const bool named = GENERATE(false, true);
+	for (const std::string_view klass : SUBJECTS) {
+		World world("gui_compile.layout-fields");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity host = world.Make("Frame", screen);
+		if (named) {
+			ListLayout list;
+			list.Order = SortOrder::Name;
+			world.Data.Set(world.Make("UIListLayout", host), list);
+		}
+		const Entity first = world.Make("TextLabel", host);
+		world.Data.SetInstanceName(first, "b");
+		const Entity subject = world.Make(klass, host);
+		world.Data.SetInstanceName(subject, "c");
+		if (world.Data.Has<Element>(subject)) world.Make("Frame", subject);
+
+		REQUIRE(world.Rebuild());
+		for (const PropertyDescriptor &property : Classes::Describe(GuiClass(klass)).Properties) {
+			if (property.Name == Name("Parent")) continue;
+			const size_t layouts = world.List.Work().Layouts;
+			if (!Perturb(world.Data, subject, property)) continue;
+			world.Rebuild();
+			if (world.List.Work().Layouts != layouts) continue;
+			if (!named && world.Data.Has<Element>(subject)) silent.emplace(property.Name.Text());
+
+			std::vector<std::pair<Entity, Resolved>> kept;
+			world.Data.Each<const Resolved>([&](Entity entity, const Resolved &row) {
+				kept.emplace_back(entity, row);
+			});
+			world.List.Invalidate();
+			world.Rebuild();
+			REQUIRE(world.List.Work().Layouts > layouts);
+			INFO(klass << "." << property.Name.Text() << (named ? ", sorted by name" : ""));
+			for (const auto &[entity, row] : kept) {
+				const Resolved &now = *world.Data.Get<Resolved>(entity);
+				CHECK(std::memcmp(&now, &row, sizeof(row)) == 0);
+			}
+		}
+	}
+	if (named) return;
+	for (const char *look :
+		 {"Name",
+		  "Active",
+		  "Selectable",
+		  "Interactable",
+		  "ZIndex",
+		  "OutlineColor3",
+		  "OutlineThickness",
+		  "CornerSize",
+		  "TextXAlignment",
+		  "TextColor3",
+		  "BackgroundColor3"}) {
+		INFO(look);
+		CHECK(silent.contains(look));
+	}
 }
 
 TEST_CASE("every input that changes the picture moves the signature", "[gui][compile]") {

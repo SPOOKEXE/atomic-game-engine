@@ -50,6 +50,8 @@ replicates it.
 - The stamps of the whole world, of the collectors and of the layout keep the sum of
   each pass while the components in its `Written` have no new write. A pass that reads one more component names it
   there also, or its edits are not seen.
+- `FoldLayout` leaves out the properties that move no rectangle, such as a name or an outline colour. A layout
+  that starts to read one of them folds it there. `tests/Compile.cpp` compares both for every property.
 - A production caller sets `CompileRequest::ScreenGuis`. The default admits
   templates and live copies together. `PlayerGui` also needs `Viewer`, and a null
   viewer admits nothing.
