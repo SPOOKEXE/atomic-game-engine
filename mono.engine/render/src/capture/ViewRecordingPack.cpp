@@ -143,6 +143,7 @@ namespace engine::render {
 			State->SlotLod.resize(uploadCount, NO_LOD_DRAW);
 			State->SlotLodPlain = true;
 			State->SceneSlotOfSource.resize(sceneCount);
+			std::swap(State->LodFrame, State->LodKept);
 			State->LodFrame.Clear();
 			State->Lod.Ready = false;
 		}
@@ -657,13 +658,17 @@ namespace engine::render {
 				return State->SceneInstances
 					[slot < sceneCount ? State->SceneOrder[slot] : State->DrawOrder[slot - cameraBase]];
 			};
+			State->LodAsks.clear();
+			ContentHash asked;
+			asked.Add(State->Meshes.Edition());
 			for (uint32_t slot = 0; slot < uploadCount; ++slot) {
 				const scene::DrawInstance &instance = instanceAt(slot);
 				if (instance.LodStrategyMode == scene::LodStrategy::None || instance.LodLevels < 2) {
 					continue;
 				}
 
-				std::array<const MeshEntry *, scene::LOD_LEVELS> levels{};
+				LodAsk ask{.Slot = slot};
+				std::array<const MeshEntry *, scene::LOD_LEVELS> &levels = ask.Levels;
 				levels[0] = State->SlotMesh[slot];
 				uint32_t levelCount = 1;
 				const uint32_t wanted = std::clamp<uint32_t>(instance.LodLevels, 1u, scene::LOD_LEVELS);
@@ -676,8 +681,6 @@ namespace engine::render {
 				);
 				const bool billboardResident =
 					billboard.IsValid() && State->Textures.FindWorn(billboard, billboardOwner) != nullptr;
-				const MeshEntry *billboardMesh = nullptr;
-				scene::DrawInstance billboardInstance;
 				const uint32_t meshLimit = billboardResident ? wanted - 1 : wanted;
 				for (uint32_t level = 1; level < meshLimit; ++level) {
 					const core::Name name = instance.LodMeshes[level - 1];
@@ -691,39 +694,57 @@ namespace engine::render {
 					levelCount++;
 				}
 				if (billboardResident && levelCount < wanted) {
-					billboardMesh = &State->Meshes.Resolve(
+					ask.Billboard = &State->Meshes.Resolve(
 						core::Name(assets::BuiltinName(assets::BuiltinMesh::Billboard))
 					);
-					billboardInstance = instance;
-					billboardInstance.Frame = core::CFrame::FromMatrix(
-						instance.Frame.Position, behaviourFrame.RightVector(), -behaviourFrame.LookVector()
-					);
-					billboardInstance.HalfExtent.Z = instance.HalfExtent.Y;
-					billboardInstance.Texture = billboard;
-					billboardInstance.Alpha = scene::AlphaMode::Transparency;
 					// The final page is a real textured plane. The preceding mesh remains
 					// selected when the authored texture has not become resident.
 					levels[levelCount] = levels[levelCount - 1];
 					levelCount++;
 				}
-				const uint32_t draw = static_cast<uint32_t>(State->LodFrame.Draws.size());
-				if (AppendAuthoredLod(
-						State->LodFrame,
-						slot,
-						instance,
-						std::span<const MeshEntry *const>(levels.data(), levelCount),
-						billboardResident ? billboard : core::Name{},
-						billboardMesh,
-						billboardResident ? &billboardInstance : nullptr
-					)) {
-					State->SlotLod[slot] = draw;
-					State->SlotLodPlain = false;
-					// The rows before the camera's cast shadows into the picture from
-					// outside it too.
-					State->LodFrame.Selections.back().MinimumDistances.w = slot < sceneCount ? 1.0f : 0.0f;
-				}
+				if (levelCount < 2) continue;
+				ask.LevelCount = levelCount;
+				State->LodAsks.push_back(ask);
+				// Rows of the scene are drawn wherever they stand, and those of the camera are not.
+				asked.Add(slot).Add(slot < sceneCount ? 1u : 0u).AddRow(instance).Add(levelCount);
+				for (const MeshEntry *const level : levels)
+					asked.Add(level);
+				if (ask.Billboard != nullptr) asked.AddRow(behaviourFrame).Add(ask.Billboard);
 			}
-			ENGINE_DELTA_ROWS("render.instances.lod.list", uploadCount, State->LodFrame.Draws.size());
+			const uint64_t key = asked.Value();
+			const bool stands = State->LodKept.Key == key;
+			if (stands) std::swap(State->LodFrame, State->LodKept);
+			for (uint32_t draw = 0; draw < State->LodAsks.size(); ++draw) {
+				const LodAsk &ask = State->LodAsks[draw];
+				State->SlotLod[ask.Slot] = draw;
+				State->SlotLodPlain = false;
+				if (stands) continue;
+				const scene::DrawInstance &instance = instanceAt(ask.Slot);
+				scene::DrawInstance billboardInstance;
+				if (ask.Billboard != nullptr) {
+					billboardInstance = instance;
+					billboardInstance.Frame = core::CFrame::FromMatrix(
+						instance.Frame.Position, behaviourFrame.RightVector(), -behaviourFrame.LookVector()
+					);
+					billboardInstance.HalfExtent.Z = instance.HalfExtent.Y;
+					billboardInstance.Texture = instance.LodBillboard;
+					billboardInstance.Alpha = scene::AlphaMode::Transparency;
+				}
+				(void)AppendAuthoredLod(
+					State->LodFrame,
+					ask.Slot,
+					instance,
+					std::span<const MeshEntry *const>(ask.Levels.data(), ask.LevelCount),
+					ask.Billboard != nullptr ? instance.LodBillboard : core::Name{},
+					ask.Billboard,
+					ask.Billboard != nullptr ? &billboardInstance : nullptr
+				);
+				// The rows before the camera's cast shadows into the picture from
+				// outside it too.
+				State->LodFrame.Selections.back().MinimumDistances.w = ask.Slot < sceneCount ? 1.0f : 0.0f;
+			}
+			State->LodFrame.Key = key;
+			ENGINE_DELTA_ROWS("render.instances.lod.list", uploadCount, stands ? 0 : State->LodAsks.size());
 		}
 
 		// --- the occlusion plan --------------------------------

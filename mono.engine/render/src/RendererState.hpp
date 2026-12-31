@@ -2454,7 +2454,9 @@ namespace engine::render {
 			bool CullOffscreen = true;
 		};
 		LodState Lod;
-		LodPlan LodFrame;
+		// This view's, and the last one that was built, which it takes when nothing in it has changed.
+		LodPlan LodFrame, LodKept;
+		std::vector<LodAsk> LodAsks;
 
 		// The levels a slot is drawn from once this view has chosen among them, or
 		// null for one drawn from its resident row.

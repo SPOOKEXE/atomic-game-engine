@@ -214,5 +214,6 @@ namespace engine::render {
 		}
 		Lod = {};
 		LodFrame.Clear();
+		LodKept.Clear();
 	}
 }

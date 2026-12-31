@@ -710,30 +710,53 @@ TEST_CASE("parts that chose the same level share a draw", "[render][gpu][lod][.]
 		);
 	};
 
-	for (int index = 0; index < SIDE * SIDE; ++index)
-		rows[index].Mesh = names[index % 2];
+	const auto withLevels = [&](bool levelled) {
+		for (int index = 0; index < SIDE * SIDE; ++index) {
+			rows[index].Mesh = names[levelled ? 0 : index % 2];
+			rows[index].LodMeshes[0] = levelled ? names[1] : core::Name{};
+			rows[index].LodLevels = levelled ? 2 : 1;
+			rows[index].LodStrategyMode = levelled ? scene::LodStrategy::Authored : scene::LodStrategy::None;
+		}
+	};
+	const auto unlike = [&](const CapturedImage &one, const CapturedImage &other, size_t &lit) {
+		size_t wrong = 0;
+		lit = 0;
+		for (int y = 0; y < WIDTH; ++y)
+			for (int x = 0; x < WIDTH; ++x)
+				for (int channel = 0; channel < 3; ++channel) {
+					const auto of = [&](const CapturedImage &image) {
+						return std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4 + channel]);
+					};
+					lit += of(one) > 200;
+					wrong += of(one) != of(other);
+				}
+		return wrong;
+	};
+
+	withLevels(false);
 	const CapturedImage alone = shown();
 	const uint32_t plain = draws;
-	for (scene::DrawInstance &row : rows) {
-		row.Mesh = names[0];
-		row.LodMeshes[0] = names[1];
-		row.LodLevels = 2;
-		row.LodStrategyMode = scene::LodStrategy::Authored;
-	}
+	withLevels(true);
 	const CapturedImage levels = shown();
-
-	size_t lit = 0, wrong = 0;
-	for (int y = 0; y < WIDTH; ++y)
-		for (int x = 0; x < WIDTH; ++x)
-			for (int channel = 0; channel < 3; ++channel) {
-				const auto of = [&](const CapturedImage &image) {
-					return std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4 + channel]);
-				};
-				lit += of(alone) > 200;
-				wrong += of(alone) != of(levels);
-			}
+	size_t lit = 0;
+	size_t wrong = unlike(alone, levels, lit);
 	INFO(plain << " draws without levels and " << draws << " with, " << lit << " lit, " << wrong << " wrong");
 	CHECK(lit > 1000);
 	CHECK(wrong == 0);
 	CHECK(draws < plain + 16);
+
+	// Kept while all stands still, and made anew when one part or what one mesh holds is another.
+	CHECK(unlike(levels, shown(), lit) == 0);
+	rows[37].Frame.Position.X += 0.1f;
+	const CapturedImage moved = shown();
+	CHECK(unlike(levels, moved, lit) > 0);
+	withLevels(false);
+	CHECK(unlike(shown(), moved, lit) == 0);
+	withLevels(true);
+	(void)shown();
+	REQUIRE(fixture.Render.AddMesh(names[1], Quad()));
+	const CapturedImage other = shown();
+	CHECK(unlike(moved, other, lit) > 0);
+	withLevels(false);
+	CHECK(unlike(shown(), other, lit) == 0);
 }

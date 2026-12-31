@@ -187,8 +187,12 @@ namespace engine::render {
 		// What each of the commands draws.
 		std::vector<LodDrawRange> Ranges;
 		std::vector<LodDraw> Draws;
+		// Of the ladders it was built from, zero for none. A plan with the key of another one says the
+		// same, and a ladder has a page for each of some thousand clusters.
+		uint64_t Key = 0;
 
 		void Clear() {
+			Key = 0;
 			Selections.clear();
 			Clusters.clear();
 			Instances.clear();
@@ -229,6 +233,15 @@ namespace engine::render {
 			static_cast<uint32_t>(plan.Commands.size() * sizeof(SDL_GPUIndexedIndirectDrawCommand));
 		return layout;
 	}
+
+	// A row and the meshes it is drawn from, before they are in a plan.
+	struct LodAsk {
+		uint32_t Slot = 0;
+		uint32_t LevelCount = 0;
+		std::array<const MeshEntry *, scene::LOD_LEVELS> Levels{};
+		// What the last level is drawn from in place of its mesh, or null.
+		const MeshEntry *Billboard = nullptr;
+	};
 
 	// Adds one resolved automatic/custom ladder. The caller resolves only resident meshes and
 	// stops at the first missing level, so the GPU never chooses fallback cube
