@@ -64,7 +64,7 @@ const float SHORE_EDGE_SHARE = 0.14;
 // `FACED_LATER_X` and `FACED_LATER_Z` in Waves.hpp.
 const vec2 SHORE_FACED_LATER = vec2(0.12, 0.09);
 // As `GATHERED_LEAST`.
-const float SHORE_GATHERED_LEAST = 0.02;
+const float SHORE_GATHERED_LEAST = 0.06;
 
 // A number in x and how it changes for a metre along X, a metre along Z and a second in
 // yzw. Sums and products with a plain number are those of the vector.

@@ -320,7 +320,7 @@ namespace engine::water {
 		// come as sets, and with the average sea a cliff would hardly be struck.
 		constexpr float GATHERED_HIGH = 1.35f;
 		// A wave that would be a smaller share than this of its height at sea is left out there.
-		constexpr float GATHERED_LEAST = 0.02f;
+		constexpr float GATHERED_LEAST = 0.06f;
 
 		// The share of a wave that is left where the water is shallow. Short waves are gone
 		// before the shore.
