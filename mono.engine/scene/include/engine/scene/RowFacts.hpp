@@ -44,8 +44,9 @@ namespace engine::scene {
 		// @param rows    The draw list.
 		// @param promise A number that promises the same rows while it and the span stay the
 		//                same, or zero for none.
-		// @param from    The promise this span had before `written` of its rows were written,
-		//                or zero when nobody knows.
+		// @param from    The promise these rows had before `written` of them were written, or
+		//                zero when nobody knows. It names the rows wherever they lay then, so
+		//                no two lists may share it.
 		// @param written The rows that may be others since then, in any order.
 		// @return These facts from the second time a promise is given on, or from the first
 		//         that goes on from the last one, and null before that: a list that is another

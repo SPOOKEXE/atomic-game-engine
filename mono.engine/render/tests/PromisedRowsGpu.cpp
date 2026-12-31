@@ -72,6 +72,8 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		uint64_t last = 0;
 		uint64_t wallRevision = ++last, otherRevision = ++last;
 		render::WrittenRows written;
+		std::array<std::vector<scene::DrawInstance>, 2> buffers;
+		std::array<uint64_t, 2> held{};
 		// Says that only these rows of the wall were written since its last revision.
 		const auto tell = [&](std::initializer_list<uint32_t> rows) {
 			written = {};
@@ -89,7 +91,10 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 			view.Target = &target;
 			view.World = 979;
 			view.WorldName = core::Name("promised-rows");
-			view.Instances = rows;
+			// Each revision lies in the other of two buffers, as a client's do.
+			std::vector<scene::DrawInstance> &buffer = buffers[revision % 2];
+			if (std::exchange(held[revision % 2], revision) != revision) buffer = rows;
+			view.Instances = buffer;
 			view.InstanceRevision = promised ? revision : 0;
 			view.Written = &written;
 			view.EyeHiddenRows = hidden;

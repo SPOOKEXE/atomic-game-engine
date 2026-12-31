@@ -719,9 +719,10 @@ namespace engine::scene {
 	const RowFacts *RowFacts::Read(
 		std::span<const DrawInstance> rows, uint64_t promise, uint64_t from, std::span<const uint32_t> written
 	) {
-		const bool sameList = promise != 0 && rows.data() == Of && rows.size() == Rows;
-		const bool same = sameList && promise == Promise;
-		const bool goesOn = sameList && !same && from != 0 && from == Promise;
+		const bool asLong = promise != 0 && rows.size() == Rows;
+		const bool same = asLong && promise == Promise && rows.data() == Of;
+		// Whoever says what was written since then may have written it into another buffer.
+		const bool goesOn = asLong && !same && from != 0 && from == Promise;
 		Of = rows.data();
 		Rows = rows.size();
 		Promise = promise;

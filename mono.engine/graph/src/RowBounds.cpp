@@ -222,10 +222,10 @@ namespace engine::graph {
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
 		MadeCount = 0;
 		CallCount++;
-		const bool sameList =
-			revision != 0 && instances.data() == PromisedRows && instances.size() == Placements.size();
-		const bool promised = sameList && revision == PromisedRevision;
-		const bool told = sameList && !promised && written.From != 0 && written.From == PromisedRevision;
+		const bool asLong = revision != 0 && instances.size() == Placements.size();
+		const bool promised = asLong && revision == PromisedRevision && instances.data() == PromisedRows;
+		// Whoever says what was written since then may have written it into another buffer.
+		const bool told = asLong && !promised && written.From != 0 && written.From == PromisedRevision;
 		PromisedRows = instances.data();
 		PromisedRevision = revision;
 		if (instances.empty()) {

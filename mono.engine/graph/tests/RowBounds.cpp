@@ -214,6 +214,7 @@ TEST_CASE("only the written rows of a told list are read again", "[graph][row-bo
 		uint64_t revision = 1;
 		CHECK(Agree(kept, rows, world.View(), revision) == rows.size());
 		Frustum view = world.View();
+		std::vector<DrawInstance> buffers[2];
 		std::vector<uint32_t> written;
 		for (int step = 0; step < 40; ++step) {
 			if (step % 2 == 0) view = world.View();
@@ -226,8 +227,11 @@ TEST_CASE("only the written rows of a told list are read again", "[graph][row-bo
 			written.push_back(uint32_t(count) + 100);
 			written.push_back(3);
 			const uint64_t from = revision++;
-			CHECK(Agree(kept, rows, view, revision, {from, written}) <= written.size());
-			CHECK(Agree(kept, rows, view, revision) == 0);
+			// Each is written into the other of two buffers, as a client's are.
+			std::vector<DrawInstance> &next = buffers[step % 2];
+			next = rows;
+			CHECK(Agree(kept, next, view, revision, {from, written}) <= written.size());
+			CHECK(Agree(kept, next, view, revision) == 0);
 		}
 
 		// Told wrongly, a row in another block is not looked at.

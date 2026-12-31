@@ -31,7 +31,8 @@ namespace engine::graph {
 	//
 	// @since v0.28
 	struct RowsWritten {
-		// The revision the same span had before, or zero when nobody knows what was written.
+		// The revision the rows had before, or zero when nobody knows what was written. It
+		// names them wherever they lay then, so no two lists may share it.
 		uint64_t From = 0;
 		// The rows that may be others since then, in any order.
 		std::span<const uint32_t> Rows;

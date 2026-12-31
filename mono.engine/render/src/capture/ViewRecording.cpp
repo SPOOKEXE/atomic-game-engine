@@ -771,8 +771,7 @@ namespace engine::render {
 			if (!kept) {
 				// Where all rows stayed, only a written one can be a row that does not.
 				const bool told = Prepared.Written.Tells(key) && Prepared.Written.From == filter.Key &&
-								  filter.Rows == all.data() && filter.Count == all.size() &&
-								  filter.Complete && !filter.Hiders;
+								  filter.Count == all.size() && filter.Complete && !filter.Hiders;
 				filter.Rows = all.data();
 				filter.Count = all.size();
 				filter.Key = key;
@@ -1943,8 +1942,7 @@ namespace engine::render {
 			// A flag of a row that lost it since stays until all rows are read, which costs a
 			// walk that finds nothing. Not that one for which the rows are copied.
 			const bool told = !known && Prepared.Written.Tells(Prepared.InstanceRevision) &&
-							  inspected.Revision == Prepared.Written.From &&
-							  inspected.Rows == source.data() && inspected.Count == rows &&
+							  inspected.Revision == Prepared.Written.From && inspected.Count == rows &&
 							  inspected.Joints == joints && (inspected.Flags & SCENE_ROWS_NEED_CLEARING) == 0;
 			const std::span<const uint32_t> listed =
 				told ? Prepared.Written.Listed() : std::span<const uint32_t>{};

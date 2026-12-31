@@ -519,6 +519,7 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 	uint64_t promise = 5;
 	CHECK(kept.Read(rows, promise) == nullptr);
 	std::vector<uint32_t> written;
+	std::vector<DrawInstance> buffers[2];
 	for (int step = 0; step < 40; step++) {
 		written.clear();
 		for (uint32_t count = below(4); count-- > 0;) {
@@ -530,8 +531,11 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 			if (below(5) == 0) written.push_back(COUNT + 3);
 		}
 		const uint64_t from = promise++;
-		// Even the first of these is answered, as it goes on from what was given.
-		agree(kept.Read(rows, promise, from, written));
+		// Even the first of these is answered, as it goes on from what was given. Each is
+		// written into the other of two buffers, as a client's are.
+		std::vector<DrawInstance> &next = buffers[step % 2];
+		next = rows;
+		agree(kept.Read(next, promise, from, written));
 	}
 	// The last row with a fact loses it.
 	written.clear();
@@ -559,9 +563,7 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 	// What does not go on from the last promise is another list.
 	CHECK(kept.Read(rows, promise + 5, promise + 4, one) == nullptr);
 	CHECK(kept.Read(rows, promise + 6, 0, one) == nullptr);
-	std::vector<DrawInstance> other = rows;
-	CHECK(kept.Read(other, promise + 7, promise + 6, one) == nullptr);
-	CHECK(kept.Read(std::span(other).first(9), promise + 8, promise + 7, one) == nullptr);
+	CHECK(kept.Read(std::span(rows).first(9), promise + 7, promise + 6, one) == nullptr);
 }
 
 TEST_CASE("known looks group in long runs and short ones as the rows do", "[scene][drawinstance]") {
