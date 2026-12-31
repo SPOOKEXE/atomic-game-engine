@@ -162,7 +162,7 @@ namespace engine::core {
 		Cloth,	   // Cloth, soft bodies and strands.
 		Audio,	   // Mixing, emitters and playback.
 		Weather,   // Clouds, rain, wetness and the weather clock.
-		Terrain,   // Generated ground.
+		Terrain,   // Generated ground and the plants on it.
 		Images,	   // Image graphs and editable images.
 		Portals,   // Portals, mirrors, wormholes and surface cameras.
 		//@}

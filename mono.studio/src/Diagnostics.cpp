@@ -315,7 +315,7 @@ namespace studio {
 		case engine::core::ProfileCategory::Weather:
 			return "Cloud, rain, wetness or weather clock work.";
 		case engine::core::ProfileCategory::Terrain:
-			return "Generated ground work.";
+			return "Work of generated ground or of the plants on it.";
 		case engine::core::ProfileCategory::Images:
 			return "Image graph or editable image work.";
 		case engine::core::ProfileCategory::Portals:

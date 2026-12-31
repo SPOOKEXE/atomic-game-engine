@@ -423,7 +423,7 @@ namespace engine::vegetation {
 		std::span<const ecs::Entity> moving,
 		SharedSites *shared
 	) {
-		ENGINE_PROFILE("vegetation.sites-painted");
+		ENGINE_PROFILE_CAT("vegetation.sites-painted", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.sites.painted.find");
 		return EachStratum(
 			area,
@@ -468,7 +468,7 @@ namespace engine::vegetation {
 		SharedSites *shared,
 		bool coarse
 	) {
-		ENGINE_PROFILE("vegetation.sites-generated");
+		ENGINE_PROFILE_CAT("vegetation.sites-generated", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.sites.generated.find");
 		Ground height(generated, zero, coarse);
 		if (!height.Exists()) return {};

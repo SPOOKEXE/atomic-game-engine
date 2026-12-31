@@ -4,6 +4,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/SystemScope.hpp>
 #include <engine/parallel/Tasks.hpp>
 
 #include <algorithm>
@@ -302,6 +303,11 @@ namespace engine::parallel {
 			}
 			node.LastThread = thread;
 
+			// A producer scope has no category, so what the task makes is given to its system here.
+			const auto fileMemory = [&node] {
+				if (core::NamesSystem(node.Scope->Category))
+					core::FileHeapTag(node.Name, node.Scope->Category);
+			};
 			uint64_t elsewhere = 0;
 			if (core::FrameGraph::RecordsOnThisThread()) {
 				ENGINE_PROFILE_DYNAMIC("task", std::string_view(node.Name), node.Scope->Category);
@@ -309,10 +315,12 @@ namespace engine::parallel {
 			} else if (core::FrameGraph::IsEnabled()) {
 				const uint64_t started = core::Clock::Nanoseconds();
 				ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("task", std::string_view(node.Name));
+				fileMemory();
 				ResumeSlice(node);
 				elsewhere = core::Clock::Nanoseconds() - started;
 			} else {
 				ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("task", std::string_view(node.Name));
+				fileMemory();
 				ResumeSlice(node);
 			}
 

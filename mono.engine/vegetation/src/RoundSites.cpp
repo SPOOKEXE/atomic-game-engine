@@ -322,7 +322,7 @@ namespace engine::vegetation {
 		uint64_t seed,
 		bool ground
 	) {
-		ENGINE_PROFILE("vegetation.sites-round");
+		ENGINE_PROFILE_CAT("vegetation.sites-round", core::ProfileCategory::Terrain);
 		GatheredRoundSites sites;
 		const PlanetPlace middle = Cells.MiddleOf(key, shift);
 		if (std::exchange(Body, &Cells.BodyOf(key)) != &Cells.BodyOf(key)) Lines.clear();

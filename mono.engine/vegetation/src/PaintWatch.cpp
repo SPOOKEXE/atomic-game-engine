@@ -75,7 +75,7 @@ namespace engine::vegetation {
 	}
 
 	void PaintWatch::ReadPaint(ecs::Store &store, const core::Name &mask, std::vector<core::AABB> &out) {
-		ENGINE_PROFILE("vegetation.read-paint");
+		ENGINE_PROFILE_CAT("vegetation.read-paint", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.paint.read");
 		std::set<uint64_t> painted;
 		for (const ecs::Entity entity : scene::PaintedSurfaces(store, mask)) {

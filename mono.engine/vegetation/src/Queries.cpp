@@ -124,7 +124,7 @@ namespace engine::vegetation {
 
 	std::vector<PlantNear>
 	PlantsNear(ecs::Store &store, const Vector3 &centre, float radius, ecs::Entity layer, bool ground) {
-		ENGINE_PROFILE("vegetation.plants-near");
+		ENGINE_PROFILE_CAT("vegetation.plants-near", core::ProfileCategory::Terrain);
 		std::vector<PlantNear> out;
 		if (!Askable(centre, radius)) return out;
 		// The walk hands out const rows only.
@@ -140,7 +140,7 @@ namespace engine::vegetation {
 	std::vector<PlantNear> StandingPlantsNear(
 		const ecs::Store &store, const Vector3 &centre, float radius, ecs::Entity layer, bool ground
 	) {
-		ENGINE_PROFILE("vegetation.standing-near");
+		ENGINE_PROFILE_CAT("vegetation.standing-near", core::ProfileCategory::Terrain);
 		std::vector<PlantNear> out;
 		if (!Askable(centre, radius)) return out;
 		AppendStanding(store, centre, radius, layer, ground, out);

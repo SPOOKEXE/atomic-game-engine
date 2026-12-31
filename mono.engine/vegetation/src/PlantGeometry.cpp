@@ -184,7 +184,7 @@ namespace engine::vegetation {
 	}
 
 	std::array<FittedMesh, PLANT_LEVELS> MeshesOfPlant(const SpeciesRecipe &recipe, const Plant &plant) {
-		ENGINE_PROFILE("vegetation.mesh-plant");
+		ENGINE_PROFILE_CAT("vegetation.mesh-plant", core::ProfileCategory::Terrain);
 		const Styling style = StyleOf(recipe);
 		std::array<scene::EditableMeshGeometry, PLANT_LEVELS> geometry;
 		Box box;
@@ -229,7 +229,7 @@ namespace engine::vegetation {
 	}
 
 	FoliageMeshes FoliageMeshesOf(const SpeciesRecipe &recipe, const Plant &plant) {
-		ENGINE_PROFILE("vegetation.mesh-foliage");
+		ENGINE_PROFILE_CAT("vegetation.mesh-foliage", core::ProfileCategory::Terrain);
 		const bool ground = recipe.Layer == Stratum::Ground;
 		Styling style = StyleOf(recipe);
 		style.LeafGain = TINT_ROOM;
@@ -261,7 +261,7 @@ namespace engine::vegetation {
 	}
 
 	std::vector<PackedPlants> PackPlants(std::span<const PlantInstance> plants, const Vector3 &frame) {
-		ENGINE_PROFILE("vegetation.pack");
+		ENGINE_PROFILE_CAT("vegetation.pack", core::ProfileCategory::Terrain);
 		std::map<uint16_t, std::vector<scene::FoliageInstance>> groups;
 		for (const PlantInstance &plant : plants) {
 			core::CFrame stands = FrameOf(plant);

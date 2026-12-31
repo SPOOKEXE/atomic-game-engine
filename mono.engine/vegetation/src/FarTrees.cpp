@@ -79,7 +79,7 @@ namespace engine::vegetation {
 			) &&
 			SameViews(Through, RingThrough, TILE_STEP))
 			return;
-		ENGINE_PROFILE("vegetation.survey-far");
+		ENGINE_PROFILE_CAT("vegetation.survey-far", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.far.tiles.survey");
 		RingReach = reach;
 		RingSeen.assign(viewers.begin(), viewers.end());
@@ -170,7 +170,7 @@ namespace engine::vegetation {
 		size_t &plants
 	) {
 		if (!RingDue) return;
-		ENGINE_PROFILE("vegetation.work-far");
+		ENGINE_PROFILE_CAT("vegetation.work-far", core::ProfileCategory::Terrain);
 		RingWaiting = 0;
 		const size_t atOnce = Now->Cells != nullptr ? MAXIMUM_RING_ROUND : MAXIMUM_RING;
 		for (const auto &[across, key, held] : TileOrder) {
@@ -334,7 +334,7 @@ namespace engine::vegetation {
 	// Fills the fields of groves whose tiles changed, nearest first and a few a tick.
 	void LayerStream::FillGroves(ecs::Store &store, FieldPool &pool, size_t room) {
 		if (!GrovesStale && !(GrovesShort && pool.Fields < room)) return;
-		ENGINE_PROFILE("vegetation.fields-far");
+		ENGINE_PROFILE_CAT("vegetation.fields-far", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.far.fields.build");
 		std::map<ChunkKey, std::vector<TilePlace>> held;
 		std::vector<ChunkKey> order;

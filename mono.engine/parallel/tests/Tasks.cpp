@@ -1,4 +1,6 @@
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/HeapProfile.hpp>
+#include <engine/core/MemoryGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -447,4 +449,33 @@ TEST_CASE("a scope names what each task waits for and reports its time", "[tasks
 	CHECK(reports == 1);
 	CHECK(engine::core::Metrics::Get("tasks.resumed").has_value());
 	CHECK(engine::core::Metrics::GetGauge("tasks.waiting").has_value());
+}
+
+TEST_CASE("what a task makes belongs to the system of its scope", "[tasks]") {
+	if (!engine::core::HeapProfile::IsCompiledIn()) SKIP("needs the allocator hooks");
+	using engine::core::FrameGraph;
+	using engine::core::ProfileCategory;
+	constexpr size_t BYTES = size_t{1} << 20;
+	const bool recorded = FrameGraph::IsEnabled();
+	for (const bool recording : {false, true}) {
+		const Pool pool(2);
+		FrameGraph::SetEnabled(recording);
+		const std::string name = recording ? "recorded memory probe" : "memory probe";
+		std::vector<char> made;
+		{
+			TaskScope scope("memory tests", TaskLane::Background, ProfileCategory::Terrain);
+			auto task = scope.Start(name, [] { return std::vector<char>(BYTES, 1); });
+			scope.Join();
+			made = task.Take();
+		}
+		std::vector<engine::core::MemoryRow> rows;
+		engine::core::AddHeapMemory(rows);
+		const auto probe =
+			std::find_if(rows.begin(), rows.end(), [&](const auto &row) { return row.Name == name; });
+		REQUIRE(probe != rows.end());
+		CHECK(probe->System == ProfileCategory::Terrain);
+		CHECK(probe->Bytes >= BYTES);
+		CHECK(made.size() == BYTES);
+	}
+	FrameGraph::SetEnabled(recorded);
 }

@@ -347,7 +347,7 @@ namespace engine::vegetation {
 	}
 
 	void StreamVegetation(ecs::Store &store, VegetationRole role, const VegetationBudget &budget) {
-		ENGINE_PROFILE("vegetation");
+		ENGINE_PROFILE_CAT("vegetation", core::ProfileCategory::Terrain);
 		if (!store.HasResource<VegetationState>() && store.CountMatching<VegetationLayer>() == 0) return;
 		StreamerOf(store)->Step(store, role, budget);
 	}

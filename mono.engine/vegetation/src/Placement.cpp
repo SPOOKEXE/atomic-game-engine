@@ -1066,7 +1066,7 @@ namespace engine::vegetation {
 		bool ground,
 		const std::atomic<bool> *cancelled
 	) {
-		ENGINE_PROFILE("vegetation.place");
+		ENGINE_PROFILE_CAT("vegetation.place", core::ProfileCategory::Terrain);
 		species = species.first(std::min(species.size(), MAXIMUM_LAYER_SPECIES));
 		FlatSpace space(species, settings, sites, area);
 		PlaceOn(space, species, settings, out, ground, cancelled);
@@ -1140,7 +1140,7 @@ namespace engine::vegetation {
 		bool ground,
 		const std::atomic<bool> *cancelled
 	) {
-		ENGINE_PROFILE("vegetation.place-round");
+		ENGINE_PROFILE_CAT("vegetation.place-round", core::ProfileCategory::Terrain);
 		RoundSpace space(
 			species,
 			BiomesOn(biomes, species.size(), static_cast<size_t>(key.Face) / scene::PLANET_FACES),

@@ -216,7 +216,7 @@ namespace engine::vegetation {
 		uint64_t species
 	) {
 		{
-			ENGINE_PROFILE("vegetation.watch");
+			ENGINE_PROFILE_CAT("vegetation.watch", core::ProfileCategory::Terrain);
 			if (!Refit(store, pool, role, *store.Get<VegetationLayer>(Layer), species)) return;
 			TendWoods(role);
 			WatchPaint(store);
@@ -910,7 +910,7 @@ namespace engine::vegetation {
 		std::span<const Vector3> ahead,
 		std::span<const Vector3> farAhead
 	) {
-		ENGINE_PROFILE("vegetation.survey");
+		ENGINE_PROFILE_CAT("vegetation.survey", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.chunks.survey");
 		Unsurveyed = false;
 		Dirty = true;
@@ -1006,7 +1006,7 @@ namespace engine::vegetation {
 	void LayerStream::SurveyNear(
 		uint64_t tick, VegetationRole role, std::span<const Vector3> bodies, std::span<const Vector3> viewers
 	) {
-		ENGINE_PROFILE("vegetation.survey-near");
+		ENGINE_PROFILE_CAT("vegetation.survey-near", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.chunks.near.survey");
 		LookFrom(bodies, viewers);
 		const std::span<ChunkPlace> near = std::span(Order).first(Close);
@@ -1049,7 +1049,7 @@ namespace engine::vegetation {
 	void LayerStream::Work(
 		ecs::Store &store, FieldPool &pool, VegetationRole role, const VegetationBudget &budget
 	) {
-		ENGINE_PROFILE("vegetation.work");
+		ENGINE_PROFILE_CAT("vegetation.work", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.chunks.work");
 		const uint64_t tick = store.Time().Tick;
 		// Woody plants by the tick their trunks are due, so none is waited for along with
@@ -1397,7 +1397,7 @@ namespace engine::vegetation {
 		RegionsStale = Short = false;
 		const uint64_t tick = store.Time().Tick;
 		bool held = false;
-		ENGINE_PROFILE("vegetation.fields");
+		ENGINE_PROFILE_CAT("vegetation.fields", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("vegetation.fields.build");
 		const auto due = [&](const Region &region) {
 			return region.Stale || (region.Refused && pool.Fields < room);
@@ -1506,12 +1506,12 @@ namespace engine::vegetation {
 			return batch->Scope.Outstanding() > 0 && Overdue(*batch, tick);
 		};
 		if (std::ranges::any_of(Timed, late)) {
-			ENGINE_PROFILE("vegetation.wait");
+			ENGINE_PROFILE_CAT("vegetation.wait", core::ProfileCategory::Terrain);
 			ENGINE_DELTA("vegetation.chunks.wait");
 			for (const std::unique_ptr<Batch> &batch : Timed)
 				if (late(batch)) batch->Scope.Join();
 		}
-		ENGINE_PROFILE("vegetation.publish");
+		ENGINE_PROFILE_CAT("vegetation.publish", core::ProfileCategory::Terrain);
 		// Without workers a poll does a share of the work, and one a tick is enough.
 		bool polled = false;
 		for (Batches *batches : {&Timed, &Loose})
