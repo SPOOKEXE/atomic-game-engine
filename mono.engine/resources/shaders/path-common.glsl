@@ -551,7 +551,12 @@ const float SHARP_SUN = 0.01;
 // ray, or with `trace.Values.y` set one ray serves them all: it goes to one of
 // them, chosen by the light each would bring if seen.
 Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart) {
+#ifdef RAY_BLANK_AIMS
+	const Aimed blank = Aimed(vec3(0.0), 0.0, vec3(0.0), vec3(0.0));
+	Aimed aimed[MOST_AIMED] = Aimed[MOST_AIMED](blank, blank, blank, blank);
+#else
 	Aimed aimed[MOST_AIMED];
+#endif
 	// How many of them, at the front, have a ray to themselves where the others share one.
 	int count = 0, alone = 0;
 	if ((aims & AIM_SUN) != 0u && max(trace.Sun.r, max(trace.Sun.g, trace.Sun.b)) > 0.0) {
