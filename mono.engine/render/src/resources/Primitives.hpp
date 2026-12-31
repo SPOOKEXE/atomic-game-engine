@@ -163,4 +163,12 @@ namespace engine::render {
 		float pixelsPerStud,
 		const core::Vector3 &towardsDefault
 	);
+
+	// How much of a sign is drawn that a wormhole's ball shows smaller than it is, from none to all.
+	// Letters a pixel wide are other specks in each frame, so a sign goes as it gets too small to read.
+	//
+	// @param pixels       How tall it is on the screen.
+	// @param canvasHeight How tall it is laid out, in its own pixels.
+	// @return Its opacity, 1 for one that is large on the screen however much it shrank.
+	float ShrunkSignOpacity(float pixels, float canvasHeight);
 }

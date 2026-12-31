@@ -65,6 +65,17 @@ namespace engine::render {
 		return std::max(perStud, 1.0e-5f);
 	}
 
+	float ShrunkSignOpacity(float pixels, float canvasHeight) {
+		const auto between = [](float value, float none, float all) {
+			const float along = std::clamp((value - none) / (all - none), 0.0f, 1.0f);
+			return along * along * (3.0f - 2.0f * along);
+		};
+		// By how much it shrank, and by its height for a wide board that can still be made out.
+		return std::max(
+			between(pixels / std::max(canvasHeight, 1.0f), 0.3f, 0.5f), between(pixels, 12.0f, 24.0f)
+		);
+	}
+
 	SpatialQuad BillboardQuad(
 		const core::Vector3 &anchor,
 		const core::Vector3 &right,

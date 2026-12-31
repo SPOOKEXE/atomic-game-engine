@@ -26,6 +26,7 @@ using engine::render::BillboardQuad;
 using engine::render::CanvasFacesViewer;
 using engine::render::CanvasPixelsPerStud;
 using engine::render::MayBeSeen;
+using engine::render::ShrunkSignOpacity;
 using engine::render::SpatialQuad;
 using Vector2 = engine::core::Vector2;
 using Vector3 = engine::core::Vector3;
@@ -239,4 +240,22 @@ TEST_CASE("a flat piece is left out only when all of it is beyond one side", "[r
 	CHECK(MayBeSeen(view, {-90.0f, 90.0f, -10.0f}, across * 90.0f, down * 90.0f));
 	// A clip without end has corners that are no numbers.
 	CHECK(MayBeSeen(view, {-1.0f, 1.0f, -10.0f}, across * INFINITY, down));
+}
+
+TEST_CASE("a sign that a ball shows too small to read fades away", "[render][primitives]") {
+	// A name plate is laid out 32 pixels tall.
+	CHECK(ShrunkSignOpacity(32.0f, 32.0f) == 1.0f);
+	CHECK(ShrunkSignOpacity(16.0f, 32.0f) == 1.0f);
+	CHECK(ShrunkSignOpacity(8.0f, 32.0f) == 0.0f);
+	// No step on the way that would show as a blink.
+	float last = 0.0f;
+	for (float pixels = 8.0f; pixels <= 16.0f; pixels += 0.125f) {
+		const float now = ShrunkSignOpacity(pixels, 32.0f);
+		CHECK(now >= last);
+		CHECK(now - last < 0.05f);
+		last = now;
+	}
+	// A bar that is as thin as it was laid out stays, and so does a board that is still large.
+	CHECK(ShrunkSignOpacity(6.0f, 6.0f) == 1.0f);
+	CHECK(ShrunkSignOpacity(100.0f, 1000.0f) == 1.0f);
 }

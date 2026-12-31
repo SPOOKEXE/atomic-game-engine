@@ -1902,6 +1902,7 @@ namespace engine::render {
 			const bool billboard = spatial.Kind == gui::SpatialCanvasKind::Billboard;
 			if (billboard ? capture.OnlySurfaces : capture.Images != nullptr) continue;
 			std::optional<SpatialQuad> quad;
+			float opacity = 1.0f;
 			if (capture.Images) {
 				if (!spatial.Visible) continue;
 				// One sized in pixels may be of any size there.
@@ -1928,6 +1929,11 @@ namespace engine::render {
 					quad->Origin = quad->Origin + (quad->AxisX + quad->AxisY) * (0.5f - 0.5f * image->Scale);
 					quad->AxisX = quad->AxisX * image->Scale;
 					quad->AxisY = quad->AxisY * image->Scale;
+					const float perStud = CanvasPixelsPerStud(
+						viewProjection, image->Origin, from.Camera.UpVector(), float(height)
+					);
+					opacity = ShrunkSignOpacity(quad->AxisY.Magnitude() * perStud, spatial.Size.Y);
+					if (opacity <= 0.0f) continue;
 				}
 			} else {
 				quad = QuadOf(spatial, from);
@@ -2084,6 +2090,7 @@ namespace engine::render {
 
 				FragmentUniforms fragmentUniforms = FragmentUniformsFor(batch);
 				if (particles != nullptr) particles->Mark(fragmentUniforms.MaskData[0]);
+				fragmentUniforms.MaskCount[1] *= opacity;
 				SDL_PushGPUFragmentUniformData(command, 0, &fragmentUniforms, sizeof(fragmentUniforms));
 				void *vertices = particles != nullptr ? ParticleVertexBuffer : VertexBuffer;
 				if (boundVertices != vertices) {
