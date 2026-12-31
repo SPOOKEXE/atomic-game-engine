@@ -274,6 +274,8 @@ message(STATUS "compiler-cache-check: the guard evicts by age before it stops a 
 
 set(ENV{CCACHE_DIR} "${testRoot}/cache")
 set(ENV{CCACHE_STATSLOG} "${testRoot}/stats.log")
+# What an earlier run of this check kept would be counted as a hit of this one.
+file(REMOVE_RECURSE "$ENV{CCACHE_DIR}")
 file(REMOVE "$ENV{CCACHE_STATSLOG}")
 set(header "${testRoot}/path with spaces/Probe.hpp")
 set(pch "${header}.gch")
