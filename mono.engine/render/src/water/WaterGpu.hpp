@@ -32,11 +32,16 @@
 #include <vector>
 
 namespace engine::render {
+	class WakeTrails;
+
 	// `WATER_OCEAN` and the rest in `water-common.glsl`.
 	enum class WaterKind : uint8_t { Ocean, Rectangle, Ellipse, River, Cells, Painted };
 
-	// Moving bodies one frame draws foam round; the strongest are kept.
-	inline constexpr size_t WATER_MAXIMUM_WAKES = 16;
+	// Moving bodies and splashes one frame draws foam round; the strongest are kept. All of them go
+	// into a uniform block of 4 KiB, the most SDL gives.
+	inline constexpr size_t WATER_MAXIMUM_WAKES = 20;
+	// Places on the way of a body that its wake is drawn along, with the one it is at.
+	inline constexpr size_t WATER_WAKE_MARKS = 8;
 	// Quads along a river between two cross-sections, and across it: near the eye, and
 	// past `RIVER_FINE_METRES` of it.
 	//@{
@@ -143,8 +148,10 @@ namespace engine::render {
 	struct WaterWake {
 		glm::vec4 Place{};
 		glm::vec4 Motion{};
+		std::array<glm::vec4, WATER_WAKE_MARKS> Marks{};
 	};
 	using WaterWakes = std::array<WaterWake, WATER_MAXIMUM_WAKES>;
+	static_assert(sizeof(WaterWakes) <= 4096);
 
 	struct WaterSectionRow {
 		glm::vec4 Centre{};
@@ -315,6 +322,7 @@ namespace engine::render {
 		std::shared_ptr<RoundSeas> Round;
 		WaterWakes Wakes{};
 		uint32_t WakeCount = 0;
+		std::shared_ptr<WakeTrails> Trails;
 		// The water clock, wrapped at 1024 s.
 		float Seconds = 0.0f;
 		// Moves when anything above does, across every world.

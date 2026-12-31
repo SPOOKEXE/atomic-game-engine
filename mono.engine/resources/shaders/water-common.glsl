@@ -5,7 +5,8 @@
 #define WATER_COMMON_GLSL
 
 const int WATER_MAXIMUM_WAVES = 16;
-const int WATER_MAXIMUM_WAKES = 16;
+const int WATER_MAXIMUM_WAKES = 20;
+const int WATER_WAKE_MARKS = 8;
 const int WATER_MAXIMUM_LAMPS = 8;
 
 // `render::WaterKind`.
@@ -143,12 +144,15 @@ struct WaterWaveRow {
 	vec4 Motion;
 };
 
-// A moving body in the water.
+// A moving body in the water, or a splash.
 struct WaterWake {
 	// xyz where it cuts the surface, w its radius.
 	vec4 Place;
-	// xy its velocity over X and Z, z metres a second it met the surface at.
+	// x how white the ring round it is, 0 to 1, y how many marks there are, one for a splash, and
+	// z metres from its place past which there is nothing of it.
 	vec4 Motion;
+	// Where it came by, the newest first: xyz the place and w how much foam is left there, 0 to 1.
+	vec4 Marks[WATER_WAKE_MARKS];
 };
 
 // One river cross-section, `render::WaterSectionRow`.

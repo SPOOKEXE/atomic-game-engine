@@ -8,6 +8,7 @@
 #include "LakeMasks.hpp"
 #include "RiverWindows.hpp"
 #include "RoundSea.hpp"
+#include "WakeTrails.hpp"
 #include "WaterGpu.hpp"
 
 #include <engine/core/DeltaProfile.hpp>
@@ -232,14 +233,17 @@ namespace engine::render {
 				   ball.Radius;
 		}
 
-		// The strongest wakes among the bodies in the water and the splashes of the last second,
-		// strongest first.
+		// The wakes of the bodies in the water, and in the rows that are left the splashes of the last
+		// second, strongest first.
 		//
 		// @param seconds The water clock the picture is drawn at.
-		// @param round Null in a flat world. Else no height is known of a wake but its place, and
-		//              `Motion.w` is its speed along Y, for `RoundWakesOf`.
+		// @param round Null in a flat world. Else no height is known of a wake but its place.
 		uint32_t PackWakes(
-			const ecs::Store &store, double seconds, const water::RoundWater *round, WaterWakes &wakes
+			const ecs::Store &store,
+			double seconds,
+			const water::RoundWater *round,
+			WakeTrails &trails,
+			WaterWakes &wakes
 		) {
 			const water::WaterState *state = water::WaterStateOf(store);
 			if (state == nullptr) return 0;
@@ -248,25 +252,24 @@ namespace engine::render {
 				uint64_t Order;
 				WaterWakes::value_type Wake;
 			};
-			std::vector<Candidate> candidates;
+			std::vector<WakeBody> bodies;
 			for (const water::WetBody &wet : state->Wet) {
 				// Deep things leave the surface alone.
 				const double height = round != nullptr ? AltitudeOf(*round, wet.Position) : wet.Position.Y;
 				if (wet.SurfaceY - height > wet.Radius + 0.5f) continue;
 				const float speed =
 					round != nullptr ? wet.Velocity.Magnitude() : std::hypot(wet.Velocity.X, wet.Velocity.Z);
-				if (speed > 0.4f)
-					candidates.push_back(
-						{speed * wet.Radius,
-						 wet.Part.Id,
-						 {{wet.Position.X,
-						   round != nullptr ? wet.Position.Y : wet.SurfaceY,
-						   wet.Position.Z,
-						   wet.Radius},
-						  {wet.Velocity.X, wet.Velocity.Z, 0.0f, round != nullptr ? wet.Velocity.Y : 0.0f}}}
-					);
+				bodies.push_back(
+					{wet.Part.Id,
+					 {wet.Position.X, round != nullptr ? wet.Position.Y : wet.SurfaceY, wet.Position.Z},
+					 wet.Radius,
+					 speed}
+				);
 			}
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
+			trails.Step(bodies, origin, seconds);
+			const size_t left = trails.Pack(origin, wakes);
+			std::vector<Candidate> candidates;
 			for (size_t index = 0; index < state->Splashes.size(); index++) {
 				const water::WaterSplash &splash = state->Splashes[index];
 				const water::SplashRing ring = water::SplashAt(splash, seconds);
@@ -275,16 +278,19 @@ namespace engine::render {
 				candidates.push_back(
 					{ring.Speed * ring.Radius,
 					 index,
-					 {{place.X, place.Y, place.Z, ring.Radius}, {0.0f, 0.0f, ring.Speed, 0.0f}}}
+					 {.Place = {place.X, place.Y, place.Z, ring.Radius},
+					  .Motion = {
+						  std::clamp(ring.Speed * 0.15f, 0.0f, 1.0f), 1.0f, ring.Radius * 1.35f + 0.25f, 0.0f
+					  }}}
 				);
 			}
 			std::ranges::sort(candidates, [](const Candidate &a, const Candidate &b) {
 				return a.Strength != b.Strength ? a.Strength > b.Strength : a.Order < b.Order;
 			});
-			const size_t count = std::min(candidates.size(), wakes.size());
+			const size_t count = std::min(candidates.size(), wakes.size() - left);
 			for (size_t index = 0; index < count; index++)
-				wakes[index] = candidates[index].Wake;
-			return static_cast<uint32_t>(count);
+				wakes[left + index] = candidates[index].Wake;
+			return static_cast<uint32_t>(left + count);
 		}
 
 		// Seconds a simulated body goes on being stepped after the last thing that
@@ -1164,7 +1170,9 @@ namespace engine::render {
 		if (!LieAsBefore(held, next))
 			for (WaterRiver &river : next.Rivers)
 				river.Joins.clear();
-		next.WakeCount = PackWakes(store, next.Field.Seconds, next.Field.Round.get(), next.Wakes);
+		next.Trails = held.Trails != nullptr ? held.Trails : std::make_shared<WakeTrails>();
+		next.WakeCount =
+			PackWakes(store, next.Field.Seconds, next.Field.Round.get(), *next.Trails, next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
 		next.Moving =

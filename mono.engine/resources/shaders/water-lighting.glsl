@@ -355,34 +355,43 @@ float WaterWhitecap(vec2 place, vec2 flow, float steep, float from, bool falls, 
 }
 #endif
 
-// Foam round moving bodies and behind them.
-float WakeCover(vec2 place) {
+// Foam round moving bodies and along the ways they came.
+//
+// @param footprint Metres of water a pixel holds.
+float WakeCover(vec2 place, float footprint) {
 	float cover = 0.0;
 	int count = int(view.Row.Wind.z);
 	for (int index = 0; index < count; index++) {
-		WaterWake wake = wakes.Row[index];
-		vec2 offset = place - wake.Place.xz;
-		float radius = wake.Place.w;
-		float speed = length(wake.Motion.xy);
-		float strength = clamp((speed - 0.4) * 0.35, 0.0, 1.0);
-		float away = length(offset) - radius;
-		// A splash is a ring that opens and fades by itself.
-		strength = max(strength, clamp(wake.Motion.z * 0.15, 0.0, 1.0));
-		cover = max(cover, strength * (1.0 - smoothstep(0.0, 0.25 + 0.35 * radius, abs(away))));
-		if (speed > 0.4) {
-			vec2 heading = wake.Motion.xy / speed;
-			float behind = -dot(offset, heading);
-			float beside = abs(dot(offset, vec2(-heading.y, heading.x)));
-			float length_ = 1.5 + speed * 3.0;
-			if (behind > 0.0 && behind < length_) {
-				float fading = 1.0 - behind / length_;
-				float arm = abs(beside - radius * 0.7 - behind * WAKE_SLOPE);
-				float width = 0.12 + 0.05 * behind;
-				cover = max(cover, strength * fading * (1.0 - smoothstep(0.0, width, arm)) * 0.9);
-				float middle = 1.0 - smoothstep(radius * 0.5, radius * 1.1, beside);
-				cover = max(cover, strength * fading * fading * middle * 0.7);
+		vec4 motion = wakes.Row[index].Motion, body_ = wakes.Row[index].Place;
+		float off = distance(place, body_.xz), radius = body_.w;
+		if (off > motion.z) continue;
+		cover = max(cover, motion.x * (1.0 - smoothstep(0.0, 0.25 + 0.35 * radius, abs(off - radius))));
+		// The nearest place of its way, and the metres from there to the body.
+		int marks = int(motion.y);
+		vec4 from = wakes.Row[index].Marks[0];
+		float beside = 1e9, behind = 0.0, foam = 0.0, along = 0.0;
+		for (int mark = 1; mark < marks; mark++) {
+			vec4 to = wakes.Row[index].Marks[mark];
+			vec2 way = to.xz - from.xz;
+			float metres = length(way);
+			float share = clamp(dot(place - from.xz, way) / max(metres * metres, 1e-6), 0.0, 1.0);
+			float away = distance(place, from.xz + way * share);
+			if (away < beside) {
+				beside = away;
+				behind = along + share * metres;
+				foam = mix(from.w, to.w, share);
 			}
+			along += metres;
+			from = to;
 		}
+		if (foam <= 0.0) continue;
+		foam *= smoothstep(0.0, 0.5 * radius, behind);
+		// An arm that is thinner than a pixel is as white as it covers, or it would flicker.
+		float arm = abs(beside - radius * 0.7 - behind * WAKE_SLOPE);
+		float width = 0.12 + 0.05 * behind, drawn = max(width, 1.5 * footprint);
+		cover = max(cover, foam * (1.0 - smoothstep(0.0, drawn, arm)) * (width / drawn) * 0.9);
+		float middle = 1.0 - smoothstep(radius * 0.5, radius * 1.1, beside);
+		cover = max(cover, foam * foam * middle * 0.7);
 	}
 	return cover;
 }
@@ -593,7 +602,7 @@ vec4 WaterFoam(
 		over.Wave.Velocity.y < 0.0, footprint) * share * min(body.Row.Absorption.a, 1.0);
 	crest = 0.0;
 #endif
-	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz)) * body.Row.Absorption.a;
+	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz, footprint)) * body.Row.Absorption.a;
 	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(WATER_PATTERN(world).xz, flow.xz, 2.2)) : 0.0;
 #ifdef WATER_ROUND
 	foam = max(foam, cap);

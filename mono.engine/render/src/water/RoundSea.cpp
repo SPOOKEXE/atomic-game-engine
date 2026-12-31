@@ -340,13 +340,14 @@ namespace engine::render {
 		WaterWakes out = wakes;
 		for (uint32_t index = 0; index < count; ++index) {
 			WaterWake &wake = out[index];
-			const glm::dvec3 from = glm::dvec3(wake.Place) - SeaPlaceOf(ball.Middle);
-			const glm::dvec2 at = anchor.Pattern + anchor.To(glm::normalize(from), ball.Radius);
-			wake.Place = {float(at.x), float(glm::length(from) - ball.Radius), float(at.y), wake.Place.w};
-			const glm::dvec3 motion{wake.Motion.x, wake.Motion.w, wake.Motion.y};
-			wake.Motion.x = float(glm::dot(motion, anchor.AxisX));
-			wake.Motion.y = float(glm::dot(motion, anchor.AxisZ));
-			wake.Motion.w = 0.0f;
+			const auto laid = [&](const glm::vec4 &place) {
+				const glm::dvec3 from = glm::dvec3(place) - SeaPlaceOf(ball.Middle);
+				const glm::dvec2 at = anchor.Pattern + anchor.To(glm::normalize(from), ball.Radius);
+				return glm::vec4(float(at.x), float(glm::length(from) - ball.Radius), float(at.y), place.w);
+			};
+			wake.Place = laid(wake.Place);
+			for (size_t mark = 0; mark < static_cast<size_t>(wake.Motion.y); ++mark)
+				wake.Marks[mark] = laid(wake.Marks[mark]);
 		}
 		return out;
 	}
