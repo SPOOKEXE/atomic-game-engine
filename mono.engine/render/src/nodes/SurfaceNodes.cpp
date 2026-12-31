@@ -63,8 +63,6 @@ namespace engine::render {
 			CaptureSlotBounds World, Panes;
 			std::vector<uint16_t> PaneSlots, Drawn;
 			std::vector<uint8_t> PanePlain;
-			std::vector<core::Vector3> PaneHull;
-			std::vector<std::pair<uint32_t, uint32_t>> PaneHullRange;
 			std::vector<CaptureWork> Works;
 		};
 	}
@@ -302,53 +300,9 @@ namespace engine::render {
 		CaptureSlotBounds &paneBounds = scratch.Panes;
 		std::vector<uint16_t> &paneSlots = scratch.PaneSlots;
 		std::vector<uint8_t> &panePlain = scratch.PanePlain;
-		// Each pane's drawn vertices in world space, where its meshes keep a CPU
-		// copy. A capture skips a pane whose every vertex lies outside one of its
-		// frustum planes: nothing of it can reach a pixel, which the pane's
-		// rectangle cannot show for a cell whose rectangle overhangs its shape.
-		std::vector<core::Vector3> &paneHull = scratch.PaneHull;
-		std::vector<std::pair<uint32_t, uint32_t>> &paneHullRange = scratch.PaneHullRange;
-		constexpr uint32_t UNBOUNDED_HULL = UINT32_MAX;
-		constexpr uint32_t MAX_HULL_VERTICES = 64;
 		paneBounds.Clear();
 		paneSlots.clear();
 		panePlain.clear();
-		paneHull.clear();
-		paneHullRange.clear();
-		const auto hullOf = [&](const scene::SurfaceRun &run) -> std::pair<uint32_t, uint32_t> {
-			const auto first = uint32_t(paneHull.size());
-			for (uint32_t slot = run.OpaqueFirst; slot < run.OpaqueFirst + run.OpaqueCount; ++slot) {
-				if (slot >= State->SlotMesh.size() || slot >= State->SceneOrder.size() ||
-					State->SceneOrder[slot] >= State->SceneInstances.size() ||
-					State->SlotMesh[slot] == nullptr ||
-					(slot < State->SlotLod.size() && State->SlotLod[slot] != NO_LOD_DRAW)) {
-					return {first, UNBOUNDED_HULL};
-				}
-				const MeshEntry &mesh = *State->SlotMesh[slot];
-				const auto vertices = State->Meshes.HostVerticesOf(mesh);
-				const auto &instance = State->SceneInstances[State->SceneOrder[slot]];
-				if (vertices.empty() || paneHull.size() - first + vertices.size() > MAX_HULL_VERTICES ||
-					!(mesh.Extent.X > 1e-6f && mesh.Extent.Y > 1e-6f && mesh.Extent.Z > 1e-6f)) {
-					return {first, UNBOUNDED_HULL};
-				}
-				// The model `ToGpu` builds: the mesh's box scaled to the
-				// instance's box and centred on it.
-				const core::Vector3 scale{
-					instance.HalfExtent.X / mesh.Extent.X,
-					instance.HalfExtent.Y / mesh.Extent.Y,
-					instance.HalfExtent.Z / mesh.Extent.Z,
-				};
-				for (const auto &vertex : vertices) {
-					const core::Vector3 local{
-						(vertex.Position[0] - mesh.Centre.X) * scale.X,
-						(vertex.Position[1] - mesh.Centre.Y) * scale.Y,
-						(vertex.Position[2] - mesh.Centre.Z) * scale.Z,
-					};
-					paneHull.push_back(instance.Frame.PointToWorldSpace(local));
-				}
-			}
-			return {first, uint32_t(paneHull.size()) - first};
-		};
 		for (size_t slot = 0; slot < scene::MAX_SURFACES; ++slot) {
 			if (Prepared.Plan.Runs[slot].OpaqueCount == 0) {
 				continue;
@@ -375,7 +329,6 @@ namespace engine::render {
 				paneBounds.Add(box);
 				paneSlots.push_back(uint16_t(slot));
 				panePlain.push_back(1u);
-				paneHullRange.push_back(bounded ? hullOf(run) : std::pair{0u, UNBOUNDED_HULL});
 				continue;
 			}
 			const auto centre = surface->PaneCentre;
@@ -389,25 +342,55 @@ namespace engine::render {
 			paneBounds.Add(core::AABB(centre - reach, centre + reach));
 			paneSlots.push_back(uint16_t(slot));
 			panePlain.push_back(0u);
-			paneHullRange.push_back(hullOf(Prepared.Plan.Runs[slot]));
 		}
-		// Whether every hull vertex of the pane at `at` lies outside one plane.
-		const auto hullOutside = [&](size_t at, const graph::Frustum &frustum) {
-			const auto [first, count] = paneHullRange[at];
-			if (count == UNBOUNDED_HULL || count == 0) {
-				return false;
-			}
+		// Whether a pane's rectangle lies outside one plane, which `seesPane` finds by a whole clip.
+		const auto rectangleOutside = [](const SurfaceView &pane, const graph::Frustum &frustum) {
+			return std::ranges::any_of(frustum.Planes, [&](const graph::Plane &plane) {
+				return plane.SignedDistance(pane.PaneCentre) + std::abs(plane.Normal.Dot(pane.PaneFirst)) +
+						   std::abs(plane.Normal.Dot(pane.PaneSecond)) <
+					   -1.0e-4f;
+			});
+		};
+		// Whether every vertex of what a pane draws lies outside one plane of a capture's frustum,
+		// where its meshes keep a CPU copy: nothing of it can reach a pixel, which the pane's
+		// rectangle cannot show for a cell whose rectangle overhangs its shape. The planes go into
+		// the space of the mesh and not its vertices into the world: few panes get this far.
+		const auto outlineOutside = [&](const scene::SurfaceRun &run, const graph::Frustum &frustum) {
+			constexpr size_t MAX_VERTICES = 64;
 			constexpr float MARGIN = 1.0e-4f;
-			for (const graph::Plane &plane : frustum.Planes) {
-				bool outside = true;
-				for (uint32_t vertex = first; vertex < first + count && outside; ++vertex) {
-					outside = plane.SignedDistance(paneHull[vertex]) < -MARGIN;
-				}
-				if (outside) {
-					return true;
-				}
+			const uint32_t end = run.OpaqueFirst + run.OpaqueCount;
+			if (end > State->SlotMesh.size() || end > State->SceneOrder.size()) return false;
+			size_t total = 0;
+			for (uint32_t slot = run.OpaqueFirst; slot < end; ++slot) {
+				const MeshEntry *mesh = State->SlotMesh[slot];
+				if (mesh == nullptr || State->SceneOrder[slot] >= State->SceneInstances.size() ||
+					(slot < State->SlotLod.size() && State->SlotLod[slot] != NO_LOD_DRAW) ||
+					!(mesh->Extent.X > 1e-6f && mesh->Extent.Y > 1e-6f && mesh->Extent.Z > 1e-6f))
+					return false;
+				const size_t vertices = State->Meshes.HostVerticesOf(*mesh).size();
+				total += vertices;
+				if (vertices == 0 || total > MAX_VERTICES) return false;
 			}
-			return false;
+			return std::ranges::any_of(frustum.Planes, [&](const graph::Plane &plane) {
+				for (uint32_t slot = run.OpaqueFirst; slot < end; ++slot) {
+					const MeshEntry &mesh = *State->SlotMesh[slot];
+					const auto &instance = State->SceneInstances[State->SceneOrder[slot]];
+					// The model `ToGpu` builds: the mesh's box scaled to the
+					// instance's box and centred on it.
+					core::Vector3 normal = instance.Frame.VectorToObjectSpace(plane.Normal);
+					normal.X *= instance.HalfExtent.X / mesh.Extent.X;
+					normal.Y *= instance.HalfExtent.Y / mesh.Extent.Y;
+					normal.Z *= instance.HalfExtent.Z / mesh.Extent.Z;
+					const float distance =
+						plane.SignedDistance(instance.Frame.Position) - normal.Dot(mesh.Centre);
+					for (const auto &vertex : State->Meshes.HostVerticesOf(mesh)) {
+						const auto &at = vertex.Position;
+						if (normal.X * at[0] + normal.Y * at[1] + normal.Z * at[2] + distance >= -MARGIN)
+							return false;
+					}
+				}
+				return true;
+			});
 		};
 		// A pane inside a capture shows its own capture, unless nothing of that can be seen.
 		const auto childOf = [&](const SurfaceCaptureEntry &entry, size_t slot) {
@@ -462,16 +445,16 @@ namespace engine::render {
 				const size_t end = std::min(begin + CaptureSlotBounds::BLOCK, paneSlots.size());
 				for (size_t at = begin; at < end; ++at) {
 					const uint16_t slot = paneSlots[at];
-					if (int16_t(slot) == entry.Arrival || !frustum.Intersects(paneBounds.Slots[at]) ||
-						hullOutside(at, frustum))
-						continue;
+					if (int16_t(slot) == entry.Arrival || !frustum.Intersects(paneBounds.Slots[at])) continue;
 					const auto &run = Prepared.Plan.Runs[slot];
 					if (panePlain[at] != 0u) {
-						panes.push_back({run.OpaqueFirst, run.OpaqueCount, 0.0f, true});
+						if (!outlineOutside(run, frustum))
+							panes.push_back({run.OpaqueFirst, run.OpaqueCount, 0.0f, true});
 						continue;
 					}
-					++work.Probes;
 					const SurfaceView &surface = *surfaceOf[slot];
+					if (rectangleOutside(surface, frustum) || outlineOutside(run, frustum)) continue;
+					++work.Probes;
 					if (!seesPane(entry, frustum, surface)) continue;
 					if (childOf(entry, slot) != NO_SURFACE_CAPTURE)
 						work.Nested.push_back(slot);
