@@ -79,14 +79,25 @@ namespace engine::deform::detail {
 		float radius
 	);
 
+	// Grows the box from `low` to `high` by the spheres of `centres`.
+	void GrowBySpheres(
+		Vector3 &low,
+		Vector3 &high,
+		std::span<const Vector3> centres,
+		std::span<const ParticleLook> looks,
+		float radius
+	);
+
 	// Draws only the spheres as `entity`'s own EditableMesh, placed and
 	// bounded like a cloth lattice, for a body deformed in place that draws
-	// nothing of its own.
+	// nothing of its own. `drawn` when its mesh is the one drawn here last,
+	// which is then moved and not made again.
 	void PublishParticleSpheres(
 		ecs::Store &store,
 		ecs::Entity entity,
 		std::span<const Vector3> positions,
 		std::span<const ParticleLook> looks,
-		float radius
+		float radius,
+		bool drawn
 	);
 }

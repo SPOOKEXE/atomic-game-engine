@@ -213,6 +213,42 @@ TEST_CASE("in place, a soft body dents its Mesh's own EditableMesh and gives the
 	CHECK(world.Store.Get<scene::EditableMeshFit>(editable) == nullptr);
 }
 
+TEST_CASE("in place, the particles of a body are moved and look as if drawn anew", "[deform]") {
+	World moved, built;
+	for (World *world : {&moved, &built}) {
+		auto *body = world->Store.GetMutable<scene::SoftBody>(world->Body);
+		body->DeformInPlace = true;
+		body->ShowParticles = true;
+	}
+	const uint32_t *triangles = nullptr;
+	for (int tick = 0; tick < 12; ++tick) {
+		if (tick == 2)
+			for (World *world : {&moved, &built})
+				deform::Poke(world->Store, world->Body, Vector3(1, 5, 0), 0.5f, Vector3(-30, 0, 0));
+		moved.Run(1, true);
+		built.Run(1, tick == 11);
+		const auto &held = moved.Store.Get<scene::EditableMesh>(moved.Body)->Indices.Read();
+		if (tick == 0) triangles = held.data();
+		CHECK(held.data() == triangles);
+	}
+	const auto &left = *moved.Store.Get<scene::EditableMesh>(moved.Body);
+	const auto &right = *built.Store.Get<scene::EditableMesh>(built.Body);
+	REQUIRE_FALSE(left.Positions.empty());
+	CHECK(left.Positions == right.Positions);
+	CHECK(left.Normals == right.Normals);
+	CHECK(left.Indices == right.Indices);
+	CHECK(
+		moved.Store.Get<scene::Bounds>(moved.Body)->HalfExtent ==
+		built.Store.Get<scene::Bounds>(built.Body)->HalfExtent
+	);
+
+	// Drawn as a copy again, it is no longer only its particles.
+	moved.Store.GetMutable<scene::SoftBody>(moved.Body)->DeformInPlace = false;
+	moved.Run(1, true);
+	const size_t copy = moved.Store.Get<scene::EditableMesh>(moved.Body)->Positions.size();
+	CHECK(copy > right.Positions.size());
+}
+
 TEST_CASE("turning DeformInPlace off writes the rest shape back", "[deform]") {
 	World world;
 	world.Store.GetMutable<scene::SoftBody>(world.Body)->DeformInPlace = true;

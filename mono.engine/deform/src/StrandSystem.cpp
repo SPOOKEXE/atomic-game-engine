@@ -4,6 +4,7 @@
 #include "Inertia.hpp"
 #include "OriginShift.hpp"
 #include "PartColliders.hpp"
+#include "ParticleGeometry.hpp"
 #include "ParticleView.hpp"
 #include "WorldLease.hpp"
 
@@ -244,33 +245,44 @@ namespace engine::deform {
 				}
 			}
 			for (const Collider &collider : colliders) {
-				Collider at = collider;
-				if (collider.From) at.Frame = Between(*collider.From, collider.Frame, to);
+				const detail::FrameMath frame(
+					collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame
+				);
+				// Past the shape's furthest point, with room for rounding.
+				const float reach = detail::ShapeReach(collider.Shape, collider.Size, thickness);
+				const float far = reach * reach * 1.01f;
 				for (size_t i = 0; i < p.size(); ++i) {
 					if (set.Held[i] || system.InverseMasses[i] == 0.0f) continue;
+					if ((p[i] - frame.Position).MagnitudeSquared() > far) continue;
 					Vector3 surface, normal;
 					float depth = 0.0f;
-					ClosestOnCollider(at, p[i], surface, normal, depth);
-					if (depth + thickness > 0.0f) p[i] = p[i] + normal * (depth + thickness);
+					detail::ClosestLocal(
+						collider.Shape, collider.Size, frame.PointToObjectSpace(p[i]), surface, normal, depth
+					);
+					if (depth + thickness > 0.0f)
+						p[i] = p[i] + frame.VectorToWorldSpace(normal) * (depth + thickness);
 				}
 			}
 		}
 
 		// A strand's tube (or ribbon facing `eye`), with each particle as a
-		// sphere when `looks` is not empty.
+		// sphere when `looks` is not empty. Not `whole`, only the positions and
+		// normals, for a mesh that keeps the rest.
 		scene::EditableMeshGeometry StrandGeometry(
 			std::span<const Vector3> points,
 			const std::vector<uint8_t> &torn,
 			float radius,
 			int32_t sides,
 			const std::optional<Vector3> &eye,
-			std::span<const detail::ParticleLook> looks
+			std::span<const detail::ParticleLook> looks,
+			bool whole
 		) {
 			scene::EditableMeshGeometry geometry;
 			const size_t n = points.size();
 			auto add = [&](const Vector3 &position, const Vector3 &normal, float u, float v) {
 				geometry.Positions.push_back(position);
 				geometry.Normals.push_back(normal);
+				if (!whole) return;
 				geometry.UVs.emplace_back(u, v);
 				// White and opaque: the strand's Color and Transparency tint it.
 				geometry.Colours.emplace_back(1.0f, 1.0f, 1.0f);
@@ -296,7 +308,7 @@ namespace engine::deform {
 					}
 				}
 				const uint32_t back = uint32_t(n * 2);
-				for (size_t k = 0; k + 1 < n; ++k) {
+				for (size_t k = 0; whole && k + 1 < n; ++k) {
 					if (torn[k]) continue;
 					const uint32_t a = uint32_t(k * 2), b = a + 1, c = a + 2, d = a + 3;
 					geometry.Indices.insert(geometry.Indices.end(), {a, b, c, b, d, c});
@@ -322,7 +334,7 @@ namespace engine::deform {
 						add(points[k] + out * radius, out, float(s) / float(count), float(k) * along);
 					}
 				}
-				for (size_t k = 0; k + 1 < n; ++k) {
+				for (size_t k = 0; whole && k + 1 < n; ++k) {
 					if (torn[k]) continue;
 					for (uint32_t s = 0; s < count; ++s) {
 						const uint32_t a = uint32_t(k) * count + s, b = uint32_t(k) * count + (s + 1) % count;
@@ -336,7 +348,7 @@ namespace engine::deform {
 					const uint32_t centre = uint32_t(geometry.Positions.size());
 					add(points[k], tangents[k] * (tip ? 1.0f : -1.0f), 0.5f, float(k) * along);
 					const uint32_t ring = uint32_t(k) * count;
-					for (uint32_t s = 0; s < count; ++s) {
+					for (uint32_t s = 0; whole && s < count; ++s) {
 						const uint32_t here = ring + s, next = ring + (s + 1) % count;
 						if (tip)
 							geometry.Indices.insert(geometry.Indices.end(), {centre, here, next});
@@ -345,7 +357,7 @@ namespace engine::deform {
 					}
 				}
 			}
-			if (!looks.empty()) detail::AppendParticleSpheres(geometry, points, looks, radius);
+			if (whole && !looks.empty()) detail::AppendParticleSpheres(geometry, points, looks, radius);
 			return geometry;
 		}
 
@@ -376,12 +388,10 @@ namespace engine::deform {
 				}
 				const int32_t sides = row->Sides == 0 ? 0 : std::clamp(row->Sides, 3, 8);
 				const float radius = std::max(row->Radius, 1e-3f);
-				scene::EditableMeshGeometry geometry =
-					StrandGeometry(points, torn, radius, sides, eye, looks);
-
-				// Particle spheres move every vertex, so drawing them rebuilds.
-				const bool rebuild = !slot.MeshBuilt || row->ShowParticles || slot.DrewParticles ||
+				const bool rebuild = !slot.MeshBuilt || slot.DrewParticles != row->ShowParticles ||
 									 slot.DrawnSides != sides || slot.TornSeen != tornCount;
+				scene::EditableMeshGeometry geometry =
+					StrandGeometry(points, torn, radius, sides, eye, looks, rebuild);
 				slot.DrewParticles = row->ShowParticles;
 				slot.DrawnSides = sides;
 				slot.TornSeen = tornCount;
@@ -390,22 +400,33 @@ namespace engine::deform {
 					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
 					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
 				}
+				if (row->ShowParticles) detail::GrowBySpheres(low, high, points, looks, radius);
 				if (rebuild) {
 					(void)scene::ReplaceEditableMesh(store, slot.Entity, std::move(geometry));
 					slot.MeshBuilt = true;
 				} else {
-					(void)scene::SetEditableVertexStream(
-						store,
-						slot.Entity,
-						scene::EditableVertexStream::Position,
-						std::as_bytes(std::span(geometry.Positions))
-					);
-					(void)scene::SetEditableVertexStream(
-						store,
-						slot.Entity,
-						scene::EditableVertexStream::Normal,
-						std::as_bytes(std::span(geometry.Normals))
-					);
+					// A mesh someone else cut is made again at the next draw.
+					if (row->ShowParticles)
+						slot.MeshBuilt = detail::MoveParticleSpheres(
+							store, slot.Entity, geometry.Positions, points, looks, radius
+						);
+					else
+						(void)scene::SetEditableVertexStream(
+							store,
+							slot.Entity,
+							scene::EditableVertexStream::Position,
+							std::as_bytes(std::span(geometry.Positions))
+						);
+					// The spheres keep the normals they were made with.
+					if (slot.MeshBuilt)
+						(void)scene::SetEditableVertexStream(
+							store,
+							slot.Entity,
+							scene::EditableVertexStream::Normal,
+							std::as_bytes(std::span(geometry.Normals)),
+							0,
+							uint32_t(geometry.Normals.size())
+						);
 				}
 				// The drawable sits at the points' centre with their own extent,
 				// so the renderer's fit-to-bounds is the identity.

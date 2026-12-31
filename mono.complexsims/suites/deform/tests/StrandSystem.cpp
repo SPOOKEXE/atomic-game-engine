@@ -150,6 +150,47 @@ TEST_CASE("a strand draws as a tube of its sides or a ribbon, only when presenti
 	CHECK(mesh->Indices.size() == 5 * 4 * 3);
 }
 
+TEST_CASE("a strand moved every tick looks as one drawn from the start does", "[deform]") {
+	for (const bool particles : {false, true})
+		for (const int sides : {0, 4}) {
+			CAPTURE(particles, sides);
+			Fringe moved, built;
+			const auto prepare = [&](Fringe &fringe) {
+				const ecs::Entity strand = fringe.Strand(6, 0.5f);
+				fringe.Row(strand).Sides = sides;
+				fringe.Row(strand).ShowParticles = particles;
+				return strand;
+			};
+			const ecs::Entity one = prepare(moved), other = prepare(built);
+			const uint32_t *triangles = nullptr;
+			for (int tick = 0; tick < 20; ++tick) {
+				const CFrame at(Vector3(std::sin(float(tick) * 0.4f), 10, 0));
+				moved.Place(at);
+				built.Place(at);
+				moved.Run(1, true);
+				built.Run(1, tick == 19);
+				const auto &held = moved.Store.Get<scene::EditableMesh>(one)->Indices.Read();
+				if (tick == 0) triangles = held.data();
+				// The triangles stay the ones first made.
+				CHECK(held.data() == triangles);
+			}
+			const auto &left = *moved.Store.Get<scene::EditableMesh>(one);
+			const auto &right = *built.Store.Get<scene::EditableMesh>(other);
+			CHECK(left.Positions == right.Positions);
+			CHECK(left.Normals == right.Normals);
+			CHECK(left.Indices == right.Indices);
+			CHECK(left.Colours == right.Colours);
+			CHECK(
+				moved.Store.Get<scene::Bounds>(one)->HalfExtent ==
+				built.Store.Get<scene::Bounds>(other)->HalfExtent
+			);
+			CHECK(
+				moved.Store.Get<scene::Transform>(one)->Frame.Position ==
+				built.Store.Get<scene::Transform>(other)->Frame.Position
+			);
+		}
+}
+
 TEST_CASE("a strand held over a DeformCollider capsule leaves no segment inside it", "[deform]") {
 	// Twelve points along +X from just above a horizontal capsule leg that
 	// swings back and forth under them.

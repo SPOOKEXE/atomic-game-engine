@@ -191,22 +191,39 @@ namespace engine::deform::detail {
 		return true;
 	}
 
+	void GrowBySpheres(
+		Vector3 &low,
+		Vector3 &high,
+		std::span<const Vector3> centres,
+		std::span<const ParticleLook> looks,
+		float radius
+	) {
+		const float round = std::max(radius, 1e-3f);
+		for (size_t p = 0; p < centres.size(); ++p) {
+			const float r = p < looks.size() && looks[p] == ParticleLook::Gone ? 0.0f : round;
+			const Vector3 &at = centres[p];
+			low = Vector3(std::min(low.X, at.X - r), std::min(low.Y, at.Y - r), std::min(low.Z, at.Z - r));
+			high =
+				Vector3(std::max(high.X, at.X + r), std::max(high.Y, at.Y + r), std::max(high.Z, at.Z + r));
+		}
+	}
+
 	void PublishParticleSpheres(
 		ecs::Store &store,
 		ecs::Entity entity,
 		std::span<const Vector3> positions,
 		std::span<const ParticleLook> looks,
-		float radius
+		float radius,
+		bool drawn
 	) {
-		scene::EditableMeshGeometry geometry;
-		AppendParticleSpheres(geometry, positions, looks, radius);
-		if (geometry.Positions.empty()) return;
-		Vector3 low = geometry.Positions[0], high = low;
-		for (const Vector3 &p : geometry.Positions) {
-			low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-			high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+		if (positions.empty()) return;
+		Vector3 low = positions[0], high = low;
+		GrowBySpheres(low, high, positions, looks, radius);
+		if (!drawn || !MoveParticleSpheres(store, entity, {}, positions, looks, radius)) {
+			scene::EditableMeshGeometry geometry;
+			AppendParticleSpheres(geometry, positions, looks, radius);
+			(void)scene::ReplaceEditableMesh(store, entity, std::move(geometry));
 		}
-		(void)scene::ReplaceEditableMesh(store, entity, std::move(geometry));
 		const Vector3 half = (high - low) * 0.5f;
 		if (auto *transform = store.GetMutable<scene::Transform>(entity)) {
 			if (auto *previous = store.GetMutable<scene::PreviousTransform>(entity))

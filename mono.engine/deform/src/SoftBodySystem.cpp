@@ -87,6 +87,8 @@ namespace engine::deform {
 			size_t DrawnTorn = 0;
 			// Whether the last draw added the particle spheres.
 			bool DrewParticles = false;
+			// Whether the body's own mesh is only those, deformed in place.
+			bool DrewSpheres = false;
 			// Whether this world has drawn the body, so a step that draws
 			// nothing (`Presentation.hpp`) still gives its Mesh back.
 			bool Drawn = false;
@@ -798,8 +800,12 @@ namespace engine::deform {
 			// The Mesh is what is seen; the body draws nothing of its own but
 			// its particles when asked.
 			(void)scene::SetLocalTransparency(store, state.Mesh, 0.0f);
-			if (particles)
-				detail::PublishParticleSpheres(store, body, picture.Centres, picture.Looks, thickness);
+			if (particles) {
+				detail::PublishParticleSpheres(
+					store, body, picture.Centres, picture.Looks, thickness, state.DrewSpheres
+				);
+				state.DrewSpheres = true;
+			}
 			(void)scene::SetLocalTransparency(store, body, particles ? 0.0f : 1.0f);
 		}
 
@@ -833,6 +839,7 @@ namespace engine::deform {
 					if (*held != copied) *store.GetMutable<scene::SurfaceAppearance>(body) = copied;
 				}
 			}
+			state.DrewSpheres = false;
 			const auto &topology = state.Topology;
 			const std::vector<Vector3> &positions = picture.Vertices;
 			// The triangles are listed only when the mesh is built again: a
@@ -1969,6 +1976,7 @@ namespace engine::deform {
 				}
 				state.Signature = signature;
 				state.MeshBuilt = false;
+				state.DrewSpheres = false;
 				state.SewnKnown = false;
 				state.FacesBody.reset();
 				state.LastTargets.clear();
