@@ -136,6 +136,8 @@ TEST_CASE(
 		while (row < 3 && colours.Tiles[row] != tile.Index)
 			++row;
 		REQUIRE(colours.Tiles[row] == tile.Index);
+		// Into the axes of a tile and back is the same way.
+		CHECK(glm::distance(shader::TileFrom(tile, shader::TileTo(tile, glm::vec3(up))), glm::vec3(up)) < 1.0e-6f);
 		const glm::vec3 from = glm::vec3(at + middle - eye);
 		return glm::vec3(colours.TilePlaces[size_t(row) * scene::MAXIMUM_TERRAIN_LAYERS]) +
 			   shader::TileTo(tile, from) / layer.TileSize;

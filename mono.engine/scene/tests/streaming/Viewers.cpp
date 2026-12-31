@@ -85,7 +85,7 @@ TEST_CASE("an eye sees out of mouths as far as the way through them goes", "[sce
 	const auto mouth = [&](const Vector3 &position) {
 		const Entity entity = store.Create();
 		store.Set(entity, Transform{CFrame(position)});
-		store.Set(entity, Wormhole{.Size = {2.0f, 2.0f, 2.0f}});
+		store.Set(entity, Wormhole{.Destination = {}, .Size = {2.0f, 2.0f, 2.0f}});
 		return entity;
 	};
 	const auto join = [&](Entity from, Entity to) {

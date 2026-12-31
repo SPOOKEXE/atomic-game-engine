@@ -2362,7 +2362,7 @@ TEST_CASE(
 		const auto mouth = [&](const Vector3 &at) {
 			const Entity entity = store.Create();
 			store.Set(entity, Transform{CFrame(at)});
-			store.Set(entity, Wormhole{.Size = {2.0f, 2.0f, 2.0f}});
+			store.Set(entity, Wormhole{.Destination = {}, .Size = {2.0f, 2.0f, 2.0f}});
 			return entity;
 		};
 		const Entity near = mouth(here), other = mouth(there);
