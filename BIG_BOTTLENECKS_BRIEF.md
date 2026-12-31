@@ -1,0 +1,145 @@
+# Big bottlenecks
+
+The dearest bars of the CPU and the GPU frame graph, to investigate and to make faster where possible.
+`- [_]` is open, `- [x]` is investigated, with what came of it. Found on 2026-12-31 at e0a15381a.
+
+## How it was measured
+
+- `just bottlenecks ID` dumps both graphs of a demo and lists its bars. It takes the last five seconds of a run of 26, and of each
+  second the longest reading of each bar: the panels at `1 s` and `max`. `just bottlenecks --parse` reads the dumps again.
+- 20 demos without a window at 2560x1440 and at most 240 frames a second, optimised build, RTX 4090, plus Studio and two servers.
+- **CPU** is the middle of the five longest readings in milliseconds, in the demo where the bar is slowest. A bar holds the bars below it.
+- **GPU** is the median of the frames the pass ran in, because other sessions used the card in nearly every run. Their blocks of
+  1 to 4 ms land in any pass, so the longest reading of a GPU bar said nothing. The medians may still be too high: Rally first read
+  7.82 ms for `foliage` and 1.09 in a quiet run. **Measure again before you change anything.**
+- Every CPU bar that reached 0.25 ms and every GPU bar that reached 0.02 ms is below, other than those that only hold others, such as
+  `simulation` and `execute graph`.
+
+## A. Plants and ground on the card
+
+- [_] **A1** Grass and trees near and far: most of the frame of Island. Find what is drawn under a pixel, hidden or out of view, and how dense it has to be.
+  - GPU: `foliage` 8.43 (island), `foliage-prepare` 0.03 (survivalisles), `select-lod` 0.01 (tuft), `impostors` 0.00 (cloth)
+- [_] **A2** Moving plants are drawn a second time for the motion picture: draw it once, or only what moves.
+  - GPU: `velocity` 2.71 (wildforest)
+  - CPU: `velocity` 0.49 (wildforest), `velocity.find-moved` 0.29 (rally)
+- [_] **A3** Ground shader: layers that a pixel does not need, and ground under plants.
+  - GPU: `terrain` 4.66 (wildforest), `terrain-prepare` 0.01 (survivalisles)
+- [_] **A4** Water surface where the sea is far, calm or hidden.
+  - GPU: `water-surface` 1.87 (oasis), `water-motion` 0.23 (survivalisles), `water-simulate` 0.10 (survivalisles)
+  - CPU: `water-surface` 0.41 (planet), `water surface` 0.40 (planet)
+- [_] **A5** Recording plants on the processor.
+  - GPU: `decals` 0.04 (rally)
+  - CPU: `prepare foliage` 0.35 (rally), `foliage` 0.23 (survivalisles), `draw foliage` 0.23 (survivalisles)
+
+## B. The picture: solid parts, light and what comes after
+
+- [_] **B1** Solid parts: triangles under a pixel, order front to back, levels of detail.
+  - GPU: `gbuffer` 2.77 (orrery)
+- [_] **B2** Shadows: which maps are drawn anew though nothing in them moved.
+  - GPU: `shadow` 1.06 (stressphysics), `weather-shadow-map` 1.05 (planet), `shadow.middle` 0.40 (survivalisles), `shadow.outer` 0.15 (wildforest), `shadow.far` 0.10 (streamedtown), `local-shadows` 0.06 (icethrone)
+  - CPU: `shadow` 2.06 (cloth), `shadow pass` 0.46 (survivalisles), `shadow draws` 0.40 (stressphysics), `local-shadows` 0.29 (icethrone), `local shadows` 0.29 (icethrone)
+- [_] **B3** Lamps and reflections on a still or simple picture.
+  - GPU: `deferred-lighting` 1.84 (concert), `depth-linearise` 0.66 (planet), `screen-space-reflections` 0.47 (icethrone), `ssao` 0.20 (concert)
+  - CPU: `deferred-lighting` 0.33 (icethrone), `screen-space-reflections` 0.25 (rally), `screen-space reflections` 0.24 (rally)
+- [_] **B4** Upscaler, bloom, tone and depth of field at 2560x1440. `tonemap` takes a steady 1.00 ms in Rally and 0.02 everywhere else.
+  - GPU: `upscale` 2.45 (wildforest), `tonemap` 0.94 (rally), `dof` 0.09 (tuft), `bloom` 0.07 (orrery), `present` 0.02 (island), `scene-copy` 0.02 (tuft), `output-image` 0.02 (rally)
+- [_] **B5** Sky, clouds and weather while nobody sees them or nothing in them changed.
+  - GPU: `sky` 0.65 (orrery), `weather-integrate` 0.26 (planet), `clouds-compute` 0.09 (tuft), `weather-reconstruct` 0.08 (planet), `planet-weather` 0.00 (planet)
+- [_] **B6** Panes and glass drawn in passes of their own.
+  - GPU: `transparent-passes` 0.61 (survivalisles), `lighting-passes` 0.03 (rally)
+- [x] `sun casters.near` looks only at the rows that were written: 0.12 to 0.01 ms in Rally (dbd8c3d50).
+
+## C. Mirrors, wormholes and traced light
+
+- [_] **C1** Mirrors on the processor: every face and every bounce is recorded anew.
+  - GPU: `surface-capture` 0.32 (stressmirrors), `mirror-overlay` 0.18 (stressmirrors)
+  - CPU: `surface-capture` 10.17 (stressmirrors), `capture surfaces` 10.16 (stressmirrors), `mirror-overlay` 2.79 (stressmirrors), `mirror overlay pass` 2.78 (stressmirrors), `aim-surface-cameras` 0.73 (stressmirrors), `aim surface cameras` 0.73 (stressmirrors), `world camera scene` 0.67 (stressmirrors), `accept surfaces` 0.38 (stressmirrors), `choose surfaces` 0.31 (stressmirrors), `plan surface captures` 0.31 (stressmirrors)
+- [_] **C2** Wormhole cubes and far worlds: faces nobody looks at, how often, how large.
+  - GPU: `wormholes.cubes` 1.93 (oasis), `wormholes.far` 1.38 (stressparticles), `wormholes` 0.08 (oasis), `wormholes.sun` 0.02 (stressparticles)
+  - CPU: `wormholes` 2.55 (stressparticles), `wormhole.cube` 0.89 (oasis), `wormhole.lens` 0.85 (stressparticles), `picture.blended` 0.41 (stressparticles), `wormhole.far-world` 0.29 (stressparticles)
+- [_] **C3** Pictures the water keeps.
+  - GPU: `water-pictures` 1.33 (oasis)
+- [_] **C4** Ray tracing and its denoiser.
+  - GPU: `ray-trace` 2.24 (lighting.courtyard), `ray-trace.denoise` 1.81 (lighting.courtyard), `ray-trace.resolve` 0.05 (lighting.courtyard), `ray-trace.light-cache` 0.01 (lighting.courtyard), `ray-trace.scene` 0.01 (lighting.courtyard)
+  - CPU: `ray-trace` 0.51 (lighting.courtyard), `ray lighting` 0.45 (lighting.courtyard)
+
+## D. Bodies
+
+- [_] **D1** Contact solver: worker balance, order, what is copied in and out.
+  - CPU: `physics` 24.32 (stressphysics), `physics.contacts` 24.29 (stressphysics), `physics.solve` 12.31 (stressphysics), `physics.solve-descent` 4.98 (stressphysics), `physics.solve-prepare` 3.65 (stressphysics), `physics.solve-remember` 1.23 (stressphysics), `physics.solve-order` 0.91 (stressphysics), `physics.solve-rest` 0.80 (stressphysics), `physics.solve-link` 0.76 (stressphysics), `physics.solve-gather` 0.71 (stressphysics), `physics.solve-bodies` 0.59 (stressphysics), `physics.solve-bodies-archetype` 0.56 (stressphysics), `physics.solve-wake`, `physics.solve-gather-owners`, `physics.solve-gather-sort`
+- [_] **D2** Fast bodies: rows looked at that cannot tunnel.
+  - CPU: `physics.continuous` 6.73 (stressphysics), `physics.continuous.gather` 2.83 (stressphysics), `physics.continuous.events` 1.58 (stressphysics), `physics.continuous.islands` 1.25 (stressphysics), `physics.continuous.index` 0.66 (stressphysics), `physics.continuous.rows` 0.48 (stressphysics)
+- [_] **D3** Publishing: three walks on one thread.
+  - CPU: `physics.publish` 5.73 (stressphysics), `physics.publish-events` 2.41 (stressphysics), `physics.publish-structural` 1.66 (stressphysics), `physics.publish-velocity` 1.62 (stressphysics)
+- [_] **D4** Pairs and contacts.
+  - CPU: `physics.narrowphase` 4.19 (stressphysics), `physics.broadphase` 2.74 (stressphysics), `physics.contact-measure` 2.31 (stressphysics), `physics.query` 2.06 (stressphysics), `physics.contact-compact` 1.52 (stressphysics), `physics.contact-surfaces` 0.85 (stressphysics), `physics.pair-order` 0.83 (stressphysics), `physics.contact-charge` 0.49 (stressphysics), `physics.count-local` 0.47 (tuft)
+- [_] **D5** Index of moving bodies, and spikes when standing parts come and go (SurvivalIsles, StressMirrors).
+  - CPU: `physics.simulation` 10.28 (stressphysics), `physics.sync-broadphase` 2.47 (stressphysics), `physics.index-dynamic` 2.42 (stressphysics), `physics.sync-statics` 1.60 (survivalisles), `physics.statics-members` 1.58 (survivalisles), `physics.fill-dynamic` 1.08 (stressphysics), `physics.statics-edit` 1.08 (stressmirrors)
+- [_] **D6** A server of 100,000 blocks makes 16 ticks a second, not 60: measure `server.stressphysics` before and after.
+
+## E. The store, and rows on their way to the card
+
+- [_] **E1** Opening a tick, which clears the marks of what changed: 8.5 ms a tick on one thread in ClothBench, 4.5 in StressPhysics. The largest cost in one place.
+  - CPU: `tick prepare` 8.54 (clothbench)
+- [_] **E2** Walks at the start of each tick over rows that did not change.
+  - CPU: `physics.editable-mesh` 0.59 (stressphysics), `scene.gravity` 0.53 (stressphysics), `capture-previous` 0.28 (stressphysics), `watch scene rows` 0.27 (stressmirrors)
+- [_] **E3** Gathering the instances, with spikes when the list is made anew (SurvivalIsles 3.4 ms).
+  - CPU: `collect-instances` 6.87 (stressphysics), `world view collect` 3.45 (stressphysics), `interpolate` 2.92 (stressphysics), `publish draw list` 2.77 (survivalisles), `source changes` 2.02 (stressphysics), `update draw frames` 0.68 (stressphysics), `update draw frames.loose query/join` 0.67 (stressphysics), `instance groups` 0.27 (survivalisles)
+- [_] **E4** Packing them for a view.
+  - CPU: `pack instances` 6.04 (stressphysics), `resolve resident instances` 4.89 (stressphysics), `resident.scene` 4.79 (stressphysics), `resident.scene.parallel probe` 2.60 (stressphysics), `resident.scene.parallel finish` 2.05 (stressphysics), `entity nodes` 1.65 (stressphysics), `order scene` 1.56 (stressphysics), `ensure instance capacity` 1.25 (stressphysics), `resident.scene.rebuild serial` 0.90 (stressmirrors), `group looks` 0.84 (stressphysics), `resident.scene.serial probe` 0.72 (stressmirrors), `choose part impostors` 0.69 (stressphysics), `classify/filter mesh rows`, `partition surfaces`, `hide by distance`, `resident.scene.serial finish`
+- [_] **E5** Recording and sending them.
+  - GPU: `mesh-residency` 0.38 (clothbench), `group-cull` 0.06 (concert), `delta-upload` 0.03 (wildforest)
+  - CPU: `gbuffer` 2.38 (stressphysics), `draw slots` 2.34 (stressphysics), `mesh-residency` 0.94 (stressphysics), `record world residency` 0.93 (stressphysics), `graph.cull-bound` 0.82 (stressphysics), `cull-bound.kept boxes` 0.79 (stressphysics), `texture demand` 0.77 (stressphysics), `stage resident instances` 0.45 (stressphysics)
+- [x] `presentation signature` no longer walks every row: 0.28 to 0.01 ms in StreamedTown (dbd8c3d50). StressPhysics had 1.24 and is not measured again.
+- [x] Odd and mirrored rows no longer force the culling to one thread, seen in IceThrone (d17a5887c).
+
+## F. Cloth, soft bodies and strands
+
+- [_] **F1** Shape of a cloth that casts a shadow: up to 440 ms for one, on a worker, and frames that wait for it.
+  - CPU: `sun caster shape` 68.40 (cloth), `pick sun casters` 2.01 (cloth), `sun caster shapes` 1.99 (cloth)
+- [_] **F2** Solver on the workers: 57 ms of worker time a frame in ClothBench.
+  - CPU: `deform.softbody` 3.97 (clothbench), `soft body solve` 3.92 (clothbench), `cloth finish` 1.60 (clothbench), `deform.cloth` 1.59 (clothbench), `soft body prepare` 0.69 (clothbench), `soft body finish` 0.63 (clothbench), `cloth solve` 0.59 (clothbench)
+- [_] **F3** Strands.
+  - CPU: `deform.strands` 0.74 (clothbench), `strand publish` 0.26 (clothbench)
+- [_] **F4** Meshes sent again, and the device side.
+  - CPU: `mesh deform` 3.06 (clothbench), `editable meshes` 2.51 (clothbench), `mesh deform cloth` 2.25 (cloth), `device cloth` 2.25 (cloth), `mesh deform record` 1.51 (clothbench), `editable mesh convert` 0.74 (clothbench), `mesh deform poll` 0.34 (clothbench)
+
+## G. Particles and what is see-through
+
+- [_] **G1** Staging particles for the card.
+  - GPU: `particle-step` 0.17 (stressparticles)
+  - CPU: `prepare particles` 4.93 (stressparticles), `particles.stage` 4.34 (stressparticles)
+- [_] **G2** Batches and draw plans made again for each view and each wormhole face.
+  - CPU: `collect particle batches` 1.12 (stressparticles), `collect effects.resident` 1.12 (stressparticles), `draw particles` 0.75 (stressparticles), `particles.draw plan` 0.72 (stressparticles)
+- [_] **G3** Emitters walked although neither they nor their parents changed.
+  - CPU: `refresh-emitters-after-scripts` 1.22 (stressparticles), `refresh emitters` 1.22 (stressparticles), `emitters.claim` 1.14 (stressparticles)
+- [_] **G4** Layers of see-through particles over the same pixels (Orrery, Concert).
+  - GPU: `transparent` 1.59 (orrery)
+  - CPU: `transparent` 0.98 (stressparticles), `transparent pass` 0.97 (stressparticles)
+- [x] `emitters.changed-parents` no longer walks every `Transform` each tick: 0.26 to 0.01 ms in SurvivalIsles (3ee86f958).
+
+## H. Scripts, interface and stalls
+
+- [_] **H1** Script time in the beat and in render steps, and the bindings below it.
+  - CPU: `script beat` 3.15 (clothbench), `binding.luau.__index` 1.24 (streamedtown), `script-render-stepped` 1.05 (space-demo), `script render stepped` 1.05 (space-demo), `binding.luau.GetPlantsNear` 0.61 (survivalisles), `binding.luau.BulkMoveTo` 0.53 (stressmirrors), `Rally.Car` 0.52 (rally), `binding.luau.__newindex` 0.41 (concert), `IceThroneQueen` 0.37 (icethrone), `Rally.Body.Step` 0.33 (rally), `script remote events` 0.26 (survivalisles), `Rally.Cockpit.Draw` 0.22 (rally), `binding.luau.SetMaterialParameter`
+- [_] **H2** Spikes of scripts: `script tasks` 19 ms once in Tuft, `GetChildren` in StreamedTown.
+  - CPU: `script tasks` 3.04 (streamedtown), `binding.luau.GetChildren` 1.37 (streamedtown), `binding.luau.FindFirstChild` 0.58 (streamedtown)
+- [_] **H3** Cells of a streamed world.
+  - CPU: `scene.cellSimulation` 1.12 (streamedtown), `scene.StepCellSimulation` 1.12 (streamedtown), `content` 0.42 (survivalisles), `content.demand` 0.41 (survivalisles), `content.demand.references` 0.41 (survivalisles)
+- [_] **H4** Interface that is compiled again.
+  - GPU: `interface` 0.03 (survivalisles), `interface-upload` 0.00 (interface)
+  - CPU: `world camera collect` 1.03 (interface), `gui compile` 0.98 (interface), `gui rebuilt by gui.Label` 0.93 (interface), `prepare shadow map and interface` 0.60 (interface), `upload interface` 0.58 (interface), `gui layout` 0.30 (interface), `gui walk` 0.29 (interface), `gui collector signatures` 0.26 (interface)
+- [_] **H5** Pictures and textures sent within a frame.
+  - CPU: `editable images` 0.94 (space-demo), `editable image upload` 0.94 (space-demo), `texture upload` 0.90 (space-demo)
+- [_] **H6** Handing a frame to the driver blocks for 2 to 9 ms now and then.
+  - CPU: `submit.scene SDL handoff` 2.66 (interface)
+
+## I. The profilers and Studio itself
+
+- [_] **I1** The frame graph costs 1.3 to 5.3 ms each time it draws itself, and shows in every reading it takes.
+  - GPU: `overlay` 0.03 (space-demo)
+  - CPU: `profiler panel` 3.51 (interface), `flame graph` 2.61 (interface), `flame bars` 2.07 (interface), `overlay clear` 1.33 (interface), `overlay clear pixels` 1.33 (interface), `frame statistic` 1.14 (stressmirrors), `panel background` 1.08 (interface), `overlay fill rows` 1.06 (interface), `flame glyphs` 0.55 (lighting.courtyard)
+- [_] **I2** Studio stands still for 1108 ms at the first `biome preview` and 693 ms at the first `strand preview`: a shader is compiled on the frame.
+- [_] **I3** Studio, playing Island: `replication links` 0.57 ms, `present views`, `build interface` 0.39 ms, `sample frame` 3.0 ms once.
+- [_] **I4** Studio, `water.rivers` 24 ms when a world starts: check that no frame waits for it.
+

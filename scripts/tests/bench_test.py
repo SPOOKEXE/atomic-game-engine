@@ -620,7 +620,7 @@ class Bottlenecks(unittest.TestCase):
 		self.assertEqual((slots.mean, slots.own, slots.path), (1.0, 2.0, "frame;mirror;draw slots"))
 		self.assertNotIn(("cpu", "gpu shadow"), bars)
 		(shadow,) = bottlenecks.gpu_bars("demo.room", self.folder)
-		self.assertEqual((shadow.typical, shadow.worst), (1, 3))
+		self.assertEqual((shadow.typical, shadow.worst, shadow.median), (1, 3, 1))
 		self.assertAlmostEqual(shadow.mean, 52 / 50)
 
 	def test_the_report_names_a_spoiled_run(self) -> None:
@@ -628,7 +628,7 @@ class Bottlenecks(unittest.TestCase):
 		(self.folder / "snapshots.machine.json").write_text(json.dumps(state), encoding="utf-8")
 		text = bottlenecks.report(["demo.room"], 1)
 		self.assertIn("- demo.room: the main thread had no core for 9.0 % of the time", text)
-		self.assertIn("| `shadow` | 1.00 | 3.00 |", text)
+		self.assertIn("| `shadow` | 1.00 | 3.00 | 1.00 | 1.04 |", text)
 		self.assertIn("1 smaller ones are in", text)
 		self.assertEqual(len(json.loads((self.store / "bars.json").read_text(encoding="utf-8"))), 3)
 
