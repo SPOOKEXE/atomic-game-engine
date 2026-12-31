@@ -284,6 +284,12 @@ namespace engine::ecs {
 		void operator()(WrittenValues *values) const;
 	};
 
+	// Which tables the rows of one list of changes are in, for `NoteCleared`.
+	struct ClearedRows {
+		ComponentId Written;
+		std::vector<uint32_t> Tables;
+	};
+
 	struct StoreState {
 		// Defaults per class index, so creating an instance does not take the
 		// class registry's lock and walk the ancestry once per component.
@@ -497,6 +503,8 @@ namespace engine::ecs {
 		// the row's dirty bit. Row-wise consumers then scale with actual writes;
 		// `DirtyBits` remains the source for consumers that need contiguous runs.
 		std::vector<std::vector<Entity>> ChangedEntities;
+		// Room `NoteCleared` keeps from one clear to the next.
+		std::vector<ClearedRows> Cleared;
 		// Entity ids still listed in `ChangedEntities` after a move dropped their
 		// set bit, so removing and re-adding a component does not list them twice.
 		// Empty unless that happened since the last clear.

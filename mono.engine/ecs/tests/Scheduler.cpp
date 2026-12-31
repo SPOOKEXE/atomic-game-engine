@@ -1211,6 +1211,43 @@ TEST_CASE("the delta profiler tells systems that write from those that only work
 	CHECK(sample.Frames.back() == engine::core::DeltaCount{});
 }
 
+TEST_CASE("the delta profiler tells new values from old ones among many rows", "[ecs][scheduler]") {
+	using engine::core::DeltaProfile;
+	struct Placed {
+		uint64_t Value = 0;
+	};
+	Store store("updates.many");
+	store.Observe<Placed>();
+	constexpr size_t MANY = 10'000;
+	std::vector<Entity> rows;
+	for (size_t at = 0; at < MANY; at++) {
+		// A client has both kinds in one world.
+		rows.push_back(at % 2 == 0 ? store.Create() : store.CreatePredicted());
+		store.Set(rows.back(), Placed{at});
+	}
+	const auto writeAll = [&](size_t changed) {
+		for (size_t at = 0; at < MANY; at++) {
+			Placed *value = store.GetMutable<Placed>(rows[at]);
+			if (at < changed) value->Value += MANY;
+		}
+		store.ClearChanges();
+		DeltaProfile::EndFrame();
+	};
+	DeltaProfile::SetEnabled(true);
+	DeltaProfile::Reset();
+	writeAll(0);
+	DeltaProfile::Reset();
+	writeAll(0);
+	writeAll(123);
+	engine::core::DeltaSample sample;
+	DeltaProfile::Read(sample);
+	DeltaProfile::SetEnabled(false);
+	engine::core::DeltaCount written;
+	for (const engine::core::DeltaSource &source : sample.Sources)
+		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Placed")) written = source.Total;
+	CHECK(written == engine::core::DeltaCount{2, 2 * MANY, 123});
+}
+
 TEST_CASE("scheduler registration witness tracks edits and assignment", "[ecs][scheduler]") {
 	Scheduler scheduler;
 	auto revision = scheduler.RegistrationRevision();

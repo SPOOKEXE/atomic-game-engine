@@ -47,6 +47,9 @@ namespace studio {
 			 "Lists what bends, dents or wrinkles meshes after their bones have moved them."},
 			{"collect plant benders", "Lists the feet and things that press plants down."},
 			{"collect-instances", "Finds the parts that are drawn and writes a row for each."},
+			{"compare written values",
+			 "The update profiler comparing what was written with the last value. It runs only while the "
+			 "profiler is open."},
 			{"content", "Asks for assets, takes in those that have arrived and hands them to the renderer."},
 			{"content.imagegraphs", "Finds the image graphs a world shows and evaluates those that changed."},
 			{"content.intake", "Decodes and registers arrived assets, up to a number of bytes a frame."},

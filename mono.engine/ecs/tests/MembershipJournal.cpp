@@ -296,3 +296,41 @@ TEST_CASE("a write is listed once it is cleared, for the reader that asked", "[e
 	REQUIRE(TakeMembership(store, Name("writes"), motion, changed, motion, still));
 	CHECK(changed.empty());
 }
+
+TEST_CASE("many cleared writes come in the order they were made, dead rows left out", "[ecs][journal]") {
+	Ready();
+	Store store("journal.many");
+	store.Observe<Motion>();
+	const ComponentId motion[]{Components::Of<Motion>()};
+	const ComponentId still = Components::Of<Still>();
+	constexpr size_t MANY = 20'000;
+	std::vector<Entity> rows(MANY);
+	for (size_t at = 0; at < MANY; at++) {
+		rows[at] = store.Create();
+		store.Set(rows[at], Motion{});
+		if (at % 3 == 0) store.Set(rows[at], Still{});
+	}
+	std::vector<Entity> all, loose;
+	(void)TakeMembership(store, Name("all"), {}, all, motion);
+	(void)TakeMembership(store, Name("loose"), {}, loose, motion, still);
+	store.ClearChanges();
+	(void)TakeMembership(store, Name("all"), {}, all, motion);
+	(void)TakeMembership(store, Name("loose"), {}, loose, motion, still);
+
+	std::vector<Entity> written = rows, wantedAll, wantedLoose;
+	std::shuffle(written.begin(), written.end(), std::mt19937(7));
+	for (const Entity entity : written)
+		store.Set(entity, Motion{});
+	for (size_t at = 0; at < MANY; at += 7)
+		store.Destroy(rows[at]);
+	for (const Entity entity : written) {
+		if (!store.Alive(entity)) continue;
+		wantedAll.push_back(entity);
+		if (!store.Has<Still>(entity)) wantedLoose.push_back(entity);
+	}
+	store.ClearChanges();
+	REQUIRE(TakeMembership(store, Name("all"), {}, all, motion));
+	REQUIRE(TakeMembership(store, Name("loose"), {}, loose, motion, still));
+	CHECK(all == wantedAll);
+	CHECK(loose == wantedLoose);
+}

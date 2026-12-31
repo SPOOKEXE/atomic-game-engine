@@ -7,6 +7,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Time.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <new>
@@ -347,22 +348,64 @@ namespace engine::ecs {
 		});
 	}
 
+	namespace {
+		// Fewer rows than this are looked up sooner than the workers are woken.
+		constexpr size_t LOCATE_GRAIN = 4096;
+
+		// The table each entity's row is in, or `NO_ARCHETYPE` for one that is dead or has none.
+		void LocateEach(
+			const StoreState &state, std::span<const Entity> entities, std::vector<uint32_t> &tables
+		) {
+			tables.resize(entities.size());
+			parallel::Jobs::For(
+				entities.size(),
+				LOCATE_GRAIN,
+				[&state, entities, into = tables.data()](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++) {
+						const EntityId key = EntityId::Of(entities[at]);
+						const EntityLocation *const row = state.Directory.Locate(key.Index, key.Generation);
+						into[at] = row != nullptr ? row->Archetype : EntityLocation::NO_ARCHETYPE;
+					}
+				},
+				LOCATE_GRAIN * 2
+			);
+		}
+	}
+
 	void NoteCleared(StoreState &state) {
 		MembershipJournal *journal = JournalOf(state);
 		if (journal == nullptr) return;
+		// Most readers watch the same few components, and finding where a row is costs more than
+		// all else here, so that is done once for each component.
+		std::vector<ClearedRows> &located = state.Cleared;
+		size_t used = 0;
+		const auto tablesOf = [&](ComponentId written) -> const std::vector<uint32_t> & {
+			for (size_t at = 0; at < used; at++)
+				if (located[at].Written == written) return located[at].Tables;
+			if (used == located.size()) located.emplace_back();
+			ClearedRows &rows = located[used++];
+			rows.Written = written;
+			LocateEach(state, state.ChangedEntities[written.Index], rows.Tables);
+			return rows.Tables;
+		};
 		for (MembershipJournal::Reader &reader : journal->Readers) {
-			if (reader.Lost) continue;
 			for (const ComponentId written : reader.Written) {
+				if (reader.Lost) break;
 				if (written.Index >= state.ChangedEntities.size()) continue;
-				for (const Entity entity : state.ChangedEntities[written.Index]) {
-					const EntityId key = EntityId::Of(entity);
-					if (!state.Directory.Alive(key.Index, key.Generation)) continue;
-					const EntityLocation at = *state.Directory.Locate(key.Index);
-					if (at.Archetype == EntityLocation::NO_ARCHETYPE ||
-						(reader.Without.IsValid() &&
-						 state.Tables[at.Archetype].Set().Contains(reader.Without)))
-						continue;
-					reader.Add(entity);
+				const std::vector<Entity> &entities = state.ChangedEntities[written.Index];
+				if (entities.empty()) continue;
+				const uint32_t *const tables = tablesOf(written).data();
+				// Neighbours in the list are mostly in one table.
+				uint32_t asked = EntityLocation::NO_ARCHETYPE;
+				bool wanted = false;
+				for (size_t at = 0; at < entities.size(); at++) {
+					if (tables[at] != asked) {
+						asked = tables[at];
+						wanted =
+							asked != EntityLocation::NO_ARCHETYPE &&
+							!(reader.Without.IsValid() && state.Tables[asked].Set().Contains(reader.Without));
+					}
+					if (wanted) reader.Add(entities[at]);
 				}
 			}
 		}
