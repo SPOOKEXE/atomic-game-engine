@@ -525,7 +525,7 @@ state until v0.19.
 | `scene.TerrainPad` | 44 | 4 | yes | . | yes | . | . | On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it. |
 | `scene.TerrainPlanet` | 60 | 4 | yes | . | . | . | . | On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map is made from. |
 | `scene.TerrainRegion` | 224 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the water painted in it. Everywhere else the ground is what the recipe makes. |
-| `scene.TerrainRivers` | 176 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
+| `scene.TerrainRivers` | 192 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TerrainRoad` | 48 | 8 | yes | . | . | . | . | On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
