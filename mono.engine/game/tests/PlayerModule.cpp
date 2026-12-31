@@ -377,6 +377,45 @@ TEST_CASE("shift lock turns the body through intent and Scriptable is left alone
 	CHECK(client.Store.Resource<scene::LocalMoveIntent>()->Facing.Magnitude() == 0.0f);
 }
 
+TEST_CASE("an eye turned low goes along the ground a hand over it, without a jump", "[game][playermodule]") {
+	using namespace game_player_module_test;
+	for (const float lean : {0.0f, 12.0f}) {
+		INFO("ground that leans by " << lean << " degrees");
+		Client client;
+		client.Frames(120);
+		// Ground behind the character that climbs away from it, or the level floor alone.
+		const Vector3 back = Flat(client.Eye().Position - client.Head());
+		const CFrame slope = CFrame::LookAt(Vector3{}, back) * CFrame::Angles(lean * DEGREE, 0.0f, 0.0f);
+		if (lean > 0.0f)
+			client.Part(
+				slope * CFrame(slope.VectorToObjectSpace(back * 2.0f)) * CFrame(Vector3{0, -1, -20}),
+				{40, 2, 40}
+			);
+		physics::SyncBroadphase(client.Store);
+		const auto over = [&](const Vector3 &eye) {
+			const float floor = eye.Y;
+			if (lean == 0.0f) return floor;
+			return std::min(floor, (eye - back * 2.0f).Dot(slope.UpVector()));
+		};
+		client.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
+		float least = 100.0f, furthest = 0.0f;
+		Vector3 last = client.Eye().Position;
+		// From 17 degrees over the head to as many under it, and back.
+		for (int frame = 0; frame < 480; ++frame) {
+			client.Input().FrameMouseDelta =
+				core::Vector2{0.0f, (frame < 240 ? -0.0035f : 0.0035f) / 0.0035f};
+			client.Frames(1);
+			const Vector3 eye = client.Eye().Position;
+			least = std::min(least, over(eye));
+			furthest = std::max(furthest, (eye - last).Magnitude());
+			last = eye;
+		}
+		CHECK(least > 0.2f);
+		CHECK(least < 0.3f);
+		CHECK(furthest < 0.35f);
+	}
+}
+
 TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;

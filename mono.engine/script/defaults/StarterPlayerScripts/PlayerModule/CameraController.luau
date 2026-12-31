@@ -25,7 +25,8 @@
 -- body. On a planet and under a `GravityController` the orbit turns with the way up
 -- (`BasePart:GetGravityUp`), by the shortest way, so it knows no poles. Walls
 -- between the head and the eye pull the eye in and fade the first one; the pull
--- eases back out when they clear. An eye pulled in against the subject's character
+-- eases back out when they clear. An eye turned low goes along the ground a hand over it, or
+-- the near plane would cut the ground open. An eye pulled in against the subject's character
 -- fades its body, held tools apart. An arm that enters a wormhole mouth is cast in
 -- two pieces (`workspace:GetWormholeArm`): up to the mouth, then on from the far
 -- mouth, which is where the engine carries the eye. A wall behind the near mouth is
@@ -67,6 +68,10 @@ local WHEEL_ZOOM_FRACTION = 0.15
 local WHEEL_ZOOM_FLOOR = 2
 -- How far short of a blocker the eye stops.
 local OCCLUSION_MARGIN = 0.15
+-- How far over the ground under it the eye stays, and the steepest that ground may be: the
+-- cosine of its lean. More is a wall, which the arm has stopped at.
+local GROUND_MARGIN = 0.25
+local STEEPEST_GROUND = 0.3
 -- How fast a pulled-in arm eases back out, per second.
 local OCCLUSION_RECOVERY = 8
 -- How see-through the blocker between head and eye becomes.
@@ -427,6 +432,21 @@ local function armReach(from: Vector3, direction: Vector3, length: number, chara
 	return arm.EntryDistance + throat + far, farBlocker
 end
 
+-- `eye` lifted off the ground it is close over. An arm that comes in flat stops with its eye
+-- hardly over the ground, so its own margin does not do that.
+local function overGround(eye: Vector3, up: Vector3, character: Instance?): Vector3
+	local margin = GROUND_MARGIN * scale
+	local hit = workspace:Raycast(eye, up * (-margin / STEEPEST_GROUND))
+	if hit == nil or isIgnored(hit.Instance, character) then
+		return eye
+	end
+	local level = hit.Normal:Dot(up)
+	if level < STEEPEST_GROUND then
+		return eye
+	end
+	return eye + up * math.max(margin / level - hit.Distance, 0)
+end
+
 local function pointerTurn(): Vector2
 	local turning = UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
@@ -501,7 +521,7 @@ local function step(delta: number)
 	local up = basis.UpVector
 	local focus = drawn.Position + drawn.UpVector * HEAD_HEIGHT * scale
 
-	local eye = focus
+	local eye: Vector3 = focus
 	if firstPerson then
 		arm = 0
 		clearFade()
@@ -526,6 +546,7 @@ local function step(delta: number)
 		if shiftLock then
 			eye += orientation.RightVector * SHOULDER_OFFSET * scale
 		end
+		eye = overGround(eye, up, character)
 		if character ~= nil and character ~= root :: Instance then
 			local near = (eye - focus).Magnitude / scale
 			fadeBody(character, math.clamp((BODY_FADE_START - near) / (BODY_FADE_START - BODY_FADE_END), 0, 1))
