@@ -518,6 +518,8 @@ TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds
 	CHECK(table.PendingIndexCount() == pendingIndices);
 	CHECK(after.Revision > before.Revision);
 	CHECK(after.Extent.X > before.Extent.X);
+	// The clusters follow once somebody is to read them.
+	table.BoundClusters(after);
 	CHECK(after.Clusters[0].Extent.X > before.Clusters[0].Extent.X);
 	CHECK(table.ChannelOf(after, 1)[2][0] == 5.0f);
 	CHECK(table.ChannelOf(after, 1)[1][0] == 1.0f);
@@ -576,6 +578,7 @@ TEST_CASE("a patched mesh is bounded exactly as the same mesh admitted fresh", "
 	const MeshEntry &fresh = table.Resolve(Name("test.FreshSphere"));
 	CHECK(patched.Centre == fresh.Centre);
 	CHECK(patched.Extent == fresh.Extent);
+	table.BoundClusters(patched);
 	REQUIRE(patched.Clusters.size() == fresh.Clusters.size());
 	for (size_t cluster = 0; cluster < patched.Clusters.size(); cluster++) {
 		CHECK(patched.Clusters[cluster].Centre == fresh.Clusters[cluster].Centre);
@@ -745,6 +748,8 @@ TEST_CASE("many patches at once leave the table as the same ones in turn", "[ren
 		CHECK(left.Centre == right.Centre);
 		CHECK(left.Extent == right.Extent);
 		CHECK(left.UvDensity == right.UvDensity);
+		turns.BoundClusters(left);
+		together.BoundClusters(right);
 		REQUIRE(left.Clusters.size() == right.Clusters.size());
 		for (size_t cluster = 0; cluster < left.Clusters.size(); ++cluster) {
 			CHECK(left.Clusters[cluster].Centre == right.Clusters[cluster].Centre);

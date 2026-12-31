@@ -730,6 +730,8 @@ namespace engine::render {
 					billboardInstance.Texture = instance.LodBillboard;
 					billboardInstance.Alpha = scene::AlphaMode::Transparency;
 				}
+				for (uint32_t level = 0; level < ask.LevelCount; ++level)
+					State->Meshes.BoundClusters(*ask.Levels[level]);
 				(void)AppendAuthoredLod(
 					State->LodFrame,
 					ask.Slot,

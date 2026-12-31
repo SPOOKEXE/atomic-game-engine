@@ -213,8 +213,12 @@ namespace engine::render {
 		std::vector<float> RunUvDensity;
 		//@}
 
-		// Immutable cluster pages built with this residency entry.
-		std::vector<MeshCluster> Clusters;
+		// Cluster pages built with this residency entry. A patch that moves vertices leaves
+		// their boxes and areas behind: read them after `MeshTable::BoundClusters`.
+		//@{
+		mutable std::vector<MeshCluster> Clusters;
+		mutable bool ClustersBehind = false;
+		//@}
 
 		// The middle of the mesh's own bounding box, in mesh space.
 		//
@@ -551,6 +555,11 @@ namespace engine::render {
 		//
 		// Unknown names resolve to the fallback mesh; this never returns null.
 		const MeshEntry &Resolve(const core::Name &name, core::Name owner = {}) const;
+
+		// Brings the boxes and areas of a mesh's clusters up to its patched vertices. Only the
+		// choice of a level on the device reads them, so a patch does not. On the thread that
+		// draws.
+		void BoundClusters(const MeshEntry &entry) const;
 
 		// Whether a name has been registered.
 		//

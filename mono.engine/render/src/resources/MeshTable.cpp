@@ -100,6 +100,15 @@ namespace engine::render {
 			return surface > 0 ? static_cast<float>(std::sqrt(covered / surface)) : 0.0f;
 		}
 
+		// Takes a point into a box, with the comparisons `std::min` and `std::max` make. Plain
+		// floats, as a drawn cloth's mesh is patched whole each frame.
+		void Grow(float (&low)[3], float (&high)[3], const float *at) {
+			for (int axis = 0; axis < 3; axis++) {
+				low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
+				high[axis] = high[axis] < at[axis] ? at[axis] : high[axis];
+			}
+		}
+
 		// Cuts a mesh into pieces a view can leave out one by one. A mesh that bones or
 		// morphs move has none: its pieces would keep the boxes they have at rest, and every
 		// piece is a draw call of its own in every level and pass.
@@ -726,22 +735,8 @@ namespace engine::render {
 
 		if (!patch.Positions.empty()) {
 			// The whole entry's box, since a moved vertex can shrink it as well
-			// as grow it, unless the patch brings its fit. Clusters are rebuilt
-			// over their own unchanged indices, each in one pass that grows the
-			// box and sums the area triangle by triangle.
-			//
-			// Plain floats and pointers, with the comparisons `std::min` and
-			// `std::max` make: a mesh drawing every particle of a cloth bench
-			// is patched whole each frame, and on `dev` the calls per index
-			// were about 30 ms of a frame (cloth-remake.md S21).
+			// as grow it, unless the patch brings its fit.
 			const assets::MeshVertex *vertices = HostVertices.data() + base;
-			const uint32_t *indices = HostIndices.data();
-			const auto grow = [](float (&low)[3], float (&high)[3], const float *at) {
-				for (int axis = 0; axis < 3; axis++) {
-					low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
-					high[axis] = high[axis] < at[axis] ? at[axis] : high[axis];
-				}
-			};
 			core::Vector3 minimum;
 			core::Vector3 maximum;
 			if (patch.Fit) {
@@ -752,43 +747,53 @@ namespace engine::render {
 				float low[3] = {start[0], start[1], start[2]};
 				float high[3] = {start[0], start[1], start[2]};
 				for (uint32_t vertex = 0; vertex < entry.VertexCount; vertex++)
-					grow(low, high, vertices[vertex].Position);
+					Grow(low, high, vertices[vertex].Position);
 				minimum = {low[0], low[1], low[2]};
 				maximum = {high[0], high[1], high[2]};
 			}
 			entry.Centre = (minimum + maximum) * 0.5f;
 			entry.Extent = (maximum - minimum) * 0.5f;
-			for (MeshCluster &cluster : entry.Clusters) {
-				const uint32_t first = cluster.Range.FirstIndex;
-				const uint32_t end = first + cluster.Range.IndexCount;
-				const float *start = vertices[indices[first]].Position;
-				float low[3] = {start[0], start[1], start[2]};
-				float high[3] = {start[0], start[1], start[2]};
-				float area = 0.0f;
-				uint32_t index = first;
-				for (; index + 2 < end; index += 3) {
-					const float *a = vertices[indices[index]].Position;
-					const float *b = vertices[indices[index + 1]].Position;
-					const float *c = vertices[indices[index + 2]].Position;
-					grow(low, high, a);
-					grow(low, high, b);
-					grow(low, high, c);
-					const float abX = b[0] - a[0], abY = b[1] - a[1], abZ = b[2] - a[2];
-					const float acX = c[0] - a[0], acY = c[1] - a[1], acZ = c[2] - a[2];
-					const float x = abY * acZ - abZ * acY;
-					const float y = abZ * acX - abX * acZ;
-					const float z = abX * acY - abY * acX;
-					area += 0.5f * std::sqrt(x * x + y * y + z * z);
-				}
-				// Indices past the last whole triangle still bound the cluster.
-				for (; index < end; index++)
-					grow(low, high, vertices[indices[index]].Position);
-				const core::Vector3 lowest{low[0], low[1], low[2]};
-				const core::Vector3 highest{high[0], high[1], high[2]};
-				cluster.Centre = (lowest + highest) * 0.5f;
-				cluster.Extent = (highest - lowest) * 0.5f;
-				cluster.SurfaceArea = area;
+			entry.ClustersBehind = !entry.Clusters.empty();
+		}
+	}
+
+	void MeshTable::BoundClusters(const MeshEntry &entry) const {
+		if (!entry.ClustersBehind) return;
+		entry.ClustersBehind = false;
+		// Over their own unchanged indices, each in one pass that grows the box and sums the
+		// area triangle by triangle.
+		const assets::MeshVertex *vertices = HostVertices.data() + entry.Whole.VertexOffset;
+		const uint32_t *indices = HostIndices.data();
+		for (MeshCluster &cluster : entry.Clusters) {
+			const uint32_t first = cluster.Range.FirstIndex;
+			const uint32_t end = first + cluster.Range.IndexCount;
+			const float *start = vertices[indices[first]].Position;
+			float low[3] = {start[0], start[1], start[2]};
+			float high[3] = {start[0], start[1], start[2]};
+			float area = 0.0f;
+			uint32_t index = first;
+			for (; index + 2 < end; index += 3) {
+				const float *a = vertices[indices[index]].Position;
+				const float *b = vertices[indices[index + 1]].Position;
+				const float *c = vertices[indices[index + 2]].Position;
+				Grow(low, high, a);
+				Grow(low, high, b);
+				Grow(low, high, c);
+				const float abX = b[0] - a[0], abY = b[1] - a[1], abZ = b[2] - a[2];
+				const float acX = c[0] - a[0], acY = c[1] - a[1], acZ = c[2] - a[2];
+				const float x = abY * acZ - abZ * acY;
+				const float y = abZ * acX - abX * acZ;
+				const float z = abX * acY - abY * acX;
+				area += 0.5f * std::sqrt(x * x + y * y + z * z);
 			}
+			// Indices past the last whole triangle still bound the cluster.
+			for (; index < end; index++)
+				Grow(low, high, vertices[indices[index]].Position);
+			const core::Vector3 lowest{low[0], low[1], low[2]};
+			const core::Vector3 highest{high[0], high[1], high[2]};
+			cluster.Centre = (lowest + highest) * 0.5f;
+			cluster.Extent = (highest - lowest) * 0.5f;
+			cluster.SurfaceArea = area;
 		}
 	}
 
