@@ -106,6 +106,33 @@ void main() {
 )";
 	}
 
+<<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
+	// The tile of the net of light over a round sea, with a pattern in it that is plainly the same in every
+	// copy.
+	std::string NetSource() {
+		const std::string text = PartOf("water-caustics.glsl");
+		const size_t from = text.find("#ifdef WATER_ROUND"), to = text.find("#else", from);
+		REQUIRE(from != std::string::npos);
+		REQUIRE(to != std::string::npos);
+		return "#version 450\nlayout(local_size_x = 64) in;\n#define WATER_ROUND\n" +
+			   PartOf("engine-noise.glsl") +
+			   R"(
+vec4 Tile(vec2 at) { return vec4(1.0 + 0.5 * sin(6.2831853 * at.x) + 0.4 * sin(6.2831853 * (2.0 * at.y + at.x) + 1.0)); }
+#define textureGrad(image, at, right, below) Tile(at)
+)" + text.substr(from, to - from) +
+			   R"(#endif
+struct Probe { vec4 Offset; vec4 Normal; vec4 Ground; };
+layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
+layout(set = 2, binding = 0) uniform Inputs { vec4 Setup; } inputs;
+float Net(vec2 at) { return WaterCausticsTile(at, vec2(0.0), vec2(0.0), inputs.Setup.x).r; }
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	// Sixteen by sixteen places that spread over some twenty tiles each way.
+	vec2 at = vec2(index % 16u, index / 16u) * 1.273 + inputs.Setup.yz;
+	results.Values[index].Offset = vec4(Net(at), Net(at + vec2(1.0, 0.0)), Net(at + vec2(0.0, 1.0)), Net(at + vec2(1.0)));
+	results.Values[index].Normal = vec4(Net(at + vec2(0.002, 0.0)), Net(at + vec2(0.0, 0.002)), Tile(at).r, Tile(at + vec2(1.0)).r);
+	results.Values[index].Ground = vec4(0.0);
+=======
 	// What `water-mouth.glsl` finds at places round the mouths of the rows, and the look it gives the first
 	// wave's rows with that.
 	std::string MouthSource() {
@@ -131,6 +158,7 @@ void main() {
 	results.Values[index].Offset = vec4(found.Own, found.Silt, found.Waves, found.Out);
 	results.Values[index].Normal = vec4(found.Flow, WaterMouthsCalm(rest), row.Absorption.r);
 	results.Values[index].Ground = row.Colour;
+>>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
 }
 )";
 	}
@@ -503,6 +531,62 @@ TEST_CASE("river water has one colour from above and from within", "[render][gpu
 	WaterBodyRow sea = clear;
 	AddMouthWithin(sea, clear, 0.0f, 0.8f, 3.0f);
 	CHECK(std::memcmp(&sea, &clear, sizeof(sea)) == 0);
+}
+
+TEST_CASE(
+	"the net of light on the bed of a round sea does not repeat from tile to tile, and has no seams",
+	"[render][gpu][water][planets][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	const auto release = [device](SDL_GPUComputePipeline *made) {
+		SDL_ReleaseGPUComputePipeline(device, made);
+	};
+	const std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(
+		ProbePipeline(device, NetSource()), release
+	);
+	REQUIRE(pipeline);
+
+	// How alike two rows of places are, 1 where they are the same.
+	const auto alike = [](const std::vector<glm::vec2> &pairs) {
+		glm::dvec2 mean(0.0), spread(0.0);
+		double both = 0.0;
+		for (const glm::vec2 &pair : pairs)
+			mean += glm::dvec2(pair) / double(pairs.size());
+		for (const glm::vec2 &pair : pairs) {
+			const glm::dvec2 off = glm::dvec2(pair) - mean;
+			spread += off * off;
+			both += off.x * off.y;
+		}
+		return both / std::sqrt(spread.x * spread.y);
+	};
+	// The first of `ProbeUniforms` is what the probe reads.
+	for (const glm::vec4 &setup :
+		 {glm::vec4{-2, 0, 0, 0}, {0, 311.3f, -87.1f, 0}, {1, -4090.7f, 2011.9f, 0}}) {
+		INFO("size " << setup.x << ", from " << setup.y << " " << setup.z);
+		ProbeUniforms uniforms;
+		uniforms.Rows.Waves[0].Shape = setup;
+		std::array<std::vector<glm::vec2>, 4> pairs;
+		double mean = 0.0;
+		float step = 0.0f;
+		for (const ProbeRow &row : Probe(device, pipeline.get(), uniforms)) {
+			for (int side = 0; side < 3; ++side)
+				pairs[size_t(side)].emplace_back(row.Offset.x, row.Offset[side + 1]);
+			pairs[3].emplace_back(row.Normal.z, row.Normal.w);
+			mean += row.Offset.x / double(PLACES);
+			step = std::max(
+				{step, std::abs(row.Normal.x - row.Offset.x), std::abs(row.Normal.y - row.Offset.x)}
+			);
+		}
+		// The tile by itself does repeat, or this would prove nothing.
+		CHECK(alike(pairs[3]) > 0.99);
+		for (int side = 0; side < 3; ++side)
+			CHECK(alike(pairs[size_t(side)]) < 0.5);
+		CHECK(std::abs(mean - 1.0) < 0.12);
+		CHECK(step < 0.06f);
+	}
 }
 
 TEST_CASE(

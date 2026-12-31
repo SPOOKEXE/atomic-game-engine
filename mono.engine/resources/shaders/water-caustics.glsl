@@ -67,6 +67,30 @@ vec3 WaterCausticsPicture(vec2 entered, vec2 right, vec2 below, float depth) {
 	return textureGrad(causticsImage, at, turned * right, turned * below).rgb * body.Row.Net.y;
 }
 
+#ifdef WATER_ROUND
+// A part of the tile of the net, turned and moved as no other of the parts beside it.
+vec3 WaterCausticsPart(vec2 at, vec2 right, vec2 below, float part) {
+	vec2 turn = sin(2.4 * part + vec2(1.5707963, 0.0));
+	mat2 turned = mat2(turn.x, turn.y, -turn.y, turn.x);
+	return textureGrad(causticsImage, turned * at + sin(vec2(3.0, 7.0) * part), turned * right, turned * below).rgb;
+}
+
+// The tile of the net without its repeat, which a shallow sea shows from above in rows: every two tiles or
+// so another part of it goes over into the next.
+//
+// @param at Where, in tiles.
+vec3 WaterCausticsTile(vec2 at, vec2 right, vec2 below, float size) {
+	float parts = 9.0 * LookNoise(vec3(0.5 * at, 5.0 * size)), part = floor(parts);
+	float share = smoothstep(0.3, 0.7, parts - part);
+	vec3 net = vec3(0.0);
+	if (share < 1.0) net = WaterCausticsPart(at, right, below, part) * (1.0 - share);
+	if (share > 0.0) net += WaterCausticsPart(at, right, below, part + 1.0) * share;
+	return net;
+}
+#else
+#define WaterCausticsTile(at, right, below, size) textureGrad(causticsImage, at, right, below).rgb
+#endif
+
 // The engine's own net.
 vec3 WaterCausticsNet(vec2 entered, vec2 right, vec2 below, float depth) {
 	// Longer waves focus deeper, so the net is wider there. Two sizes of it cross over.
@@ -78,7 +102,7 @@ vec3 WaterCausticsNet(vec2 entered, vec2 right, vec2 below, float depth) {
 		// Each size is turned on its own, so no two tiles of them line up.
 		float turn = each * 2.4;
 		mat2 turned = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) / (CAUSTICS_METRES * exp2(each));
-		net += textureGrad(causticsImage, turned * entered, turned * right, turned * below).rgb *
+		net += WaterCausticsTile(turned * entered, turned * right, turned * below, each) *
 			   (index == 0 ? 1.0 - share : share);
 	}
 	// Water without ripples is a flat pane.

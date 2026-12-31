@@ -193,9 +193,9 @@ float WaterRiverShown(float depth, float film) {
 }
 #endif
 
-// How much there is of the net of light on the bed. Far from the eye its tiles show, side by side.
+// How much there is of the net of light on the bed. Far from the eye it is as fine as a pixel.
 float WaterNetNear() {
-	return 1.0 - smoothstep(12.0, 35.0, distance(view.Row.Eye.xyz, inWorld));
+	return 1.0 - smoothstep(20.0, 60.0, distance(view.Row.Eye.xyz, inWorld));
 }
 
 // @return The depth to write.
