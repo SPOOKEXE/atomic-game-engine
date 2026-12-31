@@ -2288,6 +2288,8 @@ namespace engine::render {
 		bool HalfResolutionAmbientOcclusion = false;
 		scene::ScreenSpaceReflectionsQuality ScreenSpaceReflections =
 			scene::ScreenSpaceReflectionsQuality::Off;
+		// arch-waiver ecs-copy: handed over by `SetLighting` like the rest here. The renderer has no store to
+		// ask.
 		scene::BouncedLightQuality BouncedLight = scene::BouncedLightQuality::Off;
 		std::array<scene::LightProbeState, scene::MAX_SCENE_LIGHT_PROBES> LightProbes{};
 		size_t LightProbeCount = 0;

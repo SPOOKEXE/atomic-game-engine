@@ -919,11 +919,12 @@ namespace engine::render {
 				State->Groups->Rows[0], (*held)->FirstRow() * uint32_t(sizeof(GpuInstance)), info.size
 			};
 			const SDL_GPUTransferBufferLocation to{readback, 0};
-			SDL_DownloadFromGPUBuffer(copy, &from, &to);
+			gpu::DownloadBuffer(copy, &from, &to, "instance group rows");
 			SDL_EndGPUCopyPass(copy);
 			timing.End();
 			SDL_GPUFence *const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-			if (fence != nullptr && SDL_WaitForGPUFences(State->Device, true, &fence, 1)) {
+			if (fence != nullptr &&
+				gpu::WaitForFences(State->Device, true, &fence, 1, "instance group rows")) {
 				if (const void *const mapped = SDL_MapGPUTransferBuffer(State->Device, readback, false)) {
 					words.resize(info.size / sizeof(uint32_t));
 					std::memcpy(words.data(), mapped, info.size);

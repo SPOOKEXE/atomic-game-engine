@@ -42,6 +42,7 @@ namespace studio {
 		std::optional<engine::render::ProbeBake> Bake;
 		// What the first was when its bake began.
 		engine::core::CFrame Frame;
+		// arch-waiver ecs-copy: what the bake was asked for, to see an edit of the volume and begin again.
 		engine::scene::LightProbes Probes;
 
 		// The picture that is done and has still to be put in the world.

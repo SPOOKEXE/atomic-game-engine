@@ -105,7 +105,9 @@ namespace engine::render {
 		// One look at the lamps of a world.
 		struct LampLook {
 			const ecs::Store &Store;
+			// arch-waiver ecs-copy: the store's own, lent for one call.
 			WorldLamps &Kept;
+			// arch-waiver ecs-copy: the store's own, lent for one call.
 			const effects::EffectRuns *Effects;
 			ecs::Entity Root;
 
