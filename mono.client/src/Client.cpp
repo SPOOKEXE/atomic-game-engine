@@ -18,6 +18,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/GpuTraffic.hpp>
@@ -3682,7 +3683,8 @@ namespace client {
 				Settings.FrameTimings.clear();
 				return;
 			}
-			FrameTimingFile << "frame,interval_ms,cpu_ms,gpu_ms\n";
+			FrameTimingFile << "frame,interval_ms,cpu_ms,gpu_ms,core_wait_ms\n";
+			CoreWaitTimed = engine::core::CoreWaitNanoseconds();
 			// The device time of each pass, beside the totals, so a run with no
 			// panel open can still say which pass the GPU spent its frame on.
 			std::filesystem::path passes = Settings.FrameTimings;
@@ -3709,7 +3711,10 @@ namespace client {
 			}
 			FrameTimingFile << milliseconds;
 		}
-		FrameTimingFile << '\n';
+		// What other programs took of the interval, so a busy machine does not pass for a slow frame.
+		const uint64_t waited = engine::core::CoreWaitNanoseconds();
+		FrameTimingFile << ',' << static_cast<double>(waited - CoreWaitTimed) / 1e6 << '\n';
+		CoreWaitTimed = waited;
 		LastTimedFrame = now;
 	}
 

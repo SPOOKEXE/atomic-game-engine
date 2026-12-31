@@ -204,13 +204,15 @@ class Reading(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as folder:
 			path = Path(folder) / "timings.csv"
 			rows = ["0,,90,"] + [f"{at},100,90,50" for at in range(1, 10)]
-			rows += [f"{at},{25 if at == 60 else 4},2,{'' if at % 2 else 3}" for at in range(10, 110)] + ["110,99,99,99"]
-			path.write_text("frame,interval_ms,cpu_ms,gpu_ms\n" + "\n".join(rows) + "\n", encoding="utf-8")
+			rows += [f"{at},{25 if at == 60 else 4},2,{'' if at % 2 else 3},{20 if at == 60 else 0}" for at in range(10, 110)] + ["110,99,99,99,0"]
+			path.write_text("frame,interval_ms,cpu_ms,gpu_ms,core_wait_ms\n" + "\n".join(rows) + "\n", encoding="utf-8")
 			Path(f"{path}.passes.csv").write_text("frame,pass,gpu_ms\n5,shadow,40\n12,shadow,100\n14,sky,50\n", encoding="utf-8")
 			values, passes, found = runs.read_timings(path, 10, 100)
 			self.assertEqual(found, 100)
 			self.assertAlmostEqual(values["fps"], 1000 * 100 / (99 * 4 + 25))
 			self.assertEqual((values["longest_ms"], values["loading_longest_ms"], values["late_percent"]), (25, 100, 1))
+			# The late frame waited 20 of its 25 ms for a core.
+			self.assertEqual(values["longest_own_ms"], 5)
 			self.assertEqual((values["cpu_ms_p99"], values["gpu_ms_mean"]), (2, 3))
 			self.assertEqual(passes, [("shadow", 2.0), ("sky", 1.0)])
 			with self.assertRaisesRegex(runs.Failed, "no frame was drawn"):

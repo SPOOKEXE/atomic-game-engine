@@ -309,8 +309,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"frame-timings",
 		"PATH",
-		"Write one CSV row per drawn frame: interval, CPU step and resolved GPU ms; PATH.passes.csv gets GPU "
-		"ms per pass"
+		"Write one CSV row per drawn frame: interval, CPU step, resolved GPU ms and ms without a core; "
+		"PATH.passes.csv gets GPU ms per pass"
 	);
 
 	const auto parsed = arguments.Parse(argc, argv);

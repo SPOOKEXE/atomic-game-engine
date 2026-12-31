@@ -85,7 +85,7 @@ lists every hook, also the observation hooks that benchmarks and tools read.
 | Who holds memory now | CPU and GPU Memory Graph in Studio and in F9 of the client; `precise breakdown` for all inside a system. Use a dev build for the CPU |
 | Heap | `--heap-report PATH`, `--heap-growth-limit` (client exits 3) |
 | Tracy | attach to a `dev` or `release` build; client `--enable-profiler SECONDS` waits for it |
-| Per-frame CSV | client `--frame-timings PATH` |
+| Per-frame CSV | client `--frame-timings PATH`. `core_wait_ms` is how long the frame was ready and got no core: take it off before you call a frame slow on a busy machine |
 | Job splits | `--flag engine.jobs.occupancy=true` |
 | What is updated for nothing | `just updates demo.island`; Updates panel in Studio, Updates tab of F9 in the client; `--updates-report PATH` (client, server) |
 | Code that may do so | `just updates-audit [PATH] [--since REF]` reads the source and guesses |

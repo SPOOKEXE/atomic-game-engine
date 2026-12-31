@@ -117,6 +117,8 @@ def read_timings(path: Path, first: int, frames: int) -> tuple[dict[str, float],
 	values = {
 		"fps": 1000.0 * len(intervals) / sum(intervals),
 		"longest_ms": max(intervals),
+		# The same without what the frame stood ready and no core was free, which a busy machine adds.
+		"longest_own_ms": max(float(row["interval_ms"]) - float(row.get("core_wait_ms") or 0.0) for row in taken),
 		# Frames that were visibly late and not only a little over their share.
 		"late_percent": 100.0 * sum(1 for each in intervals if each > period * 1.5) / len(intervals),
 		**spread_of("cpu_ms", [float(row["cpu_ms"]) for row in taken]),
