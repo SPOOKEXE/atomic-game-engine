@@ -2405,7 +2405,14 @@ namespace engine::render {
 																						 layer.Stood
 																					 ))
 							return false;
-						before = {layer.Unlit, layer.Stood};
+						const glm::vec2 whole(layer.Width, layer.Height), low(view.Rect.X, view.Rect.Y);
+						before = {
+							layer.Unlit,
+							layer.Stood,
+							{(low + 0.5f) / whole,
+							 (low + glm::vec2(view.Rect.Width, view.Rect.Height) - 0.5f) / whole}
+						};
+						FindSolidsInPicture(layer.Stood);
 						pass = open(true, true);
 						if (!pass) return false;
 					}

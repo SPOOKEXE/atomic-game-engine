@@ -99,16 +99,6 @@ layout(std430, set = 2, binding = 17) readonly buffer Solids {
 	uint Counts[];
 } solids;
 
-// Whether the picture shows nothing but sky between two places.
-bool OpenBetween(vec2 one, vec2 other) {
-	if (solids.Ready == 0u) return false;
-	vec2 tiles = vec2(SOLID_TILES);
-	uvec2 low = uvec2(min(min(one, other) * tiles, tiles - 1.0));
-	uvec2 high = uvec2(min(max(one, other) * tiles, tiles - 1.0)) + 1u;
-	return solids.Counts[high.y * SOLID_ROW + high.x] + solids.Counts[low.y * SOLID_ROW + low.x] ==
-		solids.Counts[low.y * SOLID_ROW + high.x] + solids.Counts[high.y * SOLID_ROW + low.x];
-}
-
 float SceneDepthAt(vec2 uv) {
 	return textureLod(sceneDepth, uv, 0.0).r;
 }

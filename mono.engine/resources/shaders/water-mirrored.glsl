@@ -4,7 +4,7 @@
 // The including shader has `sceneImage`, a copy of the picture without this water, and declares
 //   float SceneDepthAt(vec2 uv)              the axial depth there, the far one over the sky
 //   float GroundDepthAt(vec2 uv)             the same without any water
-//   bool OpenBetween(vec2 one, vec2 other)   whether only sky lies between two places
+//   solids                                   what `water-solids.comp` counted, or nought in `Ready`
 //   bool MirrorsSkyOnly()                    whether there is no picture to look in
 // `view.Row` has `ViewProjection`, `CameraDepth` and `Screen` of that picture.
 
@@ -21,6 +21,21 @@ const float REFLECTED_RISE = 0.06;
 
 // The way out of the water that mirrors: up, but for the faces of a box and painted water.
 vec3 mirrorsUp = vec3(0.0, 1.0, 0.0);
+
+// Whether the picture shows nothing but sky between two places.
+bool OpenBetween(vec2 one, vec2 other) {
+	if (solids.Ready == 0u) return false;
+	vec2 tiles = vec2(SOLID_TILES);
+	uvec2 low = uvec2(min(min(one, other) * tiles, tiles - 1.0));
+	uvec2 high = uvec2(min(max(one, other) * tiles, tiles - 1.0)) + 1u;
+	return solids.Counts[high.y * SOLID_ROW + high.x] + solids.Counts[low.y * SOLID_ROW + low.x] ==
+		solids.Counts[low.y * SOLID_ROW + high.x] + solids.Counts[high.y * SOLID_ROW + low.x];
+}
+
+// The nearest place that the picture holds.
+vec2 Within(vec2 uv) {
+	return clamp(uv, view.Row.Mirrored.xy, view.Row.Mirrored.zw);
+}
 
 float AxialDepth(vec3 world) {
 	return dot(view.Row.CameraDepth, vec4(world, 1.0));
@@ -73,19 +88,19 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	float whole = reach * REFLECTED_REACH;
 	if (along.w < 0.0) whole = min(whole, max(start.w - view.Row.Screen.w, 0.0) / -along.w);
 	if (along.z < 0.0) whole = min(whole, max(start.z - 1e-4, 0.0) / -along.z);
-	vec2 end = clamp(OverPicture(start, along, whole).xy, 0.0, 1.0);
+	vec2 end = Within(OverPicture(start, along, whole).xy);
 	// Where it last went behind something, and whether that may stand for what is there.
 	vec2 into = vec2(0.0);
 	float hidden = 0.0;
 #ifdef WATER_ROUND
 	// Over a sea most steps pass nothing at all. The first that may is found by halving.
 	int first = 0;
-	vec2 begins = clamp(last, 0.0, 1.0);
+	vec2 begins = Within(last);
 	if (!OpenBetween(begins, end) && OpenBetween(begins, begins))
 		for (int most = REFLECTED_STEPS; first < most;) {
 			int middle = (first + most + 1) / 2;
 			float travelled = reach * REFLECTED_START * (pow(REFLECTED_GROWTH, float(middle)) - 1.0);
-			if (travelled < whole && OpenBetween(begins, clamp(OverPicture(start, along, travelled).xy, 0.0, 1.0))) {
+			if (travelled < whole && OpenBetween(begins, Within(OverPicture(start, along, travelled).xy))) {
 				first = middle;
 				before = travelled;
 			} else {
@@ -99,14 +114,14 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 #endif
 	for (int index = first; index < REFLECTED_STEPS; index++) {
 		// In the open with nothing ahead, it meets the sky.
-		if (behind <= 0.0 && OpenBetween(clamp(last, 0.0, 1.0), end)) {
+		if (behind <= 0.0 && OpenBetween(Within(last), end)) {
 			hidden = 0.0;
 			break;
 		}
 		float travelled = before + reach;
 		vec3 at = OverPicture(start, along, travelled);
 		if (at.z <= view.Row.Screen.w || abs(at.x - 0.5) > 1.0 || at.y > 1.0) break;
-		float solid = SceneDepthAt(clamp(at.xy, 0.0, 1.0));
+		float solid = SceneDepthAt(Within(at.xy));
 		// A long last step can pass the far plane, which is still open sky.
 		float beyond = solid < view.Row.Screen.z * 0.99 ? at.z - solid : 0.0;
 		if (beyond > 0.0) {
@@ -119,13 +134,13 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 				for (int turn = 0; turn < 5; turn++) {
 					float middle = (near + far) * 0.5;
 					vec3 place = OverPicture(start, along, middle);
-					if (SceneDepthAt(clamp(place.xy, 0.0, 1.0)) < place.z) far = middle;
+					if (SceneDepthAt(Within(place.xy)) < place.z) far = middle;
 					else near = middle;
 				}
 				vec3 place = OverPicture(start, along, far);
 				uv = place.xy;
-				deep = place.z - SceneDepthAt(clamp(uv, 0.0, 1.0));
-				into = clamp(uv, 0.0, 1.0);
+				deep = place.z - SceneDepthAt(Within(uv));
+				into = Within(uv);
 				hidden = smoothstep(0.7, 0.9, (place.z - deep) / start.w);
 			}
 			// Further behind than a step is the gap under something, not a face.
@@ -138,7 +153,7 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 #endif
 				// A solid under the surface is seen through it, not in it.
 				float met = left * (1.0 - smoothstep(0.5, 1.0, gap)) * smoothstep(-0.05, 0.05, dot(lifted, mirrorsUp) * far);
-				seen += vec4(textureLod(sceneImage, clamp(uv, 0.0, 1.0), 0.0).rgb, 1.0) * met * sure;
+				seen += vec4(textureLod(sceneImage, Within(uv), 0.0).rgb, 1.0) * met * sure;
 				open += met * (1.0 - sure);
 				left -= met;
 				if (left < 0.02) break;

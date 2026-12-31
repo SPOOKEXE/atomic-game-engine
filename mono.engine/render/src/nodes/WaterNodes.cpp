@@ -162,6 +162,13 @@ namespace engine::render {
 			return blend;
 		}();
 
+		// Makes what `FindSolids` counts with, once.
+		void LoadSolids(RendererAccess::Impl &state, WaterResources &water) {
+			if (!state.Caps.HasCompute || std::exchange(water.SolidsTried, true)) return;
+			water.CountSolids = state.LoadComputePipeline("water-solids.comp", 1, 0, 0, 1, 64, 1);
+			if (water.CountSolids == nullptr) ENGINE_ERROR("water solids: {}", SDL_GetError());
+		}
+
 		// The pipelines every world with water draws with, once. They are described together,
 		// so that a frame which waits for them waits for the slowest and not for each in turn.
 		bool EnsureWaterPipelines(RendererAccess::Impl &state, WaterResources &water) {
@@ -874,7 +881,7 @@ namespace engine::render {
 		info.target_info.num_color_targets = 1;
 		chunks.target_info.num_color_targets = 1;
 		const size_t pictured =
-			shader("water-picture.frag", ShaderStage::Fragment, 5 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
+			shader("water-picture.frag", ShaderStage::Fragment, 5 + SHORE_IMAGES + MEMORY_IMAGES, 4, 2);
 		for (size_t step = 0; step < Made.Picture.size(); ++step) {
 			targets[0].blend_state = step == 0 ? DARKEN : PICTURED_LIGHT;
 			// The first step leaves the depth of the surface, on which the second lies.
@@ -1094,10 +1101,7 @@ namespace engine::render {
 			ENGINE_ERROR("water: could not allocate {}x{} copies", lit.Width, lit.Height);
 			return true;
 		}
-		if (State->Caps.HasCompute && !std::exchange(water.SolidsTried, true)) {
-			water.CountSolids = State->LoadComputePipeline("water-solids.comp", 1, 0, 0, 1, 64, 1);
-			if (water.CountSolids == nullptr) ENGINE_ERROR("water solids: {}", SDL_GetError());
-		}
+		LoadSolids(*State, water);
 		EnterNamedPass(context.Name);
 		const View &source = *Input.Source;
 		WaterSet &set = WorldOf(water, source);
@@ -1962,6 +1966,13 @@ namespace engine::render {
 					.Bodies.empty();
 	}
 
+	void ViewRecording::FindSolidsInPicture(SDL_GPUTexture *depth) {
+		WaterResources &water = *State->Water;
+		LoadSolids(*State, water);
+		Result.ComputeDispatches +=
+			water.FindSolids(Live.Command, depth, State->Textures.PixelSampler(), 0.0f, {});
+	}
+
 	void ViewRecording::DrawWaterPicture(
 		SDL_GPURenderPass *pass,
 		const FrameUniforms &frame,
@@ -2082,6 +2093,7 @@ namespace engine::render {
 			};
 			view.Screen = {0.0f, 0.0f, Prepared.Uniforms.Planes.y, Prepared.Uniforms.Planes.x};
 			PlaceLamps(view, Prepared.SceneLights);
+			view.Mirrored = before->Part;
 			stood[0].texture = before->Colour;
 			stood[1] = {before->Depth, State->Textures.PixelSampler()};
 		}
@@ -2091,6 +2103,9 @@ namespace engine::render {
 			stood.data(),
 			static_cast<uint32_t>(stood.size())
 		);
+		// `DrawSurfaces` binds the crowns before it.
+		SDL_GPUBuffer *const solids = before != nullptr && water.SolidsKnown ? water.Solids : water.NoRows;
+		SDL_BindGPUFragmentStorageBuffers(pass, 1, &solids, 1);
 		// Both steps of one body before the next, or a river that fades out over a lake would
 		// take the lake's light away.
 		WaterSeen one = seen;

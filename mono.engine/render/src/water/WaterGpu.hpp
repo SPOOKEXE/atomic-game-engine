@@ -81,6 +81,7 @@ namespace engine::render {
 		std::array<glm::vec4, MAX_WATER_LAMPS> LampPlace{};
 		std::array<glm::vec4, MAX_WATER_LAMPS> LampColour{};
 		//@}
+		glm::vec4 Mirrored{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 
 	// What `water-motion.frag` reads beside the view.
@@ -557,7 +558,8 @@ namespace engine::render {
 		// Finds the parts of a picture that hold anything solid, with `CountSolids`, for the
 		// surfaces that mirror it next. Returns the dispatches recorded.
 		//
-		// @param depth Metres along the view, and `farPlane` or nearly so in the sky.
+		// @param depth Metres along the view, and `farPlane` or nearly so in the sky. Or, with a
+		//              `farPlane` of 0, the depth of a scene as it is stored.
 		// @param bed   The bed of a sea round a ball, which counts as open.
 		uint32_t FindSolids(
 			SDL_GPUCommandBuffer *command,

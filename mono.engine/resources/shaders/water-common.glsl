@@ -60,6 +60,8 @@ struct WaterView {
 	// Lamps that glint on the water: xyz where they are, w 1 while there is one, and rgb their light.
 	vec4 LampPlace[WATER_MAXIMUM_LAMPS];
 	vec4 LampColour[WATER_MAXIMUM_LAMPS];
+	// The part of the picture that water mirrors, its low and its high corner in UV.
+	vec4 Mirrored;
 };
 // A way of the water's frame as the world has it, by the uniform block `view`.
 #define WATER_TO_WORLD(way) (mat3(view.Row.World[0].xyz, view.Row.World[1].xyz, view.Row.World[2].xyz) * (way))

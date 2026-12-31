@@ -54,6 +54,8 @@ namespace engine::render {
 	struct PictureBefore {
 		SDL_GPUTexture *Colour = nullptr;
 		SDL_GPUTexture *Depth = nullptr;
+		// The part that was copied, from the middle of its first texel to that of its last, in UV.
+		glm::vec4 Part{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 	struct PartPictureLook;
 	struct TerrainLook;
@@ -496,6 +498,9 @@ namespace engine::render {
 		);
 		// Whether water in such a picture would mirror what stands there, so it is worth a copy.
 		bool MirrorsInWaterPicture(const glm::mat4 &viewProjection, const core::Vector3 &eye);
+		// Finds where the copy of a picture's depth holds anything solid, outside of any pass, for the
+		// `DrawWaterPicture` that mirrors it next.
+		void FindSolidsInPicture(SDL_GPUTexture *depth);
 		// Whether `PrepareWaterPictures` made water ready for this frame's pictures.
 		bool ShowsWaterPictures() const;
 		// The view's highlights over the image it reads: a mask of the covered
