@@ -11,6 +11,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/View.hpp>
+#include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
@@ -48,7 +49,7 @@ namespace engine::render {
 			// Of `ViewProjection`. Shadow maps leave it alone.
 			PassAnchor Anchor;
 		};
-		static_assert(sizeof(FoliageBreeze) == 80 + 52 * MAXIMUM_FOLIAGE_TREADS);
+		static_assert(sizeof(FoliageBreeze) == 96 + 52 * MAXIMUM_FOLIAGE_TREADS);
 		// `Motion` of `foliage-velocity.vert`.
 		struct FoliageMotionUniforms {
 			glm::mat4 Current{1.0f}, Previous{1.0f};
@@ -109,6 +110,8 @@ namespace engine::render {
 		constexpr float FOLIAGE_TREAD_ARRIVE = 0.15f;
 		// Feet that go further than this in one frame did not walk.
 		constexpr float FOLIAGE_TREAD_JUMP = 6.0f;
+		// The cosine between the way up and that of the frame trails are in at which that follows.
+		constexpr float TRAMPLE_CHART_TURNS = 0.995f;
 		// How far a push takes a plant's middle at most, in distances from its root:
 		// twice the sine of half of `FOLIAGE_TREAD_TURN` in `foliage-plant.glsl`.
 		constexpr float FOLIAGE_TREAD_LEAN = 1.2f;
@@ -2191,7 +2194,7 @@ namespace engine::render {
 			trail.Moved = trail.Moved || known->Walks;
 			known->Feet = feet;
 			known->Reach = bender.Reach;
-			known->Axis = {bender.Axis.X, bender.Axis.Z};
+			known->Axis = FoliageVector(bender.Axis);
 			known->Side = bender.Side;
 			known->Tall = bender.Tall;
 			known->Here = true;
@@ -2234,7 +2237,8 @@ namespace engine::render {
 			if (force <= 0.0f) continue;
 			Bent.Treads[3 * count] = glm::vec4(tread->Feet, tread->Reach);
 			Bent.Treads[3 * count + 1] = glm::vec4(tread->End, force);
-			Bent.Treads[3 * count + 2] = glm::vec4(tread->Axis, tread->Tall, tread->Side);
+			Bent.Treads[3 * count + 2] = glm::vec4(tread->Axis.x, tread->Axis.z, tread->Tall, tread->Side);
+			Axes[count] = tread->Axis;
 			Bent.Shakes[count / 4][int(count % 4)] = tread->Shake;
 			++count;
 		}
@@ -2246,6 +2250,24 @@ namespace engine::render {
 		return trail.Moved;
 	}
 
+	void FoliageDevice::LayTreads(const core::Vector3 &up) {
+		Bent.TrailTurn = {0.0f, 0.0f, 0.0f, 1.0f};
+		scene::TrampleChart &chart = Now->TrampleGround;
+		// A walk round a small ball turns it now and then, since the ways are read again for it.
+		if (up == core::Vector3::YAxis || chart.Up.Dot(up) < TRAMPLE_CHART_TURNS)
+			chart = scene::TrampleChart::Of(up);
+		if (chart.Flat()) return;
+		const glm::quat turn = glm::conjugate(scene::UprightOf(chart.Up).Rotation());
+		Bent.TrailTurn = glm::vec4(turn.x, turn.y, turn.z, turn.w) * (turn.w < 0.0f ? -1.0f : 1.0f);
+		for (size_t tread = 0; tread < size_t(Bent.Clock.w); ++tread) {
+			for (const size_t row : {3 * tread, 3 * tread + 1})
+				Bent.Treads[row] = glm::vec4(turn * glm::vec3(Bent.Treads[row]), Bent.Treads[row].w);
+			const glm::vec3 axis = turn * Axes[tread];
+			Bent.Treads[3 * tread + 2].x = axis.x;
+			Bent.Treads[3 * tread + 2].y = axis.z;
+		}
+	}
+
 	bool FoliageDevice::SendTrampled(
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view, const core::Vector3 &eye
 	) {
@@ -2254,9 +2276,11 @@ namespace engine::render {
 		Moves.clear();
 		static const scene::TrampleTrail NONE;
 		const scene::TrampleTrail &trail = view.Trampled != nullptr ? *view.Trampled : NONE;
-		const world::WorldPoint from = world::WorldPointOf(view.ParticleOrigin, eye);
+		const scene::TrampleChart &chart = Now->TrampleGround;
+		const world::WorldPoint point = world::WorldPointOf(view.ParticleOrigin, eye);
+		const std::array<double, 3> from = chart.Into(std::array{point.X, point.Y, point.Z});
 		TrampleWindow &window = Now->Trampled;
-		window.Follow(trail, from.X, from.Z);
+		window.Follow(trail, from[0], from[2], chart);
 		Trodden = Trodden || window.Filling();
 		if (!window.Live()) return true;
 		const std::span<const std::byte> bytes = window.Bytes();
@@ -2281,12 +2305,14 @@ namespace engine::render {
 			return false;
 		}
 		// The window's cells are numbered from the world's zero, which a float cannot hold.
+		const world::WorldPoint zero = world::WorldPointOf(view.ParticleOrigin, {});
+		const std::array<double, 3> origin = chart.Into(std::array{zero.X, zero.Y, zero.Z});
 		const auto wrapped = [&](size_t axis, double around) {
-			const double at = double(view.ParticleOrigin.Steps[axis]) * double(view.ParticleOrigin.Step);
-			return float(at - around * std::floor(at / around));
+			return float(origin[axis] - around * std::floor(origin[axis] / around));
 		};
+		const core::Vector3 over = chart.Into(eye);
 		constexpr double AROUND = TRAMPLE_CELL * double(TRAMPLE_TILE * TRAMPLE_TILES);
-		Bent.Trail = {float(TrampleWindow::ClockOf(trail.Seconds)), eye.X, eye.Z, 1.0f};
+		Bent.Trail = {float(TrampleWindow::ClockOf(trail.Seconds)), over.X, over.Z, 1.0f};
 		Bent.TrailFrom = {wrapped(0, AROUND), wrapped(1, TRAMPLE_HEIGHTS), wrapped(2, AROUND), Now->Shaken};
 		return true;
 	}
@@ -2373,6 +2399,7 @@ namespace engine::render {
 		if (!SendArrivals(state, command)) return;
 		ListBatches(view);
 		ReadLadders(state, view, Now->Own);
+		LayTreads(frame.Up);
 		// Without room for them the plants stand as if nobody had been there.
 		if (SendTrampled(state, command, view, eye) && Bent.Trail.w > 0.0f)
 			for (const Ladder &ladder : Now->Own.Ladders)
@@ -2723,6 +2750,19 @@ namespace engine::render {
 			};
 			// The first trail of a world has no clock of the frame before.
 			if (before.Before.Trail.w <= 0.0f) before.Before.Trail = Bent.Trail;
+			if (const glm::vec4 then = before.Before.TrailTurn; then != Bent.TrailTurn) {
+				// Both frames are bent in this one's.
+				const glm::vec4 &now = Bent.TrailTurn;
+				const glm::quat turn = glm::quat(now.w, now.x, now.y, now.z) *
+									   glm::conjugate(glm::quat(then.w, then.x, then.y, then.z));
+				for (size_t tread = 0; tread < MAXIMUM_FOLIAGE_TREADS; ++tread) {
+					glm::vec4 *const rows = &before.Before.Treads[3 * tread];
+					for (const size_t row : {0, 1})
+						rows[row] = glm::vec4(turn * glm::vec3(rows[row]), rows[row].w);
+					const glm::vec3 axis = turn * glm::vec3(rows[2].x, 0.0f, rows[2].y);
+					rows[2] = {axis.x, axis.z, rows[2].z, rows[2].w};
+				}
+			}
 			SDL_PushGPUVertexUniformData(command, 1, &before, sizeof(before));
 		};
 		return DrawCalls(state, command, pass, eye, motion.Drawn, clip, turn, moves);

@@ -343,6 +343,8 @@ script presses goes to every player, the last 32 presses, and what a client scri
 its own player. Someone who joins sees those presses at the age they have, and no walk from
 before. A trail is not saved.
 
+- Round a planet feet, things and `Trample` press the ground where they are, on every side of it.
+  `Trample` takes a place on the ground, as everywhere, and a disc lies in the slope of the planet there.
 - A world remembers the last 8192 strips of about 0.75 metres, some six kilometres of ways. They
   are kept from the world's own zero, so a trail stays in its place when `WorldOrigin` moves,
   and it is there again when the camera comes back.

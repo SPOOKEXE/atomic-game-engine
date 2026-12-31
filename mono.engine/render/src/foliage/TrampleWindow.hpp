@@ -4,9 +4,9 @@
 //
 // A window of 256 metres is divided into cells of a quarter of a metre, by their number from
 // the world's own zero, so it wraps round as the eye goes and the world's origin may move under
-// it. Only tiles that somebody went through have cells. Each cell keeps the last press and the
-// one before it with their times, and the shader works out how far each has risen, so a trail
-// that stands or rises sends nothing.
+// it. On a round world they lie in the plane of the ground near the eye. Only tiles that somebody went
+// through have cells. Each cell keeps the last press and the one before it with their times, and the shader
+// works out how far each has risen, so a trail that stands or rises sends nothing.
 //
 // **Pressed on the CPU.** One strip of a character's way is about a hundred cells and 2.4
 // microseconds, measured on a desktop core that was busy with other work too, and what is sent is
@@ -56,8 +56,11 @@ namespace engine::render {
 
 		// Brings the window up to date with a trail.
 		//
-		// @param x Where the eye is, in metres from the world's zero, and so is `z`.
-		void Follow(const scene::TrampleTrail &trail, double x, double z);
+		// @param x     Where the eye is, in metres from the world's zero as `chart` has them, and so
+		//              is `z`.
+		// @param chart The frame the cells lie in. All is read again when it changes.
+		void
+		Follow(const scene::TrampleTrail &trail, double x, double z, const scene::TrampleChart &chart = {});
 
 		// Whether any tile has cells.
 		bool Live() const {
@@ -76,7 +79,8 @@ namespace engine::render {
 		// The device has none of it.
 		void Forget();
 
-		// The cell over a place in metres from the world's zero, or null where none was pressed.
+		// The cell over a place in metres from the world's zero, as the chart has them, or null
+		// where none was pressed.
 		const Cell *Find(double x, double z) const;
 
 		// The clock of the cells at a time.
@@ -109,6 +113,7 @@ namespace engine::render {
 		}
 
 		std::array<Tile, size_t(TRAMPLE_TILES *TRAMPLE_TILES)> Tiles;
+		scene::TrampleChart Chart;
 		std::vector<Cell> Cells;
 		std::vector<uint32_t> Free;
 		std::vector<bool> Changed;

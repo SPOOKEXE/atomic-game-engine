@@ -39,6 +39,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	// way was trodden. Then the world's origin, wrapped as the window is, and `WindSway`'s `shaken`.
 	vec4 Trail;
 	vec4 TrailFrom;
+	// Turns the world into the frame of `Treads` and the trails, where up is +Y. A quaternion.
+	vec4 TrailTurn;
 	// Of `ViewProjection`.
 	PassAnchor Anchor;
 } frame;
@@ -268,10 +270,17 @@ vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 arm, vec3 middle, float
 	if (kind.Wind.z <= 0.0 || FOLIAGE_THEN(Clock.w) + frame.Trail.w <= 0.0) return arm;
 	float give = FoliageGive(kind, middle, scale, FOLIAGE_THEN(Eye));
 	if (give <= 0.0) return arm;
+	// In a flat world nothing is turned.
+	bool turned = frame.TrailTurn.w < 1.0;
+	if (turned) {
+		root = FoliageTurn(frame.TrailTurn, root);
+		arm = FoliageTurn(frame.TrailTurn, arm);
+	}
 	float height = max(kind.Shape.x * scale, 0.01);
 	float parts = smoothstep(FOLIAGE_PARTS, FOLIAGE_PARTED, height);
 	vec3 bent = parts < 1.0 ? FoliageLaid(kind, root, arm, height, give, differ, last) : arm;
-	return parts > 0.0 ? mix(bent, FoliageParted(kind, root, arm, height, scale, give, differ, last), parts) : bent;
+	if (parts > 0.0) bent = mix(bent, FoliageParted(kind, root, arm, height, scale, give, differ, last), parts);
+	return turned ? FoliageTurn(vec4(-frame.TrailTurn.xyz, frame.TrailTurn.w), bent) : bent;
 }
 #endif
 

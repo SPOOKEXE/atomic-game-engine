@@ -255,6 +255,8 @@ namespace engine::render {
 		outerSun.Least = SunTexel(Prepared.OuterLightViewProjection, SHADOW_RESOLUTION);
 		frame.Wind = State->Wind;
 		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
+		const scene::PlanetSet &planets = Owner.CurrentLighting().EnvironmentState.Planets;
+		frame.Up = planets.UpAt({camera.Eye.X, camera.Eye.Y, camera.Eye.Z});
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
 		frame.Detail = FoliageDetail(
@@ -271,7 +273,6 @@ namespace engine::render {
 							std::ranges::any_of(source.Terrain->Layers, [](const scene::TerrainLayer &layer) {
 								return layer.UnderTrees > 0.0f;
 							});
-		const scene::PlanetSet &planets = Owner.CurrentLighting().EnvironmentState.Planets;
 		const scene::PlanetSet::Body *const body =
 			planets.Nearest({camera.Eye.X, camera.Eye.Y, camera.Eye.Z});
 		if (State->Foliage->CrownsDue(camera.Eye, body, shaded || covers, shaded)) {

@@ -48,6 +48,26 @@ namespace engine::scene {
 	inline constexpr float TRAMPLE_BODY_REACH = 60.0f;
 	//@}
 
+	struct TrampleStamp;
+
+	// The frame a piece of ground is told in, where its up is +Y. In a flat world it is the
+	// world's own, and nothing is turned.
+	struct TrampleChart {
+		core::Vector3 X{1.0f, 0.0f, 0.0f}, Up = core::Vector3::YAxis, Z{0.0f, 0.0f, 1.0f};
+
+		static TrampleChart Of(const core::Vector3 &up);
+		bool Flat() const {
+			return Up == core::Vector3::YAxis;
+		}
+		// The world's numbers as the chart has them.
+		//@{
+		core::Vector3 Into(const core::Vector3 &world) const;
+		std::array<double, 3> Into(const std::array<double, 3> &world) const;
+		TrampleStamp Into(const TrampleStamp &stamp) const;
+		//@}
+		bool operator==(const TrampleChart &) const = default;
+	};
+
 	// The ground somebody stands over: a strip with round ends.
 	struct TrampleTread {
 		ecs::Entity Source;
@@ -69,7 +89,7 @@ namespace engine::scene {
 		// To where it went. Zero is a disc.
 		core::Vector3 Way;
 		// `TrampleTread::Axis`, level.
-		float AxisX = 0.0f, AxisZ = 0.0f;
+		core::Vector3 Axis;
 		float Side = 0.0f;
 		// 0 to 1.
 		float Strength = 1.0f;
@@ -91,7 +111,8 @@ namespace engine::scene {
 		bool Behind = false;
 	};
 
-	// @param x Metres from `TrampleStamp::From`, and so is `z`.
+	// @param stamp As the chart of its ground has it.
+	// @param x     Metres from `TrampleStamp::From`, and so is `z`.
 	TramplePress TramplePressOf(const TrampleStamp &stamp, float x, float z);
 
 	// How much of a press is left: 1 while it stands, 0 once it is gone.
@@ -134,7 +155,8 @@ namespace engine::scene {
 			ecs::Entity Source;
 			// Where the strip under way starts, and where they were last.
 			std::array<double, 3> From{}, At{};
-			float AxisX = 0.0f, AxisZ = 0.0f, Side = 0.0f;
+			core::Vector3 Axis;
+			float Side = 0.0f;
 			float Strength = 1.0f;
 			// Since when they stand still.
 			double Rests = 0.0;

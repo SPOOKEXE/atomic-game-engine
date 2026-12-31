@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -156,4 +157,35 @@ TEST_CASE("the window of trodden ground is bounded and quick", "[render][foliage
 	// Far above what it takes, for a machine that does something else too.
 	CHECK(step < 500.0);
 	CHECK(still < 100.0);
+}
+
+TEST_CASE("the window lies in the ground it is told of", "[render][foliage][trample]") {
+	// Up is +X here: the way goes along +Y, over ground a thousand kilometres from the world's zero.
+	constexpr double FAR = 1.0e6;
+	const scene::TrampleChart chart = scene::TrampleChart::Of({1.0f, 0.0f, 0.0f});
+	scene::TrampleTrail trail = TrailOf(60.0f);
+	for (int step = 0; step < 12; ++step) {
+		scene::TrampleStamp stamp;
+		stamp.From = {FAR, 0.75 * step, 0.1};
+		stamp.Way = {0.0f, 0.75f, 0.0f};
+		stamp.Side = 0.5f;
+		stamp.Seconds = trail.Seconds;
+		trail.Press(stamp);
+	}
+	const auto told = [&](double y, double z) { return chart.Into(std::array{FAR, y, z}); };
+	TrampleWindow window;
+	const auto eye = told(0.0, 0.0);
+	window.Follow(trail, eye[0], eye[2], chart);
+	const auto on = told(4.0, 0.1), beside = told(4.0, 3.0);
+	const TrampleWindow::Cell *const cell = window.Find(on[0], on[2]);
+	REQUIRE(cell != nullptr);
+	CHECK(cell->Now != TrampleWindow::Press{});
+	const TrampleWindow::Cell *const away = window.Find(beside[0], beside[2]);
+	CHECK((away == nullptr || away->Now == TrampleWindow::Press{}));
+	// Told of level ground it reads all again, and there the way goes straight up.
+	window.Follow(trail, FAR, 0.0);
+	const TrampleWindow::Cell *const under = window.Find(FAR, 0.1);
+	REQUIRE(under != nullptr);
+	CHECK(under->Now != TrampleWindow::Press{});
+	CHECK(window.Find(FAR + 4.0, 0.1) == nullptr);
 }

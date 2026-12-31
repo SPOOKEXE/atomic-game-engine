@@ -146,8 +146,8 @@ namespace engine::render {
 						 high = from + std::max(double(way), 0.0) + std::abs(double(axis)) + reach;
 			return std::pair(low, high);
 		};
-		const auto [lowX, highX] = range(stamp.From[0], stamp.Way.X, stamp.AxisX);
-		const auto [lowZ, highZ] = range(stamp.From[2], stamp.Way.Z, stamp.AxisZ);
+		const auto [lowX, highX] = range(stamp.From[0], stamp.Way.X, stamp.Axis.X);
+		const auto [lowZ, highZ] = range(stamp.From[2], stamp.Way.Z, stamp.Axis.Z);
 		bool any = false;
 		for (int64_t tileZ = std::max(TileAt(lowZ), LowZ);
 			 tileZ <= std::min(TileAt(highZ), LowZ + TRAMPLE_TILES - 1);
@@ -200,11 +200,16 @@ namespace engine::render {
 		return any;
 	}
 
-	void TrampleWindow::Follow(const scene::TrampleTrail &trail, double x, double z) {
-		// Another world, one set back to an earlier moment, or one that remembers nothing.
-		if (trail.World != World || trail.Seconds < Seconds || trail.Next < Read || trail.Longest <= 0.0f) {
+	void TrampleWindow::Follow(
+		const scene::TrampleTrail &trail, double x, double z, const scene::TrampleChart &chart
+	) {
+		// Another world, one set back to an earlier moment, one that remembers nothing, or cells that
+		// lie another way.
+		if (chart != Chart || trail.World != World || trail.Seconds < Seconds || trail.Next < Read ||
+			trail.Longest <= 0.0f) {
 			if (Live() || Read != 0) Clear();
 			World = trail.World;
+			Chart = chart;
 			Read = 0;
 		}
 		Seconds = trail.Seconds;
@@ -249,12 +254,12 @@ namespace engine::render {
 			Fills = true;
 		}
 		for (uint64_t number = std::max(Read, trail.First); number < trail.Next; ++number)
-			(void)PressStamp(trail.At(number), false);
+			(void)PressStamp(Chart.Into(trail.At(number)), false);
 		Read = trail.Next;
 		if (!Fills) return;
 		Fill = std::max(Fill, trail.First);
 		for (uint32_t read = 0; Fill < trail.Next && read < MAXIMUM_TRAMPLE_REPLAY; ++Fill)
-			read += PressStamp(trail.At(Fill), true) ? 1 : 0;
+			read += PressStamp(Chart.Into(trail.At(Fill)), true) ? 1 : 0;
 		if (Fill < trail.Next) return;
 		Fills = false;
 		for (Tile &tile : Tiles)

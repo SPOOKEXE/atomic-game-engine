@@ -13,6 +13,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/foliage/Trample.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.foliagetrails")
@@ -307,4 +309,86 @@ TEST_CASE("a bush parts beside a body and nowhere else", "[render][foliage][tram
 	field.Walkers.clear();
 	field.Step(3.0);
 	CHECK(DisplayError(field.Look(), still) == 0.0f);
+}
+
+TEST_CASE("feet and trails bend the plants on every side of a planet", "[render][foliage][trample][gpu]") {
+	// What a walker and a trail do to the reeds of a level floor, and then to the same floor turned to lie
+	// on the side of a ball. The light of the two differs, so what is compared is which pixels moved.
+	struct Moved {
+		std::vector<bool> Trail, Feet;
+	};
+	const auto moved = [](const HdrImage &a, const HdrImage &b) {
+		std::vector<bool> pixels(a.Pixels.size());
+		for (size_t at = 0; at < pixels.size(); ++at)
+			pixels[at] = glm::distance(a.Pixels[at], b.Pixels[at]) > 0.02f;
+		return pixels;
+	};
+	const auto look = [&](const core::Vector3 &up, const char *name) {
+		TrodField field;
+		const core::CFrame turn = scene::UprightOf(up);
+		View &view = field.Scene.View;
+		view.CameraFrame = turn * view.CameraFrame;
+		view.Lighting.Direction = turn.VectorToWorldSpace(view.Lighting.Direction);
+		field.Scene.Rows[0].Frame = turn * field.Scene.Rows[0].Frame;
+		field.Store.Set(field.Field, scene::Transform{turn});
+		field.Collect();
+		if (up != core::Vector3::YAxis) {
+			scene::PlanetSet &planets = view.Lighting.EnvironmentState.Planets;
+			planets.Count = 1;
+			planets.Bodies[0].Planet.Radius = 60'000.0f;
+			planets.Bodies[0].Planet.HasAir = planets.Bodies[0].Planet.HasSea = false;
+			planets.Bodies[0].Middle = {-6e4 * up.X, -6e4 * up.Y, -6e4 * up.Z};
+		}
+		const HdrImage still = field.Look();
+		scene::TrampleTrail level = TrailOf(4.0f);
+		WalkOver(level, -5.0, -0.6, 0.0);
+		for (uint64_t number = level.First; number < level.Next; ++number) {
+			scene::TrampleStamp stamp = level.At(number);
+			const core::Vector3 from =
+				turn.PointToWorldSpace({float(stamp.From[0]), float(stamp.From[1]), float(stamp.From[2])});
+			stamp.From = {from.X, from.Y, from.Z};
+			stamp.Way = turn.VectorToWorldSpace(stamp.Way);
+			field.Trail.Press(stamp);
+		}
+		field.Step(0.5);
+		Moved result;
+		const HdrImage walked = field.Look();
+		walked.Save(std::string("trail-round-") + name);
+		result.Trail = moved(still, walked);
+		field.Trail.Forget();
+		field.Step(20.0);
+		field.Walkers = {
+			{ecs::Entity{77}, turn.PointToWorldSpace({2.0f, 0.0f, 0.0f}), 1.1f, {}, 0.45f, 1.75f}
+		};
+		for (int frame = 0; frame < 12; ++frame) {
+			field.Step(0.25);
+			field.Scene.Draw();
+		}
+		result.Feet = moved(still, field.Look());
+		return result;
+	};
+	const auto unlike = [](const std::vector<bool> &a, const std::vector<bool> &b) {
+		size_t count = 0;
+		for (size_t at = 0; at < a.size(); ++at)
+			count += a[at] != b[at] ? 1 : 0;
+		return count;
+	};
+	const Moved flat = look(core::Vector3::YAxis, "flat");
+	const auto trodden = size_t(std::ranges::count(flat.Trail, true)),
+			   pushed = size_t(std::ranges::count(flat.Feet, true));
+	CHECK(trodden > 1500);
+	CHECK(pushed > 500);
+	for (const auto &[up, name] :
+		 {std::pair{core::Vector3{1.0f, 0.0f, 0.0f}, "side"},
+		  std::pair{core::Vector3{0.0f, -1.0f, 0.0f}, "below"},
+		  std::pair{core::Vector3{-0.5f, -0.6f, 0.4f}.Unit(), "askew"}}) {
+		const Moved round = look(up, name);
+		const size_t trail = unlike(flat.Trail, round.Trail), feet = unlike(flat.Feet, round.Feet);
+		INFO(
+			name << ": " << trail << " pixels of " << trodden << " unlike in the trail, " << feet << " of "
+				 << pushed << " round the feet"
+		);
+		CHECK(trail * 10 < trodden);
+		CHECK(feet * 10 < pushed);
+	}
 }

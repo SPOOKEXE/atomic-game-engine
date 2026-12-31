@@ -4,9 +4,14 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Upright.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/foliage/Trample.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -14,6 +19,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -266,4 +272,69 @@ TEST_CASE("a press lies along the way and outwards beside it", "[scene][foliage]
 	CHECK(scene::TrampleLeft(10.0f, 10.0f, 0.0f) == 0.0f);
 	CHECK(scene::TrampleLeft(10.0f, 10.0f, 1.0f) == 1.0f);
 	CHECK(scene::TrampleLeft(0.0f, 0.0f, 0.0f) == 0.0f);
+}
+
+TEST_CASE("ways round a planet are kept on every side of it", "[scene][foliage][trample][planets]") {
+	const core::Vector3 sides[] = {
+		{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, core::Vector3{-0.5f, 0.3f, 0.7f}.Unit()
+	};
+	for (const core::Vector3 &up : sides) {
+		INFO("at " << up.X << ", " << up.Y << ", " << up.Z);
+		Meadow server(20.0f), client(20.0f);
+		for (Meadow *const meadow : {&server, &client}) {
+			(void)scene::InstallServices(meadow->Store);
+			const ecs::Entity planet =
+				meadow->Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+			scene::TerrainPlanet row;
+			row.Radius = 50'000.0f;
+			row.Position = up * -row.Radius;
+			meadow->Store.Set(planet, row);
+			REQUIRE(meadow->Store.SetParent(planet, scene::TerrainInstanceOf(meadow->Store)));
+		}
+		client.Store.SetAdoptOnly(true);
+		// Places as level ground has them.
+		const core::CFrame level = scene::UprightOf(up);
+		const auto at = [&](float x, float y, float z) { return level.PointToWorldSpace({x, y, z}); };
+		const auto trodden = [&](const Meadow &meadow, float x, float y, float z) {
+			return scene::TrampleAt(meadow.Store, at(x, y, z));
+		};
+
+		// A script's press, on the server and on its client.
+		server.Step(5);
+		client.Step(5);
+		scene::PressTrample(server.Store, at(5, 0, 5), 2.0f, 1.0f);
+		const auto *calls = server.Store.Resource<scene::TrampleCalls>();
+		REQUIRE(calls != nullptr);
+		client.Store.SetResource(*calls);
+		client.Step();
+		for (const Meadow *const meadow : {&server, &client}) {
+			CHECK(trodden(*meadow, 5, 0, 5) > 0.9f);
+			CHECK(trodden(*meadow, 6.9f, 0, 5) > 0.7f);
+			CHECK(trodden(*meadow, 5, 0, 8) == 0.0f);
+			CHECK(trodden(*meadow, 5, 3, 5) == 0.0f);
+			CHECK(trodden(*meadow, 5, -3, 5) == 0.0f);
+		}
+
+		// A log that rolls, lying across its way, is as wide as it is long.
+		server.AddLog({});
+		scene::Transform lies{level};
+		lies.Frame.Position = at(0, 0.5f, -10);
+		server.Store.Set(server.Log, lies);
+		server.Roll(level.VectorToWorldSpace({4, 0, 0}), 120);
+		CHECK(trodden(server, 4, 0, -10) > 0.9f);
+		CHECK(trodden(server, 4, 0, -8.2f) > 0.7f);
+		CHECK(trodden(server, 4, 0, -6.8f) == 0.0f);
+		CHECK(trodden(server, 4, 3, -10) == 0.0f);
+
+		// Who stands there stands on the ground.
+		scene::CharacterDesc desc;
+		desc.Frame = core::CFrame(at(-5, 0, 0)) * level;
+		const ecs::Entity model = scene::MakeCharacter(server.Store, desc);
+		std::vector<scene::TrampleTread> treads;
+		scene::CollectTrampleTreads(server.Store, treads);
+		const ecs::Entity root = server.Store.Get<scene::Character>(model)->Root;
+		const auto own = std::ranges::find(treads, root, &scene::TrampleTread::Source);
+		REQUIRE(own != treads.end());
+		CHECK((own->Feet - at(-5, 0, 0)).Magnitude() < 0.05f);
+	}
 }

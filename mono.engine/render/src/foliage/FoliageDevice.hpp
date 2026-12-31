@@ -247,6 +247,8 @@ namespace engine::render {
 		core::Vector3 Wind;
 		// A unit vector to the sun.
 		core::Vector3 ToSun{0.0f, 1.0f, 0.0f};
+		// The way up where the camera is.
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
 		double Seconds = 0.0;
 		// Whether far plants may be impostors, which takes the `impostors` node.
 		bool Impostors = false;
@@ -294,6 +296,9 @@ namespace engine::render {
 		glm::vec4 Trail{0.0f};
 		// Its last is the shake's own clock.
 		glm::vec4 TrailFrom{0.0f};
+		// Turns the world into the frame `Treads` and trails are in, a quaternion. In a flat world
+		// they are the same.
+		glm::vec4 TrailTurn{0.0f, 0.0f, 0.0f, 1.0f};
 	};
 
 	// How the plants' own motion is drawn for the `velocity` node.
@@ -817,6 +822,7 @@ namespace engine::render {
 			float Shaken = 0.0f;
 			// The ways trodden round its eye.
 			TrampleWindow Trampled;
+			scene::TrampleChart TrampleGround;
 			Buffer Ways;
 		};
 
@@ -828,7 +834,7 @@ namespace engine::render {
 			glm::vec3 End{0.0f};
 			float Reach = 0.0f;
 			// Of `FoliageBender`.
-			glm::vec2 Axis{0.0f};
+			glm::vec3 Axis{0.0f};
 			float Side = 0.0f, Tall = 0.0f;
 			// Runs to one while it is there and to zero after.
 			float Force = 0.0f;
@@ -865,6 +871,8 @@ namespace engine::render {
 		//
 		// @return Whether a plant may stand elsewhere than last frame for them.
 		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
+		// Turns `Treads` into the frame of the ground round the eye.
+		void LayTreads(const core::Vector3 &up);
 		// Brings the ways trodden round the eye to the device.
 		bool SendTrampled(
 			RendererAccess::Impl &state,
@@ -1081,6 +1089,8 @@ namespace engine::render {
 		uint32_t StagingBytes = 0;
 		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};
 		FoliageBreeze Bent;
+		// Of `Bent.Treads`, in the world.
+		std::array<glm::vec3, MAXIMUM_FOLIAGE_TREADS> Axes{};
 		// What `FollowCharacters` answered.
 		bool Trodden = false;
 		std::vector<Trail> Trails;

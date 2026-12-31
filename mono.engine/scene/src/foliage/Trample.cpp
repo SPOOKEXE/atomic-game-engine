@@ -13,6 +13,8 @@
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Upright.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/foliage/Trample.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -69,13 +71,13 @@ namespace engine::scene {
 			return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 		}
 
-		// A part's box about its middle, in the directions of the world.
+		// A part's box about its middle.
 		struct Box {
 			Entity Part;
 			Vector3 Middle;
-			// Its longest level direction, half its length along that and across, and half its
-			// height.
-			float AlongX = 1.0f, AlongZ = 0.0f;
+			// Up where it is, its longest level direction, half its length along that and across, and
+			// half its height.
+			Vector3 Up = Vector3::YAxis, Along{1.0f, 0.0f, 0.0f};
 			float Length = 0.0f, Width = 0.0f, Height = 0.0f;
 			// Half of the box round it along the world's axes.
 			Vector3 Half;
@@ -91,7 +93,16 @@ namespace engine::scene {
 			return x + y + z;
 		}
 
-		bool BoxOf(const ecs::Store &store, Entity part, Box &box) {
+		// How long the level part of an arm is, and which way it goes.
+		float LevelOf(const Vector3 &arm, const Vector3 &up, Vector3 &way) {
+			const bool flat = up == Vector3::YAxis;
+			const Vector3 level = flat ? Vector3{arm.X, 0.0f, arm.Z} : arm - up * arm.Dot(up);
+			const float length = flat ? std::hypot(arm.X, arm.Z) : level.Magnitude();
+			way = {level.X / length, level.Y / length, level.Z / length};
+			return length;
+		}
+
+		bool BoxOf(const ecs::Store &store, const WorldGravity &pulls, Entity part, Box &box) {
 			const auto *transform = store.Get<Transform>(part);
 			const auto *bounds = store.Get<Bounds>(part);
 			if (transform == nullptr || bounds == nullptr) return false;
@@ -108,19 +119,23 @@ namespace engine::scene {
 			if (!std::isfinite(frame.Position.X + frame.Position.Y + frame.Position.Z + size)) return false;
 			box.Part = part;
 			box.Middle = frame.Position;
+			box.Up = pulls.UpAt(box.Middle);
+			box.Along = TrampleChart::Of(box.Up).X;
 			float longest = 1e-4f;
 			for (const Vector3 &arm : arms) {
-				const float level = std::hypot(arm.X, arm.Z);
+				Vector3 way;
+				const float level = LevelOf(arm, box.Up, way);
 				if (level <= longest) continue;
 				longest = level;
-				box.AlongX = arm.X / level;
-				box.AlongZ = arm.Z / level;
+				box.Along = way;
 			}
-			box.Length = ReachOf(arms, shape, {box.AlongX, 0.0f, box.AlongZ});
-			box.Width = ReachOf(arms, shape, {-box.AlongZ, 0.0f, box.AlongX});
-			box.Height = ReachOf(arms, shape, {0.0f, 1.0f, 0.0f});
+			box.Length = ReachOf(arms, shape, box.Along);
+			box.Width = ReachOf(arms, shape, box.Along.Cross(box.Up));
+			box.Height = ReachOf(arms, shape, box.Up);
 			box.Half = {
-				ReachOf(arms, shape, {1.0f, 0.0f, 0.0f}), box.Height, ReachOf(arms, shape, {0.0f, 0.0f, 1.0f})
+				ReachOf(arms, shape, {1.0f, 0.0f, 0.0f}),
+				ReachOf(arms, shape, {0.0f, 1.0f, 0.0f}),
+				ReachOf(arms, shape, {0.0f, 0.0f, 1.0f})
 			};
 			return true;
 		}
@@ -131,16 +146,16 @@ namespace engine::scene {
 			const Box &main = *std::ranges::max_element(boxes, {}, [](const Box &box) {
 				return box.Length * box.Width * box.Height;
 			});
-			const Vector3 along{main.AlongX, 0.0f, main.AlongZ}, across{-main.AlongZ, 0.0f, main.AlongX};
+			const Vector3 along = main.Along, across = along.Cross(main.Up);
 			float low[3]{1e30f, 1e30f, 1e30f}, high[3]{-1e30f, -1e30f, -1e30f};
 			for (const Box &box : boxes) {
-				const float turn = std::abs(box.AlongX * along.X + box.AlongZ * along.Z);
+				const float turn = std::abs(box.Along.Dot(along));
 				const float side = std::sqrt(std::max(1.0f - turn * turn, 0.0f));
 				const float half[3]{
 					box.Length * turn + box.Width * side, box.Height, box.Length * side + box.Width * turn
 				};
 				const Vector3 off = box.Middle - main.Middle;
-				const float middle[3]{off.Dot(along), off.Y, off.Dot(across)};
+				const float middle[3]{off.Dot(along), off.Dot(main.Up), off.Dot(across)};
 				for (size_t axis = 0; axis < 3; ++axis) {
 					low[axis] = std::min(low[axis], middle[axis] - half[axis]);
 					high[axis] = std::max(high[axis], middle[axis] + half[axis]);
@@ -149,7 +164,7 @@ namespace engine::scene {
 			const float length = 0.5f * (high[0] - low[0]), width = 0.5f * (high[2] - low[2]);
 			tread.Source = source;
 			tread.Feet = main.Middle + along * (0.5f * (low[0] + high[0])) +
-						 across * (0.5f * (low[2] + high[2])) + Vector3{0.0f, low[1], 0.0f};
+						 across * (0.5f * (low[2] + high[2])) + main.Up * low[1];
 			tread.Side = std::min(length, width);
 			tread.Axis = (length > width ? along : across) * (std::max(length, width) - tread.Side);
 			tread.Tall = high[1] - low[1];
@@ -177,6 +192,7 @@ namespace engine::scene {
 		// Finds the moving things near the viewers. Only parts that are awake are looked at, so
 		// a world where nothing moves has none.
 		void FindBodies(ecs::Store &store, std::span<const Vector3> viewers, TrampleMemory &memory) {
+			const WorldGravity pulls = WorldGravityOf(store);
 			std::vector<Box> moving;
 			const auto near = [&](const Vector3 &place) {
 				float least = 1e30f;
@@ -191,7 +207,7 @@ namespace engine::scene {
 						return;
 					const auto *body = store.Get<Collider>(part);
 					Box box;
-					if (body == nullptr || body->Trigger || !BoxOf(store, part, box)) return;
+					if (body == nullptr || body->Trigger || !BoxOf(store, pulls, part, box)) return;
 					if (std::min(box.Length, box.Width) >= LEAST_SIDE) moving.push_back(box);
 				}
 			);
@@ -246,13 +262,13 @@ namespace engine::scene {
 					return !store.Alive(part) || store.Has<OutsideWorld>(part);
 				});
 				Box box;
-				if (body.Parts.empty() || !BoxOf(store, body.Parts.front(), box)) continue;
+				if (body.Parts.empty() || !BoxOf(store, pulls, body.Parts.front(), box)) continue;
 				const float away = near(box.Middle);
 				if (away > 1.25f * TRAMPLE_BODY_REACH) continue;
 				// What came off lies somewhere else and is found again by itself.
 				std::erase_if(body.Parts, [&](Entity part) {
 					Box other;
-					return !BoxOf(store, part, other) ||
+					return !BoxOf(store, pulls, part, other) ||
 						   (other.Middle - box.Middle).Magnitude() + other.Length > LONGEST_BODY;
 				});
 				if (body.Parts.empty()) continue;
@@ -272,8 +288,7 @@ namespace engine::scene {
 			stamp.Way = {
 				float(to[0] - walker.From[0]), float(to[1] - walker.From[1]), float(to[2] - walker.From[2])
 			};
-			stamp.AxisX = walker.AxisX;
-			stamp.AxisZ = walker.AxisZ;
+			stamp.Axis = walker.Axis;
 			stamp.Side = walker.Side;
 			stamp.Strength = walker.Strength;
 			stamp.Seconds = seconds;
@@ -307,8 +322,7 @@ namespace engine::scene {
 			}
 			if (step > 1e-4) walker.Rests = trail.Seconds;
 			walker.At = place;
-			walker.AxisX = tread.Axis.X;
-			walker.AxisZ = tread.Axis.Z;
+			walker.Axis = tread.Axis;
 			walker.Side = tread.Side;
 			walker.Strength = tread.Walks ? 1.0f : std::clamp(tread.Side / HEAVY_SIDE, 0.4f, 1.0f);
 			if (Apart(walker.From, place) >= STRIP || trail.Seconds - walker.Rests >= RESTS)
@@ -343,15 +357,46 @@ namespace engine::scene {
 		}
 	}
 
+	TrampleChart TrampleChart::Of(const Vector3 &up) {
+		TrampleChart chart;
+		if (up == Vector3::YAxis) return chart;
+		const core::CFrame upright = UprightOf(up);
+		chart.X = upright.VectorToWorldSpace({1.0f, 0.0f, 0.0f});
+		chart.Up = up;
+		chart.Z = upright.VectorToWorldSpace({0.0f, 0.0f, 1.0f});
+		return chart;
+	}
+
+	Vector3 TrampleChart::Into(const Vector3 &world) const {
+		return Flat() ? world : Vector3{world.Dot(X), world.Dot(Up), world.Dot(Z)};
+	}
+
+	std::array<double, 3> TrampleChart::Into(const std::array<double, 3> &world) const {
+		if (Flat()) return world;
+		const auto along = [&](const Vector3 &way) {
+			return world[0] * double(way.X) + world[1] * double(way.Y) + world[2] * double(way.Z);
+		};
+		return {along(X), along(Up), along(Z)};
+	}
+
+	TrampleStamp TrampleChart::Into(const TrampleStamp &stamp) const {
+		if (Flat()) return stamp;
+		TrampleStamp told = stamp;
+		told.From = Into(stamp.From);
+		told.Way = Into(stamp.Way);
+		told.Axis = Into(stamp.Axis);
+		return told;
+	}
+
 	TramplePress TramplePressOf(const TrampleStamp &stamp, float x, float z) {
 		TramplePress press;
 		const float way = stamp.Way.X * stamp.Way.X + stamp.Way.Z * stamp.Way.Z;
-		const float axis = stamp.AxisX * stamp.AxisX + stamp.AxisZ * stamp.AxisZ;
+		const float axis = stamp.Axis.X * stamp.Axis.X + stamp.Axis.Z * stamp.Axis.Z;
 		float along = 0.0f;
 		if (way > 1e-6f) {
 			// Ahead of where it ends the next strip begins. A long body has its front there.
 			along = (x * stamp.Way.X + z * stamp.Way.Z) / way;
-			const float front = std::abs(stamp.AxisX * stamp.Way.X + stamp.AxisZ * stamp.Way.Z) / way;
+			const float front = std::abs(stamp.Axis.X * stamp.Way.X + stamp.Axis.Z * stamp.Way.Z) / way;
 			if (along > 1.0f + front) return press;
 			press.Behind = along < 0.0f;
 			along = std::clamp(along, 0.0f, 1.0f);
@@ -359,9 +404,9 @@ namespace engine::scene {
 			z -= stamp.Way.Z * along;
 		}
 		if (axis > 1e-6f) {
-			const float off = std::clamp((x * stamp.AxisX + z * stamp.AxisZ) / axis, -1.0f, 1.0f);
-			x -= stamp.AxisX * off;
-			z -= stamp.AxisZ * off;
+			const float off = std::clamp((x * stamp.Axis.X + z * stamp.Axis.Z) / axis, -1.0f, 1.0f);
+			x -= stamp.Axis.X * off;
+			z -= stamp.Axis.Z * off;
 		}
 		// `std::hypot` minds numbers no place here has, and thousands of cells may ask at once.
 		const float square = x * x + z * z, reach = stamp.Side + TRAMPLE_BRUSH;
@@ -429,6 +474,7 @@ namespace engine::scene {
 
 	void CollectTrampleTreads(ecs::Store &store, std::vector<TrampleTread> &treads) {
 		treads.clear();
+		const WorldGravity pulls = WorldGravityOf(store);
 		// By humanoid rather than by player, so the script's own people count too.
 		store.Query<const Humanoid>().Without<OutsideWorld>().Each([&](Entity entity,
 																	   const Humanoid &humanoid) {
@@ -448,20 +494,20 @@ namespace engine::scene {
 			const float under = half + HoverOf(humanoid);
 			TrampleTread tread;
 			tread.Source = root;
-			tread.Feet = transform->Frame.Position - Vector3{0.0f, under, 0.0f};
+			tread.Feet = transform->Frame.Position - pulls.UpAt(transform->Frame.Position) * under;
 			tread.Side = side;
 			tread.Tall = under + half;
 			tread.Walks = true;
 			if (std::isfinite(tread.Feet.X + tread.Feet.Y + tread.Feet.Z + side)) treads.push_back(tread);
 		});
 		const auto *memory = store.Resource<TrampleMemory>();
-		if (memory == nullptr) return;
+		if (memory == nullptr || memory->Bodies.empty()) return;
 		std::vector<Box> boxes;
 		for (const TrampleMemory::Body &body : memory->Bodies) {
 			boxes.clear();
 			for (const Entity part : body.Parts) {
 				Box box;
-				if (store.Alive(part) && BoxOf(store, part, box)) boxes.push_back(box);
+				if (store.Alive(part) && BoxOf(store, pulls, part, box)) boxes.push_back(box);
 			}
 			if (TrampleTread tread; TreadOf(boxes, body.Source, tread)) treads.push_back(tread);
 		}
@@ -543,15 +589,29 @@ namespace engine::scene {
 		if (memory == nullptr) return 0.0f;
 		const TrampleTrail &trail = memory->Trail;
 		const std::array<double, 3> place = PlaceOf(world::WorldOriginOf(store), position);
+		const TrampleChart chart = TrampleChart::Of(WorldGravityOf(store).UpAt(position));
 		// Later passes press harder, as they do in the picture.
 		constexpr float AGAIN = 0.15f;
 		float most = 0.0f, more = 0.0f;
+		TrampleStamp told;
 		for (uint64_t number = trail.Next; number > trail.First; --number) {
-			const TrampleStamp &stamp = trail.At(number - 1);
-			const auto x = float(place[0] - stamp.From[0]), y = float(place[1] - stamp.From[1]),
-					   z = float(place[2] - stamp.From[2]);
-			const float reach = std::abs(stamp.Way.X) + std::abs(stamp.Way.Z) + std::abs(stamp.AxisX) +
-								std::abs(stamp.AxisZ) + stamp.Side + TRAMPLE_BRUSH;
+			const TrampleStamp &pressed = trail.At(number - 1);
+			Vector3 off{
+				float(place[0] - pressed.From[0]),
+				float(place[1] - pressed.From[1]),
+				float(place[2] - pressed.From[2])
+			};
+			if (!chart.Flat()) {
+				const float far = pressed.Way.Magnitude() + pressed.Axis.Magnitude() + pressed.Side +
+								  TRAMPLE_BRUSH + SAME_FLOOR;
+				if (off.MagnitudeSquared() > far * far) continue;
+				told = chart.Into(pressed);
+				off = chart.Into(off);
+			}
+			const TrampleStamp &stamp = chart.Flat() ? pressed : told;
+			const auto [x, y, z] = off;
+			const float reach = std::abs(stamp.Way.X) + std::abs(stamp.Way.Z) + std::abs(stamp.Axis.X) +
+								std::abs(stamp.Axis.Z) + stamp.Side + TRAMPLE_BRUSH;
 			if (std::abs(x) > reach || std::abs(z) > reach) continue;
 			const TramplePress press = TramplePressOf(stamp, x, z);
 			if (press.Strength <= 0.0f || std::abs(y - press.Rise) > SAME_FLOOR) continue;

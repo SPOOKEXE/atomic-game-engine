@@ -22,6 +22,7 @@ layout(set = 1, binding = 1) uniform Motion {
 	vec4 Shakes[FOLIAGE_TREADS / 4u];
 	vec4 Trail;
 	vec4 TrailFrom;
+	vec4 TrailTurn;
 	// Of `Current` and `Previous`.
 	PassAnchor CurrentAnchor;
 	PassAnchor PreviousAnchor;
