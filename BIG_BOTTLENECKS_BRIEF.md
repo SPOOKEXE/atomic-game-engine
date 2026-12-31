@@ -106,7 +106,7 @@ StressParticles, ms a tick or a call, optimised. Of its 5,135 emitters 1,125 mov
 - [x] **G3** Emitters whose part stands are no longer asked in each tick: refresh 0.57 to 0.31 (d4cc56a9d, whose message says 2,000 move where it is 1,125).
 - [x] **G4** Layers of see-through particles. The 1.59 ms of the Orrery was the time of other programs, it takes 0.09 to 0.15. Smoke in two spells lies up to 31 layers deep and 40 % of it is empty: such texels leave before lamps and fog now, 0.32 to 0.29 ms (8c194ca91).
 - [x] `emitters.changed-parents` no longer walks every `Transform` each tick: 0.26 to 0.01 ms in SurvivalIsles (3ee86f958).
-- [_] **G5** An emitter that keeps moving is never culled, so those 1,125 are drawn wherever the camera looks. A box that also holds its old places would mend it. The gain is not measured.
+- [x] **G5** An emitter that kept moving was never culled. Its box holds the places of its last lifetimes now (022eb3232): `transparent` 0.117 to 0.045 ms with the camera turned away from the field of StressParticles, 0.279 to 0.238 over it. Emitters that trail other particles are still drawn wherever the camera looks while they move.
 
 ## H. Scripts, interface and stalls
 
