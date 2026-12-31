@@ -29,6 +29,7 @@
 #include "SceneDepth.hpp"
 #include "capture/PictureLighting.hpp"
 #include "foliage/CrownFrame.hpp"
+#include "foliage/FoliagePipelines.hpp"
 #include "foliage/TrampleWindow.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 
@@ -344,7 +345,7 @@ namespace engine::render {
 		std::vector<std::pair<uint32_t, uint32_t>> &changes
 	);
 
-	class FoliageDevice {
+	class FoliageDevice : FoliagePipelines {
 	  public:
 		// Brings the view's plants to the device and culls them for every used eye,
 		// outside any pass.
@@ -471,6 +472,10 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// Whether plants were asked for that wait for what draws them.
+		bool Awaited() const {
+			return Making != nullptr && !Making->Build.Tried();
+		}
 		// Batches whose plants are still on their way to the device.
 		size_t Waiting() const {
 			return Arriving.size();
@@ -1020,32 +1025,11 @@ namespace engine::render {
 			bool impostors,
 			bool still = false
 		);
-		// Pipelines that are described first and then built side by side.
-		struct Loading {
-			std::vector<TargetPipelines::Wanted> Pipelines;
-			// Released once they are built.
-			std::vector<SDL_GPUShader *> Shaders;
-		};
-		// Describes what lights plants where they are drawn, from what draws their surface.
-		void DescribePicture(
-			RendererAccess::Impl &state, Loading &loading, SDL_GPUGraphicsPipelineCreateInfo surface
-		);
-		// Describes the impostors' pipelines from the meshes'.
-		void DescribeImpostors(
-			RendererAccess::Impl &state,
-			Loading &loading,
-			SDL_GPUGraphicsPipelineCreateInfo surface,
-			SDL_GPUGraphicsPipelineCreateInfo shadow
-		);
-
-		bool Tried = false, MotionTried = false;
-		bool Ready = false;
+		// Null before the first plant is asked for, and once all of it was taken.
+		std::shared_ptr<FoliageBuild> Making;
+		bool Tried = false, Ready = false;
 		SDL_GPUComputePipeline *CullPipeline = nullptr;
 		SDL_GPUComputePipeline *ArgumentsPipeline = nullptr;
-		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
-					  *ShadowFragment = nullptr;
-		TargetPipeline Surface, Shadow, Motion, Picture;
-		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion, ImpostorPicture, ImpostorBake;
 		// The six vertices of an impostor's square, counted off.
 		Buffer Square;
 		bool SquareSent = false;
@@ -1068,8 +1052,6 @@ namespace engine::render {
 		// What the maps of crowns share.
 		SDL_GPUTexture *Thick = nullptr;
 		SDL_GPUSampler *CrownSampler = nullptr;
-		SDL_GPUGraphicsPipeline *CrownCover = nullptr;
-		TargetPipeline CrownClosed;
 		SDL_GPUComputePipeline *CrownCopy = nullptr;
 		bool CrownsTried = false, CrownsReady = false;
 

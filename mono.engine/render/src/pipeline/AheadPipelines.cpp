@@ -10,7 +10,7 @@
 
 namespace engine::render {
 	std::span<const ComputeShape> AheadPipelines::Slowest() {
-		// Those that take 60 ms or more with a cold cache.
+		// Those that take 60 ms or more with a cold cache, but for the plants'.
 		static constexpr std::array SHAPES{
 			ComputeShape{"body-narrow-world.comp", 0, 8, 0, 3, 64},
 			ComputeShape{"body-cast.comp", 0, 8, 0, 5, 64},
@@ -24,6 +24,10 @@ namespace engine::render {
 			ComputeShape{"imagegraph-rg16.comp", 4, 0, 1, 0, 8, 8},
 			ComputeShape{"imagegraph-r16.comp", 4, 0, 1, 0, 8, 8},
 			ComputeShape{"imagegraph-rg8.comp", 4, 0, 1, 0, 8, 8},
+			// Short ones, for the frame that shows a world's first plants.
+			ComputeShape{"foliage-cull.comp", 0, 4, 0, 2, 64},
+			ComputeShape{"foliage-args.comp", 0, 2, 0, 1, 64},
+			ComputeShape{"crown-rows.comp", 1, 0, 0, 1, 64},
 			// Seconds each, and only for worlds lit by rays, so last.
 			ComputeShape{"ray-lighting-reflect.comp", 8, 8, 8, 1, 8, 8, 4},
 			ComputeShape{"ray-lighting-bounce.comp", 8, 8, 8, 1, 8, 8, 4},

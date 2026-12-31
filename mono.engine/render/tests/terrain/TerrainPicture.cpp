@@ -1422,7 +1422,7 @@ TEST_CASE("no frame waits for what ground is drawn with", "[render][terrain][sha
 	};
 	std::vector<uint8_t> waited;
 	{
-		// Without a window a frame waits, so that it is whole.
+		// Unless its host says otherwise a frame waits, so that it is whole.
 		GroundWorld world(320, 180);
 		place(world);
 		hills(world);
@@ -1431,14 +1431,6 @@ TEST_CASE("no frame waits for what ground is drawn with", "[render][terrain][sha
 		world.Settle();
 		waited = world.Take("terrain-waited.bmp");
 	}
-	struct Behind {
-		Behind() {
-			test_support::PipelinesBehind.Arm();
-		}
-		~Behind() {
-			test_support::PipelinesBehind.Disarm();
-		}
-	} behind;
 	{
 		GroundWorld world(320, 180);
 		place(world);

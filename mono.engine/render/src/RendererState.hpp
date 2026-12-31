@@ -4830,10 +4830,12 @@ namespace engine::render {
 			uint32_t threadsY,
 			uint32_t uniformBuffers = 1
 		) const;
+		SDL_GPUComputePipeline *LoadComputePipeline(const ComputeShape &shape) const;
 		// As above, without a look at what was made ahead.
 		SDL_GPUComputePipeline *MakeComputePipeline(const ComputeShape &shape) const;
 		// Whether slow pipelines are made behind the frames that ask for them, on the tasks of `Ahead`.
-		// Before a window they are; without one nobody sees the wait, and every frame is whole.
+		// They are for a host that has edited shaders behind too, see `ShaderEdits`. For any other
+		// a frame waits, so that it is whole.
 		bool MakesBehind() const;
 		// Whether `LoadComputePipeline` answers a frame without a long wait. It does not for a slow
 		// one that is on its way behind the frames.

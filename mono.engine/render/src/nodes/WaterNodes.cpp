@@ -813,19 +813,11 @@ namespace engine::render {
 								uint32_t samplers,
 								uint32_t blocks,
 								uint32_t buffers = 0) {
-			ShaderBuild::Program program;
-			program.Stage = stage;
-			program.Suffix = name;
-			const bool vertex = stage == ShaderStage::Vertex;
-			program.Shader = state.LoadShader(
-				name,
-				vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT,
-				samplers,
-				blocks,
-				buffers
+			return Build.AddProgram(
+				ShaderBuild::BuiltIn(
+					name, stage, {.Samplers = samplers, .StorageBuffers = buffers, .Uniforms = blocks}
+				)
 			);
-			if (program.Shader == nullptr) program.Error = SDL_GetError();
-			return Build.AddProgram(std::move(program));
 		};
 		const size_t surface = shader("water-surface.vert", ShaderStage::Vertex, SHORE_IMAGES, 3, 2);
 		const size_t box = shader("water-shore.vert", ShaderStage::Vertex, 0, 2, 1);

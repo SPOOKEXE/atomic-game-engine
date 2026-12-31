@@ -26,7 +26,6 @@
 
 namespace engine::render {
 	namespace {
-		constexpr SDL_GPUTextureFormat CROWN_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		// From straight up, the slant its second disc stands for: the middle of the rings of
 		// `CrownSky` that read it.
 		constexpr float CROWN_SLANT = 60.0f;
@@ -313,7 +312,7 @@ namespace engine::render {
 		target.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
 		if (pass == nullptr) return;
-		SDL_BindGPUGraphicsPipeline(pass, CrownCover);
+		state.Graphics.Bind(pass, CrownCover, PackTargetFormats(CROWN_FORMAT));
 		SDL_BindGPUVertexStorageBuffers(pass, 0, &Arena.Handle, 1);
 		for (const CrownCall &call : CrownCalls) {
 			uniforms.Position = call.Position;
@@ -372,31 +371,9 @@ namespace engine::render {
 		sampler.max_lod = 16.0f;
 		CrownSampler = SDL_CreateGPUSampler(state.Device, &sampler);
 
-		SDL_GPUShader *const vertex =
-			state.LoadShader("crown-cover.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-		SDL_GPUShader *const fragment =
-			state.LoadShader("crown-cover.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		SDL_GPUColorTargetDescription adds{};
-		adds.format = CROWN_FORMAT;
-		adds.blend_state.enable_blend = true;
-		adds.blend_state.color_blend_op = adds.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-		adds.blend_state.src_color_blendfactor = adds.blend_state.dst_color_blendfactor =
-			adds.blend_state.src_alpha_blendfactor = adds.blend_state.dst_alpha_blendfactor =
-				SDL_GPU_BLENDFACTOR_ONE;
-		SDL_GPUGraphicsPipelineCreateInfo pipeline{};
-		pipeline.vertex_shader = vertex;
-		pipeline.fragment_shader = fragment;
-		pipeline.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		pipeline.target_info.color_target_descriptions = &adds;
-		pipeline.target_info.num_color_targets = 1;
-		if (vertex != nullptr && fragment != nullptr)
-			CrownCover = SDL_CreateGPUGraphicsPipeline(state.Device, &pipeline);
-		if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-		if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
-		CrownCopy = state.LoadComputePipeline("crown-rows.comp", 1, 0, 0, 1, 64, 1, 1);
-		CrownsReady =
-			Thick != nullptr && CrownCopy != nullptr && CrownSampler != nullptr && CrownCover != nullptr &&
-			state.EnsureFullscreen(CrownClosed, "crown-closed.frag", 1, 0, std::array{CROWN_FORMAT});
+		CrownCopy = state.LoadComputePipeline(CROWN_ROWS_COPY);
+		CrownsReady = Thick != nullptr && CrownCopy != nullptr && CrownSampler != nullptr &&
+					  CrownCover != nullptr && CrownClosed != nullptr;
 		if (!CrownsReady)
 			ENGINE_WARN("foliage: crowns do not shade the ground under them: {}", SDL_GetError());
 		return CrownsReady;
@@ -432,6 +409,5 @@ namespace engine::render {
 		if (Thick != nullptr) gpu::ReleaseTexture(device, std::exchange(Thick, nullptr));
 		if (CrownCopy != nullptr) SDL_ReleaseGPUComputePipeline(device, std::exchange(CrownCopy, nullptr));
 		if (CrownSampler != nullptr) SDL_ReleaseGPUSampler(device, std::exchange(CrownSampler, nullptr));
-		if (CrownCover != nullptr) SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(CrownCover, nullptr));
 	}
 }

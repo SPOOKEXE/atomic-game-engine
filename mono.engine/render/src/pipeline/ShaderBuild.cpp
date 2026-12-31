@@ -1,5 +1,6 @@
 #include "pipeline/ShaderBuild.hpp"
 
+#include "resources/BuiltInShaders.hpp"
 #include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 
@@ -130,6 +131,29 @@ namespace engine::render {
 
 	void ShaderBuild::Make(Program &program) const {
 		if (program.Shader != nullptr || !program.Error.empty()) return;
+		const auto create = [&](std::span<const Uint8> code) {
+			SDL_GPUShaderCreateInfo info{};
+			info.code = code.data();
+			info.code_size = code.size();
+			info.entrypoint = Binary.EntryPoint;
+			info.format = Binary.Format;
+			info.stage = program.Stage == ShaderStage::Vertex ? SDL_GPU_SHADERSTAGE_VERTEX
+															  : SDL_GPU_SHADERSTAGE_FRAGMENT;
+			info.num_samplers = program.Slots.Samplers;
+			info.num_storage_buffers = program.Slots.StorageBuffers;
+			info.num_uniform_buffers = program.Slots.Uniforms;
+			program.Shader = CreateDeviceShader(Device, info);
+			// SDL's error string is per thread, so each failure keeps its own.
+			if (program.Shader == nullptr) program.Error = SDL_GetError();
+		};
+		if (!program.Name.empty()) {
+			const std::vector<uint8_t> code = BuiltInShaderCode(program.Name);
+			if (code.empty())
+				program.Error = "there is no such program";
+			else
+				create(code);
+			return;
+		}
 		if (program.Material)
 			if (auto failure = AdmitMaterialSamplers(program.Words)) {
 				program.Error = std::move(*failure);
@@ -146,20 +170,7 @@ namespace engine::render {
 		std::vector<uint32_t> settled;
 		const auto code =
 			CodeOf(SettleConstants(program.Words, program.Points, settled), translated, program.Error);
-		if (!code) return;
-		SDL_GPUShaderCreateInfo info{};
-		info.code = code->data();
-		info.code_size = code->size();
-		info.entrypoint = Binary.EntryPoint;
-		info.format = Binary.Format;
-		info.stage =
-			program.Stage == ShaderStage::Vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
-		info.num_samplers = program.Slots.Samplers;
-		info.num_storage_buffers = program.Slots.StorageBuffers;
-		info.num_uniform_buffers = program.Slots.Uniforms;
-		program.Shader = CreateDeviceShader(Device, info);
-		// SDL's error string is per thread, so each failure keeps its own.
-		if (program.Shader == nullptr) program.Error = SDL_GetError();
+		if (code) create(*code);
 	}
 
 	void ShaderBuild::Make(Pipeline &pipeline) const {

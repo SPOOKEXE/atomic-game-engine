@@ -11,6 +11,8 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -23,12 +25,15 @@
 #include <catch2/catch_approx.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
 #include <numeric>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -218,6 +223,85 @@ TEST_CASE("gusts and shaking leaves go on from where they are while the wind cha
 	CHECK(ShakePace(0.3f) == Catch::Approx(0.545));
 	CHECK(ShakePace(1.0f) == 1.0);
 	CHECK(ShakePace(6.0f) == 1.0);
+}
+
+TEST_CASE("no frame waits for what plants are drawn with", "[render][foliage][shader][gpu]") {
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -0.5f, 0.0f};
+	floor.HalfExtent = {8.0f, 0.5f, 8.0f};
+	FoliageWorld world;
+	world.Look().Meshes[0] = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	const std::vector plants{
+		scene::MakeFoliageInstance(core::CFrame(core::Vector3{0.0f, 1.2f, 0.0f}), 2.0f, {0.8f, 0.1f, 0.1f})
+	};
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+	const auto bareLook = [&](FoliagePictures &pictures) {
+		View view = pictures.Look();
+		view.Instances = {&floor, 1};
+		return view;
+	};
+	std::vector<uint8_t> waited;
+	{
+		FoliagePictures pictures;
+		View view = bareLook(pictures);
+		view.Foliage = world.Collect();
+		waited = pictures.Take(view, 3, "waited.bmp");
+	}
+
+	struct Pool {
+		Pool() {
+			parallel::Jobs::Start(4);
+		}
+		~Pool() {
+			parallel::Jobs::Stop();
+		}
+	} pool;
+	{
+		FoliagePictures pictures;
+		auto &state = *RendererAccess::State(pictures.Device.Render);
+		state.ReadyAhead();
+		REQUIRE(state.MakesBehind());
+		// Holds every thread that does background work until the frames went by.
+		std::atomic<bool> open{false};
+		struct Opened {
+			std::atomic<bool> &Gate;
+			~Opened() {
+				Gate = true;
+				Gate.notify_all();
+			}
+		};
+		parallel::TaskScope held("foliage picture", parallel::TaskLane::Background);
+		const Opened last{open};
+		for (int task = 0; task < 8; ++task)
+			(void)held.Start("held", [&open] { open.wait(false); });
+		View view = bareLook(pictures);
+		const auto bare = pictures.Take(view, 3, "bare-ahead.bmp");
+		view.Foliage = world.Collect();
+		CHECK(pictures.Take(view, 3, "behind.bmp") == bare);
+		REQUIRE(state.Foliage != nullptr);
+		CHECK(state.Foliage->Awaited());
+		// A picture that nothing moves in is drawn again until they are there.
+		const uint64_t first = pictures.Device.Render.TextureAnimationSignature(1.0);
+		CHECK(first != 0);
+		(void)pictures.Take(view, 1, "behind-still.bmp");
+		CHECK(pictures.Device.Render.TextureAnimationSignature(1.0) != first);
+		open = true;
+		open.notify_all();
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		std::vector<uint8_t> shown;
+		while ((shown = pictures.Take(view, 1, "ahead.bmp")) != waited &&
+			   std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		CHECK(shown == waited);
+		CHECK_FALSE(state.Foliage->Awaited());
+	}
+	// A renderer that goes while they are made leaves nothing behind.
+	FoliagePictures brief;
+	RendererAccess::State(brief.Device.Render)->ReadyAhead();
+	View view = bareLook(brief);
+	view.Foliage = world.Collect();
+	REQUIRE(brief.Device.Render.Render({&view, 1}, brief.Overlay, nullptr, false).Submitted);
 }
 
 TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliage][gpu]") {

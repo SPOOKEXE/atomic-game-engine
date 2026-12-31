@@ -10,7 +10,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 | render | 17 | yes | `HookSwitch::Ask` on the renderer |
 | physics | 12 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
-| test | 29 | no | `TestHook::Arm` in a test or benchmark |
+| test | 28 | no | `TestHook::Arm` in a test or benchmark |
 
 ## Rules
 
@@ -204,7 +204,6 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 | `test.wormhole-step-output` | The lens pass writes each pixel's march step count instead of colour |
 | `test.wormhole-synchronous-bake` | A missing lens table is baked on the recording thread |
 | `test.wormhole-parallax-off` | The lens pass samples its cubes without parallax correction |
-| `test.pipelines-behind` | A renderer without a window makes slow pipelines behind its frames, as one before a window does |
 | `test.scatter-points-off` | The pieces of scattered parts stay with the slices and get no points |
 | `test.ray-water-off` | Traced rays go by every body of water, as if the world had none |
 | `test.ray-doors-off` | Traced rays go by the mouths of wormholes, as if the world had none |

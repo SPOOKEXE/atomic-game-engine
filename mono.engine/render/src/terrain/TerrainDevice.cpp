@@ -228,19 +228,14 @@ namespace engine::render {
 								uint32_t blocks,
 								uint32_t buffers = 0,
 								bool optional = true) {
-			ShaderBuild::Program program;
-			program.Stage = stage;
-			program.Suffix = name;
-			program.Optional = optional;
-			program.Shader = state.LoadShader(
-				name,
-				stage == ShaderStage::Vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT,
-				samplers,
-				blocks,
-				buffers
+			return Build.AddProgram(
+				ShaderBuild::BuiltIn(
+					name,
+					stage,
+					{.Samplers = samplers, .StorageBuffers = buffers, .Uniforms = blocks},
+					optional
+				)
 			);
-			if (program.Shader == nullptr) program.Error = SDL_GetError();
-			return Build.AddProgram(std::move(program));
 		};
 		const size_t vertex = shader("terrain.vert", ShaderStage::Vertex, 0, 1, 0, false);
 		const size_t fragment = shader("terrain.frag", ShaderStage::Fragment, 4, 3, 2, false);

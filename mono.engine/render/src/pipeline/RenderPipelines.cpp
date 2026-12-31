@@ -108,16 +108,19 @@ namespace engine::render {
 		uint32_t threadsY,
 		uint32_t uniformBuffers
 	) const {
-		const ComputeShape shape{
-			name,
-			samplers,
-			readStorageBuffers,
-			writeStorageTextures,
-			writeStorageBuffers,
-			threadsX,
-			threadsY,
-			uniformBuffers
-		};
+		return LoadComputePipeline(
+			{name,
+			 samplers,
+			 readStorageBuffers,
+			 writeStorageTextures,
+			 writeStorageBuffers,
+			 threadsX,
+			 threadsY,
+			 uniformBuffers}
+		);
+	}
+
+	SDL_GPUComputePipeline *Renderer::Impl::LoadComputePipeline(const ComputeShape &shape) const {
 		if (Ahead != nullptr)
 			if (SDL_GPUComputePipeline *const made = Ahead->Take(shape); made != nullptr) return made;
 		return MakeComputePipeline(shape);
@@ -134,7 +137,7 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::MakesBehind() const {
-		return Ahead != nullptr && (Window != nullptr || test_support::PipelinesBehind.Armed());
+		return Ahead != nullptr;
 	}
 
 	void Renderer::Impl::HoldAhead() {

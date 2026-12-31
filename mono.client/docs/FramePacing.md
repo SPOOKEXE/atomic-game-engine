@@ -37,5 +37,6 @@ is set, through `ATOMIC_RENDER_FRAME_RATE`. Zero lifts it for a run that measure
 
 A client without a window waits for its shaders, so that its pictures show them as they are
 written. `client.shader-edits-behind` has it go on with the last one, or with the engine's own
-where there was none, as a client with a window does. That is for a run that measures how long
-new shaders hold a frame.
+where there was none, as a client with a window does. Smooth ground and plants then show some
+frames later than they are asked for, once their pipelines are made. That is for a run that
+measures how long new shaders hold a frame.

@@ -148,34 +148,6 @@ namespace engine::render {
 		constexpr size_t FOLIAGE_COPY_APART = 4096;
 		constexpr size_t FOLIAGE_MOST_COPIES = 32;
 
-		constexpr SDL_GPUVertexBufferDescription FOLIAGE_VERTICES[] = {
-			{0, sizeof(assets::MeshVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0},
-		};
-		constexpr SDL_GPUVertexAttribute FOLIAGE_ATTRIBUTES[] = {
-			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(assets::MeshVertex, Position)},
-			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(assets::MeshVertex, Normal)},
-			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(assets::MeshVertex, TexCoord)},
-		};
-
-		// What every pipeline that draws plants starts from.
-		SDL_GPUGraphicsPipelineCreateInfo FoliagePipeline(SDL_GPUShader *vertex, SDL_GPUShader *fragment) {
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.vertex_input_state.vertex_buffer_descriptions = FOLIAGE_VERTICES;
-			info.vertex_input_state.num_vertex_buffers = uint32_t(std::size(FOLIAGE_VERTICES));
-			info.vertex_input_state.vertex_attributes = FOLIAGE_ATTRIBUTES;
-			info.vertex_input_state.num_vertex_attributes = uint32_t(std::size(FOLIAGE_ATTRIBUTES));
-			// A leaf is one sheet seen from both sides.
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-			info.rasterizer_state.enable_depth_clip = true;
-			info.depth_stencil_state.enable_depth_test = true;
-			info.target_info.has_depth_stencil_target = true;
-			return info;
-		}
-
 		// The eye levels are chosen from, as the shaders have it.
 		glm::vec4 FoliageEyeOf(const FoliageLook &look) {
 			return glm::vec4(
@@ -285,130 +257,44 @@ namespace engine::render {
 
 	bool FoliageDevice::Load(RendererAccess::Impl &state) {
 		if (Tried) return Ready;
+		static constexpr ComputeShape CULL{"foliage-cull.comp", 0, 4, 0, 2, FOLIAGE_CHUNK};
+		static constexpr ComputeShape ARGUMENTS{"foliage-args.comp", 0, 2, 0, 1, 64};
+		if (Making == nullptr) {
+			Making = std::make_shared<FoliageBuild>(state);
+			const std::shared_ptr<ShaderBuild> build(Making, &Making->Build);
+			if (state.MakesBehind())
+				ShaderBuild::RunBehind(state.Ahead->Tasks(), build);
+			else
+				ShaderBuild::RunAll(std::array{build.get()});
+		}
+		// Asked for one after another, so that all of them are on their way at once.
+		const bool culls = state.ComputeReady(CULL), fills = state.ComputeReady(ARGUMENTS),
+				   shades = state.ComputeReady(CROWN_ROWS_COPY);
+		if (!Making->Build.Tried() || !culls || !fills || !shades) {
+			// What nobody asked for yet makes room for it.
+			state.HoldAhead();
+			return false;
+		}
 		Tried = true;
-		CullPipeline = state.LoadComputePipeline("foliage-cull.comp", 0, 4, 0, 2, FOLIAGE_CHUNK, 1);
-		ArgumentsPipeline = state.LoadComputePipeline("foliage-args.comp", 0, 2, 0, 1, 64, 1);
-		Vertex = state.LoadShader("foliage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
-		Fragment = state.LoadShader("foliage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		ShadowVertex = state.LoadShader("foliage-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
-		ShadowFragment = state.LoadShader("foliage-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		if (!CullPipeline || !ArgumentsPipeline || !Vertex || !Fragment || !ShadowVertex || !ShadowFragment) {
+		const std::shared_ptr<FoliageBuild> made = std::exchange(Making, nullptr);
+		CullPipeline = state.LoadComputePipeline(CULL);
+		ArgumentsPipeline = state.LoadComputePipeline(ARGUMENTS);
+		if (!made->Build.Take(state.Graphics) || CullPipeline == nullptr || ArgumentsPipeline == nullptr) {
 			ENGINE_WARN("foliage: its shaders did not load, so no plant is drawn");
 			return false;
 		}
-		SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(Vertex, Fragment);
-		info.depth_stencil_state.enable_depth_write = true;
-		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
-		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
-		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
-		info.target_info.depth_stencil_format = state.DepthFormat;
-		Loading loading;
-		loading.Pipelines.emplace_back(Surface, info);
-
-		SDL_GPUGraphicsPipelineCreateInfo shadow = info;
-		shadow.vertex_shader = ShadowVertex;
-		shadow.fragment_shader = ShadowFragment;
-		// A caster nearer the sun than the map still lands in it, as a part does.
-		shadow.rasterizer_state.enable_depth_clip = false;
-		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
-		shadow.target_info.color_target_descriptions = nullptr;
-		shadow.target_info.num_color_targets = 0;
-		shadow.target_info.depth_stencil_format = state.ShadowFormat;
-		loading.Pipelines.emplace_back(Shadow, shadow, PackDepthFormat(state.ShadowFormat));
-		DescribeImpostors(state, loading, info, shadow);
-		DescribePicture(state, loading, info);
-		{
-			ENGINE_PROFILE_CAT("foliage pipelines", core::ProfileCategory::Render);
-			// A slot left out had no shader, one refused has the device's reason.
-			(void)state.Graphics.CreateAll(
-				std::move(loading.Pipelines), state.Binary.Form == resources::ShaderForm::Msl
-			);
-		}
-		for (SDL_GPUShader *const shader : loading.Shaders)
-			state.Graphics.ReleaseShader(shader);
+		static_cast<FoliagePipelines &>(*this) = made->Made;
 		Ready = Surface != nullptr && Shadow != nullptr;
-		if (!Ready) ENGINE_WARN("foliage: a pipeline was refused: {}", SDL_GetError());
+		if (!Ready) ENGINE_WARN("foliage: a pipeline was refused, so no plant is drawn");
+		if (!Reserve(state.Device, Square, 6 * sizeof(uint32_t), SDL_GPU_BUFFERUSAGE_INDEX))
+			ImpostorSurface = ImpostorShadow = ImpostorBake = {};
 		if (ImpostorBake == nullptr || ImpostorSurface == nullptr || ImpostorShadow == nullptr)
-			ENGINE_WARN("foliage: far plants keep their coarsest mesh: {}", SDL_GetError());
-		if (Picture == nullptr)
-			ENGINE_WARN("foliage: mirrors and doorways show no plants: {}", SDL_GetError());
+			ENGINE_WARN("foliage: far plants keep their coarsest mesh");
+		if (Picture == nullptr) ENGINE_WARN("foliage: mirrors and doorways show no plants");
 		if (ImpostorPicture == nullptr)
-			ENGINE_WARN("foliage: far plants keep their mesh in mirrors and doorways: {}", SDL_GetError());
+			ENGINE_WARN("foliage: far plants keep their mesh in mirrors and doorways");
+		if (Motion == nullptr || ImpostorMotion == nullptr) ENGINE_WARN("foliage: no motion vectors");
 		return Ready;
-	}
-
-	void FoliageDevice::DescribePicture(
-		RendererAccess::Impl &state, Loading &loading, SDL_GPUGraphicsPipelineCreateInfo surface
-	) {
-		SDL_GPUColorTargetDescription light{};
-		light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		surface.target_info.color_target_descriptions = &light;
-		surface.target_info.num_color_targets = 1;
-		const auto describe = [&](TargetPipeline &slot,
-								  const char *vertexName,
-								  uint32_t blocks,
-								  uint32_t rows,
-								  const char *fragmentName,
-								  uint32_t images) {
-			SDL_GPUShader *const vertex =
-				state.LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, blocks, rows);
-			SDL_GPUShader *const fragment =
-				state.LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, images, 4, 1);
-			loading.Shaders.insert(loading.Shaders.end(), {vertex, fragment});
-			if (vertex == nullptr || fragment == nullptr) return;
-			surface.vertex_shader = vertex;
-			surface.fragment_shader = fragment;
-			loading.Pipelines.emplace_back(slot, surface);
-		};
-		describe(Picture, "foliage-forward.vert", 1, 6, "foliage-forward.frag", 4);
-		surface.vertex_input_state = {};
-		describe(ImpostorPicture, "foliage-impostor.vert", 2, 5, "foliage-impostor-forward.frag", 6);
-	}
-
-	void FoliageDevice::DescribeImpostors(
-		RendererAccess::Impl &state,
-		Loading &loading,
-		SDL_GPUGraphicsPipelineCreateInfo surface,
-		SDL_GPUGraphicsPipelineCreateInfo shadow
-	) {
-		if (!Reserve(state.Device, Square, 6 * sizeof(uint32_t), SDL_GPU_BUFFERUSAGE_INDEX)) return;
-		SDL_GPUShader *const bakeVertex =
-			state.LoadShader("impostor-bake.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-		SDL_GPUShader *const bakeFragment =
-			state.LoadShader("impostor-bake.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		if (bakeVertex != nullptr && bakeFragment != nullptr) {
-			std::array<SDL_GPUColorTargetDescription, IMPOSTOR_FORMATS.size()> images{};
-			for (size_t image = 0; image < images.size(); ++image)
-				images[image].format = IMPOSTOR_FORMATS[image];
-			SDL_GPUGraphicsPipelineCreateInfo info = surface;
-			info.depth_stencil_state.compare_op = OwnDepth::NEARER;
-			info.vertex_shader = bakeVertex;
-			info.fragment_shader = bakeFragment;
-			info.target_info.color_target_descriptions = images.data();
-			info.target_info.num_color_targets = Uint32(images.size());
-			loading.Pipelines.emplace_back(ImpostorBake, info);
-		}
-
-		// The square's corners come from their number, so it binds no vertices.
-		SDL_GPUShader *const vertex =
-			state.LoadShader("foliage-impostor.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-		SDL_GPUShader *const fragment =
-			state.LoadShader("foliage-impostor.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-		SDL_GPUShader *const shadowFragment =
-			state.LoadShader("foliage-impostor-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-		if (vertex != nullptr && fragment != nullptr && shadowFragment != nullptr) {
-			for (SDL_GPUGraphicsPipelineCreateInfo *const each : {&surface, &shadow}) {
-				each->vertex_input_state = {};
-				each->vertex_shader = vertex;
-			}
-			surface.fragment_shader = fragment;
-			shadow.fragment_shader = shadowFragment;
-			loading.Pipelines.emplace_back(ImpostorSurface, surface);
-			loading.Pipelines.emplace_back(ImpostorShadow, shadow, PackDepthFormat(state.ShadowFormat));
-		}
-		loading.Shaders.insert(
-			loading.Shaders.end(), {bakeVertex, bakeFragment, vertex, fragment, shadowFragment}
-		);
 	}
 
 	bool FoliageDevice::Reserve(
@@ -2686,47 +2572,6 @@ namespace engine::render {
 			return reach * motion.Focal > FOLIAGE_LEAST_MOTION * std::max(call.Nearest, 0.01f);
 		};
 		if (std::ranges::none_of(eye.Draws, moves)) return 0;
-		if (!std::exchange(MotionTried, true)) {
-			SDL_GPUShader *const vertex =
-				state.LoadShader("foliage-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 6);
-			SDL_GPUShader *const fragment =
-				state.LoadShader("foliage-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-			std::vector<TargetPipelines::Wanted> wanted;
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUColorTargetDescription colour{};
-				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(vertex, fragment);
-				SceneDepth::PullNearer(info.rasterizer_state);
-				info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
-				info.target_info.color_target_descriptions = &colour;
-				info.target_info.num_color_targets = 1;
-				info.target_info.depth_stencil_format = state.DepthFormat;
-				wanted.emplace_back(Motion, info, formats);
-			}
-			SDL_GPUShader *const farVertex =
-				state.LoadShader("foliage-impostor-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 5);
-			SDL_GPUShader *const farFragment =
-				state.LoadShader("foliage-impostor-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-			if (farVertex != nullptr && farFragment != nullptr) {
-				SDL_GPUColorTargetDescription colour{};
-				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(farVertex, farFragment);
-				info.vertex_input_state = {};
-				SceneDepth::PullNearer(info.rasterizer_state);
-				info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
-				info.target_info.color_target_descriptions = &colour;
-				info.target_info.num_color_targets = 1;
-				info.target_info.depth_stencil_format = state.DepthFormat;
-				wanted.emplace_back(ImpostorMotion, info, formats);
-			}
-			(void)state.Graphics.CreateAll(
-				std::move(wanted), state.Binary.Form == resources::ShaderForm::Msl
-			);
-			if (Motion == nullptr || ImpostorMotion == nullptr)
-				ENGINE_WARN("foliage: no motion vectors: {}", SDL_GetError());
-			for (SDL_GPUShader *const shader : {vertex, fragment, farVertex, farFragment})
-				state.Graphics.ReleaseShader(shader);
-		}
 		if (Motion == nullptr || ImpostorMotion == nullptr) return 0;
 		const PassClip clip = PassClip::OfScene(motion.Drawn);
 		const auto turn = [&](bool impostors) {
@@ -2863,6 +2708,8 @@ namespace engine::render {
 
 	uint64_t FoliageMotionSignature(const RendererAccess::Impl &state, double seconds) {
 		if (state.Foliage == nullptr) return 0;
+		// So does all of them once there is something to draw them with.
+		if (state.Foliage->Awaited()) return scene::NonzeroSignature(state.FrameCounter);
 		// Plants that arrive show up in a mirror even when nothing moves.
 		if (const size_t waiting = state.Foliage->Waiting(); waiting != 0)
 			return scene::NonzeroSignature(scene::MixSignature(std::bit_cast<uint64_t>(seconds), waiting));

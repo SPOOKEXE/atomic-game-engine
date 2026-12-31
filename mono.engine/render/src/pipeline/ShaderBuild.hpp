@@ -56,6 +56,9 @@ namespace engine::render {
 			bool Points = false;
 			// Whether the rest is worth having without it. Its pipelines are then left null.
 			bool Optional = false;
+			// One of the engine's own instead of `Words`, such as "opaque.vert". It is read and
+			// compiled where the building is done. Has to outlive that.
+			std::string_view Name = {};
 		};
 
 		// @param subject What a refusal calls it, such as "shader 'moss'".
@@ -66,6 +69,12 @@ namespace engine::render {
 		~ShaderBuild();
 		ShaderBuild(ShaderBuild &&) = default;
 		ShaderBuild &operator=(ShaderBuild &&other) noexcept;
+
+		// A program of the engine's own.
+		static Program
+		BuiltIn(std::string_view name, ShaderStage stage, const ShaderSlots &slots, bool optional = false) {
+			return {.Stage = stage, .Slots = slots, .Suffix = name, .Optional = optional, .Name = name};
+		}
 
 		// @return Where the program is held.
 		size_t AddProgram(Program program);
