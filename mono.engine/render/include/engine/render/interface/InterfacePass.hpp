@@ -256,6 +256,16 @@ namespace engine::render {
 			std::span<const gui::Compiled::DamageRegion> damage = {}
 		);
 
+		// Takes where the signs in the world stand now, for a frame that keeps its list.
+		//
+		// A compiled list and its signature say nothing about places, so a sign on a part that
+		// moves leaves both alone. A host that submits only a changed list calls this in the
+		// frames between, or its signs stay where the last submission had them.
+		//
+		// @return Whether a canvas was written since the last call or submission.
+		// @since v0.28
+		bool PlaceCanvases(ecs::Store &store);
+
 		// Submits an owned camera packet without reopening its world. Canvas
 		// placements remain those sampled for this camera even if another camera
 		// has since prepared the same world.
@@ -559,6 +569,15 @@ namespace engine::render {
 		// The attachment's real size in device pixels. See `Submit`.
 		core::Vector2 TargetPixels;
 		std::vector<SpatialCollector> SpatialCollectors;
+
+		// The store, its rows and its canvas writes that `SpatialCollectors` was taken from.
+		struct CanvasStamp {
+			uint64_t Store = 0;
+			uint64_t Rows = 0;
+			uint64_t Writes = 0;
+			bool operator==(const CanvasStamp &) const = default;
+		};
+		CanvasStamp TakenCanvases;
 		// Batches next to each other in the mesh that one collector owns. A town has thousands of
 		// signs, each of a few batches, and what places or hides a sign is the same for all of them.
 		struct BatchRun {
@@ -582,7 +601,6 @@ namespace engine::render {
 		std::vector<BatchRun> BatchRuns;
 		bool RunsKnown = false;
 		// Takes the canvases of a store over.
-		void TakeCanvases(ecs::Store &store);
 		// Where each collector is in `SpatialCollectors`.
 		std::unordered_map<ecs::Entity, uint32_t> CanvasPlaces;
 		bool PlacesKnown = false;

@@ -236,7 +236,7 @@ namespace engine::render {
 		PendingDamageValid = false;
 		Canvas = canvas;
 		TargetPixels = targetPixels;
-		TakeCanvases(store);
+		(void)PlaceCanvases(store);
 	}
 
 	void InterfacePass::Submit(
@@ -251,10 +251,18 @@ namespace engine::render {
 		SubmitCommands(list, canvas, targetPixels, signature);
 		PendingDamage.assign(damage.begin(), damage.end());
 		PendingDamageValid = damageValid;
-		TakeCanvases(store);
+		(void)PlaceCanvases(store);
 	}
 
-	void InterfacePass::TakeCanvases(ecs::Store &store) {
+	bool InterfacePass::PlaceCanvases(ecs::Store &store) {
+		// Still signs under a still camera are not copied again. Rows can also leave without a write
+		// to a canvas, which the layout counts.
+		const ecs::ComponentId canvases = ecs::Components::Of<gui::SpatialCanvas>();
+		const CanvasStamp now{
+			store.Identity(), store.LayoutRevision(), store.ComponentMutationVersion(canvases)
+		};
+		if (TakenCanvases == now && !store.ComponentMutationEscaped(canvases)) return false;
+		TakenCanvases = now;
 		// Written over what was held, which shows whether a collector came, went or moved. A
 		// camera that flies only moves the canvases.
 		size_t count = 0;
@@ -265,9 +273,10 @@ namespace engine::render {
 			same = same && held.Collector == collector;
 			held = SpatialCollector{collector, spatial};
 		});
-		if (same && count == SpatialCollectors.size()) return;
+		if (same && count == SpatialCollectors.size()) return true;
 		SpatialCollectors.resize(count);
 		RunsKnown = PlacesKnown = false;
+		return true;
 	}
 
 	std::span<const InterfacePass::BatchRun> InterfacePass::Runs() {
@@ -331,6 +340,7 @@ namespace engine::render {
 			))
 			RunsKnown = PlacesKnown = false;
 		SpatialCollectors = frame.SpatialCollectors;
+		TakenCanvases = {};
 		Particles = frame.InterfaceParticles;
 	}
 

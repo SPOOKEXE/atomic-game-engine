@@ -8,6 +8,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 
 #include <cmath>
+#include <cstring>
 
 namespace engine::scene {
 
@@ -234,7 +235,11 @@ namespace engine::scene {
 		// A replica records no last tick. It draws the parts its own scripts made
 		// where they are.
 		const auto *previous = store.AdoptOnly() ? nullptr : store.Get<PreviousTransform>(part);
-		frame = previous == nullptr ? row->Frame : previous->Frame.NLerp(row->Frame, store.Time().Alpha);
+		// One that stands has its frame to the bit. A blend of two equal frames has another last digit
+		// with every alpha, and all that hangs on the part would look moved in each picture.
+		const bool stands =
+			previous == nullptr || std::memcmp(&previous->Frame, &row->Frame, sizeof(CFrame)) == 0;
+		frame = stands ? row->Frame : previous->Frame.NLerp(row->Frame, store.Time().Alpha);
 		return true;
 	}
 }

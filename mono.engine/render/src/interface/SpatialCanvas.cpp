@@ -242,8 +242,9 @@ namespace engine::render {
 
 			const Entity part = AttachedTo(store, collector, surface.Adornee);
 			const scene::Bounds *bounds = part != ecs::NULL_ENTITY ? store.Get<scene::Bounds>(part) : nullptr;
+			scene::Transform drawn;
 			const scene::Transform *placement =
-				part != ecs::NULL_ENTITY ? store.Get<scene::Transform>(part) : nullptr;
+				part != ecs::NULL_ENTITY && scene::DrawnCarrier(store, part, drawn.Frame) ? &drawn : nullptr;
 
 			// **Nothing to sit on draws at the origin.** An unset or dead
 			// `Adornee` under something that is not a part has no face, so the
@@ -312,8 +313,11 @@ namespace engine::render {
 			gui::SpatialCanvas canvas;
 
 			const Entity part = AttachedTo(store, collector, billboard.Adornee);
+			// Where the picture has the part or the attachment, which is between two ticks for one that
+			// moves. At the tick it shakes over a body that glides.
+			scene::Transform drawn;
 			const scene::Transform *frame =
-				part != ecs::NULL_ENTITY ? store.Get<scene::Transform>(part) : nullptr;
+				part != ecs::NULL_ENTITY && scene::DrawnParent(store, part, drawn.Frame) ? &drawn : nullptr;
 			const scene::Bounds *bounds = part != ecs::NULL_ENTITY ? store.Get<scene::Bounds>(part) : nullptr;
 
 			// Nothing placed to hang off anchors at the origin; the studs
@@ -322,13 +326,6 @@ namespace engine::render {
 			if (frame == nullptr) {
 				frame = &origin;
 				bounds = nullptr;
-			}
-
-			// An attachment is a point with no box, placed through its parent.
-			scene::Transform point;
-			if (part != ecs::NULL_ENTITY && store.Get<scene::Attachment>(part) != nullptr) {
-				point.Frame = scene::ResolveAttachment(store, part);
-				frame = &point;
 			}
 
 			if (viewer == nullptr) {

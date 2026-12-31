@@ -21,11 +21,13 @@
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -547,6 +549,78 @@ TEST_CASE("a moving camera compiles no interface whose canvases keep their size"
 	REQUIRE(frame());
 	CHECK(list.Work().CollectorsWalked == studs.CollectorsWalked + 1);
 	CHECK(list.Work().CollectorsKept == studs.CollectorsKept + balls.size());
+}
+
+TEST_CASE("a sign stays where its part is drawn, in every frame between two ticks", "[render][canvas]") {
+	World world("render_canvas.drawn_pose");
+	const Entity head = world.Part(Vector3::Zero, Vector3{1.0f, 0.5f, 0.5f});
+	world.Data.Set(head, engine::scene::PreviousTransform{});
+	world.Data.Set(head, engine::scene::Rendered{});
+	const Entity point =
+		world.Data.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Attachment")), "Point");
+	world.Data.SetParent(point, head);
+	world.Data.GetMutable<engine::scene::Attachment>(point)->Frame.Position = {0.0f, 2.0f, 0.0f};
+
+	// As a name plate hangs: sized in pixels, so that no camera and no walk changes its size.
+	engine::gui::Billboard plate;
+	plate.Size = UDim2{0.0f, 200.0f, 0.0f, 32.0f};
+	plate.ExtentsOffsetWorldSpace = plate.StudsOffsetWorldSpace = Vector3::YAxis;
+	plate.AlwaysOnTop = true;
+	const Entity name = world.Collector("BillboardGui", head);
+	world.Data.Set(name, plate);
+	const Entity mark = world.Collector("BillboardGui", point);
+	plate.ExtentsOffsetWorldSpace = plate.StudsOffsetWorldSpace = Vector3::Zero;
+	world.Data.Set(mark, plate);
+	const Entity face = world.Collector("SurfaceGui", head);
+	world.Camera(Vector3{0.0f, 2.0f, 20.0f}, RIGHT_ANGLE);
+
+	engine::gui::Compiled list;
+	engine::gui::CompileRequest request;
+	request.Display = world.Display;
+	engine::render::InterfacePass drawn;
+	// What a host does in a frame. Whether the draw was given other places is the answer.
+	const auto frame = [&](float alpha) {
+		world.Data.SetFrame(0.004f, alpha);
+		(void)ResolveSpatialCanvases(world.Data, world.Display);
+		if (!list.Rebuild(world.Data, request)) return drawn.PlaceCanvases(world.Data);
+		drawn.Submit(list.Commands(), {1600.0f, 900.0f}, {1600.0f, 900.0f}, world.Data, list.Signature());
+		return true;
+	};
+	REQUIRE(frame(0.0f));
+	const Vector3 corner = world.Resolved(face)->Origin;
+
+	Vector3 before = Vector3::Zero;
+	for (int tick = 1; tick <= 5; ++tick) {
+		// It walks, and jumps in the third tick.
+		const Vector3 now{static_cast<float>(tick) * 0.5f, tick == 3 ? 1.5f : 0.0f, 0.0f};
+		world.Data.Set(head, engine::scene::PreviousTransform{CFrame(before)});
+		world.Data.Set(head, engine::scene::Transform{CFrame(now)});
+		for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f}) {
+			const Vector3 body = before + (now - before) * alpha;
+			CHECK((frame(alpha) || alpha == 0.0f));
+			CHECK((world.Resolved(name)->Origin - (body + Vector3{0.0f, 1.5f, 0.0f})).Magnitude() < 1.0e-4f);
+			CHECK((world.Resolved(mark)->Origin - (body + Vector3{0.0f, 2.0f, 0.0f})).Magnitude() < 1.0e-4f);
+			CHECK((world.Resolved(face)->Origin - (body + corner)).Magnitude() < 1.0e-4f);
+		}
+		before = now;
+	}
+	// None of that was a new list, which is why the draw has to be told.
+	CHECK(list.Rebuilds() == 1);
+
+	// Standing and turned it is the same to the bit at every alpha, so nothing is told again.
+	const CFrame turned = CFrame::FromEulerAnglesXYZ(0.3f, 0.7f, 0.1f);
+	world.Data.Set(head, engine::scene::PreviousTransform{turned});
+	world.Data.Set(head, engine::scene::Transform{turned});
+	CHECK(frame(0.1f));
+	for (const float alpha : {0.3f, 0.6f, 0.9f})
+		CHECK_FALSE(frame(alpha));
+
+	// One that is gone leaves the draw too, though no canvas was written.
+	CHECK(drawn.HasWorldOverlay());
+	world.Data.Destroy(name);
+	world.Data.Destroy(mark);
+	CHECK(drawn.PlaceCanvases(world.Data));
+	CHECK_FALSE(drawn.HasWorldOverlay());
 }
 
 TEST_CASE("a window pointer projects onto an interactive surface canvas", "[render][canvas][input]") {

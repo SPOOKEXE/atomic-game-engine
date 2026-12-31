@@ -315,6 +315,34 @@ TEST_CASE(
 	expect("all of it is under a pixel", 0, NOTHING);
 
 	// Shown at a quarter in the corner of its canvas, it leaves the middle to the other one.
+	// A frame that keeps its list tells only where the signs are. The eye behind a mouth or a mirror
+	// asks the same pass: what it sees is one number while the signs stand, and another when one moves.
+	const auto show = [&](size_t draws, const std::array<float, 3> &middle) {
+		const auto seen =
+			InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true, draws);
+		for (size_t channel = 0; channel < middle.size(); ++channel)
+			CHECK(std::abs(seen[channel] - middle[channel]) < .001f);
+	};
+	InterfaceSight mouth{.ViewProjection = glm::mat4(1), .Camera = {}, .Height = 8};
+	mouth.Camera.Position = {0, 0, 1};
+	stand(green, 5);
+	stand(blue, 0);
+	CHECK(interface.PlaceCanvases(world));
+	show(2, BLUE);
+	const auto first = interface.WorldContent(&mouth);
+	for (int still = 0; still < 4; ++still) {
+		CHECK_FALSE(interface.PlaceCanvases(world));
+		show(2, BLUE);
+		CHECK(interface.WorldContent(&mouth) == first);
+	}
+	stand(blue, .1f);
+	CHECK(interface.PlaceCanvases(world));
+	CHECK(interface.WorldContent(&mouth) != first);
+	stand(green, 0);
+	stand(blue, 5);
+	CHECK(interface.PlaceCanvases(world));
+	show(2, GREEN);
+
 	stand(green, 0);
 	stand(blue, 0);
 	std::ranges::rotate(list.Commands, list.Commands.begin() + 4);

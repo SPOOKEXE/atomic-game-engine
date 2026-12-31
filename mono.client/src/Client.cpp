@@ -5399,6 +5399,10 @@ namespace client {
 							InterfaceList.DamageValid(),
 							InterfaceList.Damage()
 						);
+					} else if (Interface.PlaceCanvases(store)) {
+						// A name over a body that walks is the same list in another place, and what it
+						// hangs on may be a part that nobody sees move.
+						interfaceContinuous = true;
 					}
 					hook = &Interface;
 				}
