@@ -398,10 +398,14 @@ namespace engine::weather {
 			!cache.Ready || writes != cache.DefinitionWrites || membership != cache.DefinitionMembership ||
 			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() ||
 			acceptedChanges;
+		// A name or a parent is read only for the path of a layer. Every provider has a layer here, so
+		// a world without one has no path to go stale, whatever is renamed in it.
+		const bool paths =
+			!cache.Layers.empty() && (names != cache.NameWrites || hierarchy != cache.HierarchyWrites);
 		const bool full =
 			!cache.Ready || membership != cache.DefinitionMembership ||
-			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() ||
-			names != cache.NameWrites || hierarchy != cache.HierarchyWrites || acceptedChanges;
+			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() || paths ||
+			acceptedChanges;
 		if (full) {
 			ENGINE_PROFILE_CAT("weather definition membership", core::ProfileCategory::Weather);
 			ENGINE_DELTA("weather.layers.all.compile");
