@@ -118,15 +118,16 @@ namespace engine::scene {
 					motion.Linear = motion.Linear + acceleration * delta;
 				};
 				if (!pulls.Round()) {
+					// Each body is weighed by itself, so many of them are shared out.
 					auto world = store.Query<Motion, const RigidBody>()
 									 .With<Simulated>()
 									 .Without<OutsideWorld, Suspended>();
 					if (own) (void)world.Without<OwnGravity>();
 					if (parked == nullptr) {
-						world.Each(weigh);
+						world.EachParallel(weigh);
 					} else {
 						// A parked body takes its weight on the tick it is simulated.
-						world.Each([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
+						world.EachParallel([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
 							if (!parked->Parks(entity)) weigh(entity, motion, body);
 						});
 					}
