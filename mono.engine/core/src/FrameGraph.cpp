@@ -241,7 +241,8 @@ namespace engine::core {
 			size_t ReadingsUsed = 0;
 
 			// --- folded stacks ------------------------------------------------
-			bool Folding = false;
+			// Atomic, so that asking for it does not wait for a frame that is being folded.
+			std::atomic<bool> Folding = false;
 			FoldedStacks Folded;
 			size_t FoldedFrameCount = 0;
 
@@ -1071,9 +1072,7 @@ namespace engine::core {
 	}
 
 	bool FrameGraph::IsFolding() {
-		auto &state = Get();
-		const std::lock_guard window(state.WindowGuard);
-		return state.Folding;
+		return Get().Folding;
 	}
 
 	size_t FrameGraph::FoldedFrames() {
