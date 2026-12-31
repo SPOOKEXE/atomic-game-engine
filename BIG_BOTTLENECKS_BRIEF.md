@@ -17,19 +17,13 @@ The dearest bars of the CPU and the GPU frame graph, to investigate and to make 
 
 ## A. Plants and ground on the card
 
-- [_] **A1** Grass and trees near and far: most of the frame of Island. Find what is drawn under a pixel, hidden or out of view, and how dense it has to be.
-  - GPU: `foliage` 8.43 (island), `foliage-prepare` 0.03 (survivalisles), `select-lod` 0.01 (tuft), `impostors` 0.00 (cloth)
-- [_] **A2** Moving plants are drawn a second time for the motion picture: draw it once, or only what moves.
-  - GPU: `velocity` 2.71 (wildforest)
-  - CPU: `velocity` 0.49 (wildforest), `velocity.find-moved` 0.29 (rally)
-- [_] **A3** Ground shader: layers that a pixel does not need, and ground under plants.
-  - GPU: `terrain` 4.66 (wildforest), `terrain-prepare` 0.01 (survivalisles)
-- [_] **A4** Water surface where the sea is far, calm or hidden.
-  - GPU: `water-surface` 1.87 (oasis), `water-motion` 0.23 (survivalisles), `water-simulate` 0.10 (survivalisles)
-  - CPU: `water-surface` 0.41 (planet), `water surface` 0.40 (planet)
-- [_] **A5** Recording plants on the processor.
-  - GPU: `decals` 0.04 (rally)
-  - CPU: `prepare foliage` 0.35 (rally), `foliage` 0.23 (survivalisles), `draw foliage` 0.23 (survivalisles)
+- [x] **A1** Grass and trees. Two kinds of beech missed the limit for the area of an impostor by half a hundredth, so 40,615 far ones were drawn as meshes of 1,400 triangles, 11 pixels tall (7f12944e2), and the depth of the ground is drawn ahead of the plants now, so hidden ones are thrown out early (340bc3efe). Triangles of plants 62.8 to 10.8 million a frame in Island, `foliage` 7.90 to 2.31 ms, in WildForest 0.92 to about 0.6. The Ridge view of Island is 0.29 of 255 brighter, with slightly smoother crowns.
+- [x] **A2** Plants that move are drawn again for the motion picture, for a ninth target is one more than there can be. With fewer triangles `velocity` takes 0.37 and not 0.67 ms in WildForest (7f12944e2).
+- [x] **A3** The ground shader weighed layers that others cover. It goes from the top layer down now: `terrain` 2.10 to 1.42 ms in WildForest, 1.98 to 1.64 in Island (50d3098fe).
+- [x] **A5** Recording plants on the processor. The clusters of two parts that had not changed were listed anew in each frame: `build authored lod` 0.07 to 0.01 ms, unoptimised 2.1 to 0.02 (317a07157). The rest is 0.05 to 0.17 ms, no lever. `decals` was not looked at.
+- [_] **A4** `water-surface` 1.75 ms in Oasis: 1.34 without rays for reflections, 1.54 with two of four, 0.71 with one plain colour. The lever is fewer rays and costs looks.
+- [_] **A6** Occlusion culling of plants: 92 % of the plant triangles of Island stood behind what is drawn before them (measured ahead of A1). It is P2 of `docs/system-plans/foliage-look.md`.
+- [_] **A7** Weighing the layers of the ground still costs at most 0.9 ms in WildForest.
 
 ## B. The picture: solid parts, light and what comes after
 
@@ -139,7 +133,7 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [x] **J5** Particles, unoptimised and after G1 to G3: `emitters.claim` 2.25 to 1.16, `particles.stage` 2.73 to 1.83, `particles.draw plan` 0.87 to 0.18 a call. Emitters on one part asked it the same things, curves were read again for emitters that had only moved, and the plan tested every emitter alone (a4fb8edd1, 6582c657b). The whole client takes 158 million instructions a frame and not 205 (stressparticles).
 - [x] **J6** Script calls. The column of a component was found by a search in each call: `IsA` 25 % fewer cycles and 8 % in the optimised build, `BulkMoveTo` 22 % and none (afd63c27f). Arguments of a vector made a value with room for two whole sequences: `SetVertexPosition` 11 % fewer instructions (722d92c09). `scene.StepCellSimulation` 21 times fewer for players without a character (4904c01bb). What is left in these calls is thin accessors. The numbers of SurvivalIsles compared loading with play.
 - [_] **J10** `GetPlantsNear` 6.2 / 0.48 (wildforest) is the search for the plants itself. With `Standing` it was not measured, nor was `vegetation.sites-generated` 1.3 / 0.08.
-- [_] **J7** Plants: `build authored lod` 2.1 / 0.07 (wildforest), `foliage gather` 1.0 / 0.01 (survivalisles, loading)
+- [x] **J7** Plants: `build authored lod` see A5. `foliage gather` walks a field only when a mesh or impostor of its species came, no lever.
 - [x] **J8** SurvivalIsles is still loading after 35 s in this build, for it does the same work as the optimised one at about a fifth of the speed. Two things were done again and again: each mesh that arrived had the physics gather all 5,500 still colliders (155 gathers a load, now 1; 2.6 s less, 0.19 s optimised; bb443d764), and the description of the ground was made for every question (`FindGround` 9.2 to 6.5 s, 1.75 to 1.2 s optimised; fcf4e1b37). The load as a whole is not measurably faster: most of it is placing plants, meshing the terrain and baking shores.
 - [_] **J11** The shores of SurvivalIsles are baked twice in a load (`water.shores.bake`). The cause was not looked for: water is the work of another session.
 - [_] **J12** `PlantsNear` in the vegetation module walks the tables of layers in each call. Another session has that module.
