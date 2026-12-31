@@ -42,8 +42,8 @@ namespace engine::water {
 		scene::WaterPoint Shape;
 		// How much earth the water carries, 0 as clear as its `WaterAppearance` to 1 brown and opaque.
 		float Silt = 0.0f;
-		// How much of it is seen, 0 to 1. Less where it runs out over other water.
-		float Shown = 1.0f;
+		// Metres it stands over the still water it runs out into, see `RiverShown`.
+		float Over = 1.0f;
 	};
 
 	// The points of one channel, from its spring to its mouth, as a run of an array. A
@@ -83,7 +83,7 @@ namespace engine::water {
 		// Of `ChannelPoint`.
 		//@{
 		float Silt = 0.0f;
-		float Shown = 1.0f;
+		float Over = 1.0f;
 		//@}
 
 		// The same `side` metres from the middle, at most `HalfWidth`.
@@ -138,7 +138,7 @@ namespace engine::water {
 		// Of `ChannelPoint`.
 		//@{
 		float Silt = 0.0f;
-		float Shown = 1.0f;
+		float Over = 1.0f;
 		//@}
 	};
 

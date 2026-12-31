@@ -50,6 +50,8 @@ WaterWaveRow WaterRowHere(int index) {
 #include "water-lake-mask.glsl"
 #ifdef WATER_ROUND_RIVER
 #include "river-silt.glsl"
+#else
+#include "water-mouth.glsl"
 #endif
 
 // From the frame of the pixel to that of the anchor.
@@ -173,6 +175,12 @@ float WaterClearsGround(float ground, float axial) {
 }
 
 #ifdef WATER_ROUND_RIVER
+// How much of a river is seen so many metres over still water, `water::RiverShown`. In between the
+// two look the same.
+float RiverOverStill(float over) {
+	return smoothstep(0.02, 0.12, over);
+}
+
 // How much of a river there is by its banks and over other water, 0 to 1.
 //
 // @param depth Metres of it over the ground, below zero where that stands out.
@@ -181,7 +189,7 @@ float WaterRiverShown(float depth, float film) {
 	float cell = distance(inWorld, view.Row.Eye.xyz) * rows.Rows.Reach.w, stands = WaterBankStands(cell);
 	float half_ = 0.5 * abs(inWidth), inside = half_ - abs(inChannel.y);
 	return smoothstep(-WaterBedStands(cell, inNormal.y), max(film, stands), depth) * smoothstep(0.0, clamp(0.12 * half_, 0.1, 3.0), inside) *
-		inCarries.y;
+		RiverOverStill(inCarries.y);
 }
 #endif
 
@@ -226,6 +234,17 @@ float WaterGoRound() {
 	inRest = rest;
 	inFlow.xyz = body.Row.Flow.xyz;
 	inWater = vec3(WaterLakeCalm(share), body.Row.Place.w, rows.Rows.Ball.y);
+	if (rows.Rows.MouthLook.w > 0.0) {
+		WaterMouths mouths = WaterMouthsAt(rest, viewThere.Row.Eye.w);
+		inWater.x *= mouths.Waves;
+		inFlow.xz += mouths.Flow;
+		if (mouths.Foam.w > 0.0) {
+			inChannel = vec4(mouths.Foam.xy, 0.0, mouths.Foam.w);
+			// Below zero, for no ground is painted with it.
+			inWidth = -mouths.Foam.z;
+		}
+		if (mouths.Own > 0.0) WaterMouthLook(body.Row, mouths.Own, mouths.Silt);
+	}
 	if (waterBall <= 0.0) return gl_FragCoord.z;
 	vec4 clip = viewThere.Row.ViewProjection * vec4(at, 1.0);
 	return clamp(clip.z / clip.w, 0.0, 1.0);

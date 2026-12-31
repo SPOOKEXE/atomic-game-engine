@@ -356,7 +356,7 @@ void main() {
 		// film is under a pixel wide.
 		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
 #ifdef WATER_ROUND_RIVER
-		shown *= mix(WaterRiverShown(shoreDepth, film), inCarries.y, max(sheet.Share, sheet.Bent));
+		shown *= mix(WaterRiverShown(shoreDepth, film), RiverOverStill(inCarries.y), max(sheet.Share, sheet.Bent));
 #else
 		shown *= risen * mix(smoothstep(0.0, film, shoreDepth), 1.0,
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)) * (1.0 - levels), max(sheet.Share, sheet.Bent)));

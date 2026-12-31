@@ -40,6 +40,7 @@ of the site. The build makes that page from the release tags.
 | The sky of a planet, from the ground to space | `TerrainPlanet.HasAir`, `Atmosphere` and `AtmosphereProcedural` (existing) | [SKY_FROM_SPACE.md](../engine/SKY_FROM_SPACE.md) |
 | Water and fluid | `WaterBody`, `WaterSource`, `WaterPoint`, `Buoyancy`, `Workspace:GetWaterAt`, `AddWater` | [WATER.md](../engine/WATER.md) |
 | Characters swim, dive and climb out, on flat and round worlds | `Humanoid.SwimSpeed`, `Humanoid.CanSwim`, the state `Swimming` | [WATER.md](../engine/WATER.md#swimming) |
+| Rivers of a planet run into the sea without a line, and brown ones leave a plume | (no new names) | [WATER.md](../engine/WATER.md#round-a-planet) |
 | A box of water, and water painted into the ground | `WaterVolume`, `Terrain:FillWaterBall`, `Terrain:FillWaterBlock` | [WATER.md](../engine/WATER.md) |
 | Waves throw light on the bed | `WaterBody.Caustics` | [WATER.md](../engine/WATER.md) |
 | Cloud light and shadows | `CloudCompute.Scattering`, `CloudCompute.ShadowsEnabled` | [LIGHT_SCATTERING.md](../engine/LIGHT_SCATTERING.md) |

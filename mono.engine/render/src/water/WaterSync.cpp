@@ -8,6 +8,7 @@
 #include "LakeMasks.hpp"
 #include "RiverWindows.hpp"
 #include "RoundSea.hpp"
+#include "SeaMouths.hpp"
 #include "WakeTrails.hpp"
 #include "WaterGpu.hpp"
 
@@ -668,7 +669,7 @@ namespace engine::render {
 							 {section.Right.X, section.Right.Z, section.Depth, section.Speed},
 							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids},
 							 {section.Way, section.Fallen, section.Foam, section.Dip},
-							 {section.Silt, section.Shown, section.Luck, 0.0f}}
+							 {section.Silt, section.Over, section.Luck, 0.0f}}
 						);
 					}
 				}
@@ -1178,12 +1179,13 @@ namespace engine::render {
 			PackWakes(store, next.Field.Seconds, next.Field.Round.get(), *next.Trails, next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
-		next.Moving =
-			!SamePicture(held, next) || !SameRoundSeas(held.Round.get(), next.Round.get()) ||
-			resources.IsFillingShores(next.Field, state->FrameCounter) ||
-			resources.IsMakingMemories(held, state->FrameCounter) ||
-			(next.Round != nullptr && resources.Lakes != nullptr && resources.Lakes->Arriving()) ||
-			(next.Round != nullptr && resources.RoundRivers != nullptr && resources.RoundRivers->Arriving());
+		next.Moving = !SamePicture(held, next) || !SameRoundSeas(held.Round.get(), next.Round.get()) ||
+					  resources.IsFillingShores(next.Field, state->FrameCounter) ||
+					  resources.IsMakingMemories(held, state->FrameCounter) ||
+					  (next.Round != nullptr && resources.Lakes != nullptr && resources.Lakes->Arriving()) ||
+					  (next.Round != nullptr && resources.RoundRivers != nullptr &&
+					   resources.RoundRivers->Arriving()) ||
+					  (next.Round != nullptr && MouthsArrive(*next.Round));
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
 		// A second sync in one frame finds the clock where the first left it.
 		const double step = next.Field.Seconds - held.Field.Seconds;

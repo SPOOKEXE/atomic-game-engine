@@ -11,6 +11,7 @@
 
 #include "../sky/AirModel.hpp"
 #include "../weather/WeatherShadows.hpp"
+#include "SeaMouths.hpp"
 #include "WaterGpu.hpp"
 
 #include <engine/core/Name.hpp>
@@ -52,7 +53,9 @@ namespace engine::render {
 		glm::vec4 CloudOver{};
 		glm::vec4 CloudMiddle{};
 		//@}
+		SeaMouthRows Mouths{};
 	};
+	static_assert(sizeof(RoundWaterRows) <= 4096, "SDL shows a shader 4 KB of a uniform block");
 
 	// A frame on the zero height of a ball, straight up along its Y, and where it lies in the
 	// pattern that ripples and foam make over X and Z.
@@ -187,9 +190,6 @@ namespace engine::render {
 	// Gives a look the colour of a river that carries so much earth, `water::RiverSiltOf`, as
 	// `water-round.glsl` does for what is seen through its surface.
 	void AddSilt(WaterBodyRow &row, float silt);
-	// The same for an eye `down` metres under that surface, which sees no further than one over it does. It
-	// gets darker on the way down. `shown` is 1 in a river and 0 where it has gone over into a lake or a sea.
-	void AddSiltWithin(WaterBodyRow &row, float silt, float shown, float down);
 
 	// `wakes` in the frame of a view, whose places are of the world.
 	WaterWakes

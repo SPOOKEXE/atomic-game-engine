@@ -8,7 +8,8 @@
 // planet speaks for that planet alone.
 //
 // The rivers are those of the land, `scene::PlanetRivers`: water runs in every bed the ground
-// has, with the current of its map. A river carries what floats on it and has no waves of the wind.
+// has, with the current of its map. A river carries what floats on it and has no waves of the wind. Where
+// it gets to still water neither its height nor its current nor the waves have a step, `RoundMouths`.
 //
 // Up differs from place to place, so the water at a place is given as flat water in a frame of
 // its own there (`LevelAt`), and whatever knows flat water works in that frame.
@@ -32,6 +33,8 @@
 #include <vector>
 
 namespace engine::water {
+	class RoundMouths;
+
 	// How the seas, or the lakes and rivers, of some bodies look and move.
 	struct RoundDress {
 		// The `WaterBody` that says so, or the planet itself where none does.
@@ -78,6 +81,8 @@ namespace engine::water {
 			bool HasSea = false;
 			// Its land, or null while the world has no smooth ground. Then all of it is deep.
 			std::shared_ptr<const scene::PlanetGround> Land;
+			// Where its rivers come to still water, or null where none does.
+			std::shared_ptr<const RoundMouths> Mouths;
 			// In `Dresses`.
 			size_t SeaDress = 0, LakeDress = 0;
 			// No water of it is over this many metres, waves included.

@@ -7,6 +7,21 @@
 
 #include "engine-water-round.glsl"
 
+// Where a river comes into the water, `render::SeaMouthRow`, see `engine/water/RoundMouths.hpp`.
+const int MOUTH_POINTS = 8, MOUTH_CROSSING = 2, MOUTH_COAST = 4, MOST_MOUTHS = 11;
+struct WaterMouth {
+	// xy where it is in the pattern of ripples and foam, z metres from there past which there is
+	// nothing of it, w the earth of the river.
+	vec4 Place;
+	// xy the way its X goes along there, z metres at which the waves are whole, w metres a second.
+	vec4 Axis;
+	// x metres of its plume, y how much there is of all this, z what its rags are drawn by, w how white
+	// the river comes down.
+	vec4 More;
+	// `MouthCourse::Points`: xy the place, z metres aside, w how much is the river's.
+	vec4 Points[MOUTH_POINTS];
+};
+
 struct WaterRoundRows {
 	// As they are at the anchor. `Shape.xy` is the axis over X and Z of its frame and `Motion.w` the
 	// axis up there, together `AxisX`, `AxisZ` and `Sine` of `RoundWave`.
@@ -50,6 +65,14 @@ struct WaterRoundRows {
 	vec4 CloudOver;
 	vec4 CloudMiddle;
 	//@}
+	// What the water of rivers looks like without earth: `Colour`, `Absorption` and `Look` of
+	// `WaterBodyRow`. The last w is how many mouths there are. The rest is not there.
+	//@{
+	vec4 MouthColour;
+	vec4 MouthAbsorption;
+	vec4 MouthLook;
+	//@}
+	WaterMouth Mouths[MOST_MOUTHS];
 };
 
 // Where water at rest lies, in the frame of the anchor.

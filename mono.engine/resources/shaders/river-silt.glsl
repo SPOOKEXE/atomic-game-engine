@@ -13,9 +13,14 @@ vec3 SiltColour(vec3 clear, float silt) {
 	return mix(mix(clear, SILT_SOME, smoothstep(0.0, 0.4, silt)), SILT_MUCH, smoothstep(0.4, 1.0, silt));
 }
 
+// How much a river keeps of how dense clear water is, for one without earth lets see far.
+float SiltClears(float silt) {
+	return mix(0.4, 1.0, smoothstep(0.0, 0.3, silt));
+}
+
 // How dense it is a metre, from what it is without.
 float SiltDensity(float clear, float silt) {
-	return clear * mix(0.4, 1.0, smoothstep(0.0, 0.3, silt)) + silt * (0.35 + 2.4 * silt);
+	return clear * SiltClears(silt) + silt * (0.35 + 2.4 * silt);
 }
 
 #endif

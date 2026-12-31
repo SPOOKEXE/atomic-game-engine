@@ -62,14 +62,14 @@ namespace engine::water {
 			point.Shape.Depth = within(point.Shape.Depth, 0.0f, WIDEST_CHANNEL);
 			point.Shape.Speed = std::isfinite(point.Shape.Speed) ? point.Shape.Speed : 0.0f;
 			point.Silt = within(point.Silt, 0.0f, 1.0f);
-			point.Shown = within(point.Shown, 0.0f, 1.0f);
+			point.Over = within(point.Over, -1.0e6f, 1.0e6f);
 			return point;
 		}
 
 		bool SamePoint(const ChannelPoint &a, const ChannelPoint &b) {
 			return a.Position == b.Position && a.Shape.Width == b.Shape.Width &&
 				   a.Shape.Depth == b.Shape.Depth && a.Shape.Speed == b.Shape.Speed && a.Silt == b.Silt &&
-				   a.Shown == b.Shown;
+				   a.Over == b.Over;
 		}
 
 		// How much the water between two points falls, 0 where it runs to 1 where it drops.
@@ -445,13 +445,14 @@ namespace engine::water {
 			ChannelSection section;
 			section.Centre = core::CatmullRomPoint(reach[0], reach[1], reach[2], reach[3], share);
 			const float high = a.Position.Y - piece.Place.Y, low = b.Position.Y - piece.Place.Y;
-			section.Centre.Y = high + (low - high) * DropAt(share, ArcOf(points, segment)) + Rise;
+			const float drop = DropAt(share, ArcOf(points, segment));
+			section.Centre.Y = high + (low - high) * drop + Rise;
 			section.Way = wayAt(segment, index);
 			section.HalfWidth = (a.Shape.Width + (b.Shape.Width - a.Shape.Width) * share) * 0.5f;
 			section.Depth = std::max(a.Shape.Depth + (b.Shape.Depth - a.Shape.Depth) * share + Rise, 0.0f);
 			section.Speed = a.Shape.Speed + (b.Shape.Speed - a.Shape.Speed) * share;
 			section.Silt = a.Silt + (b.Silt - a.Silt) * share;
-			section.Shown = a.Shown + (b.Shown - a.Shown) * share;
+			section.Over = a.Over + (b.Over - a.Over) * drop;
 			if (Falls(points, segment)) {
 				// A fall may have points on its way down.
 				uint32_t lip = segment;
@@ -578,7 +579,7 @@ namespace engine::water {
 					.Along = (a.Along + (b.Along - a.Along) * share).Unit(),
 					.Side = side,
 					.Silt = mix(a.Silt, b.Silt),
-					.Shown = mix(a.Shown, b.Shown)
+					.Over = mix(a.Over, b.Over)
 				};
 			}
 			return true;

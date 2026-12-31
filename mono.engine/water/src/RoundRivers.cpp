@@ -1,6 +1,7 @@
 // See RoundRivers.hpp.
 
 #include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/water/RoundRivers.hpp>
 
@@ -19,13 +20,9 @@ namespace engine::water {
 		// two is seen.
 		constexpr double LAID_UNDER = 0.4;
 		// So close to the level of still water it is a part of that.
-		constexpr double LAID_LEVEL = 0.02;
-		// So far over it a river hides it, and gives way to it from there down.
-		constexpr double LAID_OVER = 0.35;
-		// How much of what is round a place has to be a lake for its water to cover the middle of a river.
-		constexpr float LAID_IN_LAKE = 0.3f;
-		// The same for a picture from afar. Ground drawn coarse covers the narrow arms of a lake, and a line
-		// goes on through those, but it would be seen on the bed of a wide one.
+		constexpr double LAID_LEVEL = RIVER_STILL;
+		// `RIVER_IN_LAKE` for a picture from afar. Ground drawn coarse covers the narrow arms of a lake, and
+		// a line goes on through those, but it would be seen on the bed of a wide one.
 		constexpr float LAID_IN_WIDE_LAKE = 0.9f;
 
 		// The pattern of ripples starts over after so many metres. A float cannot tell them apart further
@@ -135,6 +132,55 @@ namespace engine::water {
 		return float(std::clamp(carries + soil, 0.0, 1.0));
 	}
 
+	namespace {
+		// By the rivers above and below a node.
+		double
+		SiltOfNode(const RoundWater::Ball &ball, std::span<const PlanetRivers::Node> nodes, uint32_t at) {
+			const PlanetRivers::Node &node = nodes[at];
+			double fall = 0.0, way = 1.0;
+			const auto over = [&](const PlanetRivers::Node &from, const PlanetRivers::Node &to) {
+				fall += double(from.Level) - double(to.Level);
+				way += ball.Radius * std::sqrt(std::max(2.0 - 2.0 * LaidDot(from.Way, to.Way), 0.0));
+			};
+			if (node.Main != PlanetRivers::NOWHERE) over(nodes[node.Main], node);
+			if (node.Next != PlanetRivers::NOWHERE) over(node, nodes[node.Next]);
+			const scene::PlanetClimate climate = ball.Land->ClimateAt(node.Way, node.Level);
+			return double(RiverSiltOf(
+				node.Width, float(std::max(fall, 0.0) / way), climate.Temperature, climate.Moisture
+			));
+		}
+	}
+
+	std::array<double, 2> RiverSiltFrom(const RoundWater::Ball &ball, uint32_t at) {
+		const std::span<const PlanetRivers::Node> nodes = ball.Land->AllRivers()->Nodes();
+		const std::span<const scene::PlanetCell> cells = ball.Land->Map()->Cells();
+		const PlanetRivers::Node &node = nodes[at];
+		const double own = SiltOfNode(ball, nodes, at);
+		// What a river brings into a lake sinks there, and it runs out of it clear.
+		const double starts = cells[node.Cell].IsLake() ? 0.0 : own;
+		// One that runs into another has the colour of that by then.
+		if (node.Into != PlanetRivers::NOWHERE) {
+			const double there = SiltOfNode(ball, nodes, node.Into);
+			return {starts, there + (SiltOfNode(ball, nodes, nodes[node.Into].Next) - there) * node.There};
+		}
+		return {starts, cells[nodes[node.Next].Cell].IsLake() ? own : SiltOfNode(ball, nodes, node.Next)};
+	}
+
+	float RiverShown(float over) {
+		return float(LaidEase(RIVER_STILL, RIVER_HIDES, double(over)));
+	}
+
+	double RiverOver(const RoundWater::Ball &ball, const PlanetPlace &way, double level, float inLake) {
+		double least = ball.HasSea ? level - ball.Sea : 1.0e3;
+		const scene::PlanetLake lake = ball.Land->LakeAt(way);
+		// The river hides the shallows of a lake.
+		if (lake.Share > 0.0)
+			least = std::min(
+				least, std::max(level - lake.Level, lake.Share > double(inLake) ? -1.0e3 : RIVER_HIDES)
+			);
+		return least;
+	}
+
 	RiverWindow LayRivers(
 		const RoundWater::Ball &ball,
 		const PlanetPlace &up,
@@ -217,28 +263,6 @@ namespace engine::water {
 			for (uint32_t at = chain.Into; at != NOWHERE && chain.Ends <= chains.size(); at = chains[at].Into)
 				++chain.Ends;
 
-		const auto over = [&](const PlanetRivers::Point &point) {
-			double least = ball.HasSea ? point.Level - ball.Sea : 1.0;
-			const scene::PlanetLake lake = ball.Land->LakeAt(point.Way);
-			if (lake.Share > (lines ? LAID_IN_WIDE_LAKE : LAID_IN_LAKE))
-				least = std::min(least, point.Level - double(lake.Level));
-			return std::clamp(least, -1.0, 1.0);
-		};
-		// By the rivers above and below a node, so that every window says the same of it.
-		const auto siltAt = [&](uint32_t at) {
-			const PlanetRivers::Node &node = nodes[at];
-			double fall = 0.0, way = 1.0;
-			const auto over = [&](const PlanetRivers::Node &from, const PlanetRivers::Node &to) {
-				fall += double(from.Level) - double(to.Level);
-				way += ball.Radius * std::sqrt(std::max(2.0 - 2.0 * LaidDot(from.Way, to.Way), 0.0));
-			};
-			if (node.Main != NOWHERE) over(nodes[node.Main], node);
-			if (node.Next != NOWHERE) over(node, nodes[node.Next]);
-			const scene::PlanetClimate climate = ball.Land->ClimateAt(node.Way, node.Level);
-			return double(RiverSiltOf(
-				node.Width, float(std::max(fall, 0.0) / way), climate.Temperature, climate.Moisture
-			));
-		};
 		std::vector<uint32_t> above;
 		for (LaidChain &chain : chains) {
 			std::vector<LaidPoint> &points = chain.Points;
@@ -253,17 +277,10 @@ namespace engine::water {
 			for (size_t at = above.size(); at-- > 0;)
 				run += LaidWays(rivers->PointsFrom(above[at]), ball.Radius).back();
 			run -= LAID_TURN * std::floor(run / LAID_TURN);
-			double silt = siltAt(chain.Nodes.front());
 			for (const uint32_t at : chain.Nodes) {
 				const auto course = rivers->PointsFrom(at);
 				const auto ways = LaidWays(course, ball.Radius);
-				const PlanetRivers::Node &node = nodes[at];
-				// One that runs into another has the colour of that by then.
-				const double next =
-					node.Into == NOWHERE
-						? siltAt(node.Next)
-						: siltAt(node.Into) +
-							  (siltAt(nodes[node.Into].Next) - siltAt(node.Into)) * node.There;
+				const auto [silt, next] = RiverSiltFrom(ball, at);
 				const bool ends = at == chain.Nodes.back();
 				for (uint32_t point = 0; point < POINTS + (ends ? 1 : 0); ++point) {
 					const PlanetRivers::Point &from = course[point];
@@ -277,13 +294,12 @@ namespace engine::water {
 						 from.Speed,
 						 silt + (next - silt) * ways[point] / std::max(ways.back(), 1.0),
 						 run + ways[point],
-						 over(from),
+						 RiverOver(ball, from.Way, from.Level, lines ? LAID_IN_WIDE_LAKE : RIVER_IN_LAKE),
 						 at,
 						 double(point)}
 					);
 				}
 				run += ways.back();
-				silt = next;
 			}
 		}
 
@@ -363,7 +379,7 @@ namespace engine::water {
 					laid.Shape.Depth = float(point.Depth);
 					laid.Shape.Speed = float(point.Speed);
 					laid.Silt = float(point.Silt);
-					laid.Shown = float(LaidEase(LAID_LEVEL, LAID_OVER, point.Over));
+					laid.Over = float(point.Over);
 					all.push_back(laid);
 					ways.push_back(float(point.Way));
 				}

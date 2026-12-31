@@ -34,6 +34,7 @@ struct WaterWaveRows {
 #define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
 #include "engine-water.glsl"
 #include "water-lake-mask.glsl"
+#include "water-mouth.glsl"
 
 // In the frame of the anchor, and where that rests in the pattern of ripples and foam.
 layout(location = 0) out vec3 outWorld;
@@ -60,7 +61,7 @@ void main() {
 	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, radius);
 	int count = int(body.Row.Flow.w);
 	for (int index = 0; index < count; index++) waves.Row[index] = WaterRoundRow(rows.Rows.Row[index], radius, place, rest);
-	vec3 offset = WaterWaves(rest, count, WaterLakeCalm(WaterLakeShare(place.Up)), spacing).Offset;
+	vec3 offset = WaterWaves(rest, count, WaterLakeCalm(WaterLakeShare(place.Up)) * WaterMouthsCalm(rest), spacing).Offset;
 	// So much a triangle this wide sags in its middle.
 	float bent = 0.75 * spacing / radius;
 	offset.y += (radius + level) * 0.5 * bent * bent;

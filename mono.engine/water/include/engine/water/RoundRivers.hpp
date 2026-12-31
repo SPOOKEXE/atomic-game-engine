@@ -63,6 +63,31 @@ namespace engine::water {
 	// @param moisture    0 a desert to 1 a rain forest.
 	[[nodiscard]] float RiverSiltOf(float width, float slope, float temperature, float moisture);
 
+	// The same at both ends of a course of `scene::PlanetRivers`, and what lies between goes from one to the
+	// other by the way along it. So every window says the same of it.
+	//
+	// @param node One that has a `Next`.
+	// @threadsafe
+	[[nodiscard]] std::array<double, 2> RiverSiltFrom(const RoundWater::Ball &ball, uint32_t node);
+
+	// So close to the level of still water a river is a part of that.
+	inline constexpr double RIVER_STILL = 0.02;
+	// So far over it a river hides it. In between the two are the same water, see `RoundMouths`.
+	inline constexpr double RIVER_HIDES = 0.12;
+	// How much of a river is seen so many metres over still water, 0 to 1. `RiverOverStill` of
+	// `water-round.glsl`.
+	[[nodiscard]] float RiverShown(float over);
+	// How much of what is round a place has to be a lake for its water to cover the middle of a river.
+	inline constexpr float RIVER_IN_LAKE = 0.3f;
+	// Metres that a river at some place lies over the still water there, below zero under it, and no more
+	// than one either way.
+	//
+	// @param level  Metres of its water over the zero height.
+	// @param inLake As `RIVER_IN_LAKE`.
+	// @threadsafe
+	[[nodiscard]] double
+	RiverOver(const RoundWater::Ball &ball, const scene::PlanetPlace &way, double level, float inLake);
+
 	// Lays out the rivers within `reach` metres of a place. Where one runs through still water it is
 	// left out, and it goes under that a little way in.
 	//

@@ -10,6 +10,7 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/RoundMouths.hpp>
 #include <engine/water/RoundWater.hpp>
 
 #include <array>
@@ -30,17 +31,19 @@ namespace {
 	using namespace engine;
 	using namespace engine::render;
 
-	// SDL shows a shader 4 KB of a uniform block, so there is no room for many more.
 	constexpr uint32_t PLACES = 256;
 
-	struct ProbeUniforms {
-		RoundWaterRows Rows;
+	// SDL shows a shader 4 KB of a uniform block, and the rows alone nearly fill one.
+	struct ProbePlaces {
 		// x waves.
 		glm::vec4 Setup{};
 		// Metres along the ground from the anchor, two places a row.
 		std::array<glm::vec4, PLACES / 2> From{};
 	};
-	static_assert(sizeof(ProbeUniforms) <= 4096);
+	struct ProbeUniforms {
+		RoundWaterRows Rows;
+		ProbePlaces Places;
+	};
 	struct ProbeRow {
 		glm::vec4 Offset{};
 		glm::vec4 Normal{};
@@ -64,16 +67,17 @@ namespace {
 			   PartOf("water-round-rows.glsl") + R"(
 struct Probe { vec4 Offset; vec4 Normal; vec4 Ground; };
 layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
-layout(set = 2, binding = 0) uniform Inputs { WaterRoundRows Rows; vec4 Setup; vec4 From[128]; } inputs;
+layout(set = 2, binding = 0) uniform Inputs { WaterRoundRows Rows; } inputs;
+layout(set = 2, binding = 1) uniform Places { vec4 Setup; vec4 From[128]; } places;
 struct WaterWaveRows { WaterWaveRow Row[WATER_MAXIMUM_WAVES]; } waves;
 #define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
 )" + PartOf("engine-water.glsl") +
 			   R"(
 void main() {
 	uint index = gl_GlobalInvocationID.x;
-	vec4 two = inputs.From[index / 2u];
+	vec4 two = places.From[index / 2u];
 	vec2 from = index % 2u == 0u ? two.xy : two.zw, rest = from + inputs.Rows.Ball.zw;
-	int count = int(inputs.Setup.x);
+	int count = int(places.Setup.x);
 	RoundPlace place = RoundPlaceAt(from, inputs.Rows.Ball.x);
 	for (int wave = 0; wave < count; wave++)
 		waves.Row[wave] = WaterRoundRow(inputs.Rows.Row[wave], inputs.Rows.Ball.x, place, rest);
@@ -98,6 +102,35 @@ void main() {
 		vec4(SiltColour(inputs.Colour.rgb, silt), SiltDensity(inputs.Colour.a, silt));
 	results.Values[index].Normal = vec4(SILT_TAKES * silt, 0.0);
 	results.Values[index].Ground = vec4(0.0);
+}
+)";
+	}
+
+	// What `water-mouth.glsl` finds at places round the mouths of the rows, and the look it gives the first
+	// wave's rows with that.
+	std::string MouthSource() {
+		return "#version 450\nlayout(local_size_x = 64) in;\n" + PartOf("water-common.glsl") +
+			   PartOf("engine-round.glsl") + PartOf("engine-water-round.glsl") +
+			   PartOf("water-round-rows.glsl") + R"(
+struct Probe { vec4 Offset; vec4 Normal; vec4 Ground; };
+layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
+layout(set = 2, binding = 0) uniform Inputs { WaterRoundRows Rows; } rows;
+layout(set = 2, binding = 1) uniform Places { vec4 Setup; vec4 From[128]; } places;
+)" + PartOf("river-silt.glsl") +
+			   PartOf("water-mouth.glsl") + R"(
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	vec4 two = places.From[index / 2u];
+	vec2 rest = (index % 2u == 0u ? two.xy : two.zw) + rows.Rows.Ball.zw;
+	WaterMouths found = WaterMouthsAt(rest, places.Setup.y);
+	WaterBodyRow row;
+	row.Colour = rows.Rows.Row[0].Shape;
+	row.Absorption = rows.Rows.Row[0].Motion;
+	row.Look = row.Drying = vec4(1.0);
+	WaterMouthLook(row, found.Own, found.Silt);
+	results.Values[index].Offset = vec4(found.Own, found.Silt, found.Waves, found.Out);
+	results.Values[index].Normal = vec4(found.Flow, WaterMouthsCalm(rest), row.Absorption.r);
+	results.Values[index].Ground = row.Colour;
 }
 )";
 	}
@@ -128,7 +161,7 @@ void main() {
 			info.format = SDL_GPU_SHADERFORMAT_MSL;
 		}
 		info.num_readwrite_storage_buffers = 1;
-		info.num_uniform_buffers = 1;
+		info.num_uniform_buffers = 2;
 		info.threadcount_x = 64;
 		info.threadcount_y = info.threadcount_z = 1;
 		return SDL_CreateGPUComputePipeline(device, &info);
@@ -161,7 +194,8 @@ void main() {
 		SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, &written, 1);
 		REQUIRE(pass != nullptr);
 		SDL_BindGPUComputePipeline(pass, pipeline);
-		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
+		SDL_PushGPUComputeUniformData(command, 0, &uniforms.Rows, sizeof(uniforms.Rows));
+		SDL_PushGPUComputeUniformData(command, 1, &uniforms.Places, sizeof(uniforms.Places));
 		SDL_DispatchGPUCompute(pass, PLACES / 64, 1, 1);
 		SDL_EndGPUComputePass(pass);
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
@@ -261,7 +295,7 @@ TEST_CASE(
 			REQUIRE(glm::length(anchor.Up - up) < 1.0e-9);
 
 			ProbeUniforms uniforms;
-			uniforms.Setup.x = float(waves.Count);
+			uniforms.Places.Setup.x = float(waves.Count);
 			uniforms.Rows.Ball = {float(radius), 0.0f, float(anchor.Pattern.x), float(anchor.Pattern.y)};
 			const core::CFrame frame =
 				core::CFrame::FromMatrix(core::Vector3::Zero, VectorOf(anchor.AxisX), VectorOf(anchor.Up));
@@ -282,7 +316,7 @@ TEST_CASE(
 				const double far = furthest * std::pow(double(index) / PLACES, 2.0), angle = 2.399963 * index;
 				const glm::vec2 from{float(far * std::cos(angle)), float(far * std::sin(angle))};
 				places.emplace_back(from);
-				glm::vec4 &row = uniforms.From[index / 2];
+				glm::vec4 &row = uniforms.Places.From[index / 2];
 				(index % 2 == 0 ? row.x : row.z) = from.x;
 				(index % 2 == 0 ? row.y : row.w) = from.y;
 			}
@@ -326,6 +360,99 @@ TEST_CASE(
 		}
 }
 
+TEST_CASE(
+	"the shader's mouths of rivers are the ones a swimmer is carried by", "[render][gpu][water][planets][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	const auto release = [device](SDL_GPUComputePipeline *made) {
+		SDL_ReleaseGPUComputePipeline(device, made);
+	};
+	const std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(
+		ProbePipeline(device, MouthSource()), release
+	);
+	REQUIRE(pipeline);
+
+	// A bent one that goes out to one side.
+	water::RiverMouth mouth;
+	mouth.Speed = 0.8f, mouth.Silt = 0.9f, mouth.Plume = 900.0f, mouth.Reach = 1'800.0f, mouth.Luck = 0.37f;
+	water::MouthCourse course;
+	course.Calms = 150.0f;
+	course.Points = {
+		{{-420.0f, 90.0f, 80.0f, 1.0f},
+		 {-160.0f, -20.0f, 70.0f, 1.0f},
+		 {0.0f, 0.0f, 60.0f, 1.0f},
+		 {60.0f, 25.0f, 65.0f, 1.0f},
+		 {130.0f, 20.0f, 60.0f, 1.0f},
+		 {240.0f, 30.0f, 150.0f, 0.88f},
+		 {520.0f, 110.0f, 260.0f, 0.45f},
+		 {980.0f, 420.0f, 500.0f, 0.0f}}
+	};
+	constexpr float SECONDS = 613.0f;
+	const glm::vec2 pattern{-1'733.0f, 2'911.0f}, at{240.0f, -90.0f}, axis{0.6f, 0.8f};
+	ProbeUniforms uniforms;
+	uniforms.Rows.Ball = {60'000.0f, 0.0f, pattern.x, pattern.y};
+	WaterBodyRow sea, river;
+	sea.Colour = uniforms.Rows.Waves[0].Shape = {0.02f, 0.11f, 0.13f, 0.21f};
+	sea.Absorption = uniforms.Rows.Waves[0].Motion = {0.35f, 0.07f, 0.04f, 0.6f};
+	uniforms.Rows.Mouths.Colour = river.Colour = {0.03f, 0.08f, 0.07f, 0.34f};
+	uniforms.Rows.Mouths.Absorption = river.Absorption = {0.4f, 0.1f, 0.09f, 0.6f};
+	uniforms.Rows.Mouths.Look = {1.0f, 1.0f, 1.0f, 1.0f};
+	SeaMouthRow &row = uniforms.Rows.Mouths.Row[0];
+	row.Place = {at + pattern, mouth.Reach, mouth.Silt};
+	row.Axis = {axis, course.Calms, mouth.Speed};
+	row.More = {mouth.Plume, 1.0f, mouth.Luck, 0.0f};
+	for (size_t point = 0; point < course.Points.size(); ++point)
+		row.Points[point] = {
+			course.Points[point].X,
+			course.Points[point].Z,
+			course.Points[point].Half,
+			course.Points[point].Own
+		};
+	uniforms.Places.Setup.y = SECONDS;
+	std::vector<glm::vec2> places;
+	for (uint32_t index = 0; index < PLACES; ++index) {
+		const float x = -500.0f + 100.0f * float(index % 16), z = -500.0f + 80.0f * float(index / 16);
+		places.emplace_back(x, z);
+		const glm::vec2 from = at + axis * x + glm::vec2{-axis.y, axis.x} * z;
+		glm::vec4 &two = uniforms.Places.From[index / 2];
+		(index % 2 == 0 ? two.x : two.z) = from.x, (index % 2 == 0 ? two.y : two.w) = from.y;
+	}
+	const std::vector<ProbeRow> drawn = Probe(device, pipeline.get(), uniforms);
+	float field = 0.0f, flow = 0.0f, look = 0.0f, most = 0.0f, thin = 0.0f;
+	for (uint32_t index = 0; index < PLACES; ++index) {
+		const glm::vec2 &place = places[index];
+		const water::MouthWater told = water::MouthWaterOf(mouth, course, place.x, place.y, SECONDS);
+		const ProbeRow &found = drawn[index];
+		field = std::max({field, std::abs(found.Offset.x - told.Own), std::abs(found.Offset.z - told.Waves)});
+		field = std::max(field, std::abs(found.Normal.z - told.Waves));
+		if (told.Own > 0.0f)
+			field =
+				std::max({field, std::abs(found.Offset.y - told.Silt), std::abs(found.Offset.w - told.Out)});
+		const glm::vec2 runs = axis * told.FlowX + glm::vec2{-axis.y, axis.x} * told.FlowZ;
+		flow = std::max(flow, glm::length(glm::vec2(found.Normal) - runs));
+		WaterBodyRow mixed = sea;
+		AddMouth(mixed, river, told.Own, told.Silt);
+		look = std::max(look, glm::length(found.Ground - mixed.Colour));
+		look = std::max(look, std::abs(found.Normal.w - mixed.Absorption.r));
+		most = std::max(most, told.Own);
+		thin += told.Own > 0.05f && told.Own < 0.6f ? 1.0f : 0.0f;
+	}
+	INFO("apart: field " << field << ", flow " << flow << ", look " << look);
+	CHECK(most > 0.99f);
+	CHECK(thin > 10.0f);
+	CHECK(field < 0.01f);
+	CHECK(flow < 0.01f);
+	CHECK(look < 0.01f);
+	// At its crossing the sea is that river.
+	WaterBodyRow whole = sea, runs = river;
+	AddMouth(whole, river, 1.0f, mouth.Silt), AddSilt(runs, mouth.Silt);
+	CHECK(glm::length(whole.Colour - runs.Colour) < 1.0e-4f);
+	CHECK(glm::length(whole.Absorption - runs.Absorption) < 1.0e-4f);
+}
+
 TEST_CASE("river water has one colour from above and from within", "[render][gpu][water][planets][.]") {
 	test::FixtureDevice fixture;
 	fixture.Initialise();
@@ -359,13 +486,13 @@ TEST_CASE("river water has one colour from above and from within", "[render][gpu
 	// No light dances on a bed that nobody sees.
 	CHECK(net == 0.0f);
 	WaterBodyRow shallow = clear, deep = clear;
-	AddSiltWithin(shallow, 0.8f, 1.0f, 0.5f);
-	AddSiltWithin(deep, 0.8f, 1.0f, 6.0f);
+	AddMouthWithin(shallow, clear, 1.0f, 0.8f, 0.5f);
+	AddMouthWithin(deep, clear, 1.0f, 0.8f, 6.0f);
 	CHECK(deep.Colour.r < 0.5f * shallow.Colour.r);
 	// An eye in it sees as far as one over it, whatever it carries, and no mud glows.
 	for (const float silt : {0.1f, 0.4f, 0.8f, 1.0f}) {
 		WaterBodyRow above = clear, within = clear;
-		AddSilt(above, silt), AddSiltWithin(within, silt, 1.0f, 0.0f);
+		AddSilt(above, silt), AddMouthWithin(within, clear, 1.0f, silt, 0.0f);
 		CAPTURE(silt);
 		CHECK(within.Colour.a == above.Colour.a);
 		CHECK(within.Absorption == above.Absorption);
@@ -374,7 +501,7 @@ TEST_CASE("river water has one colour from above and from within", "[render][gpu
 	}
 	// Where a river has gone over into the sea, the sea keeps its own colour.
 	WaterBodyRow sea = clear;
-	AddSiltWithin(sea, 0.8f, 0.0f, 3.0f);
+	AddMouthWithin(sea, clear, 0.0f, 0.8f, 3.0f);
 	CHECK(std::memcmp(&sea, &clear, sizeof(sea)) == 0);
 }
 

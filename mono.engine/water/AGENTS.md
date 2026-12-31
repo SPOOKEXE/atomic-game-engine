@@ -46,6 +46,11 @@ guide.
 - A lake at or under the level of the sea is a bay of it: ask `Ball::LakeOver` and not `LakeAt`.
 - `scene::PlanetRivers` is the one net of rivers. `PlanetGround::HeightAt` cuts their beds by it, `RoundWater` lays water in
   them by it and `LayRivers` draws them by it. Refuse a second course of a river: water would run beside its bed.
+- `RoundMouths` is the one place that knows what a river does to the still water it ends in. `MouthWaterOf` and `WaterMouthAt`
+  in `water-mouth.glsl` are one function in two languages, and `engine.render.water-round-gpu` compares them. At
+  the crossing the still water has to be the river in all it shows: refuse a look for the river's surface that
+  `WaterMouthLook` does not give the sea, for the two are blended there. `ChannelPoint::Over` is metres and never a share: between two
+  points a share would thin a steep river out over all of its last stretch.
 - `LayRivers` lays a river out as flat water in a window, for `RiverChannels` to cut. Its curve goes by the points of the
   bed with three more between each two, because `RiverChannels` bends otherwise. `engine.water.roundrivers` holds both together.
 

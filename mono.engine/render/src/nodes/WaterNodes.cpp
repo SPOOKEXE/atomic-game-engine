@@ -597,8 +597,8 @@ namespace engine::render {
 					SDL_BindGPUFragmentSamplers(pass, ownImages + SHORE_IMAGES + MEMORY_IMAGES, &net, 1);
 				}
 				if (round != nullptr) {
-					SDL_PushGPUVertexUniformData(command, 2, round, sizeof(*round));
-					SDL_PushGPUFragmentUniformData(command, 2, round, sizeof(*round));
+					SDL_PushGPUVertexUniformData(command, 2, round, BytesOf(*round));
+					SDL_PushGPUFragmentUniformData(command, 2, round, BytesOf(*round));
 				} else {
 					SDL_PushGPUVertexUniformData(command, 2, waves.data(), sizeof(waves));
 					SDL_PushGPUFragmentUniformData(command, 2, waves.data(), sizeof(waves));
@@ -726,6 +726,7 @@ namespace engine::render {
 				lake.Mask = water.Lakes->MaskOf(command, land.get(), lake.Lake, frame);
 				if (lake.Mask != nullptr) pass.Surfaces.push_back(std::move(lake));
 			}
+			PutMouths(*set.Round, *pass.View, pass.Surfaces);
 			if (water.RoundRivers == nullptr) water.RoundRivers = std::make_shared<RiverWindows>(water);
 			pass.Rivers =
 				water.RoundRivers->ViewOf(command, *set.Round, *pass.View, set.Wakes, set.WakeCount, frame);
@@ -764,8 +765,8 @@ namespace engine::render {
 				}
 				SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
 				SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
-				SDL_PushGPUVertexUniformData(command, 2, &surface.Rows, sizeof(surface.Rows));
-				SDL_PushGPUFragmentUniformData(command, 2, &surface.Rows, sizeof(surface.Rows));
+				SDL_PushGPUVertexUniformData(command, 2, &surface.Rows, BytesOf(surface.Rows));
+				SDL_PushGPUFragmentUniformData(command, 2, &surface.Rows, BytesOf(surface.Rows));
 				const uint32_t side = WATER_GRID_SIDES[surface.Grid];
 				SDL_DrawGPUIndexedPrimitives(pass, side * side * 6u, 1, water.GridFirst[surface.Grid], 0, 0);
 				triangles += side * side * 2u;
@@ -968,9 +969,10 @@ namespace engine::render {
 		) {
 			if (set.Round == nullptr || !HasEye(viewProjection)) return std::nullopt;
 			std::optional<RoundLens> lens = RoundLensOf(*set.Round, view, viewProjection, eye, LENS_REACH);
-			if (lens && rivers != nullptr)
-				if (const auto river = rivers->SpotAt(*set.Round, eye))
-					AddSiltWithin(lens->Row, river->Silt, river->Shown, lens->RestHeight);
+			if (lens && rivers != nullptr) {
+				const std::optional<water::RiverSpot> river = rivers->SpotAt(*set.Round, eye);
+				AddRivers(*lens, *set.Round, eye, river ? &*river : nullptr, view.Eye.w);
+			}
 			return lens;
 		}
 	}

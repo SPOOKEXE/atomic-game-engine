@@ -7,6 +7,8 @@
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/water/RoundMouths.hpp>
+#include <engine/water/RoundRivers.hpp>
 #include <engine/water/RoundWater.hpp>
 
 #include <algorithm>
@@ -165,7 +167,10 @@ namespace engine::water {
 		// Where a river ends in still water, the higher of the two is on top.
 		const bool inRiver =
 			ball.Land != nullptr && ball.Land->RiverAt(way.Up, 0.0, river) && river.Surface > bed;
-		const bool runs = inRiver && (!still || river.Surface > level);
+		const RoundMouths::Still mouth =
+			ball.Mouths != nullptr && still ? ball.Mouths->At(way.Up, level) : RoundMouths::Still{};
+		// The last of it is told as the still water, for its waves are not up again there.
+		const bool runs = inRiver && (!still || river.Surface > level + (mouth.Near ? RIVER_STILL : 0.0));
 		if (!runs && !still) return out;
 
 		out.Dress = runs || inLake ? ball.LakeDress : ball.SeaDress;
@@ -175,28 +180,37 @@ namespace engine::water {
 		water.Settings = dress.Settings;
 		water.Settings.Shape = scene::WaterShape::Ocean;
 		water.Settings.Level = water.Settings.Displaced = 0.0f;
-		const double surface = runs ? river.Surface : level;
+		const double surface = runs					   ? river.Surface
+							   : inRiver && mouth.Near ? std::max(river.Surface, level)
+													   : level;
 		water.SurfaceY = float(surface - out.Altitude);
 		water.Position = {0.0f, water.SurfaceY, 0.0f};
 		water.Settings.Size.Y = float(surface - bed);
 		water.Waves = RoundWavesAt(dress.Waves, ball.Radius, way.Up, out.Frame);
 		if (inRiver) {
 			// Slower along the banks than in the middle, as in `CompiledWater` of a flat river, and
-			// slower the more still water it has run into.
+			// slower the more still water it has run into. Out at sea nothing is left of its bed.
 			const double side = std::clamp(1.0 + river.Away / std::max(river.Half, 0.01), 0.0, 1.0);
 			const double speed = river.Speed * (1.0 - 0.7 * side * side) *
-								 std::min(river.Depth / std::max(surface - bed, 0.01), 1.0);
+								 std::min(river.Depth / std::max(surface - bed, 0.01), 1.0) *
+								 (runs || mouth.Own <= 0.0f ? 1.0 : 1.0 - double(mouth.Out));
 			const Vector3 along{float(river.Along[0]), float(river.Along[1]), float(river.Along[2])};
 			water.Settings.Flow = water.Settings.Flow + out.Frame.VectorToObjectSpace(along * float(speed));
 		}
+		if (!runs && mouth.Own > 0.0f)
+			water.Settings.Flow = water.Settings.Flow + out.Frame.VectorToObjectSpace(mouth.Flow * mouth.Out);
 		if (runs) {
 			// Wind has no way to go on a river, so it has the ripples of its current and no waves.
 			for (int32_t index = 0; index < water.Waves.Count; index++)
 				water.Waves.Waves[size_t(index)].Amplitude = 0.0f;
 			water.Waves.Reach = 0.0f;
-		} else if (inLake) {
+		} else if (inLake || mouth.Waves < 1.0f) {
 			const float share =
-				RoundEased((float(lake.Share) - ROUND_LAKE_CALM) / (ROUND_LAKE_WHOLE - ROUND_LAKE_CALM));
+				mouth.Waves *
+				(inLake ? RoundEased(
+							  (float(lake.Share) - ROUND_LAKE_CALM) / (ROUND_LAKE_WHOLE - ROUND_LAKE_CALM)
+						  )
+						: 1.0f);
 			for (int32_t index = 0; index < water.Waves.Count; index++)
 				water.Waves.Waves[size_t(index)].Amplitude *= share;
 		}
@@ -380,6 +394,7 @@ namespace engine::water {
 					double(ball.Land->Map()->About().Highest) +
 						double(made->Dresses[ball.LakeDress].Waves.Reach)
 				);
+			ball.Mouths = RoundMouths::Of(ball.Land, ball.Radius, ball.HasSea, ball.Sea);
 			made->Balls.push_back(std::move(ball));
 		}
 		return made;

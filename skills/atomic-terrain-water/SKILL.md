@@ -121,7 +121,8 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   `WaterBody` of shape `Ocean` (sea) or `Terrain` (lakes and rivers) under the planet sets look and
   waves; `Position` and `Size` do nothing. Rivers run down to a lake or the sea, carry what floats
   and cannot be moved: only a new `Map` changes them. Their water gets browner than the look you set the wider,
-  slower and warmer they are. No breakers.
+  slower and warmer they are. A brown river leaves a plume in the sea, a clear one does not, and
+  a swimmer feels no step from river to sea. No breakers.
 - `planet:GetClimateAt(p)` gives warmth, moisture and rock, and `planet:GetBiomeAt(p)` the biomes
   by name with their shares, which add up to one. Both are nil while the `Map` is on its way.
 - Before a camera or player is set down far off, look there with a small `RenderCamera`

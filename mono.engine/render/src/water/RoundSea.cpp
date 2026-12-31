@@ -312,20 +312,6 @@ namespace engine::render {
 		row.Drying.w *= 1.0f - glm::smoothstep(0.08f, 0.35f, silt);
 	}
 
-	void AddSiltWithin(WaterBodyRow &row, float silt, float shown, float down) {
-		if (!(shown > 0.0f)) return;
-		const WaterBodyRow clear = row;
-		AddSilt(row, silt);
-		const float more = std::max(row.Colour.a - clear.Colour.a, 0.0f);
-		// `water-underwater.frag` lifts what clear water sends back by three, which would make mud glow: from
-		// above it sends back no more than its colour.
-		const float lifted = glm::mix(1.0f, 1.0f / 3.0f, glm::smoothstep(0.0f, 0.4f, silt));
-		row.Colour *= glm::vec4(glm::vec3(lifted * std::exp(-0.12f * more * std::max(down, 0.0f))), 1.0f);
-		row.Colour = glm::mix(clear.Colour, row.Colour, shown);
-		row.Absorption = glm::mix(clear.Absorption, row.Absorption, shown);
-		row.Drying.w = glm::mix(clear.Drying.w, row.Drying.w, shown);
-	}
-
 	WaterWakes
 	RoundWakesOf(const RoundSeas &seas, const RoundSeaView &view, const WaterWakes &wakes, uint32_t count) {
 		return WakesFrom(seas.Water->Balls[view.Ball], seas.Anchors[view.Ball], wakes, count);
