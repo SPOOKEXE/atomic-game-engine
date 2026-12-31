@@ -254,7 +254,8 @@ do nothing there. `Level` goes on top of `SeaLevel`.
 - What floats on a river is carried down it, slower near the banks. A river has no waves of the wind.
 - `Colour`, `Turbidity` and `Absorption` say how its water is without earth in it. A small, steep or cold
   river stays as clear as that and clearer. The wider, slower and warmer one is, the more earth it carries, green-brown and
-  then brown and opaque, most of all in a rain forest. The net of light on the bed shows in clear water within 35 m.
+  then brown and opaque, most of all in a rain forest. An eye in it sees no further than one over it. The net of light on
+  the bed shows in clear water within 35 m.
 - Within 4 km of the eye a river is water. The narrow ones change to paint on the ground sooner, and past 50 km from the
   eye, or 0.18 of the radius on a small planet, none is drawn.
 - Streams that the `Map` is too coarse for are not there. A `Map` of 2048 cells a side knows more of them than one of 1024.

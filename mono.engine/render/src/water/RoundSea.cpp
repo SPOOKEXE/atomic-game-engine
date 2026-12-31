@@ -317,14 +317,12 @@ namespace engine::render {
 		const WaterBodyRow clear = row;
 		AddSilt(row, silt);
 		const float more = std::max(row.Colour.a - clear.Colour.a, 0.0f);
-		// `water-underwater.frag` lifts what clear water sends back by three, which would make mud glow.
-		row.Colour *= glm::vec4(
-			glm::vec3(glm::mix(1.0f, 1.0f / 3.0f, silt) * std::exp(-0.12f * more * std::max(down, 0.0f))),
-			1.0f
-		);
-		row.Colour.a -= 0.8f * more;
+		// `water-underwater.frag` lifts what clear water sends back by three, which would make mud glow: from
+		// above it sends back no more than its colour.
+		const float lifted = glm::mix(1.0f, 1.0f / 3.0f, glm::smoothstep(0.0f, 0.4f, silt));
+		row.Colour *= glm::vec4(glm::vec3(lifted * std::exp(-0.12f * more * std::max(down, 0.0f))), 1.0f);
 		row.Colour = glm::mix(clear.Colour, row.Colour, shown);
-		row.Absorption = glm::mix(clear.Absorption, row.Absorption, 0.5f * shown);
+		row.Absorption = glm::mix(clear.Absorption, row.Absorption, shown);
 		row.Drying.w = glm::mix(clear.Drying.w, row.Drying.w, shown);
 	}
 

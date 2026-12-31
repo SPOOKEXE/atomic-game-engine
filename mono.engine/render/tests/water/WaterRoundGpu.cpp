@@ -362,7 +362,16 @@ TEST_CASE("river water has one colour from above and from within", "[render][gpu
 	AddSiltWithin(shallow, 0.8f, 1.0f, 0.5f);
 	AddSiltWithin(deep, 0.8f, 1.0f, 6.0f);
 	CHECK(deep.Colour.r < 0.5f * shallow.Colour.r);
-	CHECK(deep.Colour.a > 2.0f * clear.Colour.a);
+	// An eye in it sees as far as one over it, whatever it carries, and no mud glows.
+	for (const float silt : {0.1f, 0.4f, 0.8f, 1.0f}) {
+		WaterBodyRow above = clear, within = clear;
+		AddSilt(above, silt), AddSiltWithin(within, silt, 1.0f, 0.0f);
+		CAPTURE(silt);
+		CHECK(within.Colour.a == above.Colour.a);
+		CHECK(within.Absorption == above.Absorption);
+		CHECK(within.Colour.r <= above.Colour.r);
+		if (silt >= 0.4f) CHECK(std::abs(3.0f * within.Colour.r - above.Colour.r) < 1.0e-5f);
+	}
 	// Where a river has gone over into the sea, the sea keeps its own colour.
 	WaterBodyRow sea = clear;
 	AddSiltWithin(sea, 0.8f, 0.0f, 3.0f);
