@@ -142,7 +142,9 @@ namespace {
 	float WorstColumnStretch(const deform::LatticeParticles &particles, float rest) {
 		float worst = 0.0f;
 		for (size_t i = 0; i + particles.Columns < particles.Positions.size(); ++i)
-			worst = std::max(worst, Distance(particles.Positions[i], particles.Positions[i + particles.Columns]) / rest);
+			worst = std::max(
+				worst, Distance(particles.Positions[i], particles.Positions[i + particles.Columns]) / rest
+			);
 		return worst;
 	}
 
