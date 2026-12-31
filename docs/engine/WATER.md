@@ -287,7 +287,11 @@ do nothing there. `Level` goes on top of `SeaLevel`.
 <<<<<<< /home/declan/.cache/planets/lanes/water/src/docs/engine/WATER.md
   the bed shows in clear water within 60 m, and no two copies of its tile lie the same way.
 =======
+<<<<<<< /home/declan/.cache/planets/lanes/water/src/docs/engine/WATER.md
+  the bed shows in clear water within 60 m, and no two copies of its tile lie the same way.
+=======
   the bed shows in clear water within 35 m.
+>>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
 - Where a river comes to the sea or to a lake, the two are one water. The waves die down on the way into the mouth, over 30 m
   for a creek and 220 m for a wide river. The current goes on past the coast, wider and slower. Swimmers and
   boats feel no step there.

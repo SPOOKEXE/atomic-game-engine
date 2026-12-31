@@ -107,6 +107,9 @@ void main() {
 	}
 
 <<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
+=======
+<<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
+>>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
 	// The tile of the net of light over a round sea, with a pattern in it that is plainly the same in every
 	// copy.
 	std::string NetSource() {
@@ -132,7 +135,14 @@ void main() {
 	results.Values[index].Offset = vec4(Net(at), Net(at + vec2(1.0, 0.0)), Net(at + vec2(0.0, 1.0)), Net(at + vec2(1.0)));
 	results.Values[index].Normal = vec4(Net(at + vec2(0.002, 0.0)), Net(at + vec2(0.0, 0.002)), Tile(at).r, Tile(at + vec2(1.0)).r);
 	results.Values[index].Ground = vec4(0.0);
+<<<<<<< /home/declan/.cache/planets/lanes/water/src/mono.engine/render/tests/water/WaterRoundGpu.cpp
+}
+)";
+	}
+
 =======
+=======
+>>>>>>> /home/declan/.cache/planets/lanes/water/tmp/theirs
 	// What `water-mouth.glsl` finds at places round the mouths of the rows, and the look it gives the first
 	// wave's rows with that.
 	std::string MouthSource() {
