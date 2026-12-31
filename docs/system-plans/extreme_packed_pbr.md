@@ -1,6 +1,6 @@
 # Extreme packed PBR plan
 
-**Status: proposed, for v0.29.** Branch: new. Checked against `fb716e6da` on 2026-12-31. Nothing here is built.
+**Status: decided, for v0.29, not started.** Branch: new. Checked against `fb716e6da` on 2026-12-31. Nothing here is built.
 Keeps rules V1 to V10 of [the video page](video-features.md).
 
 Tags: `[U]` the user said it, `[M]` measured here, `[C]` read in code, `[W]` from the web, `[E]` worked out from the others,
@@ -39,6 +39,8 @@ bounded by the streaming budget of 384 MiB. A kind keeps 256 a side of each map 
 Real uses: walls, ground and props of the demos; [leaves](extreme_foliage_trees.md); models people bring in.
 
 ## Decisions for you
+
+**Settled on 2026-12-31: the user took every recommendation, D1 to D5** `[U]`. The last column says what was turned down.
 
 | # | question | recommended | if not |
 |---|---|---|---|

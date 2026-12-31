@@ -1,6 +1,6 @@
 # Extreme foliage and trees plan
 
-**Status: proposed, for v0.29.** Branch: new (+ faster). Checked against `397fac5eb` on 2026-12-31. Nothing here is built.
+**Status: decided, for v0.29, not started.** Branch: new (+ faster). Checked against `397fac5eb` on 2026-12-31. Nothing here is built.
 Keeps rules V1 to V10 of [the video page](video-features.md).
 
 Tags: `[U]` the user said it, `[M]` measured here, `[C]` read in code, `[W]` from the web, `[E]` worked out from `[M]` and
@@ -49,6 +49,8 @@ the same rows. The table holds **65,536 rows, 3 MB**. It never depends on the ki
 | [Unreal's Nanite foliage](https://portal.productboard.com/epicgames/1-unreal-engine-public-roadmap/c/2219-nanite-foliage-skinning-experimental-) `[W]` | trees put together from shared parts, bones and not corners moved by wind | its voxels for far woods: we have impostors |
 
 ## Decisions for you
+
+**Settled on 2026-12-31: the user took every recommendation, D1 to D5** `[U]`. The last column says what was turned down.
 
 | # | question | recommended | if not |
 |---|---|---|---|
