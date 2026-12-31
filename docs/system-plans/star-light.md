@@ -1,6 +1,6 @@
 # Star light plan
 
-**Status: proposed for v0.29** `[U]`. Branch: modernise, with a new class. Checked against `8b4acc6b1` on 2026-12-31. Nothing here is built. Keeps E1 to E6 of [better light](light-features.md) and V1 to V10 of [the first set](video-features.md).
+**Status: planned for v0.29** `[U]`, not started. Branch: modernise, with a new class. Checked against `8b4acc6b1` on 2026-12-31. Nothing here is built. Keeps E1 to E6 of [better light](light-features.md) and V1 to V10 of [the first set](video-features.md).
 `[M]` measured or worked out here, `[C]` read in code, `[U]` asked for, `[W]` web, `[G]` guess with a probe. Paths are written by their unique end. "The clock's sun" is the sun of today, turned by `Lighting.ClockTime`.
 
 ## Goal
@@ -16,14 +16,16 @@ You put a `Star` (new) at a place in the world. Day, night, shadows, sky and the
 
 **Uses.** A planet and its moon with own days and eclipses. A desert under two suns. An arena with a burning ball 100 m over it.
 
-## Decisions for you
+## Decisions
+
+D1 and D4 are decided as recommended `[U]`, 2026-12-31. The others are open.
 
 | # | question | recommended | if not |
 |---|---|---|---|
-| D1 | And `ClockTime`, `GeographicLatitude`, `Brightness`, `SunColor` of `Lighting`? | A world with no `Star` keeps them and looks as before. With a `Star`, even one switched off, they make no light, and Studio says so | both shine: every old template lights twice |
+| D1, **decided** | And `ClockTime`, `GeographicLatitude`, `Brightness`, `SunColor` of `Lighting`? | A world with no `Star` keeps them and looks as before. With a `Star`, even one switched off, they make no light, and Studio says so | both shine: every old template lights twice |
 | D2 | Do new places made in Studio begin with a `Star`? | Yes | few people find the star |
 | D3 | How many stars throw shadows? | Four, the strongest where you stand. Weaker ones join sky light, which today also reaches floors indoors in a flat world | two: 1.8 ms less than four |
-| D4 | Does a star get weaker with distance? | Not by itself: you can move it up without the ground going dark. `FalloffDistance` (new) switches true falloff on | always true falloff: each move needs a new `Brightness` |
+| D4, **decided** | Does a star get weaker with distance? | Not by itself: you can move it up without the ground going dark. `FalloffDistance` (new) switches true falloff on | always true falloff: each move needs a new `Brightness` |
 | D5 | Planet demo: the sun jumps when you travel to a biome. With a real star half the biomes lie in the night | The star rests on the flight. Travel asks "by day" (the start, moves the star along its circle) or "now" | always "now": half of all places are dark |
 | D6 | May the second star's shadows be half as sharp? | Yes: 1 texel covers 2 to 4.4 pixels, a quarter of the memory | as sharp as the first: 128 MiB for each star |
 
