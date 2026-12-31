@@ -54,6 +54,9 @@ Here "body" means `SoftBody`, `MeshSoftBody` or `MeshCloth`.
   server and a client both see must be caused by shared state.
 - Cloth pushes parts back only with `PushParts`. It is secondary motion: client and server drift.
 - `TearStretch` 0 never tears. 1.5 is half again the rest length.
+- A soft body moved through a part it cannot pass strikes it, dents and slips off. It is never
+  drawn out in spikes, and torn ends stay near their part until `Mend`. Move it past the part's
+  edge, not through its middle.
 - Cost grows with particles and `Substeps`. `VBD` costs about four times `XPBD`.
 - Substeps count per 1/60 s, so a 30 tick server does twice as many per tick.
 

@@ -31,6 +31,16 @@ rest of the engine.
   when released.
 - More compliance to hide an explosion. Look for too few substeps or a
   degenerate rest length.
+- A soft body held only by compliance. A body pulled past a part it cannot pass
+  hooks on it and is drawn out in spikes, so three limits in
+  `SoftBodySystem.cpp` hold after the links: an edge is never longer than its
+  rest by more than `EDGE_ROOM` of the body's reach (or its tear length by
+  `TEAR_ROOM`), a particle never farther from its place on the Mesh than
+  `LEASH` reaches, and a torn end never farther than `TORN_LEASH`. The room is
+  a share of the body, not of the edge: a share of the edge lets a fine mesh
+  climb a press. The cases `a soft ball swung through posts keeps its size and
+  comes with its part` and `a press goes as deep into a finely meshed soft body
+  as it is pushed` hold them.
 - Work done four at a time or on another worker that does not give the answer of
   one by one, to the bit. `LinkBatches`, `NearLists`, `ShapeCodes`, `SelfGrid`
   and the VBD search's fixed shares (`OffsetContact.cpp`) each have a test that
