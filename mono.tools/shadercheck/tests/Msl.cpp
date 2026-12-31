@@ -86,6 +86,15 @@ TEST_CASE("an agreeing translation, a dropped resource and comments report nothi
 	commented += "// fragment main0_out main0(texture2d<float> ghost [[texture(9)]])\n";
 	commented += "/* fragment void main0() { */\n";
 	CHECK(Findings(GoodFragment(), commented).empty());
+
+	// What `layout(early_fragment_tests) in` becomes.
+	CHECK(
+		Findings(
+			GoodFragment(),
+			Replaced(GoodFragmentMsl(), "fragment main0_out", "[[ early_fragment_tests ]] fragment main0_out")
+		)
+			.empty()
+	);
 }
 
 TEST_CASE("a translation that is not a whole Metal shader is reported", "[shadercheck]") {

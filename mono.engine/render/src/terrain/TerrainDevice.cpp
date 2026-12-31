@@ -242,7 +242,7 @@ namespace engine::render {
 		const size_t turfDepthFragment = shader("terrain-turf-depth.frag", ShaderStage::Fragment, 4, 3, 2);
 		const size_t woodedFragment = shader("terrain-wooded.frag", ShaderStage::Fragment, 5, 4, 2);
 		const size_t woodsVertex = shader("terrain-woods.vert", ShaderStage::Vertex, 2, 3);
-		const size_t woodsFragment = shader("terrain-woods.frag", ShaderStage::Fragment, 5, 4, 2);
+		const size_t woodsFragment = shader("terrain-woods.frag", ShaderStage::Fragment, 5, 3, 2);
 		const size_t shadowVertex = shader("terrain-shadow.vert", ShaderStage::Vertex, 0, 1, 0, false);
 		const size_t shadowFragment = shader("terrain-shadow.frag", ShaderStage::Fragment, 0, 0, 0, false);
 		const size_t pictureFragment = shader("terrain-forward.frag", ShaderStage::Fragment, 7, 4, 2);
@@ -1747,6 +1747,9 @@ namespace engine::render {
 				pass, state.WireframeMode ? state.Graphics.Lines(pipeline) : pipeline, formats
 			);
 			if (covered) BindCover(state, command, pass, colours, Turf);
+			// Crowns read no far grass, and their table takes its place: a gap would shift it in Metal.
+			if (&what == &Shown->List.Woods)
+				SDL_PushGPUFragmentUniformData(command, 2, &Woods, sizeof(Woods));
 			calls += DrawCalls(
 				command, pass, what, 0, clip, &what == &ground ? Shown->List.Table : Shown->List.TurfTable
 			);

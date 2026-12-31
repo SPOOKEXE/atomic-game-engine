@@ -21,7 +21,7 @@ layout(set = 0, binding = 0) uniform sampler2D colourRow;
 layout(set = 0, binding = 1) uniform sampler2D surfaceRow;
 layout(set = 0, binding = 2) uniform sampler2D traitsRow;
 // Of the whole row: image after image, level after level, each line by line.
-layout(std430, set = 1, binding = 0) writeonly buffer Blocks { uvec4 blocks[]; };
+layout(std430, set = 1, binding = 0) writeonly buffer Blocks { uvec4 rows[]; } blocks;
 layout(set = 2, binding = 0) uniform Pack {
 	// The level of `colourRow` that has the views in the atlas's own size, the levels an
 	// atlas has, and the blocks of one image.
@@ -377,7 +377,7 @@ void main() {
 			most = max(most, stored);
 		}
 		// Half of an atlas is air, which is mode 6 with nothing in it.
-		blocks[image * pack.Row.z + gl_GlobalInvocationID.x] =
+		blocks.rows[image * pack.Row.z + gl_GlobalInvocationID.x] =
 			most == vec4(0.0) ? uvec4(0x40u, 0u, 0u, 0u) : PackBlock();
 		return;
 	}

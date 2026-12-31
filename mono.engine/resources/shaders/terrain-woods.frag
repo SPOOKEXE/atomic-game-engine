@@ -15,7 +15,7 @@ layout(depth_less) out float gl_FragDepth;
 
 #define TERRAIN_RULES 0
 #define TERRAIN_CLIMATES 3
-#define TERRAIN_WOODS 3
+#define TERRAIN_WOODS 2
 #define TERRAIN_WOODS_TABLE 4
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
