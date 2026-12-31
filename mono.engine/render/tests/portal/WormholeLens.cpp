@@ -701,6 +701,11 @@ TEST_CASE("a sign is drawn among the mouths by which of them it stands before", 
 	// One the eye is in hides every sign.
 	CHECK(PlaceAmongMouths(ball, {0, 0, 3.0f}, {0, 0, 2.0f}, 0.5f) == none);
 
+	CHECK(HiddenByBall(ball[0], eye, {0, 0, 3.0f}) == std::optional(true));
+	CHECK(HiddenByBall(ball[0], eye, {0, 0, 5.0f}) == std::optional(false));
+	CHECK_FALSE(HiddenByBall(ball[0], eye, {15.0f, 0, 0}));
+	CHECK_FALSE(HiddenByBall(ball[0], eye, {0, 0, 30.0f}));
+
 	// Between a far ball and a near one that it reaches over, a sign goes over the one and under the other.
 	const std::array both{
 		MouthInWay{.Centre = {0, 0, -60}, .Axis = {0, 0, 1}, .Radius = 4.0f, .Ball = true},

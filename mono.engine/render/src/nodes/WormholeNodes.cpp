@@ -2205,9 +2205,20 @@ namespace engine::render {
 				},
 				{}
 			};
+			// The far side's own balls are in the cube without their depth, so those before a sign there
+			// are looked for here.
+			std::vector<MouthInWay> beside = MouthsInWay(pairs);
+			std::erase_if(beside, [&](const MouthInWay &mouth) {
+				return !mouth.Ball || (mouth.Pair == draw.Plan->Pair && mouth.Side != draw.Mouth);
+			});
+			const core::Vector3 &far = (draw.Mouth == 0 ? pair.FrameB : pair.FrameA).Position;
 			bool any = false;
 			sign.Images = [&](const core::Vector3 &at, float reach) -> std::optional<BillboardImage> {
 				if (SignOver(riderParts, at)) return std::nullopt;
+				if (std::ranges::any_of(beside, [&](const MouthInWay &ball) {
+						return HiddenByBall(ball, far, at).value_or(false);
+					}))
+					return std::nullopt;
 				const std::optional<BillboardImage> image = SignThroughBall(look, at, reach);
 				any |= image.has_value();
 				return image;

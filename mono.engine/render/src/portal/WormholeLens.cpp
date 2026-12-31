@@ -729,6 +729,16 @@ namespace engine::render {
 		return mouths;
 	}
 
+	std::optional<bool>
+	HiddenByBall(const MouthInWay &mouth, const core::Vector3 &eye, const core::Vector3 &middle) {
+		const core::Vector3 toSign = middle - eye, toMouth = mouth.Centre - eye;
+		const float away = toSign.Magnitude();
+		const float along = toSign.Dot(toMouth) / std::max(away, 1.0e-6f);
+		const float inside = along * along - toMouth.MagnitudeSquared() + mouth.Radius * mouth.Radius;
+		if (!mouth.Ball || inside < 0.0f || along + std::sqrt(inside) < 0.0f) return std::nullopt;
+		return away >= along - std::sqrt(inside);
+	}
+
 	std::optional<size_t> PlaceAmongMouths(
 		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
 	) {
@@ -751,10 +761,7 @@ namespace engine::render {
 			bool before = mouth.Thin ? fromMouth.Dot(mouth.Axis) * toMouth.Dot(mouth.Axis) < 0.0f
 									 : fromMouth.Dot(toMouth) < 0.0f;
 			// The body of a sign that is in the sphere is hidden, so the sign is as well.
-			if (const float along = toSign.Dot(toMouth) / std::max(signAway, 1.0e-6f),
-				inside = along * along - away * away + mouth.Radius * mouth.Radius;
-				mouth.Ball && inside >= 0.0f)
-				before = signAway < along - std::sqrt(inside);
+			if (const std::optional<bool> hidden = HiddenByBall(mouth, eye, middle)) before = !*hidden;
 			if (before)
 				waits = true;
 			else if (waits)

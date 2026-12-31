@@ -364,6 +364,10 @@ namespace engine::render {
 	std::optional<size_t> PlaceAmongMouths(
 		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
 	);
+	// Whether a ball hides what is at `middle` from `eye`: it is behind where the way there enters the
+	// sphere. None for a way that misses the sphere, or a mouth that is no ball.
+	std::optional<bool>
+	HiddenByBall(const MouthInWay &mouth, const core::Vector3 &eye, const core::Vector3 &middle);
 	// How far from a part of a body the sign over it may be, in metres.
 	inline constexpr float SIGN_OVER_BODY = 4.0f;
 	// Whether a sign at `middle` is over a body whose parts are at `parts`.
