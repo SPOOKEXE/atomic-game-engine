@@ -989,6 +989,54 @@ TEST_CASE(
 	CHECK(draw()[0] > .99f);
 }
 
+TEST_CASE("fine lines on a far sign are a steady grey", "[render][gpu][interfacepass][.]") {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	gui::RegisterGuiClasses();
+	const core::Name name("interface.stripes"), owner("interface.stripes-owner");
+	assets::TextureData stripes;
+	stripes.Width = stripes.Height = 32;
+	stripes.Format = assets::TextureFormat::RGBA8_LINEAR;
+	for (uint32_t texel = 0; texel < stripes.Width * stripes.Height; ++texel)
+		stripes.Pixels.insert(stripes.Pixels.end(), 4, texel % 2 == 0 ? std::byte{255} : std::byte{0});
+	for (size_t alpha = 3; alpha < stripes.Pixels.size(); alpha += 4)
+		stripes.Pixels[alpha] = std::byte{255};
+	REQUIRE(fixture.Render.AddTexture(name, stripes, owner));
+	InterfacePass interface;
+	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT));
+	interface.SetImageSource([&](const core::Name &requested) {
+		InterfaceImage resolved;
+		resolved.Texture = fixture.Render.TextureHandle(requested, owner);
+		resolved.Width = resolved.Height = 32;
+		return resolved;
+	});
+	ecs::Store world("interface.far-sign");
+	gui::DrawList list;
+	gui::DrawCommand picture;
+	picture.Kind = gui::DrawKind::Image;
+	picture.Collector = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Stripes");
+	picture.Spatial = true;
+	picture.Bounds = picture.Clip = {{0, 0}, {32, 32}};
+	picture.Image = name;
+	list.Commands.push_back(picture);
+	// Four texels a pixel. It goes sideways by a quarter of a texel at a time, over two stripes.
+	for (int step = 0; step < 8; ++step) {
+		INFO("step " << step);
+		gui::SpatialCanvas canvas;
+		canvas.Size = {32, 32};
+		canvas.Origin = {-1.0f + float(step) / 64.0f, 1, .5f};
+		canvas.AxisX = {2, 0, 0};
+		canvas.AxisY = {0, -2, 0};
+		canvas.Normal = {0, 0, 1};
+		canvas.AlwaysOnTop = true;
+		world.Set(picture.Collector, canvas);
+		interface.Submit(list, {8, 8}, {8, 8}, world, uint64_t(step) + 1);
+		const auto seen =
+			InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true);
+		CHECK(std::abs(seen[0] - .5f) < .02f);
+	}
+}
+
 TEST_CASE(
 	"passes of one renderer share what they draw with, and a closed renderer leaves them empty",
 	"[render][gpu][interfacepass][.]"

@@ -63,10 +63,31 @@ vec3 encodeSRGB(vec3 linear) {
 	);
 }
 
+// What the texture has under a fragment that spans `across` and `down` of it. The atlas has no smaller
+// copies of itself, and a letter on a far sign that is read at one point a fragment is other noise in every
+// frame. Not wider than four texels, past which the next letter in the atlas would show.
+const float WIDEST = 4.0;
+vec4 textureUnder(vec2 uv, vec2 across, vec2 down) {
+	const vec2 size = vec2(textureSize(interfaceTexture, 0));
+	const float texels = max(length(across * size), length(down * size));
+	if (texels < 1.5) return textureLod(interfaceTexture, uv, 0.0);
+	const int taps = int(ceil(min(texels, WIDEST)));
+	const float span = min(texels, WIDEST) / texels / float(taps);
+	vec4 sum = vec4(0.0);
+	for (int row = 0; row < taps; row++) {
+		for (int column = 0; column < taps; column++) {
+			const vec2 at = (vec2(column, row) + 0.5 - 0.5 * float(taps)) * span;
+			sum += textureLod(interfaceTexture, uv + across * at.x + down * at.y, 0.0);
+		}
+	}
+	return sum / float(taps * taps);
+}
+
 void main() {
 	// Taken before any discard, where the neighbouring fragments still run.
+	const vec2 uvAcross = dFdx(inUv), uvDown = dFdy(inUv);
 	const float canvasPerFragment = length(vec2(dFdx(inInside), dFdy(inInside)));
-	const vec2 uvPerFragment = max(length2(dFdx(inUv), dFdy(inUv)), vec2(1e-6));
+	const vec2 uvPerFragment = max(length2(uvAcross, uvDown), vec2(1e-6));
 	if (inCanvasPosition.x < batch.Clip.x || inCanvasPosition.y < batch.Clip.y ||
 		inCanvasPosition.x > batch.Clip.z || inCanvasPosition.y > batch.Clip.w ||
 		inCanvasPosition.x < inClip.x || inCanvasPosition.y < inClip.y || inCanvasPosition.x > inClip.z ||
@@ -78,7 +99,7 @@ void main() {
 			discard;
 		}
 	}
-	vec4 sampled = texture(interfaceTexture, inUv);
+	vec4 sampled = textureUnder(inUv, uvAcross, uvDown);
 	if (batch.MaskData[0].z == 2.0) {
 		// How much of this fragment lies between the edges, each way.
 		const vec2 from = clamp(inUv / uvPerFragment + 0.5, 0.0, 1.0);
