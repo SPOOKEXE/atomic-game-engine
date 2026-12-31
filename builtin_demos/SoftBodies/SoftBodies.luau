@@ -477,7 +477,7 @@ local TEAR = Vector3.new(22, 1.5, 0)
 local _, tear = Soft("TearBall", "engine.Sphere", TEAR, Vector3.new(3, 3, 3), Color3.fromRGB(220, 60, 60))
 tear.Stiffness = 0.6
 tear.Recovery = 0.05
-tear.TearStretch = 1.4
+tear.TearStretch = 1.25
 tear.Resolution = 1
 
 -- The vase: a lathed profile drawn as its own EditableMesh, deformed in place.
