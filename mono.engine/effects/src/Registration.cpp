@@ -240,19 +240,8 @@ namespace engine::effects {
 
 		void ReadSystems(core::ByteReader &, void *destination, size_t count) {
 			auto *systems = static_cast<ParticleSystem *>(destination);
-			for (size_t index = 0; index < count; index++) {
-				systems[index].Blocks.clear();
-				systems[index].FrameParents.clear();
-				systems[index].FrameCuts.clear();
-				systems[index].AskedAlone.clear();
-				systems[index].RowRevisions.clear();
-				systems[index].BatchKeys.clear();
-				systems[index].TextureRevision = 0;
-				systems[index].Free.clear();
-				systems[index].Used = 0;
-				systems[index].RetryRefused = false;
-				systems[index].Statistics = {};
-			}
+			for (size_t index = 0; index < count; index++)
+				systems[index] = {};
 		}
 
 		void WriteMeshes(core::ByteWriter &writer, const void *source, size_t count) {

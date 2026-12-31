@@ -330,6 +330,83 @@ TEST_CASE("a burst asked of an emitter just taken out of storage is not lost", "
 	CHECK(store.Resource<ParticleSystem>()->Statistics.Live == 10);
 }
 
+TEST_CASE("a world loaded over emitters keeps nothing of their pool", "[effects][snapshot]") {
+	const auto running = [](Store &store, bool device, int more) {
+		const Entity first = MakeEmitter(store);
+		store.ResourceMutable<ParticleSystem>()->DeviceStepped = device;
+		Settings(store, first).Rate = 40.0f;
+		std::vector<Entity> others;
+		for (int at = 0; at < more; at++) {
+			others.push_back(
+				store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter")))
+			);
+			store.SetParent(others.back(), store.ParentOf(first));
+			Settings(store, others.back()).Rate = 10.0f + float(at);
+		}
+		for (int tick = 0; tick < 20; tick++)
+			Frame(store, 1.0f / 60.0f);
+		return std::pair{first, others};
+	};
+
+	for (const bool device : {false, true}) {
+		INFO("device " << device);
+		Store source{"source"};
+		const Entity emitter = running(source, device, 1).first;
+		engine::core::ByteWriter writer;
+		REQUIRE(source.Save(writer));
+
+		// Many blocks, some of them freed and some still retiring.
+		Store used{"used"};
+		const auto [kept, others] = running(used, device, 12);
+		for (size_t at = 0; at < others.size(); at += 2)
+			used.Destroy(others[at]);
+		Settings(used, others[1]).Enabled = false;
+		Frame(used, 1.0f / 60.0f);
+		{
+			const auto &pool = *used.Resource<ParticleSystem>();
+			REQUIRE(pool.SpawnStates.size() > 2);
+			REQUIRE((!pool.FreeSlots.empty() || !pool.RetiringBlocks.empty()));
+
+			// The reader clears whatever it is given, not only the new pool a load hands it.
+			ParticleSystem worn = pool;
+			engine::core::ByteReader none({});
+			engine::ecs::Components::Describe(engine::ecs::Components::Of<ParticleSystem>())
+				.Read(none, &worn, 1);
+			CHECK(worn.SpawnStates.empty());
+			CHECK(worn.RuntimeStates.empty());
+			CHECK(worn.FreeSlots.empty());
+			CHECK(worn.RetiringBlocks.empty());
+		}
+		Store fresh{"fresh"};
+		for (Store *store : {&used, &fresh}) {
+			engine::core::ByteReader reader(writer.Bytes());
+			REQUIRE(store->Load(reader));
+			const auto &pool = *store->Resource<ParticleSystem>();
+			CHECK(pool.Blocks.empty());
+			CHECK(pool.SpawnStates.empty());
+			CHECK(pool.RuntimeStates.empty());
+			CHECK(pool.FreeSlots.empty());
+			CHECK(pool.RetiringBlocks.empty());
+			CHECK(pool.Births.empty());
+			CHECK(pool.Reserved.empty());
+			CHECK(pool.Free.empty());
+			CHECK(pool.States.empty());
+			CHECK(store->Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+			// How large a pool is belongs to whoever draws the world, so it is asked for again.
+			REQUIRE(pool.MaximumCapacity == 0);
+			engine::effects::InstallParticles(*store, 4096);
+			store->ResourceMutable<ParticleSystem>()->DeviceStepped = device;
+			for (int tick = 0; tick < 20; tick++)
+				Frame(*store, 1.0f / 60.0f);
+			const auto &again = *store->Resource<ParticleSystem>();
+			CHECK(again.Blocks.size() == 2);
+			CHECK(again.SpawnStates.size() == 2);
+			CHECK(again.Statistics.EmittersRefused == 0);
+			if (!device) CHECK(again.Statistics.Live > 0);
+		}
+	}
+}
+
 TEST_CASE("a disabled emitter keeps its block until its particles are gone", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
