@@ -195,6 +195,10 @@ find what breaks them. What is there to use:
 - A picture shows ground by `TerrainDevice::DrawPicture`, far grass with it, lit by `picture-lighting.glsl`. That
   file has to have every term of light the view has, with the world's own strengths: one that is missing is a
   jump of the whole ground in the frame in which an eye goes through a mouth.
+- The far woods of a picture are `terrain-wooded-forward.frag` and `terrain-woods-forward.frag`, which share
+  `terrain-wooded-ground.glsl` and `terrain-woods-shell.glsl` with the view. They have no block of their own, so what
+  they read of the woods is `TerrainPictureWoods`, behind the rules. `TerrainGrowth` says which chunks have next to
+  no plants and are drawn without looking for any: a new share of the ground in `scene::FarWoods` has to be known there.
 - Where it grows, `TerrainDevice::Draw` finds the depth of ground and grass first and colours each pixel once,
   with depth `EQUAL`. So `terrain-turf-depth.frag` drops all that is dropped, and the shaders of the second
   turn must not discard, or a hole stays.

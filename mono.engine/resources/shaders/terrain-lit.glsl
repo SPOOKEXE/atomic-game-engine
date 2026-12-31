@@ -35,10 +35,5 @@ vec4 TerrainLit(TerrainSurface surface, vec3 place) {
 		);
 	}
 	lit = ThroughAir(mix(lit, pass.FogColour.rgb, PictureFog(distance(world, pass.Eye.xyz))), world);
-	if (pass.Ground.w > 0.5) {
-		lit = max(lit, vec3(0.0));
-		lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);
-		lit = pow(lit, vec3(1.0 / 2.2));
-	}
-	return vec4(lit, 1.0);
+	return vec4(pass.Ground.w > 0.5 ? PictureToned(lit) : lit, 1.0);
 }

@@ -1,5 +1,6 @@
 #include "TerrainWoods.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -152,14 +153,110 @@ namespace engine::render {
 		return out;
 	}
 
-	bool
-	TerrainMayHaveCrowns(const TerrainWoodsUniforms &woods, const glm::vec3 &low, const glm::vec3 &high) {
-		if (woods.Eye.y <= 0.0f) return false;
+	TerrainPictureWoods::TerrainPictureWoods(
+		const TerrainWoodsUniforms &woods, float focalPixels, const glm::mat4 &clip
+	)
+		: Eye(focalPixels, woods.Eye.y, woods.Eye.z, woods.Eye.w), Shift(woods.Shift), Table(woods.Table),
+		  Sun(woods.Sun), Low(woods.Low.x, woods.Low.y, 0.0f, 0.0f), Of(woods.Of) {
+		const glm::dmat4 turned = SceneDepth::Turned(clip);
+		const auto row = [&](int which) {
+			return glm::dvec3(turned[0][which], turned[1][which], turned[2][which]);
+		};
+		// A camera has its right, its up and its way ahead turned one way round, and a mirror the other.
+		const bool swapped = glm::dot(glm::cross(row(0), row(1)), row(3)) > 0.0;
+		Deep = glm::vec4(glm::vec3(row(2)), swapped ? -1.0f : 1.0f);
+	}
+
+	bool TerrainMayHaveCrowns(const glm::vec4 &woods, const glm::vec3 &low, const glm::vec3 &high) {
+		if (woods.y <= 0.0f) return false;
 		const glm::vec3 nearest = glm::clamp(glm::vec3(0.0f), low, high);
 		const glm::vec3 furthest = glm::max(glm::abs(low), glm::abs(high));
 		// The shell lies over the box.
-		return glm::length(nearest) < woods.Eye.z + woods.Eye.w &&
-			   glm::length(furthest) + woods.Eye.w > woods.Eye.y * GROWS;
+		return glm::length(nearest) < woods.z + woods.w && glm::length(furthest) + woods.w > woods.y * GROWS;
+	}
+
+	void TerrainGrowth::Hold(const FarWoods &woods) {
+		if (Of == woods.Signature) return;
+		Of = woods.Signature;
+		Planets = woods.Planets;
+		Any.assign(FarWoods::PAGE * Planets, false);
+		// Which channels of which pages, from zero, are a share of the ground, `scene::FarWoods::Pages`,
+		// and from how much of 255 on: of ground cover a tenth, such as the lichen on snow.
+		struct Share {
+			size_t Page, Channel;
+			uint8_t Seen;
+		};
+		constexpr std::array<Share, 5> SHARES{{{0, 0, 2}, {0, 1, 2}, {8, 0, 2}, {9, 3, 26}, {14, 3, 26}}};
+		for (size_t table = 0; table < Planets; ++table)
+			for (const auto &[page, channel, seen] : SHARES) {
+				const auto *const texels =
+					woods.Pages->data() + (table * FarWoods::PAGES + page) * FarWoods::PAGE;
+				for (size_t at = 0; at < FarWoods::PAGE; ++at)
+					if (texels[at][channel] >= seen) Any[table * FarWoods::PAGE + at] = true;
+			}
+	}
+
+	bool TerrainGrowth::May(
+		const scene::RoundGround &round, const scene::PlanetPlace &low, const scene::PlanetPlace &high
+	) const {
+		const std::span<const scene::RoundGround::Body> bodies = round.Bodies();
+		scene::PlanetPlace middle{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			middle[axis] = 0.5 * (low[axis] + high[axis]);
+		const scene::RoundGround::Body &body = round.Nearest(middle);
+		// `TerrainWoodsFor` gives a table of other bodies to none.
+		if (Planets != bodies.size() && Planets != 1) return false;
+		const size_t table = Planets == bodies.size() ? size_t(&body - bodies.data()) : 0;
+		const scene::PlanetGround &land = *body.Land;
+		const bool wet = land.Planet().HasSea;
+		const double sea = wet ? double(land.Planet().SeaLevel) : 0.0;
+		// Between the places that are asked borders waver by no more than this, and the picture of the
+		// climate that the card reads is off by no more.
+		constexpr double WARMER = 0.5, DAMPER = 0.08, COOLS = 0.0065;
+		double lowest = 1e300, highest = -1e300, coldest = 1e300, warmest = -1e300, driest = 1.0,
+			   wettest = 0.0;
+		for (int corner = 0; corner < 9; ++corner) {
+			glm::dvec3 from;
+			for (int axis = 0; axis < 3; ++axis)
+				from[axis] = (corner == 8				  ? middle
+							  : (corner >> axis & 1) != 0 ? high
+														  : low)[size_t(axis)] -
+							 body.Middle[size_t(axis)];
+			const double length = glm::length(from), over = length - body.Radius;
+			lowest = std::min(lowest, over);
+			highest = std::max(highest, over);
+			const scene::PlanetClimate climate =
+				land.ClimateAt({from.x / length, from.y / length, from.z / length}, sea);
+			coldest = std::min(coldest, double(climate.Temperature));
+			warmest = std::max(warmest, double(climate.Temperature));
+			driest = std::min(driest, double(climate.Moisture));
+			wettest = std::max(wettest, double(climate.Moisture));
+		}
+		// `WOOD_REEDS.x` of the shader: nothing stands in deeper water.
+		if (wet && highest < sea - 0.8) return false;
+		coldest -= WARMER + COOLS * std::max(highest - sea, 0.0);
+		warmest += WARMER - COOLS * std::max(lowest - sea, 0.0);
+		const auto cell = [](double at, uint32_t cells, bool up) {
+			const double place = std::clamp(at, 0.0, 1.0) * double(cells - 1);
+			return size_t(up ? std::ceil(place) : std::floor(place));
+		};
+		const auto warmth = [](double degrees) {
+			return (degrees - double(FarWoods::COLDEST)) / double(FarWoods::WARMEST - FarWoods::COLDEST);
+		};
+		const size_t least = cell(warmth(coldest), FarWoods::WARMTHS, false),
+					 most = cell(warmth(warmest), FarWoods::WARMTHS, true);
+		const auto water = [&](double over, bool up) {
+			return cell(wet ? (over - sea) / double(FarWoods::HIGHEST) : 1.0, FarWoods::WATERS, up);
+		};
+		for (size_t level = water(lowest, false); level <= water(highest, true); ++level)
+			for (size_t damp = cell(driest - DAMPER, FarWoods::DAMPS, false);
+				 damp <= cell(wettest + DAMPER, FarWoods::DAMPS, true);
+				 ++damp)
+				for (size_t at = least; at <= most; ++at)
+					if (Any[table * FarWoods::PAGE + (level * FarWoods::DAMPS + damp) * FarWoods::WARMTHS +
+							at])
+						return true;
+		return false;
 	}
 
 	SDL_GPUTexture *TerrainWoodPages::Get(

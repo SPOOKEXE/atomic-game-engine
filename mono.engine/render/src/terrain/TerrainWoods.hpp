@@ -9,6 +9,7 @@
 #include <engine/scene/terrain/RoundGround.hpp>
 
 #include <SDL3/SDL_gpu.h>
+#include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
@@ -35,6 +36,18 @@ namespace engine::render {
 		bool operator==(const TerrainWoodsUniforms &) const = default;
 	};
 
+	// `TerrainPictureWoods` of `terrain-cover.glsl`: the same for a picture inside a view.
+	struct TerrainPictureWoods {
+		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f}, Low{0.0f};
+		std::array<glm::vec4, scene::MAXIMUM_PLANETS / 4> Of{};
+		glm::vec4 Deep{0.0f};
+
+		// @param woods       What the view has.
+		// @param focalPixels How many pixels a metre is one metre from the picture's eye.
+		// @param clip        The picture's matrix, with 0 at its near plane.
+		TerrainPictureWoods(const TerrainWoodsUniforms &woods, float focalPixels, const glm::mat4 &clip);
+	};
+
 	// All zero, which is no woods, for null and on a body too small to have any so far off.
 	//
 	// @param round       The bodies of the ground.
@@ -51,7 +64,36 @@ namespace engine::render {
 	);
 
 	// Whether a chunk gets the shell whose box is as low and high from the eye.
-	bool TerrainMayHaveCrowns(const TerrainWoodsUniforms &woods, const glm::vec3 &low, const glm::vec3 &high);
+	//
+	// @param woods `TerrainWoodsUniforms::Eye`.
+	bool TerrainMayHaveCrowns(const glm::vec4 &woods, const glm::vec3 &low, const glm::vec3 &high);
+
+	// Where on round ground neither crowns nor low plants hide anything that is seen: on ice, in bare desert
+	// and under water. Ground there is drawn without looking for them, which costs as much again. Ground
+	// cover that hides less than a tenth is not worth that either.
+	class TerrainGrowth {
+	  public:
+		// Takes the tables of these woods, once for each `Signature`.
+		void Hold(const scene::FarWoods &woods);
+		// Whether anything may grow in a box. It says yes too often, and never no where the tables have more
+		// than a hundredth of trees or shrubs or a tenth of ground cover.
+		//
+		// @param low  Metres from the world's zero.
+		// @threadsafe once held
+		bool
+		May(const scene::RoundGround &round,
+			const scene::PlanetPlace &low,
+			const scene::PlanetPlace &high) const;
+		uint64_t Signature() const {
+			return Of;
+		}
+
+	  private:
+		uint64_t Of = 0;
+		uint32_t Planets = 0;
+		// For each texel of a page of each table whether anything grows there.
+		std::vector<bool> Any;
+	};
 
 	// The tables of the worlds that are shown.
 	class TerrainWoodPages {

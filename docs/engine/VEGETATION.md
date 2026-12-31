@@ -287,7 +287,9 @@ behind the last tree, see [Smooth terrain](SMOOTH_TERRAIN.md).
   colours of the few kinds that hold on there. Grass and shrubs end between 25 and 40 degrees.
 - It follows from the climate and the shape of the ground alone. A tree that somebody felled is back once you
   are past the last real one. Painted ground has none of it.
-- Pictures in mirrors, doorways and wormholes show the ground without it, and rays do not see it either.
+- Mirrors, doorways and wormholes show it as the eye would see it from there. Rays do not see it. A
+  doorway that fills 2560 by 1440 pixels takes 3.5 to 4 ms more on an RTX 4090 with woods or shrubs in it, 1.5 ms more
+  over snow with some moss, and nothing more where nothing grows.
 - With the sun ahead some woods are too bright between 800 and 1400 metres: Dry Tropical Forest by up to 17 of 255,
   Dry Scrub by up to 18.
 

@@ -150,6 +150,13 @@ vec3 PictureLight(
 	return PictureLightIn(sunlit, world, normal, view, colour, roughness, metalness, open, shine);
 }
 
+// What a picture that is shown as it is makes of the light in it.
+vec3 PictureToned(vec3 lit) {
+	lit = max(lit, vec3(0.0));
+	lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);
+	return pow(lit, vec3(1.0 / 2.2));
+}
+
 // How much of the picture's fog lies in front of something `away` metres off.
 float PictureFog(float away) {
 	return FogShare(pass.Fog.xy, away);

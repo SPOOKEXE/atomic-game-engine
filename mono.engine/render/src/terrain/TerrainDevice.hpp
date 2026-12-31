@@ -294,6 +294,8 @@ namespace engine::render {
 		TargetPipeline SurfaceDepth, SurfaceSeen, WoodedSeen, TurfDepth, TurfSeen;
 		// The same four for a picture that is lit where it is drawn.
 		TargetPipeline PictureDepth, PictureSeen, PictureTurfDepth, PictureTurfSeen;
+		// For a picture that shows woods from afar.
+		TargetPipeline WoodedPictureSeen, WoodsPicture;
 		// Those that write the maps of the layers.
 		TargetPipeline Layer, Relief, Scatter;
 	};
@@ -475,6 +477,8 @@ namespace engine::render {
 		// Draws of chunks in one block, which one call makes.
 		struct Run {
 			uint32_t Block = 0, First = 0, Count = 0;
+			// Whether anything may grow on its chunks. Only `PartByGrowth` ever says no.
+			bool Grown = true;
 		};
 		// The draws of some looks that share a buffer.
 		struct Calls {
@@ -554,6 +558,13 @@ namespace engine::render {
 			std::shared_ptr<const scene::TerrainWorks> TurfWorks;
 			uint32_t TurfTriangles = 0;
 			//@}
+			// The shells of crowns, whose rows are in `TurfTable` too, and what each was listed for.
+			//@{
+			Calls Woods;
+			std::vector<glm::vec4> WoodsOf;
+			//@}
+			// Whether `PartByGrowth` has asked for all of its chunks.
+			bool Parted = true;
 		};
 		struct Held {
 			explicit Held(TerrainChunkPool &pool) : Chunks(pool) {}
@@ -655,8 +666,19 @@ namespace engine::render {
 			const scene::TerrainWorks *works,
 			Calls &calls
 		);
-		// Lists the shell of crowns over them, after the grass.
-		void ListWoods(Listed &list);
+		// Parts the runs of some looks into chunks on which plants may grow and others, by `Growth`. A chunk
+		// it has not got to yet counts as one with plants.
+		//
+		// @return Whether it got to all of them.
+		bool PartByGrowth(Calls &calls);
+		// Lists the shell of crowns over the chunks a look sees, after those of the looks before it, and
+		// their rows in `TurfRows` after the grass.
+		//
+		// @param woods `Eye` of its `TerrainWoodsUniforms`.
+		// @param eye   From the anchor.
+		void ListWoods(
+			const Calls &ground, size_t look, const glm::vec4 &woods, const glm::vec3 &eye, Calls &calls
+		);
 		// Binds what the ground's own colours are read from.
 		void BindCover(
 			RendererAccess::Impl &state,
@@ -665,11 +687,14 @@ namespace engine::render {
 			const TerrainColoursUniforms &colours,
 			const TerrainTurfUniforms &turf
 		) const;
+		// Binds what the vertices of the shell of crowns are placed by.
+		void BindWoods(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) const;
 		// The rows the ground's shaders read: the view's crowns, then the rivers.
 		std::array<SDL_GPUBuffer *, 2> CoverRows(const RendererAccess::Impl &state) const;
 		// Draws what a look sees.
 		//
-		// @param rows Of the instances.
+		// @param rows  Of the instances.
+		// @param grown Of all runs, or of those alone that `PartByGrowth` found so.
 		// @return How many draw calls that took.
 		uint32_t DrawCalls(
 			SDL_GPUCommandBuffer *command,
@@ -677,7 +702,8 @@ namespace engine::render {
 			const Calls &calls,
 			size_t look,
 			const PassClip &fromEye,
-			const Buffer &rows
+			const Buffer &rows,
+			std::optional<bool> grown = {}
 		);
 		// Fills `cover.Scatters` with the layers' maps of what they scatter, those that arrived, and
 		// tells the shaders which there are.
@@ -700,7 +726,7 @@ namespace engine::render {
 		// What is being made behind the frames, which have no ground until then.
 		std::shared_ptr<TerrainBuild> Making;
 		// Whether there is far grass, and whether pictures have it too.
-		bool Turfs = false, PictureTurfs = false;
+		bool Turfs = false, PictureTurfs = false, PictureWoods = false;
 		// `Serial` when `DrawDepth` was last done.
 		uint64_t DepthDrawn = 0;
 		SDL_GPUSampler *Tiled = nullptr, *Smooth = nullptr;
@@ -749,10 +775,18 @@ namespace engine::render {
 		TerrainColoursUniforms Colours;
 		TerrainTurfUniforms Turf;
 		TerrainWoodsUniforms Woods;
+		// What `Woods` was made from, and where on that ground anything of it grows.
+		//@{
+		std::shared_ptr<const scene::FarWoods> WoodsFrom;
+		std::shared_ptr<const scene::RoundGround> WoodsOn;
+		TerrainGrowth Growth;
+		//@}
 		// Of the pictures prepared last, or null without any.
 		const Pictured *Inner = nullptr;
 		// The far grass of those that are being prepared.
 		std::vector<TerrainTurfUniforms> PictureTurf;
+		// And `Eye` of their woods from afar.
+		std::vector<glm::vec4> PictureWoodsOf;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		// What chunks go up through, while they arrive.

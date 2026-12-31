@@ -44,6 +44,17 @@ const float TERRAIN_SPECULAR = 0.5;
 #define TERRAIN_SAMPLER_SET 2
 #endif
 
+#ifdef TERRAIN_WOODS_WITHIN
+// `TerrainWoods` of `terrain-woods-table.glsl` for a picture, which leaves out what is missing round the eye.
+struct TerrainPictureWoods {
+	vec4 Eye, Shift, Table, Sun, Low;
+	vec4 Of[2];
+	// xyz: how the depth of the picture before its division grows along each axis. w: above zero where the front of
+	// a triangle is its front there too, which a mirror swaps.
+	vec4 Deep;
+};
+#endif
+
 #ifdef TERRAIN_RULES
 layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_RULES) uniform TerrainRules {
 	// xz: the anchor in the noise's repeat of 65536 m. y: its metres above the
@@ -63,6 +74,9 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_RULES) uniform TerrainRules 
 	// has its climate, or -1 for none yet and -2 for a small body that is dust all over, and how many
 	// texels of it a radius is long, below zero where it has the relief in place of the climate.
 	vec4 Airs[8];
+#ifdef TERRAIN_WOODS_WITHIN
+	TerrainPictureWoods Woods;
+#endif
 } terrainRules;
 #define TERRAIN_ROUND terrainRules.Round
 #define TERRAIN_PLACE terrainRules.Place
@@ -306,7 +320,7 @@ struct TerrainWorkCover {
 };
 const TerrainWorkCover TERRAIN_NO_WORKS = TerrainWorkCover(uvec2(0u), vec2(0.0));
 
-#ifdef TERRAIN_WOODS
+#if defined(TERRAIN_WOODS) || defined(TERRAIN_WOODS_WITHIN)
 // How far a place is a glade in a forest, which has the ground of the grassland beside it.
 float terrainGlade = 0.0;
 const float TERRAIN_GLADE_DAMP = 0.34; // the moisture of such land
@@ -343,7 +357,7 @@ void TerrainWeightsWide(
 #ifndef TERRAIN_FLAT
 	if (onBody) {
 		climate = TerrainClimateAt(at, height, width);
-#ifdef TERRAIN_WOODS
+#if defined(TERRAIN_WOODS) || defined(TERRAIN_WOODS_WITHIN)
 		climate.y = mix(climate.y, min(climate.y, TERRAIN_GLADE_DAMP), terrainGlade);
 #endif
 		drift = TerrainNoise(place, 128.0, width) + TerrainNoise(place, 512.0, width) * 1.5 - 1.25;

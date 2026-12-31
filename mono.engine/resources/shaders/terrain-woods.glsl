@@ -4,9 +4,14 @@
 // Both ask `WoodAt` how much of a place lies under crowns, from the table and the pattern of
 // `scene::FarWoods`, by which the trees near by stand as well.
 //
-// Include after `terrain-weights.glsl` and what gives `CoverTo` and `CoverMetres`, with what
+// Include after `terrain-weights.glsl` and what gives `CoverTo`, `CoverMetres` and `TerrainFromEye`, with what
 // `terrain-woods-table.glsl` wants.
 #include "terrain-woods-table.glsl"
+#ifdef TERRAIN_WOODS_WITHIN
+#define WOOD_SIGHT(place) TerrainFromEye(place)
+#else
+#define WOOD_SIGHT(place) (place)
+#endif
 
 // How a crown stands in its square of the lattice: as a share of that, the least radius and how
 // much more some have. With every square taken this much of the ground is covered.
@@ -187,7 +192,7 @@ vec3 WoodLeaves(vec4 kind) {
 
 // @param level As `TerrainLevel` gives it.
 // @param way   From the eye, for who asks from `shell` metres over the ground: then it is the place where the way comes
-//              down to the crowns.
+//              down to the crowns. Who asks from below zero is told of glades alone.
 WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	if (terrainWoods.Eye.y <= 0.0) return WOOD_NONE;
 	int body = TerrainBodyAt(at);
@@ -225,6 +230,12 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	WoodStand wood;
 	// Between copses the ground is that of open land already.
 	wood.Glade = min((1.0 - wooded) * 8.0, 1.0) * smoothstep(0.3, 0.7, stands.z);
+	if (shell < 0.0) {
+		float glade = wood.Glade;
+		wood = WOOD_NONE;
+		wood.Glade = glade;
+		return wood;
+	}
 	wood.Copse = 1.0 - smoothstep(0.2, 0.5, stands.z);
 	wood.Part = stands.z;
 	float open = stands.y;
@@ -490,14 +501,16 @@ struct WoodSeen {
 // @param painted The share of the place that somebody painted, where no wood stands.
 WoodSeen WoodSeenOn(vec3 place, vec2 on, vec3 normal, float painted, float shore, float width) {
 	WoodSeen seen = WoodSeen(0.0, 1.0, vec3(0.0), normal, 0.0);
-	float away = length(place), free = (1.0 - painted) * smoothstep(-0.5, 1.0, shore);
+	vec3 sight = WOOD_SIGHT(place);
+	float away = length(sight), free = (1.0 - painted) * smoothstep(-0.5, 1.0, shore);
 	if (free <= 0.0) return seen;
 	float level = TerrainLevel(normal, place);
-	WoodStand wood = WoodAt(place, level, width, vec3(0.0), 0.0);
+	bool trees = away < terrainWoods.Eye.y * WOOD_GROWS;
+	WoodStand wood = WoodAt(place, level, width, vec3(0.0), trees ? -1.0 : 0.0);
 	wood.Cover *= free;
 	seen.Glade = wood.Glade;
-	if ((wood.Cover <= 0.0 && wood.Part <= 0.001) || away < terrainWoods.Eye.y * WOOD_GROWS) return seen;
-	vec3 way = place / away;
+	if (trees || (wood.Cover <= 0.0 && wood.Part <= 0.001)) return seen;
+	vec3 way = sight / away;
 	float crowned = WoodCrowned(wood, away, -dot(way, TerrainUp(place))), stood = away < terrainWoods.Eye.y ? crowned : 1.0;
 	seen.Hides = WoodHides(wood, -dot(way, normal)) * (stood - crowned);
 	seen.Floor = mix(1.0, 0.6, wood.Cover * stood);
@@ -570,14 +583,19 @@ float LowStands(float away, float to, float ends) {
 	return clamp((1.0 - away / max(to, 1e-3)) / (1.0 - ends), 0.0, 1.0);
 }
 
+#ifndef TERRAIN_WOODS_WITHIN
 vec2 LowBareAt(ivec2 cell) {
 	uint at = uint(cell.y * 32 + cell.x);
 	uint kept = terrainWoods.Bare[at >> 4][(at >> 2) & 3u] >> ((at & 3u) * 8u);
 	return vec2(kept & 15u, (kept >> 4) & 15u) / 15.0;
 }
+#endif
 
 // How much of the ground cover and of the shrubs that belong to a place near the eye has not come yet.
 vec2 LowBare(vec3 place) {
+#ifdef TERRAIN_WOODS_WITHIN
+	return vec2(0.0);
+#else
 	if (terrainWoods.Low.z <= 0.0) return vec2(0.0);
 	vec2 on = vec2(dot(place, terrainWoods.Across.xyz), dot(place, terrainWoods.Down.xyz)) * terrainWoods.Across.w;
 	on = clamp(on + 15.5, 0.0, 30.999);
@@ -587,6 +605,7 @@ vec2 LowBare(vec3 place) {
 		mix(LowBareAt(low), LowBareAt(low + ivec2(1, 0)), on.x),
 		mix(LowBareAt(low + ivec2(0, 1)), LowBareAt(low + ivec2(1, 1)), on.x), on.y
 	);
+#endif
 }
 
 // Four noises like `TerrainNoise` for the cost of one, of squares wider than a pixel.
@@ -678,7 +697,7 @@ Shrub ShrubOn(vec2 on, vec3 way, vec2 lean, vec2 size, float cell, float taken, 
 	return found;
 }
 
-// @param place  From the eye, where `WoodAt` was asked before.
+// @param place  From the anchor, where `WoodAt` was asked before.
 // @param on     Metres on the tile's plane.
 // @param way    From the eye, and the normal of the ground and the sun, in the axes of the tile.
 // @param facing How far the ground faces the eye.
@@ -687,13 +706,14 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 	LowSeen seen = LowSeen(0.0, 1.0, vec3(0.0), normal);
 	free *= woodRooted * (1.0 - 0.6 * shade);
 	if (free <= 0.0 || terrainWoods.Low.x <= 0.0) return seen;
-	float away = length(place), facing = max(-dot(way, normal), 0.05);
+	float away = length(WOOD_SIGHT(place)), facing = max(-dot(way, normal), 0.05);
 	float slant = min(sqrt(max(1.0 - facing * facing, 0.0)) / facing, 12.0);
 	vec2 stands = vec2(LowStands(away, terrainWoods.Low.x, GRASS_ENDS), LowStands(away, terrainWoods.Low.y, SHRUBS_END));
 	if (away < max(terrainWoods.Low.x, terrainWoods.Low.y)) stands *= 1.0 - LowBare(place);
 	float grasses = free * (1.0 - stands.x), shrubs = free * (1.0 - stands.y) * woodDry;
 	vec4 mean = WoodPage(woodSought, WOOD_LOW + 1.0);
-	if (grasses > 0.0) {
+	// A table has no share between zero and 0.0039.
+	if (grasses > 0.0 && max(mean.a * woodDry, woodEdge) > 0.002) {
 		vec4 grass = WoodPage(woodSought, WOOD_LOW + 3.0);
 		float full = mean.a * woodDry, reeds = 0.0;
 		if (woodEdge > 0.0) {

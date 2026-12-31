@@ -1,8 +1,12 @@
 // The table of `scene::FarWoods`: how the woods of each climate stand.
 //
 // Include after `terrain-weights.glsl`, with TERRAIN_WOODS a uniform binding of the stage and
-// TERRAIN_WOODS_TABLE one of its samplers.
+// TERRAIN_WOODS_TABLE one of its samplers. A program with too many blocks defines TERRAIN_WOODS_WITHIN: the block
+// of the rules, `terrain-weights.glsl`, then has these too.
 layout(set = TERRAIN_SAMPLER_SET, binding = TERRAIN_WOODS_TABLE) uniform sampler3D terrainWoodPages;
+#ifdef TERRAIN_WOODS_WITHIN
+#define terrainWoods terrainRules.Woods
+#else
 layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods {
 	// x: how many pixels a metre is one metre from the eye. y: metres from there at which the last
 	// tree stands, zero for no woods. z: metres at which the crowns end. w: metres the shell lies
@@ -28,6 +32,7 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	// of the shrubs in the high.
 	uvec4 Bare[64];
 } terrainWoods;
+#endif
 
 const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`
 const float SHRUB_TALLEST = 5.0, SHRUB_WIDEST = 8.0, GRASS_TALLEST = 2.0;

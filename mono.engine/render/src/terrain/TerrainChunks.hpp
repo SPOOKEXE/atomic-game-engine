@@ -97,6 +97,11 @@ namespace engine::render {
 			uint32_t Painted = 0;
 			bool Meshed = false;
 			bool Placed = false;
+			// `TerrainGrowth::May` for it, and by the woods of which `Signature`. Whoever draws asks, once.
+			//@{
+			mutable bool Grows = true;
+			mutable uint64_t GrowsOf = 0;
+			//@}
 			// Sets that want it. With none it is let go.
 			uint32_t Sets = 0;
 			// Tells the task that is to mesh it when nobody wants it any more.

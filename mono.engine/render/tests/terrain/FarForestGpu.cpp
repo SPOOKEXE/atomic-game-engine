@@ -2,6 +2,7 @@
 // place, and hides as much of the ground as it is told, none where it is told none.
 
 #include "../RenderFixture.hpp"
+#include "GroundWorld.hpp"
 #include "terrain/PlanetClimates.hpp"
 #include "terrain/TerrainDevice.hpp"
 #include "terrain/TerrainWoods.hpp"
@@ -9,8 +10,10 @@
 #include <engine/msl/Translate.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -206,6 +209,8 @@ void main() {
 	struct Told {
 		float Grass = 0.0f, Shrubs = 0.0f, Leaves = 1.0f, Bushes = 0.0f, Part = 0.0f, Crowns = 0.0f;
 		float Desert = 0.0f, Beach = 0.0f;
+		// Trees of every kind are green and not of its `KIND_COLOURS`.
+		bool Green = false;
 	};
 	constexpr std::array<std::array<uint8_t, 4>, scene::FarWoods::KINDS> KIND_COLOURS{
 		{{255, 0, 0, 0}, {0, 255, 0, 0}, {0, 0, 255, 0}, {255, 255, 0, 0}, {0, 255, 255, 0}, {51, 0, 102, 0}}
@@ -216,15 +221,18 @@ void main() {
 		const auto part = [](float share) { return uint8_t(std::lround(share * 255.0f)); };
 		std::vector<std::array<uint8_t, 4>> pages;
 		for (const Told &told : planets) {
+			const auto kind = [&](size_t which) {
+				return told.Green ? std::array<uint8_t, 4>{60, 150, 40, 0} : KIND_COLOURS[which];
+			};
 			const std::array<std::array<uint8_t, 4>, FarWoods::PAGES> texels{{
 				{part(told.Crowns), 0, part(told.Part), part(12.0f / FarWoods::TALLEST)},
 				{90, 110, 60, part(6.0f / FarWoods::WIDEST)},
-				KIND_COLOURS[0],
-				KIND_COLOURS[1],
-				KIND_COLOURS[2],
-				KIND_COLOURS[3],
-				KIND_COLOURS[4],
-				KIND_COLOURS[5],
+				kind(0),
+				kind(1),
+				kind(2),
+				kind(3),
+				kind(4),
+				kind(5),
 				{part(told.Shrubs),
 				 part(0.8f / FarWoods::SHRUB_TALLEST),
 				 part(1.4f / FarWoods::SHRUB_WIDEST),
@@ -478,4 +486,184 @@ TEST_CASE(
 	climates.Release(device);
 	SDL_ReleaseGPUSampler(device, sampler);
 	SDL_ReleaseGPUComputePipeline(device, pipeline);
+}
+
+TEST_CASE("no plant is told of where ground is said to grow none", "[render][terrain][planet]") {
+	using scene::FarWoods;
+	// Two bodies whose plants keep to a band of warmth and of damp, on one of them by the sea alone.
+	const auto grows = [](size_t table, uint32_t warmth, uint32_t damp, uint32_t water) {
+		return table == 0 ? warmth > 26 && warmth < 40 && damp > 12 : warmth > 34 && damp < 20 && water < 2;
+	};
+	FarWoods woods;
+	woods.Planets = 2;
+	woods.Signature = 90;
+	std::vector<std::array<uint8_t, 4>> pages(FarWoods::PAGE * FarWoods::PAGES * 2);
+	for (size_t table = 0; table < 2; ++table)
+		for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
+			for (uint32_t damp = 0; damp < FarWoods::DAMPS; ++damp)
+				for (uint32_t warmth = 0; warmth < FarWoods::WARMTHS; ++warmth)
+					pages
+						[FarWoods::PAGE * FarWoods::PAGES * table +
+						 (water * FarWoods::DAMPS + damp) * FarWoods::WARMTHS + warmth][0] =
+							grows(table, warmth, damp, water) ? 200 : 0;
+	// Ground cover this thin is no plant to anybody.
+	for (size_t table = 0; table < 2; ++table)
+		for (size_t at = 0; at < FarWoods::PAGE; ++at)
+			pages[FarWoods::PAGE * (FarWoods::PAGES * table + 9) + at][3] = 20;
+	woods.Pages = std::make_shared<const std::vector<std::array<uint8_t, 4>>>(std::move(pages));
+	TerrainGrowth growth;
+	growth.Hold(woods);
+
+	scene::PlanetSet planets;
+	planets.Count = 2;
+	planets.Bodies[0].Planet = {.Seed = 3};
+	planets.Bodies[1].Planet = {.Seed = 8, .Radius = 600'000.0f, .HasSea = false};
+	planets.Bodies[1].Middle = {4'000'000.0, 0.0, 0.0};
+	const auto round = scene::RoundGround::Make(
+		planets,
+		std::array{
+			scene::PlanetGround::Make(planets.Bodies[0].Planet, nullptr),
+			scene::PlanetGround::Make(planets.Bodies[1].Planet, nullptr)
+		}
+	);
+	std::mt19937 random(5);
+	std::normal_distribution<double> spread;
+	std::uniform_real_distribution<double> even(-1.0, 1.0);
+	int none = 0, wrong = 0;
+	constexpr int BOXES = 6000;
+	for (int box = 0; box < BOXES; ++box) {
+		const size_t table = size_t(box % 2);
+		const scene::RoundGround::Body &body = round->Bodies()[table];
+		const glm::dvec3 middle(body.Middle[0], body.Middle[1], body.Middle[2]);
+		const glm::dvec3 way = glm::normalize(glm::dvec3(spread(random), spread(random), spread(random)));
+		const double half = 16.0 * double(1 << box % 7);
+		const glm::dvec3 at = middle + way * (body.Radius + body.Land->HeightAt({way.x, way.y, way.z}));
+		if (growth.May(
+				*round, {at.x - half, at.y - half, at.z - half}, {at.x + half, at.y + half, at.z + half}
+			))
+			continue;
+		++none;
+		for (int place = 0; place < 24; ++place) {
+			const glm::dvec3 in =
+				glm::normalize(at + half * glm::dvec3(even(random), even(random), even(random)) - middle);
+			const scene::PlanetPlace foot{in.x, in.y, in.z};
+			const double height = body.Land->HeightAt(foot), sea = double(body.Land->Planet().SeaLevel);
+			// The box holds the surface of the ground, which may leave it at the sides.
+			if (glm::any(
+					glm::greaterThan(glm::abs(middle + in * (body.Radius + height) - at), glm::dvec3(half))
+				))
+				continue;
+			if (body.Land->Planet().HasSea && height < sea - 0.8) continue;
+			const scene::PlanetClimate climate = body.Land->ClimateAt(foot, height);
+			const auto texel = [](double share, uint32_t count) {
+				return uint32_t(std::lround(std::clamp(share, 0.0, 1.0) * double(count - 1)));
+			};
+			wrong += grows(
+				table,
+				texel(
+					(climate.Temperature - FarWoods::COLDEST) / (FarWoods::WARMEST - FarWoods::COLDEST),
+					FarWoods::WARMTHS
+				),
+				texel(climate.Moisture, FarWoods::DAMPS),
+				texel(body.Land->Planet().HasSea ? (height - sea) / FarWoods::HIGHEST : 1.0, FarWoods::WATERS)
+			);
+		}
+	}
+	INFO(none << " of " << BOXES << " pieces of ground grow nothing, " << wrong << " plants stand there");
+	CHECK(none > BOXES / 4);
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("a mirror shows the woods that the eye would see there", "[render][gpu][terrain][planet]") {
+	constexpr int WIDE = 480, HIGH = 240;
+	test::GroundWorld world(WIDE, HIGH);
+	world.AddLayer("Ground", {.Colour = {0.75f, 0.7f, 0.65f}, .Index = 0});
+	const ecs::Entity ball =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+	const scene::TerrainPlanet planet{
+		.Position = {0.0f, -20'000.0f, 0.0f},
+		.Radius = 20'000.0f,
+		.Relief = 60.0f,
+		.HasSea = false,
+		.HasAir = false
+	};
+	world.Store.Set(ball, planet);
+	REQUIRE(world.Store.SetParent(ball, scene::TerrainInstanceOf(world.Store)));
+	world.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(world.Store);
+	world.Seen.Camera.FarPlane = 50'000.0f;
+	world.Seen.Camera.FieldOfViewRadians = 1.0f;
+	const auto grow = [&](float crowns, uint64_t signature) {
+		scene::FarWoods woods =
+			Table(std::array{Told{.Part = 1.0f, .Crowns = crowns, .Green = true}}, signature);
+		woods.From = 120.0f;
+		world.Store.SetResource(
+			scene::FarWoodsShown{std::make_shared<const scene::FarWoods>(std::move(woods)), nullptr}
+		);
+	};
+	const std::shared_ptr<const scene::RoundGround> round = scene::TerrainSnapshotOf(world.Store).Round;
+	REQUIRE(round != nullptr);
+	const float land = float(round->Bodies()[0].Land->HeightAt({0.0, 1.0, 0.0}));
+
+	// Straight before a pane that fills the picture, and from where it is seen in there.
+	scene::SurfacePane pane;
+	pane.Centre = {0.0f, land + 70.0f, -4.0f};
+	pane.Normal = {0.0f, 0.0f, 1.0f};
+	pane.First = {5.0f, 0.0f, 0.0f};
+	pane.Second = {0.0f, 2.5f, 0.0f};
+	const core::Vector3 eye = pane.Centre + core::Vector3{0.0f, 0.0f, 4.0f};
+	const core::CFrame ahead = core::CFrame::LookAt(eye, pane.Centre);
+	pane.FarPlane = world.Seen.Camera.FarPlane;
+	const auto reflected = scene::ReflectCamera(pane, ahead, {});
+	REQUIRE(reflected.Renders);
+	SurfaceView surface;
+	surface.Frame = reflected.Frame;
+	surface.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
+	surface.PaneCentre = pane.Centre;
+	surface.PaneNormal = pane.Normal;
+	surface.PaneFirst = pane.First;
+	surface.PaneSecond = pane.Second;
+	surface.PaneFar = pane.FarPlane;
+	surface.Width = 640;
+	surface.Height = 320;
+	scene::DrawInstance mirror;
+	mirror.Source = 2;
+	mirror.Frame.Position = pane.Centre - core::Vector3{0.0f, 0.0f, 0.05f};
+	mirror.HalfExtent = {5.0f, 2.5f, 0.05f};
+	mirror.Surface = 0;
+
+	const auto wood = [](int r, int g, int b) { return g > std::max(r, b) + 25; };
+	const auto pictures = [&](const std::string &name) {
+		world.Seen.Instances = {};
+		world.Seen.Surfaces = {};
+		// The land behind the eye, seen from as far before the pane as it lies in there.
+		world.Seen.CameraFrame = core::CFrame::LookAt(eye - core::Vector3{0.0f, 0.0f, 8.0f}, eye);
+		world.Settle();
+		const auto seen = world.Take(("far-wood-" + name + "-eye.bmp").c_str());
+		world.Seen.Instances = {&mirror, 1};
+		world.Seen.Surfaces = {&surface, 1};
+		world.Seen.CameraFrame = ahead;
+		world.Settle();
+		return std::pair{seen, world.Take(("far-wood-" + name + "-mirror.bmp").c_str())};
+	};
+	grow(0.0f, 71);
+	const auto [bare, bareMirror] = pictures("none");
+	CHECK(test::Count(bare, wood) == 0);
+	CHECK(test::Count(bareMirror, wood) == 0);
+	grow(0.9f, 72);
+	const auto [seen, mirrored] = pictures("wood");
+	const size_t there = test::Count(seen, wood), within = test::Count(mirrored, wood);
+	INFO(there << " pixels of wood before the eye, " << within << " in the mirror");
+	CHECK(there > size_t(WIDE * HIGH) / 4);
+	CHECK(std::abs(double(within) - double(there)) < 0.05 * double(there));
+	// Row by row it is as bright, so the crowns stand where they do and are lit alike.
+	for (int band = 0; band < 6; ++band) {
+		double one = 0.0, other = 0.0;
+		const size_t from = size_t(HIGH / 2 + band * HIGH / 12) * WIDE * 4;
+		for (size_t at = from; at < from + size_t(HIGH / 12) * WIDE * 4; ++at) {
+			one += double(seen[at]) / double(WIDE * (HIGH / 12) * 4);
+			other += double(mirrored[at]) / double(WIDE * (HIGH / 12) * 4);
+		}
+		INFO("band " << band << ": " << one << " before the eye, " << other << " in the mirror");
+		CHECK(std::abs(one - other) < 5.0);
+	}
 }

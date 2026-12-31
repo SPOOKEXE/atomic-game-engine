@@ -466,6 +466,6 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 	return TerrainCovered(place, normal, TerrainCoversAt(place, normal, painted, shore));
 }
 
-#ifdef TERRAIN_WOODS
+#if defined(TERRAIN_WOODS) || defined(TERRAIN_WOODS_WITHIN)
 #include "terrain-woods.glsl"
 #endif
