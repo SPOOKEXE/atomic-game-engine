@@ -19,6 +19,8 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/water/Buoyancy.hpp>
 #include <engine/water/RoundWater.hpp>
@@ -441,10 +443,23 @@ namespace engine::water {
 		ecs::Components::Document(DOCS);
 	}
 
+	namespace {
+		// Whether land that a field had to leave out has come since. A worker lays it at any moment of a
+		// tick, and whoever is told of the land then must find its water too.
+		bool LandHasCome(ecs::Store &store, const WaterField &field) {
+			return field.Round != nullptr &&
+				   std::ranges::any_of(field.Round->Awaited, [&](const scene::TerrainPlanet &planet) {
+					   return scene::PlanetLandOf(store, planet).State != scene::PlanetLandState::Awaited;
+				   });
+		}
+	}
+
 	const WaterField &CurrentWater(ecs::Store &store) {
 		if (!store.AdoptOnly()) AskShores(store);
 		WaterState *state = EnsureWaterState(store);
-		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick) return state->Field;
+		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick &&
+			!LandHasCome(store, state->Field))
+			return state->Field;
 		if (state == nullptr) {
 			// A tool that registered no water types still gets an answer.
 			static thread_local WaterField field;

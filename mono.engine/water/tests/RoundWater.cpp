@@ -471,6 +471,25 @@ TEST_CASE("Rivers of a map run in their beds and carry a boat to the next one", 
 	CHECK(std::abs(high - double(under->Height)) < 0.4);
 }
 
+TEST_CASE("The water of a planet is there from the moment its land is", "[water][planets]") {
+	SeaWorld world({0.0f, 0.0f, 0.0f}, nullptr);
+	world.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(world.Store))->Smooth = true;
+	const auto map = LakeMap();
+	world.Row.Radius = map->About().Radius;
+	world.Row.Map = core::Name("test.late.planet");
+	world.Store.Set(world.Planet, world.Row);
+	const Vector3 above = At(world.Middle(), Unit({0.3, 0.8, -0.52}), double(RADIUS) + 100.0);
+	CHECK_FALSE(CurrentWater(world.Store).At(above));
+	const uint64_t tick = world.Store.Time().Tick;
+	(void)scene::PlanetGround::Make(world.Row, map);
+	scene::SetPlanetMap(world.Store, world.Row.Map, map);
+	REQUIRE(scene::PlanetLandOf(world.Store, world.Row).State == scene::PlanetLandState::Known);
+	// In the same tick, for which the water has been asked before.
+	REQUIRE(world.Store.Time().Tick == tick);
+	CHECK(CurrentWater(world.Store).At(above));
+	CHECK(CurrentWater(world.Store).Round->Awaited.empty());
+}
+
 TEST_CASE("A planet whose rivers are laid at any moment never costs another its land", "[water][planets]") {
 	scene::TerrainPlanet recipe;
 	recipe.Seed = 7, recipe.Radius = 300'000.0f, recipe.Age = 60.0f, recipe.Plates = 12;

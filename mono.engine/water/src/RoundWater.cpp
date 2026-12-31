@@ -342,6 +342,7 @@ namespace engine::water {
 			// Nobody knows its shores yet, so it has no water either.
 			if (std::ranges::find(awaited, scene::PlanetSignature(body.Planet)) != awaited.end()) {
 				waiting++;
+				made->Awaited.push_back(body.Planet);
 				continue;
 			}
 			RoundWater::Ball ball;

@@ -90,6 +90,8 @@ namespace engine::water {
 		// In the order of `scene::PlanetsOf`.
 		std::vector<Ball> Balls;
 		std::vector<RoundDress> Dresses;
+		// The planets left out because their land was still on its way.
+		std::vector<scene::TerrainPlanet> Awaited;
 
 		// The body whose zero height is nearest to a place. There is one.
 		[[nodiscard]] const Ball &Nearest(const core::Vector3 &place) const;
