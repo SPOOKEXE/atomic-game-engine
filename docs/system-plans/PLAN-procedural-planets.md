@@ -1,6 +1,6 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P1 to P11 are done, with P10b to P10f, but for the look of rivers near by and the misses in the next paragraphs. Open in P10d are reeds on warm shores and reflections, in P10e corals and fish that come too late on a dive. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P1 to P11 are done, with P10b to P10f, but for the look of rivers near by and the misses in the next paragraphs. Open in P10d is that mirrors, doorways and wormholes show no woods from afar. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
@@ -14,6 +14,7 @@ machine and not on six threads, which keep up at 15. A frame at 2 m took 3.1 to 
 
 Low plants from afar cost 0.37 ms over a meadow, 0.22 over a savanna, 0.14 over a desert and 0.55 over a tundra (goal 0.3), at 1280x720. Crowns
 from afar are within 6 of 255 of real trees up to 1,000 m in five biomes, up to 10 too bright in the Dry Tropical Forest and 13 in the Dry Scrub.
+Woods as patches cost 0.17 ms at 500 m and about 2 ms at 4 km (goal 0.1). One coral on a dive comes late, at 64 m.
 Animals take 0.30 ms of script time, 0.67 at p95 (goal 0.5, measured on a busy machine).
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
