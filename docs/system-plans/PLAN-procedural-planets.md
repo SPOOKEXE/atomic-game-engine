@@ -9,14 +9,18 @@ the processor meanwhile, so the bench calls the runs void and a quiet machine st
 There was one round of optimisation and not three, since the frames fit: ground that looks once for its body, 3.9 to 3.0 ms from orbit. `just check-pr` as a
 whole does not pass, for formatting, source and type checks in files of other work; the suites of this plan do.
 
-Missed `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
-5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
+The first view of a mountain at 2 m is whole after 3.4 to 4.1 s on a busy machine, where it took 6.2 to 7.7 before eight heights were
+worked out at a time (goal 6) `[M]`; the ground within 200 m is there after 1.9 to 2.3 s.
+
+A single height on a map's mountain costs about 0.7 µs and one of eight together 0.2 to 0.3 (goal 1) `[M]`.
+
+Missed `[M]`: the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
 costs 0.61 ms a tick on average with 64 players who walk and 2.2 ms at p95, and one tick stalls for 1 s if all of them jump at once. A ball of
 4 m dug on a mountain costs 1.6 to 2.5 ms at p95 (goal 2; not yet measured on a quiet machine), one of 100 m at most 73 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
 Biomes differ by up to 0.24 over 100 m beside lakes (goal 0.05, which 99.9 % of 10,000 places hold), and a look up of biomes with height and
 climate takes 3.3 to 3.8 µs, of which the table of biomes takes 0.05 (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
-machine and not on six threads, which keep up at 15. Mirrors, doorways and wormholes show no woods from afar, clouds drop no
-rain, and nobody can swim.
+machine and not on six threads, which keep up at 15. Mirrors, doorways and wormholes show no woods from afar, and clouds drop no
+rain.
 
 Low plants from afar cost 0.37 ms over a meadow, 0.22 over a savanna, 0.14 over a desert and 0.55 over a tundra (goal 0.3), at 1280x720. Crowns
 from afar are within 6 of 255 of real trees up to 1,000 m in five biomes, up to 10 too bright in the Dry Tropical Forest and 13 in the Dry Scrub.
@@ -40,7 +44,7 @@ what players change is kept.
 | frame on the ground | 16.7 ms | 2 m up, forest and shore, the same | 6.7 ms in the forest, 4.6 on the shore `[M]`; reference: 43 to 63 ms |
 | descent | no hole, and never more than 2 levels coarser than wanted for over 1 s | 240 km to 2 m in 60 s, the same | reference: 154 to 525 patches missing on the way |
 | bake | 180 s, 4 GB | faces of 2048 cells, 24 threads | 47 to 85 s, 1.4 GB `[M]` |
-| first view | 6 s | from nothing to all ground shown at 2 m, coarse ground first | 5.6 and 6.7 s on a mountain `[M]` |
+| first view | 6 s | from nothing to all ground shown at 2 m, coarse ground first | 3.4 to 4.1 s on a mountain `[M]` |
 | ground on the device | 320 MB | standing on a planet of Earth's size | at most 200 MiB `[M]`, U4 |
 | planet file | 60 MB | the same map, packed | 45.6 MB `[M]`, U5 |
 
