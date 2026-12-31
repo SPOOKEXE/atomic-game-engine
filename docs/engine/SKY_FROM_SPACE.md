@@ -63,7 +63,7 @@ A `CloudCompute` under `Lighting` gives a planet with air its weather, all round
 local clouds = Instance.new("CloudCompute")
 clouds.Cover = 0.36
 clouds.WindSpeed = 12
-clouds.ShadowStrength = 0.8
+clouds.ShadowStrength = 1
 clouds.Parent = game:GetService("Lighting")
 ```
 
@@ -86,7 +86,7 @@ darkens the ground below.
 | `WindDirection`, `WindSpeed` | The wind turns the whole weather round the planet: X is east, Y is south, at longitude zero. |
 | `Seed` | Another weather on the same planet. |
 | `Steps` | Six to each: more are smoother in and about thick clouds, and dearer. |
-| `ShadowStrength`, `ShadowsEnabled` | Shadows on land, sea, lakes and all that stands there. |
+| `ShadowStrength`, `ShadowsEnabled` | Shadows on land, sea, lakes, all that stands there and the air under the clouds. They lie on the side away from the sun, and are the longer the lower it stands. At 1 no sun comes through a thick cloud, and what is left is the light of the sky. |
 | `ShadowDistanceMetres` | How far the sharpest shadows reach. Coarser ones go round the whole planet. |
 
 On a small planet, where the air is lower, all heights and widths above shrink with it: over one of 300 km radius
@@ -122,7 +122,7 @@ At 2560x1440 on an RTX 4090 the sky and the air before all that is drawn take 0.
 0.06 ms, and that of a moon 0.1 ms.
 
 Clouds round the planet add 0.35 to 0.6 ms there, from space down to the ground, and 0.23 ms in a frame that
-works out their shadows anew. The dearest place is in the middle of them. `Steps` and `Density` change that most.
+works out their shadows anew. Their shadows in the air take 0.14 ms on the ground and 0.01 ms from 240 km up. The dearest place is in the middle of them. `Steps` and `Density` change that most.
 
 ## What it does not do yet
 
@@ -130,7 +130,7 @@ works out their shadows anew. The dearest place is in the middle of them. `Steps
 - A `WeatherCompute` stays a flat box of weather in one place, and while there is one the world's origin does not
   follow the eye. A `CloudCompute` with it as its `Source` draws that box and no weather round the planet.
 - Clouds round a planet drop no rain. They are not in a view with parallel rays, nor in the light that comes from all
-  round, nor in traced light, and water in a mirror or a doorway gets no shadow from them.
+  round, nor in traced light, and water in a mirror or a doorway gets no shadow from them. The air before water, glass and particles is not shaded.
 - Glass over a planet's sea tints the light on the water only while no clouds shade it.
 - A `WaterBody` that you place lies level along +Y. The sea and the lakes of a planet are round. Water in a
   mirror has no air before it.

@@ -319,6 +319,29 @@ TEST_CASE("clouds round a planet shade the ground under them, near and far", "[r
 		CHECK(SpreadOf(ground) > 6.0);
 		CHECK(alike < -0.8);
 	}
+	SECTION("in the air under them") {
+		// Black ground gives nothing back, so all light there is from the air before it.
+		stage.Sky().Weather.ShadowStrength = 1.0f;
+		stage.Rows[0].Tint = {0.0f, 0.0f, 0.0f};
+		stage.Down(1'000.0, 8'000.0);
+		stage.Sky().Weather.ShadowsEnabled = false;
+		const HdrImage lit = stage.Shot("lit air");
+		stage.Sky().Weather.ShadowsEnabled = true;
+		const HdrImage dark = stage.Shot("shaded air");
+		double least = 1.0, most = 0.0;
+		for (size_t index = 0; index < lit.Pixels.size(); ++index) {
+			const double left = double(dark.Pixels[index].b) / std::max(double(lit.Pixels[index].b), 1e-6);
+			least = std::min(least, left);
+			most = std::max(most, left);
+		}
+		INFO("of the light of the air " << least << " to " << most << " is left");
+		CHECK(MeanOf(lit) > 1.0);
+		// What the rest of the sky sends stays, and beside a shadow there is all of it.
+		CHECK(least < 0.75);
+		CHECK(least > 0.1);
+		CHECK(most > 0.97);
+		CHECK(most < 1.01);
+	}
 	SECTION("none") {
 		stage.Down(900.0, 1'500.0);
 		stage.Sky().CloudLayer.Cover = 0.0f;

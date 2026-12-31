@@ -9,7 +9,8 @@
 // known. `AirModel.cpp` has the numbers and makes the tables; `engine.render.planetsky` holds the
 // formulas here against plain sums.
 //
-// Include after `engine-place.glsl`. A pass that keeps the rows elsewhere defines AIR_TABLE(row) too.
+// Include after `engine-place.glsl`. A pass that keeps the rows elsewhere defines AIR_TABLE(row) too. One
+// that defines AIR_CLOUDED and includes `planet-cloud-air.glsl` later has the shadows of clouds in the air.
 // Ask `SunThroughAir`, `SkyOverPlace` and `LightAround` from any lit surface. The first two are one in a flat world.
 #ifndef ENGINE_AIR_GLSL
 #define ENGINE_AIR_GLSL
@@ -145,6 +146,12 @@ struct AirBetween {
 	float Ground;
 };
 
+#ifdef AIR_CLOUDED
+// What the clouds leave of the sun in the air of a ray along `way` from the eye, between two places
+// `along` it at two `heights`.
+float AirClouded(vec3 way, vec2 along, vec2 heights);
+#endif
+
 // A ray that nothing drawn ends. Only that one can land: ground that is drawn may lie lower than the
 // zero height.
 const float AIR_ENDLESS = 1e30;
@@ -210,10 +217,14 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 		thins *= thins;
 		vec4 dense = exp(-high * AIR_THIN) *
 			(1.0 + thins / 6.0 * (1.0 + thins / 20.0 * (1.0 + thins / 42.0 * (1.0 + thins / 72.0))));
+		vec2 between = vec2(lastHeight, heights.y);
 		lastHeight = heights.y;
 		vec3 gas = dense.x * AIR_GAS.xyz, haze = dense.y * AIR_HAZE.xyz, takes = AirTakes(dense);
 		float sun = (out_ * sunLevel + at * along) / (radius + height);
 		float lit = 1.0 - clamp(min(next, shade.y) - max(last, shade.x), 0.0, wide) / wide;
+#ifdef AIR_CLOUDED
+		if (lit > 0.0) lit *= AirClouded(way, vec2(last, next), between);
+#endif
 		vec3 sent = (gas + haze) * AirEcho(high, sun + HorizonDip(radius, high));
 		if (lit > 0.0) sent += lit * exp(-AirTakes(AirAlong(radius, high, sun))) * (gas * gasPhase + haze * hazePhase);
 		vec3 leaves = exp(-takes * wide);

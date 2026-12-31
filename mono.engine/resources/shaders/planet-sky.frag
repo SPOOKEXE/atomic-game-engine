@@ -16,7 +16,18 @@ layout(set = 2, binding = 2) uniform sampler2D spaceImage;
 #define PLACE_BINDING 1
 #include "engine-place-rows.glsl"
 #include "projection.glsl"
+#define AIR_CLOUDED
 #include "planet-sky.glsl"
+layout(set = 3, binding = 2) uniform WeatherShadowLighting {
+	vec4 Regions[4];
+	vec4 Controls;
+	vec4 ToSun;
+	vec4 Receiver;
+} weatherShadow;
+#define WEATHER_SHADOW_INLINE_STATE
+#define WEATHER_SHADOW_SAMPLER_BINDING 3
+#include "weather-shadow-lighting.glsl"
+#include "planet-cloud-air.glsl"
 
 void main() {
 	vec4 lit = texture(litImage, inUv);

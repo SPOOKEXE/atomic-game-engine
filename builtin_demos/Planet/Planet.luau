@@ -67,7 +67,7 @@ stars.Parent = Lighting
 local clouds = Instance.new("CloudCompute")
 clouds.Cover = 0.36
 clouds.WindSpeed = 12
-clouds.ShadowStrength = 0.8
+clouds.ShadowStrength = 1
 clouds.Parent = Lighting
 
 -- --- on foot -----------------------------------------------------------------

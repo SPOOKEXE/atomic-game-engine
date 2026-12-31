@@ -2473,17 +2473,30 @@ namespace engine::render {
 		const SkyUniforms &sky
 	) {
 		const std::array formats{target.Format};
-		if (!State->EnsureFullscreen(State->PlanetSkyPipeline, "planet-sky.frag", 3, 2, formats))
+		if (!State->EnsureFullscreen(State->PlanetSkyPipeline, "planet-sky.frag", 4, 3, formats))
 			return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		SDL_GPUTexture *const space = State->SpaceOf(environment.Texture);
+		// The shadows of the clouds lie in the air as well.
+		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const WeatherShadowLightingUniforms *const clouds =
+			weather != nullptr && weather->Shadows.Texture != nullptr &&
+					PlanetCloudCastsShadow(Prepared.CurrentLighting.EnvironmentState)
+				? weather->Shadows.LightingFor(Live.Command)
+				: nullptr;
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{lit.Texture, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{space != nullptr ? space : State->FallbackTexture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{
+				clouds != nullptr ? weather->Shadows.Texture : State->FallbackTexture, State->WeatherSampler
+			},
 		};
 		PlaceRows place = Prepared.Place;
 		place.Head[9].w = space != nullptr ? 1.0f : 0.0f;
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &place, sizeof(place));
+		const WeatherShadowLightingUniforms shades =
+			clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{};
+		SDL_PushGPUFragmentUniformData(Live.Command, 2, &shades, sizeof(shades));
 		Fullscreen(
 			context.Name,
 			State->PlanetSkyPipeline,
