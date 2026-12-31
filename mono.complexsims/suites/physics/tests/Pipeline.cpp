@@ -10,9 +10,11 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/physics/WorkBudget.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -31,6 +33,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -713,4 +717,201 @@ TEST_CASE("a client's own parts are counted when they change and not every tick"
 	(void)walked();
 	CHECK(still() == 4);
 	CHECK(walked() == 0.0);
+}
+
+// A script slides a thousand still parts, some go, and some come to be a viewer's own.
+// Workers look for those that no longer belong. Which bodies a tick simulates hangs on
+// what it was charged, so the charges have to agree as well.
+TEST_CASE("many still parts written at once come out alike on any number of workers", "[physics][pipeline]") {
+	engine::scene::RegisterSceneClasses();
+	constexpr size_t SIDE = 40;
+	const auto spot = [](size_t at) {
+		return Vector3{static_cast<float>(at % SIDE) * 1.5f, 0.0f, static_cast<float>(at / SIDE) * 1.5f};
+	};
+	struct Seen {
+		uint64_t Work = 0, Built = 0;
+		size_t Still = 0, Loose = 0;
+		std::vector<Vector3> Bodies;
+		bool operator==(const Seen &) const = default;
+	};
+	const auto run = [&](unsigned workers) {
+		engine::parallel::Jobs::Stop();
+		if (workers != 0) engine::parallel::Jobs::Start(workers);
+		Store store("physics.pipeline.many-still");
+		engine::scene::InstallServices(store);
+		PreparePhysicsWorld(store);
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		const auto place = [&](const Vector3 &position) {
+			const Entity entity = store.CreateInstance(engine::scene::PartClass(), "Part");
+			store.Set<Transform>(entity, Transform{CFrame{position}});
+			Collider collider;
+			collider.Extent = Vector3{0.7f, 0.5f, 0.7f};
+			store.Set<Collider>(entity, collider);
+			REQUIRE(store.SetParent(entity, workspace));
+			return entity;
+		};
+		std::vector<Entity> ground, bodies;
+		for (size_t at = 0; at < SIDE * SIDE; at++)
+			ground.push_back(place(spot(at)));
+		for (size_t at = 0; at < 60; at++) {
+			bodies.push_back(place(spot(at * 26) + Vector3{0.2f, 1.1f, 0.1f}));
+			store.Set<Motion>(bodies.back(), Motion{});
+			store.Set(bodies.back(), Simulated{});
+		}
+		// A viewer's own part, so that every collider is asked whose it is.
+		const Entity mine = place(Vector3{-20.0f, 0.0f, 0.0f});
+		store.Set(mine, engine::ecs::ClientLocal{});
+		const Entity folder = store.CreateInstance(engine::scene::PartClass(), "Folder");
+		REQUIRE(store.SetParent(folder, workspace));
+
+		Scheduler scheduler;
+		RegisterPhysicsSystems(scheduler);
+		engine::scene::PrepareGravity(store);
+		engine::scene::RegisterGravitySystem(scheduler);
+		std::vector<Seen> ticks;
+		for (int tick = 0; tick < 40; tick++) {
+			for (size_t at = 0; at < ground.size() && tick % 4 != 3; at++) {
+				const size_t what = (at * 31 + static_cast<size_t>(tick)) % 97;
+				Entity &part = ground[at];
+				if (what == 0) {
+					store.DestroyInstance(part);
+					part = place(spot(at));
+				} else if (what == 1) {
+					Collider collider = *store.Get<Collider>(part);
+					collider.TouchDisabled = !collider.TouchDisabled;
+					store.Set<Collider>(part, collider);
+				} else if (what == 2 && tick % 8 == 0) {
+					if (store.Has<engine::ecs::ClientLocal>(part))
+						store.Remove<engine::ecs::ClientLocal>(part);
+					else
+						store.Set(part, engine::ecs::ClientLocal{});
+				} else if (what < 60) {
+					// Within its cells, as a rule.
+					const Vector3 slid{0.0f, 0.002f * static_cast<float>(what % 5), 0.0f};
+					store.Set<Transform>(part, Transform{CFrame{spot(at) + slid}});
+				} else if (what == 60) {
+					store.Set<Transform>(part, Transform{CFrame{spot(at) + Vector3{0.0f, -3.0f, 0.0f}}});
+				}
+			}
+			// Nothing is written but the tree, so all are asked whether they belong.
+			if (tick % 4 == 3)
+				REQUIRE(store.SetParent(ground[static_cast<size_t>(tick)], tick % 8 == 3 ? folder : mine));
+			PhysicsWorld &world = *PreparedWorldMutable(store);
+			scheduler.Tick(store, TICK);
+			Seen seen;
+			seen.Work = engine::physics::PhysicsWorkBudgetOf(store)->Used;
+			seen.Built = world.StaticRebuilds();
+			seen.Still = world.StaticColliders();
+			seen.Loose = world.LooseColliders();
+			for (const Entity body : bodies)
+				seen.Bodies.push_back(store.Get<Transform>(body)->Frame.Position);
+			ticks.push_back(std::move(seen));
+			store.ClearChanges();
+		}
+		return ticks;
+	};
+	const unsigned before = engine::parallel::Jobs::WorkerCount();
+	const std::vector<Seen> alone = run(0);
+	CHECK(std::ranges::any_of(alone, [](const Seen &seen) { return seen.Loose != 0; }));
+	CHECK(alone.back().Still < alone.front().Still);
+	// Parts that went, or became a viewer's own, are followed without a new grid.
+	CHECK(alone.back().Built == 1);
+	for (const unsigned workers : {1u, 5u}) {
+		const std::vector<Seen> together = run(workers);
+		for (size_t tick = 0; tick < alone.size(); tick++) {
+			INFO(workers << " workers, tick " << tick);
+			REQUIRE(together[tick] == alone[tick]);
+		}
+	}
+	engine::parallel::Jobs::Stop();
+	if (before != 0) engine::parallel::Jobs::Start(before);
+}
+
+// Lumps of bodies thrown at each other pass through every stage that shares its work
+// out: fast pairs join into sets, predictions are ordered, islands are linked, and what
+// moved is marked.
+TEST_CASE("a crowd of fast bodies steps alike on any number of workers", "[physics][pipeline]") {
+	constexpr size_t LUMPS = 96, SIDE = 3;
+	struct Seen {
+		std::vector<std::array<float, 7>> Frames;
+		std::vector<uint64_t> Marked;
+		size_t Contacts = 0;
+		uint64_t Work = 0;
+		bool operator==(const Seen &) const = default;
+	};
+	const auto run = [&](unsigned workers) {
+		engine::parallel::Jobs::Stop();
+		if (workers != 0) engine::parallel::Jobs::Start(workers);
+		Store store("physics.pipeline.fast-crowd");
+		PreparePhysicsWorld(store);
+		const auto place = [&](const Vector3 &at, const Vector3 &half) {
+			const Entity entity = store.Create();
+			store.Set<Transform>(entity, Transform{CFrame{at}});
+			Collider collider;
+			collider.Extent = half;
+			store.Set<Collider>(entity, collider);
+			return entity;
+		};
+		place(Vector3{0.0f, -1.0f, 0.0f}, Vector3{400.0f, 1.0f, 400.0f});
+		std::vector<Entity> bodies;
+		for (size_t lump = 0; lump < LUMPS; lump++) {
+			const Vector3 middle{
+				static_cast<float>(lump / 2 % 16) * 9.0f + static_cast<float>(lump % 2) * 4.0f,
+				2.0f,
+				static_cast<float>(lump / 32) * 9.0f
+			};
+			// Every fifth lump stands on the floor and is never thrown.
+			const float speed = lump % 10 == 4 ? 0.0f : 90.0f;
+			for (size_t at = 0; at < SIDE * SIDE * SIDE; at++) {
+				const Vector3 offset{
+					static_cast<float>(at % SIDE) * 0.55f,
+					static_cast<float>(at / SIDE % SIDE) * 0.55f,
+					static_cast<float>(at / (SIDE * SIDE)) * 0.55f
+				};
+				const Entity body = place(middle + offset, Vector3{0.25f, 0.25f, 0.25f});
+				const Vector3 toward{
+					lump % 2 == 0 ? speed : -speed, static_cast<float>(at % 4) * -3.0f, 0.0f
+				};
+				store.Set<Motion>(
+					body, Motion{speed == 0.0f ? Vector3{} : toward, Vector3{0.0f, speed * 0.1f, 0.0f}}
+				);
+				store.Set(body, Simulated{});
+				bodies.push_back(body);
+			}
+		}
+		Scheduler scheduler;
+		RegisterPhysicsSystems(scheduler);
+		std::vector<Seen> ticks;
+		for (int tick = 0; tick < 9; tick++) {
+			store.ClearChanges();
+			scheduler.Tick(store, TICK);
+			Seen seen;
+			for (const Entity body : bodies) {
+				const CFrame &frame = store.Get<Transform>(body)->Frame;
+				const auto turn = frame.Rotation();
+				seen.Frames.push_back(
+					{frame.Position.X, frame.Position.Y, frame.Position.Z, turn.x, turn.y, turn.z, turn.w}
+				);
+			}
+			store.EachChanged<const Transform>([&](Entity entity, const Transform &) {
+				seen.Marked.push_back(entity.Id);
+			});
+			seen.Contacts = PreparedWorld(store)->Manifolds().size();
+			seen.Work = engine::physics::PhysicsWorkBudgetOf(store)->Used;
+			ticks.push_back(std::move(seen));
+		}
+		return ticks;
+	};
+	const unsigned before = engine::parallel::Jobs::WorkerCount();
+	const std::vector<Seen> alone = run(0);
+	CHECK(alone.back().Contacts > 1'000);
+	for (const unsigned workers : {1u, 5u}) {
+		const std::vector<Seen> together = run(workers);
+		for (size_t tick = 0; tick < alone.size(); tick++) {
+			INFO(workers << " workers, tick " << tick);
+			REQUIRE((together[tick] == alone[tick]));
+		}
+	}
+	engine::parallel::Jobs::Stop();
+	if (before != 0) engine::parallel::Jobs::Start(before);
 }

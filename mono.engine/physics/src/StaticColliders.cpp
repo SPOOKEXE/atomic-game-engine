@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <utility>
 #include <vector>
@@ -45,6 +46,10 @@ namespace engine::physics {
 
 		// Rows per worker for a full gather and for filling the grid from it.
 		constexpr size_t GATHER_GRAIN = 1024;
+
+		// Held colliders per worker when all are asked whether they still belong, a few
+		// lookups in the store each.
+		constexpr size_t MEMBER_GRAIN = 256;
 
 		bool ById(ecs::Entity a, ecs::Entity b) {
 			return a.Id < b.Id;
@@ -396,19 +401,55 @@ namespace engine::physics {
 			}
 		}
 
-		// Whether every collider held still belongs. With the count right, all of
-		// them belonging means the set is the same set, however the tree of
-		// instances around them was relinked.
-		bool MembersHold(const Editor &editor) {
-			for (const ColliderRecord &record : editor.Records) {
-				const ecs::Entity entity = record.Owner;
-				if (entity == ecs::NULL_ENTITY) continue;
-				if (!editor.Store.Has<scene::Transform>(entity) ||
-					!editor.Store.Has<scene::Collider>(entity) || editor.Store.Has<scene::Motion>(entity) ||
-					!InScope(editor.Store, entity, editor.Scope) || !editor.Admitted(entity))
-					return false;
+		// Whether an entity is a standing collider of the root, whoever may own it.
+		bool StandsHere(const Editor &editor, ecs::Entity entity) {
+			const ecs::Store &store = editor.Store;
+			return store.Has<scene::Transform>(entity) && store.Has<scene::Collider>(entity) &&
+				   !store.Has<scene::Motion>(entity) && InScope(store, entity, editor.Scope);
+		}
+
+		// Tells which colliders are a viewer's own. Without a mark of its own a part is
+		// one by its class or by its parent, so it is what the sibling before it was, and
+		// nearly none takes the lock of the class table.
+		struct SiblingLocality {
+			const ecs::Store &Store;
+			ecs::ClassId Class = {};
+			ecs::Entity Parent = ecs::NULL_ENTITY;
+			bool Known = false;
+			bool Own = false;
+
+			bool IsOwn(ecs::Entity entity) {
+				if (Store.Has<scene::HostDerived>(entity)) return false;
+				if (Store.Has<ecs::ClientLocal>(entity)) return true;
+				const ecs::ClassId kind = Store.ClassOf(entity);
+				const ecs::Entity parent = Store.ParentOf(entity);
+				if (!Known || kind != Class || parent != Parent) {
+					Class = kind;
+					Parent = parent;
+					Known = true;
+					Own = ecs::IsClientLocalInstance(Store, entity);
+				}
+				return Own;
 			}
-			return true;
+		};
+
+		// Lists the colliders held that no longer belong. With those gone and the count
+		// right, the set is the same set, however the tree of instances around it was
+		// relinked.
+		void ListStrays(const Editor &editor, std::vector<ecs::Entity> &changed) {
+			// Few at a time, and the caller sorts what is listed, so the order is free.
+			std::mutex guard;
+			parallel::Jobs::For(editor.Records.size(), MEMBER_GRAIN, [&](size_t begin, size_t end) {
+				SiblingLocality locality{.Store = editor.Store};
+				for (size_t slot = begin; slot < end; slot++) {
+					const ecs::Entity owner = editor.Records[slot].Owner;
+					if (owner == ecs::NULL_ENTITY) continue;
+					if (StandsHere(editor, owner) && (editor.Admitted.Local == 0 || !locality.IsOwn(owner)))
+						continue;
+					const std::lock_guard<std::mutex> held(guard);
+					changed.push_back(owner);
+				}
+			});
 		}
 
 		// Adds the still colliders written since the last sync to `changed`.
@@ -436,15 +477,15 @@ namespace engine::physics {
 			ChargePhysicsWork(editor.Scope, PhysicsWorkStage::BroadphaseSync, changed.size() - before);
 		}
 
-		// Whether a write to the tree of instances may have changed which
-		// colliders belong. It cannot for Workspace while no collider is a
-		// viewer's own.
-		bool OwnershipMoved(Editor &editor, size_t local) {
+		// Lists what a write to the tree of instances may have put out of the set. None
+		// is out of Workspace's while no collider is a viewer's own. What came into the
+		// set by such a write shows in the count.
+		void ListDisowned(Editor &editor, size_t local, std::vector<ecs::Entity> &changed) {
 			size_t &before = PipelineInternals::StaticLocals(editor.World);
 			const bool asks = !editor.Scope.Primary || local != 0 || before != 0;
 			const bool counted = before != local;
 			before = local;
-			if (!asks) return false;
+			if (!asks) return;
 			bool moved = counted;
 			editor.Store.EachChanged<const ecs::Hierarchy>([&](ecs::Entity, const ecs::Hierarchy &) {
 				moved = true;
@@ -452,11 +493,17 @@ namespace engine::physics {
 			editor.Store.EachChanged<const ecs::ClientLocal>([&](ecs::Entity, const ecs::ClientLocal &) {
 				moved = true;
 			});
-			if (!moved) return false;
-			ChargePhysicsWork(editor.Scope, PhysicsWorkStage::BroadphaseSync, editor.Records.size());
+			if (!moved) return;
+			// One a row, and one more where it is asked whose the row is.
+			const size_t rows = editor.Records.size() - editor.Vacant.size();
+			ChargePhysicsWork(
+				editor.Scope,
+				PhysicsWorkStage::BroadphaseSync,
+				editor.Records.size() + (local != 0 ? rows : 0)
+			);
 			ENGINE_PROFILE_CAT("physics.statics-members", core::ProfileCategory::Physics);
 			ENGINE_DELTA_ROWS("physics.broadphase.still.members", editor.Records.size(), counted ? 1 : 0);
-			return !MembersHold(editor);
+			ListStrays(editor, changed);
 		}
 
 		// The names the journal knows Workspace and all of the frames by.
@@ -548,7 +595,7 @@ namespace engine::physics {
 		// What was taken is lost if a work limit ends this step half way, and the
 		// next one then has to look at everything.
 		PipelineInternals::StaticStale(world) = true;
-		whole = statics::OwnershipMoved(editor, admitted.Local) || whole;
+		statics::ListDisowned(editor, admitted.Local, changed);
 		bool membership = whole;
 		if (!whole) {
 			const size_t moved = changed.size();
