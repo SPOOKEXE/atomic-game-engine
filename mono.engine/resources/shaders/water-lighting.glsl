@@ -574,6 +574,8 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	sheet.Round = mix(sheet.Round, 1.0, froth);
 	// Over the lip it is still whole water, and at its foot there is nothing but froth.
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), max(sheet.Share, sheet.Bent * landed));
+	// Its sides are no straight cut, from where it bends over the edge.
+	sheet.Cover *= mix(1.0, smoothstep(0.0, 0.4, bank + (strands - 0.5) * 0.8), max(sheet.Share, sheet.Bent));
 	// Nor does the last of the bend end straight, before it lies on the water.
 	sheet.Cover *= mix(1.0, ends, landed * (1.0 - smoothstep(0.9, 0.995, normal.y)));
 	return sheet;

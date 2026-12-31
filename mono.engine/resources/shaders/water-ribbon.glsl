@@ -78,9 +78,12 @@ WaterRibbon WaterRibbonAt(int vertex) {
 	// the way to go out and come back to its ledge, and would show a kink.
 	float hangs = 1.0 - smoothstep(0.3, 0.7, ribbon.Normal.y);
 	float bulge = min(FALL_ROUND * centre.w, FALL_ROUND_MOST) * smoothstep(0.3, 4.0, ribbon.Channel.z) * hangs;
+	// What flew out lands there, and the foam it makes goes back to the width of the stream as it is carried off.
+	float spread = min(FALL_SPREAD * ribbon.Channel.z, FALL_SPREAD_MOST) * max(hangs, smoothstep(0.1, 0.8, ribbon.Channel.w));
+	ribbon.Rest += right * side * spread;
 	if (bulge > 0.0) {
 		vec2 outward = ribbon.Normal.xz / max(length(ribbon.Normal.xz), 1e-3);
-		ribbon.Rest += outward * bulge * (1.0 - side * side) + right * side * min(FALL_SPREAD * ribbon.Channel.z, FALL_SPREAD_MOST) * hangs;
+		ribbon.Rest += outward * bulge * (1.0 - side * side);
 		ribbon.Normal = normalize(ribbon.Normal + vec3(right.x, 0.0, right.y) * 2.0 * side * bulge / centre.w);
 	}
 	return ribbon;
