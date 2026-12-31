@@ -272,6 +272,34 @@ TEST_CASE("a heavy thing far off casts a coarse copy of its own shape", "[render
 		stage.Draw();
 		SDL_Delay(1);
 	}
+	// A mesh that moves in every frame, as cloth does, casts itself until it has rested.
+	{
+		const uint64_t begun = casters.Shapes().Begun();
+		const uint32_t coarse = casters.CoarseRows(SunMap::Far);
+		std::vector<float> places;
+		for (const assets::MeshVertex &vertex : shapes[0].second.Mesh.Vertices)
+			places.insert(places.end(), std::begin(vertex.Position), std::end(vertex.Position));
+		MeshVertexPatch patch;
+		patch.Count = uint32_t(places.size() / 3);
+		patch.Positions = places;
+		const auto touch = [&] {
+			REQUIRE(stage.Fixture.Render.PatchMesh(core::Name(shapes[0].first), patch));
+			stage.Draw();
+		};
+		for (int frame = 0; frame < 8; ++frame) {
+			touch();
+			SDL_Delay(1);
+		}
+		CHECK(casters.Shapes().Begun() == begun);
+		CHECK(casters.CoarseRows(SunMap::Far) < coarse);
+		for (int frame = 0; frame < 2000 && casters.Shapes().Waiting() > 0; ++frame) {
+			stage.Draw();
+			SDL_Delay(1);
+		}
+		stage.Draw();
+		CHECK(casters.Shapes().Begun() > begun);
+		CHECK(casters.CoarseRows(SunMap::Far) == coarse);
+	}
 	const auto shoot = [&](const char *name) {
 		for (int frame = 0; frame < 3; ++frame)
 			stage.Draw();

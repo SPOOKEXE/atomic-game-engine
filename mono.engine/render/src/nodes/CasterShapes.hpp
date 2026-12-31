@@ -6,7 +6,8 @@
 // A copy is the mesh with its corners merged in a grid (`CoarsenMesh`), so a ring keeps
 // its hole and a tree its trunk, and it counts only when its outline is about as large as
 // the mesh's. A background task makes it from the table's own copy of the mesh; until it
-// is there, or when none is both true and cheap, the mesh casts itself.
+// is there, or when none is both true and cheap, the mesh casts itself. So does one that
+// moves, as cloth does: its copy would be of a shape it no longer has.
 
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
@@ -46,6 +47,9 @@ namespace engine::render {
 		static constexpr std::array<float, 3> TEXELS{6.0f, 14.0f, 28.0f};
 		// A mesh of fewer triangles is not worth a copy.
 		static constexpr uint32_t HEAVY = 128;
+		// Updates a mesh keeps its shape for before it has a copy again. Cloth has another
+		// shape every tick, and some four frames are drawn to a tick.
+		static constexpr uint64_t RESTED = 60;
 
 		// The corners of a copy, three for each triangle.
 		struct Shape {
@@ -78,6 +82,10 @@ namespace engine::render {
 		}
 		// Copies asked for that are not there yet.
 		size_t Waiting() const;
+		// Counts the copies begun.
+		uint64_t Begun() const {
+			return Started;
+		}
 
 	  private:
 		struct Copy {
@@ -93,6 +101,8 @@ namespace engine::render {
 			uint64_t Revision = 0;
 			uint32_t FirstIndex = 0, IndexCount = 0;
 			uint64_t Used = 0;
+			// The update from which a copy may be made.
+			uint64_t From = 0;
 			std::array<Copy, CELLS.size()> Levels;
 		};
 
@@ -100,7 +110,7 @@ namespace engine::render {
 
 		std::unordered_map<const MeshEntry *, Held> Meshes;
 		std::vector<glm::vec3> All;
-		uint64_t Count = 0, Sent = 0;
+		uint64_t Count = 0, Sent = 0, Started = 0;
 		// Vertices read since the last update.
 		size_t Read = 0;
 		bool Dirty = false;

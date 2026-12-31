@@ -122,13 +122,16 @@ namespace engine::render {
 			held.IndexCount != mesh.Whole.IndexCount) {
 			for (const Copy &old : held.Levels)
 				Dirty = Dirty || !old.Corners.empty();
-			held = {mesh.Revision, mesh.Whole.FirstIndex, mesh.Whole.IndexCount, Count, {}};
+			// The first shape of a mesh waits for nothing, or a scene would be slow to settle.
+			const uint64_t from = held.Revision == 0 ? 0 : Count + RESTED;
+			held = {mesh.Revision, mesh.Whole.FirstIndex, mesh.Whole.IndexCount, Count, from, {}};
 		}
 		held.Used = Count;
 		Copy &copy = held.Levels[level];
 		if (copy.At.Count > 0) return &copy.At;
 		if (copy.Made || copy.Making) return nullptr;
 		copy.Asked = true;
+		if (Count < held.From) return nullptr;
 		if (Read > 0 && Read + mesh.VertexCount > MOST_READ) return nullptr;
 		Read += std::max(mesh.VertexCount, 1u);
 		GeometryMesh whole;
@@ -140,6 +143,7 @@ namespace engine::render {
 		whole.Normals.clear();
 		whole.TexCoords.clear();
 		whole.Runs.clear();
+		++Started;
 		copy.Making = Making.Start("sun caster shape", [whole = std::move(whole), cells = CELLS[level]] {
 			return CoarseCaster(whole, cells);
 		});
