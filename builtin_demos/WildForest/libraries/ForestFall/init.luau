@@ -694,6 +694,8 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	sunken.Name = "FallRockSunken"
 	sunken.Parent = ReplicatedStorage
 	sunken:SetMaterialParameter("slime", 1)
+	-- Below any moss: what looks up and is wet would still be green with it.
+	sunken:SetMaterialParameter("moss", -2)
 	local function lay(name: string, at: CFrame, scale: number): MeshPart
 		local piece = PIECES[name]
 		local part = Instance.new("MeshPart")
