@@ -70,8 +70,9 @@ StressPhysics if not said otherwise, 100,000 blocks. Optimised, and unoptimised 
 - [x] **E2** Gravity ran on one thread, 0.70 to 0.19 ms (67ad19e40). The draw list was compared again in each frame, `source changes` 2.9 to 0.01 (d0ae5604b).
 - [x] **E3, E4, E5** All 100,000 rows were gone through again although they had only moved (d0ae5604b, 9a618fb76). All render views 24 to 9.2 ms (62.8 to 14.0): `draw slots` 4.5 to 0.68 (36.8 to 5.6), `resident.scene` 5.3 to 2.3 (7.0 to 1.9), `order scene` 3.0 to 0.002, `entity nodes` 2.5 to 1.2, `ensure instance capacity` 0.51 to 0.18.
 - [x] **E6** `publish draw list` looked up for each instance what its parent hands down: 2.63 to 1.34 ms a rebuild in SurvivalIsles (41400f7a4).
-- [_] **E7** `world view collect` copies each row in each frame, 1.7 to 2.9 ms. Writing only frames and the rows that changed may save 2 (guess).
-- [_] **E8** `presentation signature` 0.9 ms hashes all rows. The cheap way breaks its rule that it depends on the rows alone.
+- [x] **E7** `world view collect` copied all rows of about 400 bytes in each frame. Each of its three slots knows now what was written since it was filled: 3.0 to 0.5 ms (b36b5902b). `presentation signature` rises by 0.3, for it is the first now to read the rows from memory.
+- [_] **E8** `presentation signature` 1.2 ms hashes all rows. The cheap way breaks its rule that it depends on the rows alone.
+- [x] The whole frame of StressPhysics at 320x180, without its waits: 44.1 ms at 397fac5eb, which held E1, gravity and a part of E3 already, and 33.3 after E7. Three rounds in turns.
 - [_] **E9** No lever tried yet: `record world residency` 1.0, `cull-bound` 0.9, unoptimised.
 
 ## F. Cloth, soft bodies and strands
