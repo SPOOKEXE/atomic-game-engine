@@ -236,7 +236,9 @@ TEST_CASE("shells climb, burst, leave trails and burst again at each star", "[ex
 	CHECK(StringAttribute(world, "FireworksPreset") == "Cascade");
 }
 
-TEST_CASE("a show is edited, taken back, sent in pieces and read from its own text", "[examples][scene][fireworks]") {
+TEST_CASE(
+	"a show is edited, taken back, sent in pieces and read from its own text", "[examples][scene][fireworks]"
+) {
 	const StagedAssets assets;
 	Field field;
 	field.Run(0.1f);

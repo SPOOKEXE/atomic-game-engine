@@ -181,8 +181,7 @@ namespace engine::render {
 		return true;
 	}
 
-	bool
-	Renderer::Impl::RetainSceneFrame(
+	bool Renderer::Impl::RetainSceneFrame(
 		SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result, uint32_t timingSlot
 	) {
 		if (command == nullptr || slot >= SceneSlots.size()) {

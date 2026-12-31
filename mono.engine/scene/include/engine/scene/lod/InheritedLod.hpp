@@ -62,13 +62,13 @@ namespace engine::scene {
 	//
 	// @since v0.28
 	class InheritedLodWalk {
-	public:
+	  public:
 		explicit InheritedLodWalk(ecs::Store &store);
 
 		// What `ResolveInheritedLod` gives for `entity`.
 		InheritedLod Resolve(ecs::Entity entity);
 
-	private:
+	  private:
 		// The nearest row of each type on an instance and above it.
 		struct Nearest {
 			const LODAuto *Automatic = nullptr;

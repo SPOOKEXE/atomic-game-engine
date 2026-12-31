@@ -1244,7 +1244,8 @@ TEST_CASE("the delta profiler tells new values from old ones among many rows", "
 	DeltaProfile::SetEnabled(false);
 	engine::core::DeltaCount written;
 	for (const engine::core::DeltaSource &source : sample.Sources)
-		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Placed")) written = source.Total;
+		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Placed"))
+			written = source.Total;
 	CHECK(written == engine::core::DeltaCount{2, 2 * MANY, 123});
 }
 

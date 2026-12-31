@@ -912,10 +912,9 @@ TEST_CASE("the net of a round sea is as strong wherever on its planet", "[render
 			const auto draw = [&](float caustics) {
 				look->Caustics = caustics;
 				scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
-				return scene.Draw(
-					(std::string("round net ") + place + " " + eyes[eye].first + (caustics > 0.0f ? "" : " off"))
-						.c_str()
-				);
+				return scene.Draw((std::string("round net ") + place + " " + eyes[eye].first +
+								   (caustics > 0.0f ? "" : " off"))
+									  .c_str());
 			};
 			const double net = Apart(draw(1.0f), draw(0.0f));
 			CAPTURE(net, top[eye]);

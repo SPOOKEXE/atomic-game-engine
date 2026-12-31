@@ -75,8 +75,8 @@ namespace engine::scene {
 		const Nearest found = Over(entity, above);
 		InheritedLod resolved{{}, found.Settings, found.Hider, found.Impostor};
 		if (found.Automatic != nullptr)
-			resolved.Automatic = found.Automatic == above.Automatic ? InheritedAutoPolicy(*found.Automatic)
-																	: *found.Automatic;
+			resolved.Automatic =
+				found.Automatic == above.Automatic ? InheritedAutoPolicy(*found.Automatic) : *found.Automatic;
 		return resolved;
 	}
 

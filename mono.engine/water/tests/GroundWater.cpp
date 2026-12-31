@@ -346,9 +346,7 @@ TEST_CASE("painted water floats what is in it, wherever it was put", "[water][bu
 	scene::Collider cube;
 	cube.Extent = {1.0f, 1.0f, 1.0f};
 	water::CutIntoCells(cube, {}, ecs::NULL_ENTITY, cells);
-	const auto wet = [&](Vector3 at) {
-		return water::Submerge(field, core::CFrame{at}, cells).Submerged;
-	};
+	const auto wet = [&](Vector3 at) { return water::Submerge(field, core::CFrame{at}, cells).Submerged; };
 	CHECK(std::fabs(wet({0, 11, 0}) - 8.0f) < 0.01f);
 	CHECK(std::fabs(wet({0, 14.5f, 0}) - 2.0f) < 0.1f);
 	CHECK(std::fabs(wet({0, 7.5f, 0}) - 2.0f) < 0.1f);
@@ -367,9 +365,8 @@ TEST_CASE("painted water floats what is in it, wherever it was put", "[water][bu
 
 	// A crate asleep on the ground rises when a brush puts water round it, and one far from the
 	// brush goes on sleeping.
-	const ecs::Entity floor = scene::MakePart(
-		store, {.Frame = core::CFrame{{60, -1, 0}}, .Size = {80, 2, 40}}
-	);
+	const ecs::Entity floor =
+		scene::MakePart(store, {.Frame = core::CFrame{{60, -1, 0}}, .Size = {80, 2, 40}});
 	store.SetParent(floor, world.Workspace);
 	const ecs::Entity near = world.Box({40, 0.5f, 0}, {0.5f, 0.5f, 0.5f}, 500.0f);
 	const ecs::Entity far = world.Box({90, 0.5f, 0}, {0.5f, 0.5f, 0.5f}, 500.0f);

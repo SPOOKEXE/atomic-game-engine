@@ -1809,12 +1809,12 @@ namespace studio {
 			}
 
 			case CommandKind::Terrain:
-				landed = command.Ground != nullptr &&
-						 engine::scene::SetTerrainBricks(
-							 store,
-							 forward ? command.Ground->After : command.Ground->Before,
-							 command.Ground->Matter
-						 );
+				landed =
+					command.Ground != nullptr && engine::scene::SetTerrainBricks(
+													 store,
+													 forward ? command.Ground->After : command.Ground->Before,
+													 command.Ground->Matter
+												 );
 				return;
 
 			case CommandKind::RenameWorld:

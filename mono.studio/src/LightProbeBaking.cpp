@@ -28,8 +28,9 @@ namespace studio {
 			const engine::core::CFrame &after,
 			const engine::scene::LightProbes &other
 		) {
-			return one.Size == other.Size && one.Spacing == other.Spacing && before.Position == after.Position &&
-				   before.LookVector() == after.LookVector() && before.UpVector() == after.UpVector();
+			return one.Size == other.Size && one.Spacing == other.Spacing &&
+				   before.Position == after.Position && before.LookVector() == after.LookVector() &&
+				   before.UpVector() == after.UpVector();
 		}
 
 		bool WriteWhole(const std::filesystem::path &path, const std::vector<std::byte> &bytes) {
@@ -117,7 +118,9 @@ namespace studio {
 		view.Projection.reset();
 		const engine::render::ProbeBakePhase phase = Bake->Advance(renderer, view);
 		if (phase == engine::render::ProbeBakePhase::Failed) {
-			Drop("not baked: the device could not trace this world, or it never stood still. The log says more");
+			Drop(
+				"not baked: the device could not trace this world, or it never stood still. The log says more"
+			);
 			return;
 		}
 		if (phase == engine::render::ProbeBakePhase::Working) return;

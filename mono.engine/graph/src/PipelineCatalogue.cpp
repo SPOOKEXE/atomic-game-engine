@@ -364,9 +364,7 @@ namespace engine::graph {
 				spec.Params.push_back(
 					SelectParam("culling", "Culling", "inherit", {"inherit", "none", "frustum", "occlusion"})
 				);
-				spec.Params.push_back(
-					NumberParam("smallest", "Smallest pixels", "0.6", 0.0, 64.0)
-				);
+				spec.Params.push_back(NumberParam("smallest", "Smallest pixels", "0.6", 0.0, 64.0));
 			}
 			if (spec.Kind == core::Name("cull-distance")) {
 				spec.Params.push_back(TextParam("radius", "Radius", "0"));

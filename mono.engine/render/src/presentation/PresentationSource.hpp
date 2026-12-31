@@ -148,7 +148,11 @@ namespace engine::render {
 		) {
 			scene::ResetDrawRenderState(instance);
 			scene::ApplyDrawRenderState(
-				instance, inherited.Automatic ? &*inherited.Automatic : nullptr, custom, inherited.Settings, effects
+				instance,
+				inherited.Automatic ? &*inherited.Automatic : nullptr,
+				custom,
+				inherited.Settings,
+				effects
 			);
 			scene::ApplyDrawHider(instance, inherited.Hider);
 			scene::ApplyDrawImpostor(instance, inherited.Impostor);

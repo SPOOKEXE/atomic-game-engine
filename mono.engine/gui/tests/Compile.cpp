@@ -1068,12 +1068,8 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 		const Entity label = world.Make("TextLabel", frame);
 		REQUIRE(world.Rebuild());
 		world.Rebuild();
-		const auto passes = [&] {
-			return world.List.Work().SignaturePasses;
-		};
-		const auto write = [&](const engine::gui::Label &value) {
-			world.Data.Set(label, value);
-		};
+		const auto passes = [&] { return world.List.Work().SignaturePasses; };
+		const auto write = [&](const engine::gui::Label &value) { world.Data.Set(label, value); };
 
 		size_t before = passes();
 		CHECK_FALSE(world.Rebuild());

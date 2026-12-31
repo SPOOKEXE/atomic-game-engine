@@ -351,9 +351,8 @@ namespace engine::ecs {
 		constexpr size_t LOCATE_GRAIN = 4096;
 
 		// The table each entity's row is in, or `NO_ARCHETYPE` for one that is dead or has none.
-		void LocateEach(
-			const StoreState &state, std::span<const Entity> entities, std::vector<uint32_t> &tables
-		) {
+		void
+		LocateEach(const StoreState &state, std::span<const Entity> entities, std::vector<uint32_t> &tables) {
 			tables.resize(entities.size());
 			parallel::Jobs::For(
 				entities.size(),

@@ -525,8 +525,7 @@ namespace engine::ecs {
 
 		bool WalkClientLocal(const Store &store, Entity instance) {
 			for (size_t depth = 0; instance != NULL_ENTITY && depth < MAXIMUM_DEPTH; ++depth) {
-				if (store.Has<ClientLocal>(instance) ||
-					RuntimeLocalClass(store.ClassOf(instance))) {
+				if (store.Has<ClientLocal>(instance) || RuntimeLocalClass(store.ClassOf(instance))) {
 					return true;
 				}
 				instance = store.ParentOf(instance);

@@ -20,9 +20,7 @@ namespace {
 		MotionFixture() {
 			// Only the blocks, without the stage around them.
 			engine::examples::DeclareFlags();
-			engine::core::Flags::Set(
-				"demo.attributes", "Stage=false", engine::core::FlagSource::CommandLine
-			);
+			engine::core::Flags::Set("demo.attributes", "Stage=false", engine::core::FlagSource::CommandLine);
 			std::string error;
 			const std::string path = engine::examples::ExamplePath("Rings.luau");
 			if (!engine::examples::LoadScene(World, Systems, path, error)) {

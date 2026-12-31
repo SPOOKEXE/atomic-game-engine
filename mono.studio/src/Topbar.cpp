@@ -7,9 +7,8 @@
 // games, the demos, the device presets) carry a `Draw` instead and are not
 // bindable.
 
-#include "InsertTarget.hpp"
-
 #include "EditorState.hpp"
+#include "InsertTarget.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/game/Game.hpp>

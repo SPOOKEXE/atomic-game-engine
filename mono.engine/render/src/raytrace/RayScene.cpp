@@ -254,9 +254,8 @@ namespace engine::render {
 		}
 		size_t read = 0;
 		const bool sameRows = Read && revision != 0 && revision == InstanceRevision &&
-							  rows.data() == RowData &&
-							  rows.size() == RowParts.size() && view.EyeRig == EyeRig &&
-							  view.EyeHiddenRows.size() == HiddenRows;
+							  rows.data() == RowData && rows.size() == RowParts.size() &&
+							  view.EyeRig == EyeRig && view.EyeHiddenRows.size() == HiddenRows;
 		if (!sameRows) {
 			ENGINE_PROFILE_CAT("ray scene rows", core::ProfileCategory::Render);
 			++Done.Rows;

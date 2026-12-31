@@ -111,8 +111,9 @@ TEST_CASE("a walk over many instances finds what asking for each alone finds", "
 		std::vector<Entity> made;
 		for (uint32_t at = 0; at < 900; at++) {
 			// Mostly under one of the last, so that it is deep, and with many children each.
-			const Entity parent =
-				at % 40 == 0 ? NULL_ENTITY : made[made.size() - 1 - random() % std::min<size_t>(made.size(), 12)];
+			const Entity parent = at % 40 == 0
+									  ? NULL_ENTITY
+									  : made[made.size() - 1 - random() % std::min<size_t>(made.size(), 12)];
 			made.push_back(Make(store, at % 4 == 0 ? "Model" : "Part", "at", parent));
 			const float distance = static_cast<float>(at + 1);
 			if ((types & 1u) != 0 && random() % 9 == 0) {

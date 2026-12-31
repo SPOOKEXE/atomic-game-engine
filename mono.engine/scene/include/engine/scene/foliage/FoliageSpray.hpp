@@ -2,8 +2,8 @@
 
 // A leaf of a plant's mesh whose outline `foliage-spray.glsl` cuts out of its four corners.
 // It is a spray, a twig with nine small leaves on both sides, a fine spray with nine such twigs in
-// their place, the needles of a fir's twig, or one broad leaf with a round and toothed rim. What reads a mesh on the host sees no holes,
-// so it takes a leaf that covers as much instead.
+// their place, the needles of a fir's twig, or one broad leaf with a round and toothed rim. What reads a mesh
+// on the host sees no holes, so it takes a leaf that covers as much instead.
 //
 // @tier L7 · shared
 

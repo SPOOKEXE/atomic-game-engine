@@ -136,7 +136,8 @@ namespace engine::scene {
 
 	// A random word that is the same for the same point on every machine.
 	constexpr uint32_t InstanceRandom(uint32_t point, uint32_t seed, InstanceChance what) {
-		uint32_t word = point * 0x9E3779B1u ^ (seed + static_cast<uint32_t>(what) * 0x632BE5ABu) * 0x85EBCA77u;
+		uint32_t word =
+			point * 0x9E3779B1u ^ (seed + static_cast<uint32_t>(what) * 0x632BE5ABu) * 0x85EBCA77u;
 		word = (word ^ (word >> 15)) * 0x2C1B3C6Du;
 		word = (word ^ (word >> 12)) * 0x297A2D39u;
 		return word ^ (word >> 15);

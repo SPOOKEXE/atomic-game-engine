@@ -43,7 +43,8 @@ namespace {
 			auto *mesh = Store.GetMutable<scene::InstanceMesh>(child);
 			mesh->Index = index;
 			mesh->Weight = weight;
-			if (withTemplate) mesh->Template = Store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "Part");
+			if (withTemplate)
+				mesh->Template = Store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "Part");
 			return child;
 		}
 
@@ -62,11 +63,11 @@ namespace {
 TEST_CASE("a point keeps the frame it was made from", "[scene][instances]") {
 	for (const float yaw : {0.0f, 1.0f, 3.1f, -2.4f, 3.14159265f}) {
 		const core::CFrame frame = core::CFrame({3, -4, 5}) * core::CFrame::Angles(0.4f, yaw, -1.1f);
-		const InstancePoint point =
-			scene::MakeInstancePoint(frame, {1, 2, 3}, {1.0f, 0.5f, 0.0f}, 7, 0.25f);
+		const InstancePoint point = scene::MakeInstancePoint(frame, {1, 2, 3}, {1.0f, 0.5f, 0.0f}, 7, 0.25f);
 		const core::CFrame back = scene::InstancePointFrame(point);
 		CHECK(back.Position == frame.Position);
-		for (const core::Vector3 axis : {core::Vector3{1, 0, 0}, core::Vector3{0, 1, 0}, core::Vector3{0, 0, 1}}) {
+		for (const core::Vector3 axis :
+			 {core::Vector3{1, 0, 0}, core::Vector3{0, 1, 0}, core::Vector3{0, 0, 1}}) {
 			const core::Vector3 told = frame.VectorToWorldSpace(axis), kept = back.VectorToWorldSpace(axis);
 			CHECK((told - kept).Magnitude() < 0.001f);
 		}
@@ -101,7 +102,11 @@ TEST_CASE("a group changes only the blocks it is written in", "[scene][instances
 	CHECK((*before[0].Points)[scene::INSTANCE_BLOCK_POINTS - 1].Position.Y == 1.0f);
 
 	// Past the end, into a block that did not exist.
-	REQUIRE(scene::WriteInstancePoints(world.Store, world.Group, many - 50, RowOfPoints(scene::INSTANCE_BLOCK_POINTS)));
+	REQUIRE(
+		scene::WriteInstancePoints(
+			world.Store, world.Group, many - 50, RowOfPoints(scene::INSTANCE_BLOCK_POINTS)
+		)
+	);
 	const std::vector<InstancePoint> points = scene::InstancePointsOf(world.Row());
 	REQUIRE(points.size() == many - 50 + scene::INSTANCE_BLOCK_POINTS);
 	CHECK(world.Row().Blocks.size() == 4);
@@ -130,7 +135,9 @@ TEST_CASE("a group refuses points that can not be drawn", "[scene][instances]") 
 	CHECK_FALSE(scene::WriteInstancePoints(world.Store, world.Group, 0, points));
 	points[0] = {};
 	CHECK_FALSE(scene::WriteInstancePoints(world.Store, world.Group, 4, points));
-	CHECK_FALSE(scene::WriteInstancePoints(world.Store, world.Group, std::numeric_limits<size_t>::max(), points));
+	CHECK_FALSE(
+		scene::WriteInstancePoints(world.Store, world.Group, std::numeric_limits<size_t>::max(), points)
+	);
 	CHECK(scene::InstancePointCount(world.Row()) == 3);
 	std::vector<InstancePoint> read;
 	CHECK_FALSE(scene::ReadInstancePoints(std::array<std::byte, 47>{}, read));

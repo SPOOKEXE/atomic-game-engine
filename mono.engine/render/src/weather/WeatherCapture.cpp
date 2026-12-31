@@ -222,10 +222,9 @@ namespace engine::render {
 				))
 				return false;
 			if ((compute || planet) && !present()) return false;
-			if (planet &&
-				!RecordPlanetCaptureClouds(
-					lighting, camera.Position, viewProjection, colour, depth, width, height
-				))
+			if (planet && !RecordPlanetCaptureClouds(
+							  lighting, camera.Position, viewProjection, colour, depth, width, height
+						  ))
 				return true;
 		}
 		if (compute) {

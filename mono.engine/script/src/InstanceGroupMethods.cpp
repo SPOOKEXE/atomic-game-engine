@@ -36,7 +36,8 @@ namespace engine::script {
 		// A whole number that fits a word, or raises.
 		uint32_t AsWord(ScriptCall &call, size_t index, const char *message) {
 			const double value = call.AsNumber(index);
-			if (!(value >= 0.0 && value <= 4'294'967'295.0) || std::floor(value) != value) call.Raise(message);
+			if (!(value >= 0.0 && value <= 4'294'967'295.0) || std::floor(value) != value)
+				call.Raise(message);
 			return static_cast<uint32_t>(value);
 		}
 
@@ -55,7 +56,9 @@ namespace engine::script {
 			std::vector<scene::InstancePoint> points;
 			points.reserve(frames.size());
 			for (const core::CFrame &frame : frames)
-				points.push_back(scene::MakeInstancePoint(frame, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, mesh));
+				points.push_back(
+					scene::MakeInstancePoint(frame, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, mesh)
+				);
 			return points;
 		}
 

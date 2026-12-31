@@ -270,36 +270,35 @@ namespace engine::render {
 				State->BindInstanceBuffers(pass);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-				const auto drawMoved =
-					[&](std::span<const uint8_t> rowsOf,
-						MotionTable table,
-						SDL_GPUBuffer *was,
-						uint32_t first,
-						uint32_t count) {
-						SDL_GPUBuffer *const before[] = {was, deformed};
-						SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
-						motion.Table.x = static_cast<uint32_t>(table);
-						SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
-						State->SecondarySlotMask = rowsOf;
-						Result.DrawCalls += State->DrawSlots(
-							Live.Command,
-							pass,
-							first,
-							count,
-							nullptr,
-							nullptr,
-							nullptr,
-							nullptr,
-							nullptr,
-							0,
-							Result.Triangles,
-							nullptr,
-							Impl::SlotSelection::All,
-							Impl::VisibilityPass::Secondary,
-							Prepared.Pipeline->Name
-						);
-						State->SecondarySlotMask = {};
-					};
+				const auto drawMoved = [&](std::span<const uint8_t> rowsOf,
+										   MotionTable table,
+										   SDL_GPUBuffer *was,
+										   uint32_t first,
+										   uint32_t count) {
+					SDL_GPUBuffer *const before[] = {was, deformed};
+					SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
+					motion.Table.x = static_cast<uint32_t>(table);
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
+					State->SecondarySlotMask = rowsOf;
+					Result.DrawCalls += State->DrawSlots(
+						Live.Command,
+						pass,
+						first,
+						count,
+						nullptr,
+						nullptr,
+						nullptr,
+						nullptr,
+						nullptr,
+						0,
+						Result.Triangles,
+						nullptr,
+						Impl::SlotSelection::All,
+						Impl::VisibilityPass::Secondary,
+						Prepared.Pipeline->Name
+					);
+					State->SecondarySlotMask = {};
+				};
 				for (const auto &[field, then] : fields) {
 					std::vector<uint8_t> bodies(moved.size(), 0);
 					for (uint32_t draw = Prepared.SceneCount; draw < bodies.size(); ++draw) {
