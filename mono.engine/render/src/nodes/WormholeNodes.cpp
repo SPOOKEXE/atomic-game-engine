@@ -2186,7 +2186,7 @@ namespace engine::render {
 				Prepared.SceneLights,
 				&clear,
 				WorldColourTarget::Hdr,
-				false
+				true
 			);
 			if (!pass) return false;
 			const TargetFormats formats = State->ActiveFormats;
