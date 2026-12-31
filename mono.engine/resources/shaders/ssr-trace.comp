@@ -132,7 +132,8 @@ void main() {
 	float t = 1.5 * texel;
 	bool hit = false;
 	float hitT = 0.0;
-	int steps = int(trace.Geometry.w);
+	// What a ray turned back toward the eye meets counts for nothing below, so it is not looked for.
+	int steps = dot(ray, -view) < 0.8 ? int(trace.Geometry.w) : 0;
 	for (int step = 0; step < steps && t < 1.0; step++) {
 		// A hair past t, so a t left on a cell's edge finds the next cell.
 		vec2 at = start + span * (t + 0.01 * texel);
