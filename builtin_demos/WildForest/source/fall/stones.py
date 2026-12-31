@@ -2,8 +2,8 @@
 
     uv run --with numpy --with trimesh --with rtree --with scipy builtin_demos/WildForest/source/fall/stones.py
 
-Run it after the wall was made anew or a row of `STONES` was changed. Those of the pool lie on heaps that `ForestFall`
-lays under them, and those further off on the ground, which only the engine knows.
+Run it after the wall was made anew or a row of `STONES` was changed. It leaves out those of the pool, which lie on the
+boulders of `BEARERS`, and those further off on the ground, which only the engine knows.
 """
 import re
 import sys
