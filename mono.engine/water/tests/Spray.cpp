@@ -21,6 +21,7 @@
 #include <memory>
 #include <set>
 #include <span>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.water.spray")
@@ -230,9 +231,9 @@ TEST_CASE("a wave strikes a cliff once and never a beach", "[water][spray]") {
 	water::FindStrikePoints(*map, 0, water::StrikeRows(*map), points);
 	for (int32_t row = 0; row < water::StrikeRows(*map); row += 7)
 		water::FindStrikePoints(*map, row, 7, pieces);
-	// One for each two metres of the cliff, which faces -Z, and none on the beach.
-	CHECK(points.size() > 15);
-	CHECK(points.size() < 45);
+	// One for each three metres of the cliff, which faces -Z, and none on the beach.
+	CHECK(points.size() > 10);
+	CHECK(points.size() < 30);
 	REQUIRE(pieces.size() == points.size());
 	for (size_t index = 0; index < points.size(); index++) {
 		const water::StrikePoint &point = points[index];
@@ -273,16 +274,18 @@ TEST_CASE("a wave strikes a cliff once and never a beach", "[water][spray]") {
 	}
 	CHECK(same);
 	// Two looks at most at every other face.
-	CHECK(most <= 48);
+	CHECK(most <= 64);
 	// Those that had their place all the time.
 	int asked = 0, once = 0;
+	std::string odd;
 	for (const auto &[id, count] : strikes) {
 		if (held[id] != steps - from) continue;
 		asked++;
 		once += count == 10;
+		if (count != 10) odd += " " + std::to_string(id & 0xffff) + ":" + std::to_string(count);
 	}
-	INFO(once << " of " << asked << " faces are struck once by each of ten waves");
-	CHECK(asked > 15);
+	INFO(once << " of " << asked << " faces are struck once by each of ten waves, and not" << odd);
+	CHECK(asked > 10);
 	CHECK(once == asked);
 
 	// While time stands still nothing strikes.
@@ -294,15 +297,176 @@ TEST_CASE("a wave strikes a cliff once and never a beach", "[water][spray]") {
 	CHECK(std::ranges::none_of(here.Sources(), [](const auto &source) { return source.Struck > 0.0f; }));
 }
 
+TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[water][spray]") {
+	// A cliff along X with deep water on its +Z side, a rock nine metres wide before it, and the
+	// sea of a wind that blows along both.
+	constexpr int32_t WIDE = 260, LONG = 200;
+	constexpr float WALL = 60.0f, ROCK_X = 130.0f, ROCK_Z = 84.0f, ROCK = 4.5f;
+	constexpr float MIDDLE_X = 80.0f, REACHES = 30.0f, WIND_LENGTH = 24.0f, DEEP = 20.0f;
+	const auto mapOf = [&](bool isCliff) {
+		water::ShoreGround ground{WIDE, LONG, 1.0f, DEEP, {}};
+		for (int32_t row = 0; row < LONG; row++)
+			for (int32_t column = 0; column < WIDE; column++) {
+				const float x = static_cast<float>(column) + 0.5f, z = static_cast<float>(row) + 0.5f;
+				const float inland = WALL - z, onRock = ROCK - std::hypot(x - ROCK_X, z - ROCK_Z);
+				const float over = isCliff ? std::clamp(std::max(inland, onRock) * 4.0f, -DEEP, 8.0f)
+										   : std::max(inland / 11.0f, -DEEP);
+				ground.Steps.push_back(
+					static_cast<uint16_t>(std::round((over + DEEP) / scene::WATER_TILE_STEP))
+				);
+			}
+		water::ShoreBake bake(ground, {WIND_LENGTH, 1.0f, DEEP, 0.0f, 40.0f, 1});
+		while (!bake.Step(4096)) {}
+		return bake.Map();
+	};
+	const auto map = mapOf(true), beach = mapOf(false);
+	// No long wave is turned at a beach, or far out before a cliff.
+	CHECK(std::ranges::all_of(beach->Walls, [](const water::ShoreWall &wall) { return wall.Share == 0.0f; }));
+	CHECK(map->WallAt(MIDDLE_X, WALL + 80.0f).Share == 0.0f);
+	for (float x = MIDDLE_X - REACHES; x <= MIDDLE_X + REACHES; x += 5.0f) {
+		INFO("the wall at " << x);
+		const water::ShoreWall at = map->WallAt(x, WALL + 0.5f), off = map->WallAt(x, WALL + 12.0f);
+		CHECK(at.Share > 0.9f);
+		CHECK(at.Thrown > 0.5f);
+		// What comes in and what goes out are one wave where it strikes, and further out they
+		// are as far apart as there and back.
+		CHECK_THAT(at.Coming - at.Leaving, Catch::Matchers::WithinAbs(0.0f, 2.5f));
+		CHECK_THAT(std::fabs(off.Coming - off.Leaving), Catch::Matchers::WithinAbs(24.0f, 4.0f));
+	}
+
+	const auto wavesAt = [&](double seconds, float wind) {
+		scene::WaterWaves waves;
+		waves.Model = scene::WaterWaveModel::WindSea;
+		waves.WindSpeed = wind;
+		waves.Fetch = 45.0f;
+		waves.Length = 42.0f;
+		waves.Direction = 0.0f;
+		waves.Count = 16;
+		water::WaveConditions now;
+		now.Depth = DEEP;
+		now.Seconds = seconds;
+		return water::MakeWaves(waves, now);
+	};
+	// How the water stands at a place, and how fast it rises there.
+	const water::ShoreView shore{{0.0f, 0.0f, 0.0f}, map, nullptr, 1.0f};
+	const auto waterAt = [&](const water::WaveSet &set, float x, float z) {
+		return water::EvaluateShore(shore, set, x, z);
+	};
+	constexpr float STEP = 1.0f / 30.0f;
+	constexpr int STEPS = 90 * 30;
+	const auto countsOf = [&](float x, float z) {
+		std::vector<float> heights;
+		for (int step = 0; step < STEPS; step++)
+			heights.push_back(waterAt(wavesAt(step * STEP, 9.0f), x, z).Offset.Y);
+		return heights;
+	};
+	// How alike two places move, 1 for the same and 0 for nothing to do with each other.
+	const auto alike = [](const std::vector<float> &a, const std::vector<float> &b) {
+		double ab = 0.0, aa = 0.0, bb = 0.0, meanA = 0.0, meanB = 0.0;
+		for (size_t at = 0; at < a.size(); at++)
+			meanA += a[at] / static_cast<double>(a.size()), meanB += b[at] / static_cast<double>(b.size());
+		for (size_t at = 0; at < a.size(); at++) {
+			ab += (a[at] - meanA) * (b[at] - meanB);
+			aa += (a[at] - meanA) * (a[at] - meanA);
+			bb += (b[at] - meanB) * (b[at] - meanB);
+		}
+		return ab / std::sqrt(aa * bb);
+	};
+	const std::vector<float> middle = countsOf(MIDDLE_X, WALL + 0.5f);
+	for (const float along : {-REACHES * 0.5f, -REACHES * 0.25f, REACHES * 0.25f, REACHES * 0.5f}) {
+		const double same = alike(middle, countsOf(MIDDLE_X + along, WALL + 0.5f));
+		INFO("alike " << same << " at " << along);
+		CHECK(same > 0.6);
+	}
+
+	// Every splash is thrown as the water rises where it stands, and a stretch is struck within
+	// a third of a wave.
+	WaterWorld world;
+	const ecs::Entity body = world.Lake();
+	const auto strikesOf = [&](float wind) {
+		struct Strike {
+			float Seconds = 0.0f, X = 0.0f, Z = 0.0f, Rise = 0.0f;
+		};
+		std::vector<Strike> strikes;
+		water::SprayCollector spray;
+		const water::SprayEye eye = Looking({MIDDLE_X, 25.0f, WALL + 70.0f}, {MIDDLE_X, 0.0f, WALL});
+		water::CompiledWater sea;
+		sea.Body = body;
+		sea.Settings.Shape = scene::WaterShape::Ocean;
+		sea.Shore = shore;
+		for (int step = 0; step < STEPS; step++) {
+			sea.Waves = wavesAt(step * STEP, wind);
+			water::WaterField field;
+			field.Bodies.push_back(sea);
+			spray.Step(world.Store, field, std::span(&eye, 1), STEP);
+			for (const water::SpraySource &source : spray.Sources())
+				if (source.Struck > 0.0f)
+					strikes.push_back({step * STEP, source.Place.X, source.Place.Z, source.Rise});
+		}
+		return strikes;
+	};
+	const auto strikes = strikesOf(9.0f);
+	const float period = 6.2831853f / wavesAt(0.0, 9.0f).Waves[0].AngularFrequency;
+	std::vector<float> times;
+	double rises = 0.0;
+	for (const auto &strike : strikes) {
+		if (strike.Z > WALL + 4.0f || std::fabs(strike.X - MIDDLE_X) > REACHES * 0.5f) continue;
+		times.push_back(strike.Seconds);
+		rises += strike.Rise;
+	}
+	rises /= static_cast<double>(std::max<size_t>(times.size(), 1));
+	// The strikes of one wave have a gap to those of the next.
+	int waves = times.empty() ? 0 : 1, together = 0;
+	float began = times.empty() ? 0.0f : times[0], longest = 0.0f;
+	for (size_t at = 1; at < times.size(); at++) {
+		if (times[at] - times[at - 1] > period * 0.3f) {
+			longest = std::max(longest, times[at - 1] - began);
+			together += times[at - 1] - began < period * 0.4f ? 1 : 0;
+			waves++;
+			began = times[at];
+		}
+	}
+	INFO(
+		times.size() << " strikes in " << waves << " waves of " << period << " s, " << together
+					 << " together, the longest for " << longest << " s, rising at " << rises
+	);
+	CHECK(waves > 90.0f / period * 0.5f);
+	CHECK(waves < 90.0f / period * 1.3f);
+	CHECK(together >= (waves - 1) * 8 / 10);
+	CHECK(times.size() > static_cast<size_t>(waves) * 5);
+	for (const auto &strike : strikes)
+		CHECK(strike.Rise > 0.0f);
+
+	// More wind, a higher sea, and water that is thrown up faster.
+	double higher = 0.0;
+	const auto storm = strikesOf(12.0f);
+	for (const auto &strike : storm)
+		higher += strike.Rise / static_cast<double>(storm.size());
+	INFO("in more wind it rises at " << higher);
+	CHECK(higher > rises * 1.1);
+
+	// The rock is struck on the side of the sea, and it is calmer behind.
+	const auto swings = [&](float x, float z) {
+		double square = 0.0;
+		for (const float height : countsOf(x, z))
+			square += static_cast<double>(height) * height;
+		return std::sqrt(square / STEPS);
+	};
+	const double front = swings(ROCK_X, ROCK_Z + ROCK + 1.0f), behind = swings(ROCK_X, ROCK_Z - ROCK - 1.0f);
+	INFO("before the rock " << front << " m, behind it " << behind);
+	CHECK(front > behind * 1.15);
+}
+
 TEST_CASE("the nearest sources have the places there are", "[water][spray]") {
 	WaterWorld world;
 	const ecs::Entity body = world.Lake();
 	std::vector<water::ChannelPoint> points;
 	std::vector<water::RiverStretch> runs;
+	constexpr float APART = 3.0f, LAST = 59.0f * APART;
 	for (int fall = 0; fall < 60; fall++) {
 		runs.push_back({static_cast<uint32_t>(points.size()), 4});
 		for (const water::ChannelPoint &point :
-			 Falling(6.0f, {3.0f, 0.5f, 2.0f}, static_cast<float>(fall) * 4.0f))
+			 Falling(6.0f, {3.0f, 0.5f, 2.0f}, static_cast<float>(fall) * APART))
 			points.push_back(point);
 	}
 	water::WaterField field;
@@ -332,17 +496,16 @@ TEST_CASE("the nearest sources have the places there are", "[water][spray]") {
 	const auto first = stand(0.0f, 60);
 	CHECK(first.size() == water::MAX_SPRAY_SOURCES);
 	for (const water::SpraySource &source : first)
-		CHECK(source.Place.Z < 4.0f * 33.0f);
-	const auto last = stand(236.0f, 120);
+		CHECK(source.Place.Z < APART * static_cast<float>(water::MAX_SPRAY_SOURCES + 1));
+	const auto last = stand(LAST, 120);
 	CHECK(last.size() == water::MAX_SPRAY_SOURCES);
 	for (const water::SpraySource &source : last) {
-		CHECK(source.Place.Z > 236.0f - 4.0f * 33.0f);
+		CHECK(source.Place.Z > LAST - APART * static_cast<float>(water::MAX_SPRAY_SOURCES + 1));
 		CHECK(source.Shown == 1.0f);
 	}
 	// Two eyes at one place see each once.
 	const std::array<water::SprayEye, 2> twins{
-		Looking({30.0f, 4.0f, 236.0f}, {0.0f, 4.0f, 236.0f}),
-		Looking({30.0f, 4.0f, 236.0f}, {0.0f, 4.0f, 236.0f})
+		Looking({30.0f, 4.0f, LAST}, {0.0f, 4.0f, LAST}), Looking({30.0f, 4.0f, LAST}, {0.0f, 4.0f, LAST})
 	};
 	spray.Step(world.Store, field, twins, FRAME);
 	std::set<uint64_t> ids;

@@ -50,10 +50,10 @@ namespace engine::game {
 		// Metres a second a strike throws water up at least, for each one the water rose at, and at
 		// most. A metre of swell on a cliff rises at about one.
 		//@{
-		constexpr float STRIKE_LIFT = 2.5f, STRIKE_LIFTS = 8.5f, STRIKE_LIFTS_MOST = 13.0f;
+		constexpr float STRIKE_LIFT = 2.0f, STRIKE_LIFTS = 11.0f, STRIKE_LIFTS_MOST = 17.0f;
 		//@}
 		// Metres from the eye at which a strike is thrown with half as many particles.
-		constexpr float STRIKE_HALF_AT = 60.0f;
+		constexpr float STRIKE_HALF_AT = 50.0f;
 		// Particles alive at a time for everything one machine shows, whatever sprays. The
 		// nearest sources take of it first. A wave strikes a cliff along all of it.
 		constexpr uint32_t MOST_PARTICLES = 8192;
@@ -94,6 +94,8 @@ namespace engine::game {
 			Entity Mist;
 			core::Color3 Colour;
 			FallLight Light = FallLight::Open;
+			// A body has either falls or a shore.
+			water::SprayKind Kind = water::SprayKind::Fall;
 			// Away from where its particles fall.
 			Vector3 Up = Vector3::YAxis;
 		};
@@ -155,9 +157,9 @@ namespace engine::game {
 			white.Colour = core::ColorSequence{colour};
 			SplashOf(white);
 			// Of all sizes, the largest three times the smallest.
-			white.Size.Keypoints[0] = {0.0f, 0.55f, 0.3f};
-			white.Size.Keypoints[1] = {0.5f, 1.15f, 0.6f};
-			white.Size.Keypoints[2] = {1.0f, 1.7f, 0.8f};
+			white.Size.Keypoints[0] = {0.0f, 0.6f, 0.3f};
+			white.Size.Keypoints[1] = {0.4f, 1.35f, 0.65f};
+			white.Size.Keypoints[2] = {1.0f, 2.1f, 0.9f};
 			white.Size.Count = 3;
 			white.Squash.Keypoints[0] = {0.0f, 1.3f};
 			white.Squash.Keypoints[1] = {0.5f, 0.9f};
@@ -169,7 +171,7 @@ namespace engine::game {
 			white.Transparency.Keypoints[1] = {0.45f, 0.5f};
 			white.Transparency.Keypoints[2] = {1.0f, 1.0f};
 			white.Transparency.Count = 3;
-			white.Lifetime = {0.6f, 1.4f};
+			white.Lifetime = {0.9f, 2.0f};
 			white.Speed = {0.0f, 2.2f};
 			white.SpreadAngle = {24.0f, 24.0f};
 			white.Acceleration = {0.0f, -9.81f, 0.0f};
@@ -180,7 +182,7 @@ namespace engine::game {
 		}
 
 		// The fringe of it, fine enough that the eye takes many for one.
-		effects::ParticleEmitter DropsOf(const core::Color3 &colour) {
+		effects::ParticleEmitter DropsOf(const core::Color3 &colour, water::SprayKind kind) {
 			effects::ParticleEmitter drops;
 			drops.Rate = 0.0f;
 			drops.Colour = core::ColorSequence{colour};
@@ -197,6 +199,8 @@ namespace engine::game {
 			drops.Transparency.Keypoints[2] = {1.0f, 1.0f};
 			drops.Transparency.Count = 3;
 			drops.Lifetime = {0.5f, 1.4f};
+			// What a wave throws up a cliff is seen to come down again.
+			if (kind == water::SprayKind::Strike) drops.Lifetime = {0.8f, 2.4f};
 			drops.Speed = {0.0f, 3.2f};
 			drops.SpreadAngle = {26.0f, 26.0f};
 			drops.Acceleration = {0.0f, -9.81f, 0.0f};
@@ -335,11 +339,16 @@ namespace engine::game {
 					settings->Acceleration = up * -settings->Acceleration.Magnitude();
 		}
 
-		// The emitters of a body for falls in one light, made when it first sprays there.
+		// The emitters of a body for falls in one light or for its strikes, made when it first sprays there.
 		//
 		// @param sunless What `SunlessShare` says now.
 		SprayCloud *CloudOf(
-			ecs::Store &store, WaterSpray &spray, Entity body, FallLight light, const core::Color3 &sunless
+			ecs::Store &store,
+			WaterSpray &spray,
+			Entity body,
+			water::SprayKind kind,
+			FallLight light,
+			const core::Color3 &sunless
 		) {
 			const auto *look = store.Get<scene::WaterAppearance>(body);
 			core::Color3 colour = look != nullptr ? look->FoamColour : scene::WaterAppearance{}.FoamColour;
@@ -354,10 +363,11 @@ namespace engine::game {
 				const SprayCloud cloud{
 					body,
 					MakeEmitter(store, WhiteOf(colour), MOST_PARTICLES / 2),
-					MakeEmitter(store, DropsOf(colour), MOST_PARTICLES * 3 / 4),
+					MakeEmitter(store, DropsOf(colour, kind), MOST_PARTICLES * 3 / 4),
 					MakeEmitter(store, MistOf(colour), MOST_PARTICLES / 4),
 					colour,
-					light
+					light,
+					kind
 				};
 				if (cloud.White == ecs::NULL_ENTITY || cloud.Drops == ecs::NULL_ENTITY ||
 					cloud.Mist == ecs::NULL_ENTITY) {
@@ -371,7 +381,7 @@ namespace engine::game {
 			if (held->Colour != colour) {
 				held->Colour = colour;
 				store.Set(held->White, WhiteOf(colour));
-				store.Set(held->Drops, DropsOf(colour));
+				store.Set(held->Drops, DropsOf(colour, held->Kind));
 				store.Set(held->Mist, MistOf(colour));
 				held->Up = Vector3::YAxis;
 			}
@@ -558,6 +568,7 @@ namespace engine::game {
 					store,
 					spray,
 					source.Body,
+					source.Kind,
 					LightOn(store, spray, source, world.UpAt(source.Place), lighting.Direction * -1.0f),
 					sunless
 				);

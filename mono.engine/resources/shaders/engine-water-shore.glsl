@@ -61,6 +61,8 @@ const float SHORE_FASTEST_SHEET = 5.0;
 const float SHORE_EDGE_SHARE = 0.14;
 // `FACED_LATER_X` and `FACED_LATER_Z` in Waves.hpp.
 const vec2 SHORE_FACED_LATER = vec2(0.12, 0.09);
+// As `GATHERED_HIGH`.
+const float SHORE_GATHERED_HIGH = 1.35;
 
 // A number in x and how it changes for a metre along X, a metre along Z and a second in
 // yzw. Sums and products with a plain number are those of the vector.
@@ -211,14 +213,16 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	vec4 kept = vec4(0.0);
 	vec4 isLong = ShoreStep(0.5, 4.0, depth);
 	// As `Shallows::Gathers`.
-	float energy = 0.0, gathered = 1e-20;
+	float energy = 0.0, gathered = 1e-20, highest = 1e-6;
+	for (int index = 0; index < count; index++) highest = max(highest, WATER_WAVE(index).Shape.w);
+	highest = 1.0 / (highest * highest);
 	for (int index = 0; index < count; index++) {
 		vec4 shape = WATER_WAVE(index).Shape;
-		float amplitude = shape.w * exp(-2.2 * shape.z * shape.z), square = shape.w * shape.w;
+		float amplitude = shape.w * exp(-2.2 * shape.z * shape.z), square = shape.w * shape.w * highest;
 		energy += amplitude * amplitude;
-		gathered += amplitude * amplitude * square * square;
+		gathered += amplitude * amplitude * square * square * square * square;
 	}
-	float gathers = sqrt(energy / gathered);
+	float gathers = SHORE_GATHERED_HIGH * sqrt(energy / gathered);
 	// The waves by the map that takes over are added to those by the one there was, or by the
 	// open sea. The places the two shift a wave to are never mixed: that would slide every
 	// crest across the sea.
@@ -258,7 +262,8 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 					angle = wall.Row[turn - 1] * waveNumber +
 							vec4(waveNumber * dot(SHORE_FACED_LATER, rest) + wave.Motion.w + wave.Motion.y * -later,
 								waveNumber * SHORE_FACED_LATER, -wave.Motion.y);
-					part = faces * (gathers * wave.Shape.w * wave.Shape.w);
+					float square = wave.Shape.w * wave.Shape.w * highest;
+					part = faces * (gathers * square * square);
 					if (turn == 2) part = ShoreTimes(part, wall.Row[3]);
 				}
 				vec4 sine = ShoreThrough(angle, sin(angle.x), cos(angle.x));

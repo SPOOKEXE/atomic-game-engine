@@ -310,28 +310,37 @@ namespace engine::water {
 			return root * above * Inverse(below);
 		}
 
+		// How high the waves that gather before a wall are for each metre of the waves at sea. They
+		// come as sets, and with the average sea a cliff would hardly be struck.
+		constexpr float GATHERED_HIGH = 1.35f;
+
 		// The share of each wave that is left where the water is shallow. Short waves are
 		// gone before the shore.
 		struct Shallows {
 			std::array<float, scene::MAX_WATER_WAVES> Left{};
-			// At a wall, how high a wave is for each metre at sea and each square metre of its
-			// amplitude. The highest waves have the energy of all long ones there. Were all as
-			// high as at sea, some would cancel for many seconds and nothing would strike.
-			float Gathers = 0.0f;
+			// At a wall, how high a wave is for each metre at sea, times the fourth power of its share
+			// of the highest one, and one over the square of that one's amplitude. The highest waves have the
+			// energy of all long ones there and a little more. Were all as high as at sea, some would cancel
+			// for many seconds and nothing would strike.
+			float Gathers = 0.0f, Highest = 0.0f;
 		};
 
 		Shallows ShallowsOf(const WaveSet &set) {
 			Shallows shallows;
-			float energy = 0.0f, gathered = 1.0e-20f;
+			float energy = 0.0f, gathered = 1.0e-20f, highest = 1.0e-6f;
+			for (int32_t index = 0; index < set.Count; index++)
+				highest = std::max(highest, set.Waves[static_cast<size_t>(index)].Amplitude);
+			shallows.Highest = 1.0f / (highest * highest);
 			for (int32_t index = 0; index < set.Count; index++) {
 				const Wave &wave = set.Waves[static_cast<size_t>(index)];
 				const float left = std::exp(-2.2f * wave.WaveNumber * wave.WaveNumber);
-				const float amplitude = wave.Amplitude * left, square = wave.Amplitude * wave.Amplitude;
+				const float amplitude = wave.Amplitude * left;
+				const float square = wave.Amplitude * wave.Amplitude * shallows.Highest;
 				shallows.Left[static_cast<size_t>(index)] = left;
 				energy += amplitude * amplitude;
-				gathered += amplitude * amplitude * square * square;
+				gathered += amplitude * amplitude * square * square * square * square;
 			}
-			shallows.Gathers = std::sqrt(energy / gathered);
+			shallows.Gathers = GATHERED_HIGH * std::sqrt(energy / gathered);
 			return shallows;
 		}
 
@@ -428,7 +437,8 @@ namespace engine::water {
 							laterZ,
 							-part.AngularFrequency
 						};
-						const Rate comes = faces * (shallows.Gathers * part.Amplitude * part.Amplitude);
+						const float square = part.Amplitude * part.Amplitude * shallows.Highest;
+						const Rate comes = faces * (shallows.Gathers * square * square);
 						add(wall[0] * part.WaveNumber + there, comes, true);
 						add(wall[1] * part.WaveNumber + there, comes * wall[3], false);
 					}

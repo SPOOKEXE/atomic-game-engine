@@ -27,7 +27,7 @@ namespace engine::water {
 		constexpr float LEAST_WATER = 1.0f;
 
 		// Metres a second the water at a face rises, from the least that throws spray to all
-		// of it. The foam of `water-shore-memory.comp` has the same two.
+		// of it. The foam of `water-shore-memory.comp` starts at the same one.
 		//@{
 		constexpr float STRIKE_STARTS = 0.12f;
 		constexpr float STRIKE_FULL = 0.75f;
@@ -38,6 +38,10 @@ namespace engine::water {
 		constexpr float STRUCK_SHARE = 0.8f;
 		constexpr float READY_SHARE = 0.4f;
 		//@}
+
+		// Share of the long waves at a place that come square to the wall, see `ShoreWall`, from which
+		// on every wave there is one that strikes.
+		constexpr float FACES_FROM = 0.5f;
 
 		// Watts for each metre of a fall's width, from the least that throws spray to all of
 		// it. A step in a creek brings less than one kilowatt, and the falls of a generated
@@ -318,9 +322,13 @@ namespace engine::water {
 				now.Offset.Y <= 0.0f)
 				return 0.0f;
 			face.Ready = false;
-			// The wave a little further out says whether it ran into the rock or past it.
-			const Vector3 wave = at(WAVE_AHEAD).Velocity;
-			const bool strikes = wave.X * point.OutX + wave.Z * point.OutZ < 0.0f;
+			// Waves that came square to the wall ran into it. Of others the one a little further out
+			// says whether it ran into the rock or past it.
+			bool strikes = water.Shore.Map->WallAt(point.X, point.Z).Share > FACES_FROM;
+			if (!strikes) {
+				const Vector3 wave = at(WAVE_AHEAD).Velocity;
+				strikes = wave.X * point.OutX + wave.Z * point.OutZ < 0.0f;
+			}
 			const float strength = strikes ? Ease(STRIKE_STARTS, STRIKE_FULL, face.Most) : 0.0f;
 			face.Rise = face.Most;
 			face.Vigour += (strength - face.Vigour) * 0.3f;

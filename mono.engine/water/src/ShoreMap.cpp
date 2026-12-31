@@ -55,6 +55,9 @@ namespace engine::water {
 		// Share of a wave that a wall throws back, and metres it goes until it is lost among
 		// those that come in.
 		constexpr float THROWN_BACK = 0.75f, THROWN_LASTS = 16.0f;
+		// Behind a rock a wave comes from aside. The cosine between its way and the one straight at
+		// the land from which on that calms it and at which it does fully, and the share it loses.
+		constexpr float ASIDE_FROM = 0.8f, ASIDE_FULLY = 0.25f, ASIDE_CALMS = 0.65f;
 
 		float Clamp01(float value) {
 			return std::min(std::max(value, 0.0f), 1.0f);
@@ -672,13 +675,34 @@ namespace engine::water {
 			const Upwind from = From(cell);
 			Late[cell] = from.Of(Late) + (Seconds[cell] - from.Of(Seconds)) * Quick[cell];
 		});
-		AddCells([this, &off, &coming, &came, facing](size_t cell) {
+		Plane &aside = Torn;
+		Add([this, &off, &aside](int32_t z) {
+			for (int32_t x = 0; x < CellsX; x++) {
+				const size_t cell = At(x, z);
+				aside[cell] = 0.0f;
+				if (Depth[cell] <= 0.0f || Seconds[cell] >= 0.5f * NEVER) continue;
+				const Upwind from = From(cell);
+				const float lateX = Seconds[cell] - Seconds[from.AlongX],
+							lateZ = Seconds[cell] - Seconds[from.AlongZ];
+				const float alongX = from.AlongX < cell ? lateX : -lateX,
+							alongZ = from.AlongZ < cell ? lateZ : -lateZ;
+				const auto away = SlopeOf(off, x, z);
+				const float sizes =
+					std::sqrt((alongX * alongX + alongZ * alongZ) * (away[0] * away[0] + away[1] * away[1]));
+				if (sizes <= 1.0e-9f) continue;
+				const float straight = -(alongX * away[0] + alongZ * away[1]) / sizes;
+				aside[cell] = 1.0f - Ramp(ASIDE_FULLY, ASIDE_FROM, straight);
+			}
+		});
+		AddSoften(aside, 1.5f);
+		AddCells([this, &off, &coming, &came, &aside, facing](size_t cell) {
 			const bool isReached = Seconds[cell] < 0.5f * NEVER;
 			came[cell] = isReached ? Late[cell] : 0.0f;
 			coming[cell] = came[cell] * SeaSpeed;
 			const float isNear =
 				1.0f - Ramp(TURNED_AT * Made->Sea.Length, TURNS_FROM * Made->Sea.Length, off[cell]);
-			Share[cell] = isReached && off[cell] < facing ? Share[cell] * isNear * Edge[cell] : 0.0f;
+			const float calms = 1.0f - ASIDE_CALMS * aside[cell];
+			Share[cell] = isReached && off[cell] < facing ? Share[cell] * isNear * calms * Edge[cell] : 0.0f;
 		});
 
 		// And on its way out again, from the nearest shore, once it has struck there.
