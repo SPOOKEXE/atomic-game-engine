@@ -250,8 +250,17 @@ TEST_CASE(
 	const float voxel = scene::TerrainSnapshotOf(store).VoxelSize;
 	TerrainChunkPool pool;
 	std::array<double, 3> eye = path.front();
+	// Frames of a sixtieth of a second, however long the machine takes for one.
+	constexpr uint64_t FRAME = 16'666'667;
+	uint64_t now = FRAME;
 	const auto request = [&](const std::array<double, 3> &from) {
-		return TerrainChunks::Request{scene::TerrainSnapshotOf(store), from, 1.0e12, DETAIL};
+		return TerrainChunks::Request{
+			.Ground = scene::TerrainSnapshotOf(store),
+			.Eye = from,
+			.Horizon = 1.0e12,
+			.Detail = DETAIL,
+			.Now = now
+		};
 	};
 	size_t made = 0;
 	// Stands in for the device, which has room for all.
@@ -292,6 +301,7 @@ TEST_CASE(
 	const auto settle = [&](TerrainChunks &chunks, const std::array<double, 3> &from) {
 		const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(4);
 		do {
+			now += FRAME;
 			chunks.Update(request(from));
 			place(chunks);
 			REQUIRE(std::chrono::steady_clock::now() < end);
@@ -305,6 +315,7 @@ TEST_CASE(
 	constexpr size_t SHARE = 4;
 	const auto frame = [&](size_t share, const auto &update) {
 		const size_t before = made;
+		now += FRAME;
 		do {
 			if (update()) return;
 			std::this_thread::sleep_for(std::chrono::microseconds(100));

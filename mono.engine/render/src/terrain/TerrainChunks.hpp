@@ -209,6 +209,10 @@ namespace engine::render {
 			// Nanoseconds of a frame that go to starting tasks, each of which may wake a
 			// thread. A far horizon has some 12,000 places, most of them empty.
 			uint64_t Starting = 1'000'000;
+			// The time in nanoseconds, or zero to ask the clock. How fast the eye goes and how long
+			// ground takes to come are told by it, so a test whose frames last as long as they last
+			// counts its own. The same for each call of one frame.
+			uint64_t Now = 0;
 		};
 
 		// With a pool of its own.
@@ -420,6 +424,8 @@ namespace engine::render {
 		// The eye of the last frame, when that was, and how it goes, in metres a second.
 		std::array<double, 3> LastEye{}, Going{};
 		uint64_t LastAt = 0;
+		// Of the last `Update`.
+		uint64_t Now = 0;
 		uint32_t Landed = 1;
 		// When the eye last went anywhere, and whether it has stood on round ground for some time.
 		// Then the set for just that place is shown, whichever way the eye came.

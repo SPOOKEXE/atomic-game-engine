@@ -410,7 +410,7 @@ namespace engine::render {
 			if (Arrived)
 				set.Finest = uint8_t(std::clamp(int(set.Finest), int(Front->Finest) - 1, Front->Finest + 1));
 		}
-		AskedAt = core::Clock::Nanoseconds();
+		AskedAt = Now;
 		if (Front) {
 			set.Places = Front->Places;
 			set.Before = Front->Wishes;
@@ -627,8 +627,7 @@ namespace engine::render {
 		if (Front)
 			for (const uint32_t index : Back->Gone)
 				Leaving.push_back((*Front->Wishes)[index]);
-		Takes =
-			std::lerp(double(core::Clock::Nanoseconds() - AskedAt) * 1.0e-9, Takes, Takes > 0.0 ? 0.5 : 0.0);
+		Takes = std::lerp(double(Now - AskedAt) * 1.0e-9, Takes, Takes > 0.0 ? 0.5 : 0.0);
 		Front = std::move(Back);
 		Back.reset();
 		Front->Before.reset();
@@ -711,7 +710,6 @@ namespace engine::render {
 					  Front->Keys, request.Eye, RoundReach(request.Ground, request.Horizon, request.Detail)
 				  )
 				: 0;
-		const uint64_t now = core::Clock::Nanoseconds();
 		if (Late.Levels == 0) {
 			// Counts are of one frame, so for a run without a window the log keeps the long waits.
 			constexpr double TOLD = 1000.0;
@@ -723,9 +721,9 @@ namespace engine::render {
 				);
 			LateSince = LateMost = 0;
 		} else if (LateSince == 0)
-			LateSince = now;
+			LateSince = Now;
 		LateMost = std::max(LateMost, uint64_t(Late.Levels));
-		Late.Milliseconds = LateSince == 0 ? 0.0 : double(now - LateSince) * 1.0e-6;
+		Late.Milliseconds = LateSince == 0 ? 0.0 : double(Now - LateSince) * 1.0e-6;
 		core::FrameGraph::Count("planet.levels-behind", core::ProfileCategory::Terrain, double(Late.Levels));
 		core::FrameGraph::Count("planet.behind-time", core::ProfileCategory::Terrain, Late.Milliseconds);
 	}
@@ -798,17 +796,16 @@ namespace engine::render {
 	}
 
 	bool TerrainChunks::Glide(const Request &request) {
-		const uint64_t now = core::Clock::Nanoseconds();
-		const double since = double(now - std::exchange(LastAt, now)) * 1.0e-9;
+		const double since = double(Now - std::exchange(LastAt, Now)) * 1.0e-9;
 		// A long frame does not make up for the picture nobody saw.
 		const double passed = std::min(since, 0.1);
 		const std::array<double, 3> before = std::exchange(LastEye, request.Eye);
 		Asks = request.Detail;
 		const bool fine = Front && Front->Detail == Asks && Front->Finest == 0 && !Moved(*Front, request);
 		Fine = !fine ? 0.0 : Front->Near > 0.0 ? Front->Near : ALL_FINE;
-		if (before != request.Eye) MovedAt = now;
+		if (before != request.Eye) MovedAt = Now;
 		constexpr uint64_t STILL = 300'000'000;
-		Stands = request.Ground.Round != nullptr && now - MovedAt > STILL;
+		Stands = request.Ground.Round != nullptr && Now - MovedAt > STILL;
 		Sliding = request.Ground.Round != nullptr && Front;
 		if (!Sliding) {
 			Shares.fill(1.0f);
@@ -859,6 +856,7 @@ namespace engine::render {
 	}
 
 	void TerrainChunks::Update(const Request &request) {
+		Now = request.Now != 0 ? request.Now : core::Clock::Nanoseconds();
 		Scope.Poll();
 		Pool->Tend();
 		if (Picking && Picking->Ready()) {
