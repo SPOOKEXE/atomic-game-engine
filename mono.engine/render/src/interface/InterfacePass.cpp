@@ -1899,7 +1899,29 @@ namespace engine::render {
 				transform != nullptr ? transform->Origin : core::Vector2::Zero;
 			const core::Vector2 transformScale =
 				transform != nullptr ? transform->Scale : core::Vector2{1.0f, 1.0f};
-			const std::optional<SpatialQuad> quad = QuadOf(spatial, from);
+			const bool billboard = spatial.Kind == gui::SpatialCanvasKind::Billboard;
+			if (billboard ? capture.OnlySurfaces : capture.Images != nullptr) continue;
+			std::optional<SpatialQuad> quad;
+			if (capture.Images) {
+				if (!spatial.Visible) continue;
+				// One sized in pixels may be of any size there.
+				const bool inPixels = spatial.BillboardPixels.X > 0.0f || spatial.BillboardPixels.Y > 0.0f;
+				const std::optional<BillboardImage> image = capture.Images(
+					spatial.Origin,
+					inPixels ? std::numeric_limits<float>::infinity() : spatial.BillboardStuds.Magnitude() * 0.5f
+				);
+				if (!image) continue;
+				gui::SpatialCanvas shown = spatial;
+				shown.Origin = image->Origin;
+				quad = QuadOf(shown, from);
+				if (quad) {
+					quad->Origin = quad->Origin + (quad->AxisX + quad->AxisY) * (0.5f - 0.5f * image->Scale);
+					quad->AxisX = quad->AxisX * image->Scale;
+					quad->AxisY = quad->AxisY * image->Scale;
+				}
+			} else {
+				quad = QuadOf(spatial, from);
+			}
 			if (!quad) continue;
 			const auto &[origin, axisX, axisY, normal] = *quad;
 			// Nothing is drawn outside the clip. Placed as interface_spatial.vert does.
@@ -1991,7 +2013,7 @@ namespace engine::render {
 				SDL_GPUGraphicsPipeline *const wantedPipeline =
 					set == nullptr ? nullptr
 					: captureDepth ||
-							(capture.KeepsDepth && !spatial.AlwaysOnTop && target == WorldColourTarget::Hdr)
+							(capture.Images && !spatial.AlwaysOnTop && target == WorldColourTarget::Hdr)
 						? set->HdrCapture
 					: target == WorldColourTarget::Hdr
 						? (spatial.AlwaysOnTop ? set->HdrSpatialTop : set->HdrSpatial)

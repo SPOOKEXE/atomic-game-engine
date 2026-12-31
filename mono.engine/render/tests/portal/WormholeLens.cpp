@@ -607,3 +607,93 @@ TEST_CASE("the cubes of a ball are seen from where the view's rays leave it", "[
 		}
 	}
 }
+
+TEST_CASE("a sign beyond a ball is drawn where the ray that comes to it points", "[render][wormhole][signs]") {
+	const wormhole::WormholeShape shape{
+		.Kind = wormhole::ShapeKind::Sphere, .Size = {2.0, 2.0, 2.0}, .Depth = 0.5, .Softness = 0.5
+	};
+	const double lens = wormhole::DefaultLensRadius(shape);
+	const auto table = wormhole::BakeLensTable(shape, lens, 128, 128);
+	REQUIRE(table);
+	scene::WormholeState pair;
+	pair.Shape = scene::WormholeShape::Sphere;
+	pair.Size = {2.0f, 2.0f, 2.0f};
+	pair.Depth = pair.Softness = 0.5f;
+	pair.FrameA = core::CFrame({10.0f, 2.0f, -4.0f});
+	pair.FrameB = core::CFrame(
+		core::Vector3{-90.0f, 3.0f, 7.0f}, glm::angleAxis(0.6f, glm::normalize(glm::vec3(0.1f, 1.0f, 0.0f)))
+	);
+	const float pixels = 500.0f;
+	for (const size_t side : {size_t(0), size_t(1)}) {
+		const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
+		const core::CFrame &partner = side == 0 ? pair.FrameB : pair.FrameA;
+		const glm::mat4 toChart = WorldToChart(mouth, side == 1, shape.Kind);
+		const glm::mat4 toFar = WorldToChart(partner, side == 0, shape.Kind);
+		// From afar, inside the lens and on the curved part.
+		for (const float away : {float(lens) * 4.0f, float(lens) * 0.9f, 2.2f}) {
+			const core::Vector3 eye = (mouth * core::CFrame({0.3f, 0.4f, away})).Position;
+			const BallLook look = LookIntoBall(pair, side, *table, eye, pixels);
+			std::optional<BillboardImage> last;
+			size_t shown = 0;
+			for (int step = 0; step <= 140; ++step) {
+				const float turn = glm::radians(float(step) - 70.0f);
+				CAPTURE(side, away, step);
+				const core::Vector3 sign =
+					(partner * core::CFrame({12.0f * std::sin(turn), 2.5f, -12.0f * std::cos(turn)})).Position;
+				const auto image = SignThroughBall(look, sign, 1.0f);
+				if (!image) {
+					last.reset();
+					continue;
+				}
+				++shown;
+				// The ray there leaves the other mouth on a line through the sign.
+				const core::Vector3 way = image->Origin - eye;
+				CHECK(
+					way.Magnitude() ==
+					Catch::Approx((eye - mouth.Position).Magnitude() + (sign - partner.Position).Magnitude())
+						.epsilon(1e-4)
+				);
+				const glm::dvec3 from = glm::vec3(toChart * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f));
+				const glm::dvec3 aim =
+					glm::normalize(glm::mat3(toChart) * glm::vec3(way.X, way.Y, way.Z));
+				const wormhole::MarchExit exit = wormhole::LookupLens(
+					*table,
+					{side == 1 ? wormhole::MouthSide::B : wormhole::MouthSide::A,
+					 {from.x, from.y, from.z},
+					 {aim.x, aim.y, aim.z}}
+				);
+				REQUIRE_FALSE(exit.Lost);
+				CHECK((exit.Side == wormhole::MouthSide::B) == (side == 0));
+				const glm::dvec3 left(exit.Position.X, exit.Position.Y, exit.Position.Z);
+				const glm::dvec3 along(exit.Direction.X, exit.Direction.Y, exit.Direction.Z);
+				const glm::dvec3 at = glm::vec3(toFar * glm::vec4(sign.X, sign.Y, sign.Z, 1.0f));
+				CHECK(glm::length(glm::cross(at - left, along)) < 0.15);
+				CHECK(glm::dot(at - left, along) > 0.0);
+				CHECK(image->Scale > 0.0f);
+				CHECK(image->Scale < 1.5f);
+				// A sign that walks round the mouth never leaps nor changes its size at once.
+				if (last) {
+					CHECK((image->Origin - last->Origin).Magnitude() < 0.5f + 0.03f * way.Magnitude());
+					CHECK(image->Scale / last->Scale == Catch::Approx(1.0f).margin(0.06f));
+				}
+				last = image;
+			}
+			CHECK(shown > 100);
+			// One too small to see is not looked for.
+			CHECK_FALSE(SignThroughBall(look, (partner * core::CFrame({0, 0, -4000.0f})).Position, 1.0f));
+		}
+	}
+}
+
+TEST_CASE("a sign in the sphere of a ball is hidden with the body it is over", "[render][wormhole][signs]") {
+	const std::array ball{MouthInWay{.Centre = {0, 0, 0}, .Axis = {0, 0, 1}, .Radius = 4.0f, .Ball = true}};
+	const core::Vector3 eye{0, 0, 20};
+	CHECK(StandsBeforeMouths(ball, eye, {0, 0, 5.0f}, 0.5f));
+	CHECK_FALSE(StandsBeforeMouths(ball, eye, {0, 0, 3.0f}, 0.5f));
+	CHECK_FALSE(StandsBeforeMouths(ball, eye, {0, 0, -6.0f}, 0.5f));
+	// Beside the ball none is before it, and one that only reaches over its edge is by its middle.
+	CHECK_FALSE(StandsBeforeMouths(ball, eye, {15.0f, 0, 5.0f}, 0.5f));
+	CHECK(StandsBeforeMouths(ball, eye, {4.2f, 0, 1.0f}, 1.0f));
+	// One the eye is in hides every sign.
+	CHECK_FALSE(StandsBeforeMouths(ball, {0, 0, 3.0f}, {0, 0, 2.0f}, 0.5f));
+}

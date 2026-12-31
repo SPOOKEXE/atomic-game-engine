@@ -42,7 +42,8 @@
 // mode 1 or the half-resolution exits in modes 2 and 3, 5 the world
 // environment (equirect, the sky pass's image), 6 and 7 the two strips'
 // hardware depth, 8 the layer of bodies beside the other mouth drawn through
-// a doorway (RiderCount.y 1 when bound). A cube texel with alpha 0 saw
+// a doorway (RiderCount.y 1 when bound), or the signs seen through a ball
+// (RiderCount.y 2), whose hardware depth is 9. A cube texel with alpha 0 saw
 // nothing, so the environment shows there in its world direction. Parallax is
 // described at ExitColour. A ray that leaves on the eye's own side shows the
 // lit frame where the frame sees what it meets (SceneSees).
@@ -63,6 +64,7 @@ layout(set = 2, binding = 5) uniform sampler2D environmentImage;
 layout(set = 2, binding = 6) uniform sampler2D ownDepth;
 layout(set = 2, binding = 7) uniform sampler2D otherDepth;
 layout(set = 2, binding = 8) uniform sampler2D throughBodies;
+layout(set = 2, binding = 9) uniform sampler2D signDepth;
 
 
 // Cosine of the largest angle a half-resolution exit may lie from the mean
@@ -478,6 +480,9 @@ vec3 MomentumOf(int mode, vec3 eye, vec3 ray) {
 	return cross((pass.WorldToMouth * vec4(eye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * ray));
 }
 
+// How far from the middle of its mouth the last ray that ExitColour looked at met something.
+float exitMet = 1e30;
+
 // The colour a library exit shows. Side A is mouth A's chart; side B's chart
 // is mouth B's frame reflected (Texel.z on X and Y, always on Z), so its cube
 // is read at the reflected direction. Lost rays show where they were heading.
@@ -596,6 +601,7 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 from, out vec3 way, 
 			}
 			local = normalize(mix(line, corrected, weight));
 		}
+		exitMet = length(start + stand + line * (discriminant > 0.0 ? along : seen));
 	}
 	vec4 texel = own ? CubeStripSample(ownCube, local) : CubeStripSample(otherCube, local);
 	if (texel.a >= 0.5 || pass.Sky.x < 0.5) {
@@ -797,7 +803,7 @@ void main() {
 	// cube saw, whatever the march made of a ray grazing the rim: an opaque
 	// body alone, glass over the cube behind it.
 	vec4 body = vec4(0.0);
-	if (pass.RiderCount.y > 0.5 && mode != 3) {
+	if (pass.RiderCount.y > 0.5 && pass.RiderCount.y < 1.5 && mode != 3) {
 		vec3 local = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
 		vec3 along = normalize(mat3(pass.WorldToMouth) * ray);
 		float meet = abs(along.z) > 1e-6 ? -local.z / along.z : -1.0;
@@ -862,6 +868,21 @@ void main() {
 		}
 	} else {
 		colour = ShadeExit(result, momentum, sceneWeight);
+	}
+	// A sign beyond a ball is drawn from the eye, as far off as the way to it is long
+	// (`SignThroughBall`), and hidden by what the ray meets before it. One without depth is on top.
+	if (pass.RiderCount.y > 1.5 && result.Side * pass.Mode.y < 0.0) {
+		body = textureLod(throughBodies, inUv, 0.0);
+		float stored = textureLod(signDepth, inUv, 0.0).r;
+		if (body.a > 0.0 && !NothingDrawn(stored)) {
+			float forward = CameraDepthAt(pass.InverseViewProjection, pass.CameraDepth, pass.Lens.xy, inUv, stored) -
+				dot(pass.CameraDepth, vec4(eye, 1.0));
+			float beyond = forward / max(dot(pass.CameraDepth.xyz, ray), 1e-6) -
+				length((pass.WorldToMouth * vec4(eye, 1.0)).xyz);
+			if (beyond > exitMet) {
+				body = vec4(0.0);
+			}
+		}
 	}
 	outColour = vec4(body.rgb + (1.0 - body.a) * colour, 1.0);
 }

@@ -75,6 +75,13 @@ namespace engine::render {
 		float Before = 0.0f;
 	};
 
+	// Where a billboard that is seen by a bent way is drawn instead of where it stands.
+	struct BillboardImage {
+		core::Vector3 Origin;
+		// How large it is, against one that does stand there.
+		float Scale = 1.0f;
+	};
+
 	// Where and how world-space interface records into an open pass: the main
 	// view, a mirror or surface capture, or one batch's RGBA16F/D32F scratch
 	// attachments. Device handles stay local to the frame-owning renderer.
@@ -109,8 +116,11 @@ namespace engine::render {
 		// Which signs are drawn, by the middle of each and how far it reaches from there. All
 		// without it.
 		std::function<bool(const core::Vector3 &middle, float reach)> Takes = {};
-		// Whether signs that the world hides leave their depth, for a picture that is moved by it.
-		bool KeepsDepth = false;
+		// Leaves out every `BillboardGui`, for a picture whose billboards are drawn by `Images`.
+		bool OnlySurfaces = false;
+		// Draws only billboards, each where this puts one that stands at `origin` and reaches `studs`
+		// from there, or not at all. Those that the world hides leave their depth.
+		std::function<std::optional<BillboardImage>(const core::Vector3 &origin, float studs)> Images = {};
 	};
 
 	// Whether an overlay can attest to a complete recorded layer.

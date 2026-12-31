@@ -179,11 +179,12 @@ TEST_CASE(
 		glm::vec2 Middle{0.0f};
 	};
 	// What of the picture is green with a plate at `at`, after enough frames for every cube.
+	float wide = 1.2f;
 	const auto look = [&](const core::Vector3 &at, const std::string &name = {}) {
 		gui::SpatialCanvas canvas;
 		canvas.Kind = gui::SpatialCanvasKind::Billboard;
 		canvas.Size = {100, 100};
-		canvas.BillboardStuds = {1.2f, 1.2f};
+		canvas.BillboardStuds = {wide, wide};
 		canvas.Origin = at;
 		canvas.LightInfluence = 0.0f;
 		world.Set(plate, canvas);
@@ -230,7 +231,7 @@ TEST_CASE(
 		CHECK(glm::length(over.Middle - plain.Middle) < 0.5f);
 
 		const Seen through = look(beyond, what + " beyond");
-		CHECK(through.Pixels > 60);
+		CHECK(through.Pixels > (mouth == scene::WormholeShape::Box ? 200 : 25));
 		// It stands still in frame after frame.
 		for (int again = 0; again < 4; ++again) {
 			const Seen next = look(beyond);
@@ -247,6 +248,8 @@ TEST_CASE(
 	// Round the mouth, over the edges of the cube that the lens reads, it moves on without a leap and
 	// keeps its size.
 	build(scene::WormholeShape::Sphere, true, false);
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 2.0f, 3.2f}, {0.0f, 2.0f, 0.0f});
+	wide = 3.0f;
 	Seen last;
 	for (int step = 0; step <= 12; ++step) {
 		const float turn = glm::radians(33.0f + 2.0f * float(step));
@@ -255,11 +258,11 @@ TEST_CASE(
 			{BEYOND + 4.0f * std::sin(turn), 2.0f, -4.0f * std::cos(turn)},
 			"sign round " + std::to_string(step)
 		);
-		CHECK(now.Pixels > 30);
+		CHECK(now.Pixels > 200);
 		if (step != 0) {
-			CHECK(glm::length(now.Middle - last.Middle) < 6.0f);
-			CHECK(float(now.Pixels) > float(last.Pixels) * 0.7f);
-			CHECK(float(now.Pixels) < float(last.Pixels) * 1.4f);
+			CHECK(glm::length(now.Middle - last.Middle) < 4.0f);
+			CHECK(float(now.Pixels) > float(last.Pixels) * 0.85f);
+			CHECK(float(now.Pixels) < float(last.Pixels) * 1.15f);
 		}
 		last = now;
 	}

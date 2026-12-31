@@ -84,8 +84,10 @@
 // (`AppendDoorwayTwins`).
 //
 // World-space signs, `SurfaceGui` and `BillboardGui`, are in every cube, layer and far world too. In a
-// cube they leave their depth, by which the lens moves what it shows, and face the cube's eye
-// (`InterfaceAround`). One over a body goes where that body goes. Those of the view itself that stand
+// cube a billboard faces the cube's eye (`InterfaceAround`). The cubes of a ball have none: the lens
+// moves what a cube shows by its depth and tears letters that hang in the air, so billboards beyond a
+// ball are drawn from the eye into a layer of the view's size, each where the lens puts its middle
+// (`SignThroughBall`). One over a body goes where that body goes. Those of the view itself that stand
 // before a mouth have no depth to keep the lens off them, so they are drawn after it
 // (`ViewRecording::SignsBeforeMouths`).
 
@@ -1387,6 +1389,8 @@ namespace engine::render {
 			SDL_Rect Area;
 			std::optional<InterfaceAround> Around;
 			std::function<bool(const core::Vector3 &, float)> Takes;
+			bool OnlySurfaces = false;
+			std::function<std::optional<BillboardImage>(const core::Vector3 &, float)> Images = {};
 		};
 		const auto drawSigns = [&](SDL_GPURenderPass *pass,
 								   const glm::mat4 &viewProjection,
@@ -1408,7 +1412,8 @@ namespace engine::render {
 					formats,
 					picture.Around,
 					picture.Takes,
-					picture.Around.has_value()
+					picture.OnlySurfaces,
+					picture.Images
 				},
 				onTop,
 				WorldColourTarget::Hdr
@@ -1489,6 +1494,14 @@ namespace engine::render {
 			}
 			if (floating) drawFloating(pass, viewProjection, eye);
 			if (shown != nullptr) drawSigns(pass, viewProjection, *shown, formats, true);
+		};
+		// Whether the billboards a pair shows are drawn from the eye and not in its cubes. An eye in
+		// its throat sees them in those.
+		const auto signsInBall = [&](size_t index) {
+			const scene::WormholeEyeState &throat = Prepared.CurrentLighting.WormholeEye;
+			return signs && index < live && tables[index] != nullptr &&
+				   Prepared.Matrices.Projection[3][3] == 0.0f &&
+				   !(throat.Inside && throat.Pair == plans[index].Pair);
 		};
 		// Where the cubes of a pair are to be seen from now.
 		const auto standsOf = [&](size_t index) -> std::array<glm::vec3, 2> {
@@ -1680,6 +1693,7 @@ namespace engine::render {
 				// A sign in the cube stands upright for who looks into the partner, or into this mouth
 				// when that is the one on screen. One over a body that is not in the cube is not either.
 				SignPicture sign;
+				sign.OnlySurfaces = signsInBall(index);
 				if (signs && !lightOnly) {
 					const bool through = plan.Mouths[1 - mouth].Visible;
 					const core::Vector3 up = Input.VisibilityCameraFrame.UpVector();
@@ -1835,7 +1849,7 @@ namespace engine::render {
 			);
 		};
 		// Sampler 2, 3, 4, 6 and 7 of one mouth: both its cubes, their depth and its table.
-		using LensImages = std::array<SDL_GPUTextureSamplerBinding, 9>;
+		using LensImages = std::array<SDL_GPUTextureSamplerBinding, 10>;
 		const auto showCubes = [&](LensImages &images, size_t planIndex, size_t mouth) {
 			const WormholeCube *own = cubes[planIndex][mouth];
 			const WormholeCube *other = cubes[planIndex][1 - mouth];
@@ -1859,6 +1873,7 @@ namespace engine::render {
 				SDL_GPUTextureSamplerBinding{
 					environment.IsValid() ? environment.Texture : none, State->SurfaceSampler
 				},
+				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
 				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
 				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
 				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
@@ -2121,6 +2136,64 @@ namespace engine::render {
 			SDL_EndGPURenderPass(pass);
 			State->ActivePipeline = {};
 			bodyLayers[index] = layer.Colour;
+		}
+
+		// The billboards seen through each drawn ball, where the lens puts them.
+		std::array<bool, MAX_LIVE_WORMHOLE_PAIRS * 2> signLayers{};
+		for (size_t index = 0; index < drawCount; ++index) {
+			const MouthDraw &draw = draws[index];
+			const size_t planIndex = size_t(draw.Plan - plans.data());
+			if (!signsInBall(planIndex)) continue;
+			ENGINE_PROFILE_CAT("wormhole.signs", core::ProfileCategory::Portals);
+			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
+			const BallLook look = LookIntoBall(
+				pair,
+				draw.Mouth,
+				*tables[planIndex]->Table,
+				eye,
+				float(output.Height) * 0.5f * Prepared.Matrices.Projection[1][1]
+			);
+			const PixelRect &lens = draw.Plan->Mouths[draw.Mouth].Rect;
+			SignPicture sign{
+				Input.VisibilityCameraFrame,
+				{0, 0, int(output.Width), int(output.Height)},
+				{lens.X, lens.Y, lens.Width, lens.Height},
+				InterfaceAround{
+					.Up = Input.VisibilityCameraFrame.UpVector(), .Zoom = Prepared.Matrices.Projection[1][1]
+				},
+				{}
+			};
+			bool any = false;
+			sign.Images = [&](const core::Vector3 &at, float reach) -> std::optional<BillboardImage> {
+				if (SignOver(riderParts, at)) return std::nullopt;
+				const std::optional<BillboardImage> image = SignThroughBall(look, at, reach);
+				any |= image.has_value();
+				return image;
+			};
+			WormholeLayer &layer = resources.Bodies[index];
+			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
+			EnterNamedPass(FAR_PASS);
+			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
+			const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
+			SDL_GPURenderPass *pass = OpenScenePass(
+				layer.Colour,
+				layer.Depth,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
+				true,
+				&whole,
+				Prepared.SceneLights,
+				&clear,
+				WorldColourTarget::Hdr,
+				false
+			);
+			if (!pass) return false;
+			const TargetFormats formats = State->ActiveFormats;
+			for (const bool onTop : {false, true})
+				drawSigns(pass, Prepared.Matrices.ViewProjection, sign, formats, onTop);
+			SDL_EndGPURenderPass(pass);
+			State->ActivePipeline = {};
+			bodyLayers[index] = layer.Colour;
+			signLayers[index] = any;
 		}
 
 		WormholeUniforms uniforms;
@@ -2520,7 +2593,8 @@ namespace engine::render {
 			aimLens(uniforms, planIndex, draw.Mouth, eye);
 			showCubes(bindings, planIndex, draw.Mouth);
 			bindings[8].texture = bodyLayers[index] ? bodyLayers[index] : fallback;
-			uniforms.RiderCount.y = bodyLayers[index] ? 1.0f : 0.0f;
+			bindings[9].texture = signLayers[index] ? resources.Bodies[index].Depth : fallback;
+			uniforms.RiderCount.y = signLayers[index] ? 2.0f : (bodyLayers[index] ? 1.0f : 0.0f);
 			const PixelRect &lensRect = draw.Plan->Mouths[draw.Mouth].Rect;
 			const SDL_Rect lensScissor{lensRect.X, lensRect.Y, lensRect.Width, lensRect.Height};
 			// The sphere mouths drawn after this one replace what their lenses cover.
@@ -2648,7 +2722,7 @@ namespace engine::render {
 				FillShapeUniforms(uniforms, shape, EffectiveLensRadius(pair, shape), false);
 				uniforms.Mode.z = 3.0f;
 				uniforms.RiderCount.y = 0.0f;
-				bindings[8].texture = fallback;
+				bindings[8].texture = bindings[9].texture = fallback;
 				uniforms.CoverCount = glm::vec4(0.0f);
 				uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
 				uniforms.EyeState = glm::vec4(

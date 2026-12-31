@@ -12,6 +12,7 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/render/interface/FrameOverlayHook.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/wormhole/LensTable.hpp>
@@ -207,7 +208,7 @@ namespace engine::render {
 		// drawn by the main pass, so the lens leaves it in front.
 		glm::vec4 Riders[8]{};
 		// x how many Riders are set; y 1 when the lens draw has a doorway body
-		// layer bound (sampler 8).
+		// layer bound (sampler 8), 2 when a ball has a layer of signs there, and their depth in 9.
 		glm::vec4 RiderCount{0.0f};
 		// The drawn mouth's and the other mouth's cube axes to the world
 		// (`CubeToWorld`): the rotation for the environment where a cube saw
@@ -347,6 +348,8 @@ namespace engine::render {
 		core::Vector3 Axis;
 		float Radius = 0.0f;
 		bool Thin = false;
+		// A ball, which hides all that is in its sphere.
+		bool Ball = false;
 	};
 	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs);
 	// Whether a sign, a sphere about its middle, covers part of a mouth for `eye` and stands before
@@ -359,6 +362,40 @@ namespace engine::render {
 	inline constexpr float SIGN_OVER_BODY = 4.0f;
 	// Whether a sign at `middle` is over a body whose parts are at `parts`.
 	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle);
+
+	// Who looks into which mouth of a ball, for the signs seen in it. A cube of the other mouth cannot
+	// show them: the lens moves what a cube has by its depth, and never finds a thing as small as a
+	// letter that hangs in the air. So a sign is drawn whole, once, where the lens puts its middle.
+	struct BallLook {
+		const wormhole::LensTable *Table = nullptr;
+		// The eye in the axes of the mouth's chart, those axes and the mouth's place in the world.
+		glm::dvec3 Eye{0.0};
+		double Away = 0.0;
+		glm::dmat3 ChartToWorld{1.0};
+		glm::dvec3 Centre{0.0};
+		glm::dmat4 FarToChart{1.0};
+		bool SideB = false;
+		// Where on the ball's surface the rays start, and the widest angle at which one goes through.
+		double Length = 0.0;
+		double Radius = 0.0;
+		double Slope = 1.0;
+		bool Inside = false;
+		double Widest = 0.0;
+		// Pixels of the view a radian.
+		double Pixels = 0.0;
+	};
+	BallLook LookIntoBall(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const wormhole::LensTable &table,
+		const core::Vector3 &eye,
+		float pixelsPerRadian
+	);
+	// Where to draw a sign that stands at `sign` and reaches `reach` from there, as it is seen through
+	// the ball: along the ray that comes to it, as far from the eye as the eye and it are from the two
+	// mouths together. None for one that would not be a pixel large, or that no ray comes to.
+	std::optional<BillboardImage>
+	SignThroughBall(const BallLook &look, const core::Vector3 &sign, float reach);
 
 	// The view's camera carried through one mouth of a flat doorway.
 	struct DoorwayView {

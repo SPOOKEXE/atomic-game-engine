@@ -717,7 +717,8 @@ namespace engine::render {
 					{placed->Position,
 					 placed->VectorToWorldSpace({0.0f, 0.0f, 1.0f}),
 					 radius,
-					 wormhole::IsThinShape(shape)}
+					 wormhole::IsThinShape(shape),
+					 pair.Shape == scene::WormholeShape::Sphere}
 				);
 		}
 		return mouths;
@@ -742,11 +743,145 @@ namespace engine::render {
 			}
 			covers = true;
 			const core::Vector3 fromMouth = middle - mouth.Centre;
-			const bool before = mouth.Thin ? fromMouth.Dot(mouth.Axis) * toMouth.Dot(mouth.Axis) < 0.0f
-										   : fromMouth.Dot(toMouth) < 0.0f;
+			bool before = mouth.Thin ? fromMouth.Dot(mouth.Axis) * toMouth.Dot(mouth.Axis) < 0.0f
+									 : fromMouth.Dot(toMouth) < 0.0f;
+			// The body of a sign that is in the sphere is hidden, so the sign is as well.
+			if (const float along = toSign.Dot(toMouth) / std::max(signAway, 1.0e-6f),
+				inside = along * along - away * away + mouth.Radius * mouth.Radius;
+				mouth.Ball && inside >= 0.0f)
+				before = signAway < along - std::sqrt(inside);
 			if (!before) return false;
 		}
 		return covers;
+	}
+
+	BallLook LookIntoBall(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const wormhole::LensTable &table,
+		const core::Vector3 &eye,
+		float pixelsPerRadian
+	) {
+		BallLook look;
+		look.Table = &table;
+		look.SideB = mouth == 1;
+		look.Pixels = pixelsPerRadian;
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		const glm::dmat4 toChart(
+			WorldToChart(look.SideB ? pair.FrameB : pair.FrameA, look.SideB, shape.Kind)
+		);
+		look.FarToChart =
+			glm::dmat4(WorldToChart(look.SideB ? pair.FrameA : pair.FrameB, !look.SideB, shape.Kind));
+		look.ChartToWorld = glm::transpose(glm::dmat3(toChart));
+		const core::Vector3 &centre = (look.SideB ? pair.FrameB : pair.FrameA).Position;
+		look.Centre = {centre.X, centre.Y, centre.Z};
+		look.Eye = glm::dvec3(toChart * glm::dvec4(eye.X, eye.Y, eye.Z, 1.0));
+		look.Away = glm::length(look.Eye);
+		const wormhole::LensProfile &profile = table.Profile;
+		look.Length = look.SideB ? profile.FlatLength : -profile.FlatLength;
+		look.Radius = wormhole::ProfilePoint(profile, profile.FlatLength).X;
+		if (const EyeOnProfile on = EyeProfile(
+				profile, shape, look.SideB ? wormhole::MouthSide::B : wormhole::MouthSide::A, look.Eye
+			);
+			on.Inside) {
+			look.Inside = true;
+			look.Length = on.L;
+			look.Radius = on.Radius;
+			look.Slope = std::abs(double(on.Along));
+		}
+		look.Widest = wormhole::CriticalAngle(profile, look.Length);
+		return look;
+	}
+
+	std::optional<BillboardImage>
+	SignThroughBall(const BallLook &look, const core::Vector3 &sign, float reach) {
+		const glm::dvec3 at = glm::dvec3(look.FarToChart * glm::dvec4(sign.X, sign.Y, sign.Z, 1.0));
+		const double beyond = glm::length(at);
+		if (look.Away < 1.0e-6 || beyond < 1.0e-6 || double(reach) * look.Widest * look.Pixels < beyond)
+			return std::nullopt;
+		const glm::dvec3 radial = look.Eye / look.Away;
+		const glm::dvec3 across = at - radial * glm::dot(at, radial);
+		const double sideways = glm::length(across);
+		// How far round the mouth the sign is from the eye. All rays stay in the plane of the three.
+		const double turn = std::atan2(sideways, glm::dot(at, radial));
+
+		// What a ray does that starts at `angle` from straight through.
+		struct Ray {
+			// From the way to the mouth's middle, at the eye.
+			double Aim = 0.0;
+			// How far round it is where it is as far from the other mouth as the sign.
+			double Turn = 0.0;
+		};
+		const auto follow = [&](double angle) {
+			Ray ray;
+			const double sine = std::sin(angle);
+			double start = 0.0;
+			if (look.Inside) {
+				ray.Aim = std::atan2(sine * look.Slope, std::cos(angle));
+			} else {
+				ray.Aim = std::asin(std::min(look.Radius * sine / look.Away, 1.0));
+				start = angle - ray.Aim;
+			}
+			const wormhole::LensSample left = wormhole::SampleLens(
+				*look.Table, look.Length, look.SideB ? std::numbers::pi - angle : angle
+			);
+			// The last cell before the widest angle may take the side of the rays that turn back.
+			if (left.Side * (look.SideB ? -1.0 : 1.0) <= 0.0) {
+				ray.Turn = std::numeric_limits<double>::infinity();
+				return ray;
+			}
+			const double momentum = look.Away * std::sin(ray.Aim);
+			ray.Turn = start + left.DirectionAngle - std::asin(std::min(momentum / beyond, 1.0));
+			return ray;
+		};
+		const auto angleOf = [&](double wanted) -> std::optional<double> {
+			double low = 0.0, high = look.Widest;
+			double lowGap = -wanted, highGap = follow(high).Turn - wanted;
+			// By halves while there is no number at the far end, then by regula falsi (Illinois).
+			int kept = 0;
+			for (int step = 0; step < 40 && high - low > 1.0e-7; ++step) {
+				const bool known = std::isfinite(highGap);
+				if (known && highGap < 0.0) return std::nullopt;
+				const double middle =
+					known ? low - lowGap * (high - low) / (highGap - lowGap) : 0.5 * (low + high);
+				const double gap = follow(middle).Turn - wanted;
+				if (std::abs(gap) < 1.0e-7) return middle;
+				if (gap < 0.0) {
+					low = middle;
+					lowGap = gap;
+					if (kept < 0) highGap *= 0.5;
+					kept = -1;
+				} else {
+					high = middle;
+					highGap = gap;
+					if (kept > 0 && known) lowGap *= 0.5;
+					kept = 1;
+				}
+			}
+			return 0.5 * (low + high);
+		};
+		const std::optional<double> angle = angleOf(turn);
+		if (!angle) return std::nullopt;
+		const double aim = follow(*angle).Aim;
+		const double distance = look.Away + beyond;
+		// The lens draws a thing narrower along the way to the rim and wider along it. The sign takes
+		// the smaller of the two, so that it is never larger than the body it is over. The first is
+		// measured over several cells of the table, whose slope has steps.
+		constexpr double APART = 0.12;
+		const std::optional<double> inner = angleOf(std::max(turn - APART, 0.0));
+		const std::optional<double> outer = angleOf(turn + APART);
+		if (!inner || !outer) return std::nullopt;
+		const double turned = turn + APART - std::max(turn - APART, 0.0);
+		const double along = (follow(*outer).Aim - follow(*inner).Aim) / turned;
+		const double round = turn > 1.0e-3 ? std::sin(aim) / std::max(std::sin(turn), 1.0e-6) : along;
+		const double scale = std::min(along, round) * distance / beyond;
+		if (!(scale > 0.0)) return std::nullopt;
+
+		const glm::dvec3 side = sideways > 1.0e-9 ? across / sideways : glm::dvec3(0.0);
+		const glm::dvec3 way =
+			look.ChartToWorld * (radial * -std::cos(aim) + side * std::sin(aim)) * distance;
+		const glm::dvec3 shown = look.Centre + look.ChartToWorld * look.Eye + way;
+		return BillboardImage{{float(shown.x), float(shown.y), float(shown.z)}, float(scale)};
 	}
 
 	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle) {

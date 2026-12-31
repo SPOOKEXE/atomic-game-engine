@@ -327,6 +327,9 @@ find what breaks them. What is there to use:
   those to the `wormholes` node (`ViewRecording::SignsBeforeMouths`), which draws them last. A new picture
   that shows the world records its signs itself. One that is a side of a cube sets
   `WorldInterfaceCapture::Around`, or a sign breaks at the cube's edges.
+- The cubes of a ball hold no billboards. The lens moves a cube's colours by its depth and tears letters that
+  hang in the air, so `SignThroughBall` finds where a sign is seen and it is drawn there from the eye. A new
+  way to look through a ball needs that layer too, or has no name plates.
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens. A cube that is only a source of light is drawn a
   face a frame and timed as `wormholes.far`. The pair the eye is inside has larger cubes
