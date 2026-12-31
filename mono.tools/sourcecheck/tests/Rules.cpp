@@ -782,6 +782,7 @@ TEST_CASE(
 	CHECK(open(RENDER, reads) == Lines{1, 2});
 	CHECK(open("mono.engine/core/src/A.cpp", reads).empty());
 	CHECK(open("mono.engine/control/src/A.cpp", reads).empty());
+	CHECK(open("mono.engine/dashboard/src/A.cpp", reads).empty());
 	CHECK(open("mono.studio/src/A.cpp", reads).empty());
 	CHECK(open("mono.engine/render/src/diagnostics/DebugPanels.cpp", reads).empty());
 	CHECK(open(RENDER, "if (core::DeltaProfile::IsEnabled()) changed = Count();\n").empty());

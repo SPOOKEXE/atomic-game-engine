@@ -380,7 +380,14 @@ namespace engine::dashboard {
 			// The tags know the worlds' storage already. Without them it is said here, unless the
 			// program said it.
 			if (!core::HeapProfile::IsCompiledIn() && CpuMemory.empty()) AddWorldRows(rows);
-			answer.Cpu = core::BuildMemoryReading(Options.Program, parallel::ResidentBytes(), rows, precise);
+			std::vector<core::MemoryRow> rest;
+			if (precise) {
+				const parallel::ResidentKinds kinds = parallel::ReadResidentKinds();
+				rest.push_back({.Name = "program and library files", .Bytes = kinds.FileBytes});
+				rest.push_back({.Name = "shared memory", .Bytes = kinds.SharedBytes});
+			}
+			answer.Cpu =
+				core::BuildMemoryReading(Options.Program, parallel::ResidentBytes(), rows, precise, rest);
 			answer.HasGpu = Sample.HasGpu;
 			answer.Figures = Sample.Gpu;
 			// Rows from before the page asked for the other kind would look like a mistake.

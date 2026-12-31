@@ -78,7 +78,7 @@ lists every hook, also the observation hooks that benchmarks and tools read.
 | Panels in the client | F3 statistics, F4 network (needs `--connect`), F5 frame graph, F6 and F7 tabs, F9 debug |
 | Frame graph keys | E and Q step raw, q50, q90, max of ten frames; F1 saves a report; F8 writes a snapshot |
 | The same in a browser | J statistics, N network, O frame graph, K debug, M wireframe, P screenshot, L script input; with the graph open `[` and `]` tabs, I report, U snapshot |
-| All of them as a web page | `--dashboard` on client (port 8737), server (8735), Studio (8739); `--dashboard-port PORT`. Also worlds with tick rates, threads, counters. Works with `--headless` |
+| All of them as a web page | `--dashboard` on client (port 8737), server (8735), Studio (8739); `--dashboard-port PORT`. Also worlds with tick rates, threads, counters. Works with `--headless`. Module `dashboard` |
 | Panels in Studio | F7 statistics, F8 frame graph (`--stats`, `--graph`, `--all-panels`) |
 | Server frame graph | `server --graph` in a terminal |
 | Flame graph | `--profile-folded PATH` (client, studio), `--profile-out PATH` (server), then `scripts/flamegraph.py` |

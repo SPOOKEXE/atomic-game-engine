@@ -1465,7 +1465,7 @@ namespace sourcecheck {
 		static constexpr std::string_view MARKS[] = {"ENGINE_DELTA", "ENGINE_DELTA_ROWS"};
 		static constexpr std::string_view READERS[] = {"DeltaProfile::Read", "JudgeDelta"};
 		// The modules that make or send a report. Programs and panels may read too.
-		static constexpr std::string_view REPORTERS[] = {"core", "control"};
+		static constexpr std::string_view REPORTERS[] = {"core", "control", "dashboard"};
 
 		std::vector<Finding> findings;
 		for (const File &file : tree.Files) {
