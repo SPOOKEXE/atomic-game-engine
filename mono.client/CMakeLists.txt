@@ -14,6 +14,8 @@ mono_add_library(client
 		# The loopback MCP transport and registry. It stays closed until
 		# `--mcp-port` is supplied; the hook manifest lives in ControlHooks.cpp.
 		Engine::control
+		# The profilers as a page in a browser, behind `--dashboard`.
+		Engine::dashboard
 		Engine::ecs
 		Engine::world
 		Engine::input

@@ -1201,6 +1201,13 @@ namespace studio {
 		// **After the game is loaded**, so the first thing a client can ask
 		// about is a universe that has its worlds rather than an empty one.
 		if (!StartControl() && Settings.DataFactory) return false;
+		if (Settings.DashboardPort >= 0)
+			State->Web.Start({
+				.Port = static_cast<uint16_t>(Settings.DashboardPort),
+				.Program = "studio",
+				.Unit = "frame",
+				.BudgetMilliseconds = 1000.0f / 60.0f,
+			});
 		if (Settings.DeviceBridgePort >= 0) {
 			std::string failure;
 			if (PlayedInput->Devices.Start(
@@ -1278,6 +1285,7 @@ namespace studio {
 		// alive; Stop wakes it and joins.
 		ControlServer.Stop();
 		PlayedInput->Devices.Stop();
+		State->Web.Stop();
 		// Product rows capture editor and renderer services, so their guards must
 		// drain while those services still exist.
 		StudioInputControlHook.Close();
@@ -1619,6 +1627,7 @@ namespace studio {
 					SampleFrameRows();
 					SampleHeaps();
 					SampleMemoryGraphs();
+					if (State->Web.Due()) SampleDashboard();
 				}
 
 				{
@@ -2561,7 +2570,7 @@ namespace studio {
 				FrameGraphVisible,
 				FrameGraphState.Paused,
 				ShowScriptProfile || ShowScripting || ShowPhysicsSolver || ShowNetwork ||
-					ControlWantsProfile || !Settings.ProfileSnapshot.empty() ||
+					ControlWantsProfile || State->Web.IsRunning() || !Settings.ProfileSnapshot.empty() ||
 					!Settings.ProfileFolded.empty()
 			)
 		);
@@ -2581,14 +2590,16 @@ namespace studio {
 		// the shape you were looking for.
 		engine::core::HeapProfile::SetSamplingEnabled(
 			(HeapVisible && HeapEnabled && HeapPrecise) || FrameGraphVisible || GpuFrameGraphVisible ||
-			!Settings.HeapReport.empty()
+			State->Web.IsRunning() || !Settings.HeapReport.empty()
 		);
 
 		// **The GPU frame graph records only while its panel is drawn (open and
 		// not a hidden dock tab), enabled and not paused.** Off, the renderer writes no timestamps at all.
 		// The pipeline profile panel's own timing choice raises that while the panel is on screen, and
 		// the render pipeline editor keeps full timing for its pass times.
-		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
+		// The page of `--dashboard` reads it as long as it runs.
+		const bool gpuGraph = State->Web.IsRunning() ||
+							  (GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused);
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
 		if (State->GpuGraphWants.Next(gpuGraph, GpuFrameGraphPrecise, FocusedViewport))
@@ -2597,9 +2608,9 @@ namespace studio {
 		// **GPU traffic records only while its panel is drawn**, and one editor
 		// frame is one traffic frame: what the renderer moved since the last
 		// call closes here. Pausing the panel holds its reading, not this.
-		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible);
+		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible || State->Web.IsRunning());
 		engine::core::GpuTraffic::EndFrame();
-		State->Updates.WantedByGraph = FrameGraphVisible || GpuFrameGraphVisible;
+		State->Updates.WantedByGraph = FrameGraphVisible || GpuFrameGraphVisible || State->Web.IsRunning();
 		CountUpdates(State->Updates);
 		const engine::render::ProfilingTier others =
 			gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full

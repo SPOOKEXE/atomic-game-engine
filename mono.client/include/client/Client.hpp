@@ -16,6 +16,7 @@
 #include <engine/core/FixedTimestep.hpp>
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/IntakeBudget.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -764,6 +765,12 @@ namespace client {
 
 		// Takes the readings of memory its graphs are due.
 		void SampleMemoryGraphs();
+		// Adds what the program holds and no heap tag tells.
+		void AddCpuMemory(std::vector<engine::core::MemoryRow> &rows);
+		// The profilers in a browser, started by `Options::DashboardPort`.
+		engine::dashboard::Dashboard Web;
+		// Hands it the worlds, the link and the card's figures when they are due.
+		void SampleDashboard();
 		// Gathers what the F9 panel shows this frame.
 		DebugPanelSample SampleDebugPanel();
 

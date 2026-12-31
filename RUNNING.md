@@ -436,6 +436,16 @@ start out of it (default 5). The client's `--profile-seconds` count from there:
 In a running client they are in the `Updates` tab of F9 and in the report that F1 writes, and a
 running client or server answers them to the control tool `update_counts`.
 
+`--dashboard` shows the frame graphs, the memory, the worlds and the counters of a running client,
+server or Studio in a browser. [PROFILING.md](docs/PROFILING.md#the-dashboard-in-a-browser) has the
+addresses.
+
+```sh
+.cache/build/dev/server/server --game SCENE.luau --dashboard          # http://127.0.0.1:8735
+.cache/build/dev/client/client --script SCENE.luau --dashboard        # http://127.0.0.1:8737
+.cache/build/dev/studio/studio --dashboard-port 9000                  # another port
+```
+
 A benchmark binary also runs by itself. Select one benchmark by its exact
 original name with `--benchmark`; it combines
 with `--suite`, and missing, empty or unmatched selections fail before any

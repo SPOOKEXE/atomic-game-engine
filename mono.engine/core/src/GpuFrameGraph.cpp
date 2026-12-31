@@ -1,3 +1,4 @@
+#include <engine/core/FrameReaders.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 
 #include <algorithm>
@@ -24,6 +25,7 @@ namespace engine::core {
 			// spans in it that came without one.
 			float PlacedEnd = 0.0f;
 			std::vector<size_t> Unplaced;
+			GpuFrameReader Reader;
 		};
 
 		GpuState &SharedGpu() {
@@ -45,6 +47,8 @@ namespace engine::core {
 		}
 
 		constexpr size_t MAXIMUM_PENDING = 65536;
+		// How many ranges wait for a panel while `SetGpuFrameReader` has one that reads them too.
+		constexpr size_t MAXIMUM_PENDING_BESIDE_READER = 16384;
 
 		std::atomic<bool> Enabled{false};
 		std::atomic<bool> Precise{false};
@@ -113,6 +117,22 @@ namespace engine::core {
 		PlaceRest(state);
 		state.LastClosed = {state.FrameBegin, state.Pending.size()};
 		state.FrameBegin = state.Pending.size();
+		if (!state.Reader) return;
+		const auto [first, last] = state.LastClosed;
+		state.Reader(std::span<const FrameSpan>(state.Pending).subspan(first, last - first));
+		if (first < MAXIMUM_PENDING_BESIDE_READER) return;
+		state.Pending.erase(
+			state.Pending.begin(), state.Pending.begin() + static_cast<std::ptrdiff_t>(first)
+		);
+		state.Frames = 1;
+		state.LastClosed = {0, last - first};
+		state.FrameBegin = state.Pending.size();
+	}
+
+	void SetGpuFrameReader(GpuFrameReader reader) {
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		state.Reader = std::move(reader);
 	}
 
 	void GpuFrameGraph::SkipDeviceFrame() {

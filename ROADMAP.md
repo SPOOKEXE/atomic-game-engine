@@ -66,6 +66,7 @@ ENGINE:
 - [x] go through v0.28 additions and revisit and improve computations and code where you can. "delta change profiler" would be useful here.
 - [x] add documentation and code rules/tools for the "delta change profiler" as well to identify areas if possible.
 - [x] CPU and GPU Memory Graphs below the frame graphs, in Studio and the client: who holds how much memory, by system. A "precise breakdown" switch there and in the CPU FrameGraph goes between one bar for each system and all inside it.
+- [x] The profilers of a running client, server or Studio as a page in a browser, behind `--dashboard`: CPU and GPU flame graphs, the memory graphs, every world with its tick rate, frames a second, threads, traffic, links and counters ([guide](docs/PROFILING.md#the-dashboard-in-a-browser))
 
 RENDERING:
 - [x] 2D Particle Emitters (no physics ones)

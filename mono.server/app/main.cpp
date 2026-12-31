@@ -4,10 +4,12 @@
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
@@ -96,6 +98,7 @@ int main(int argc, char **argv) {
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_SERVER_PORT) + ")"
 	);
+	engine::dashboard::AddFlags(arguments, engine::dashboard::DEFAULT_SERVER_PORT);
 	arguments.Flag(
 		"data-factory",
 		"Start an isolated headless data-factory host; scenes are created and retired through MCP"
@@ -405,6 +408,12 @@ int main(int argc, char **argv) {
 		options.ControlPort =
 			static_cast<int>(arguments.GetInteger("mcp-port", engine::control::DEFAULT_SERVER_PORT));
 	}
+	if (!engine::dashboard::ReadFlags(
+			arguments, engine::dashboard::DEFAULT_SERVER_PORT, options.DashboardPort
+		)) {
+		std::fprintf(stderr, "--dashboard-port must be a port from 0 to 65535.\n");
+		return 2;
+	}
 	options.DataFactory = options.DataFactory || arguments.Has("data-factory");
 	options.Chatter = options.Chatter || arguments.Has("chatter");
 
@@ -620,8 +629,10 @@ int main(int argc, char **argv) {
 	}
 
 	options.WatchFrames = arguments.Has("graph");
-	// Before startup, whose spans a Tracy capture wants as well.
-	engine::core::FrameGraph::SetEnabled(options.WatchFrames);
+	// Before startup, whose spans a Tracy capture and the page want as well.
+	engine::core::FrameGraph::SetEnabled(options.WatchFrames || options.DashboardPort >= 0);
+	// A machine at work takes the core from a tick now and then. The page says so.
+	if (options.DashboardPort >= 0) engine::core::SetCoreWaitsRecorded(true);
 
 	server::Server host;
 	if (!host.Initialise(options)) {

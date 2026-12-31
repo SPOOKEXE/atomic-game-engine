@@ -1,6 +1,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameReaders.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/WorkerLanes.hpp>
@@ -1093,6 +1094,30 @@ TEST_CASE("a frame the analysis has no room for is skipped without holding the f
 	CHECK(skipped > 0);
 	CHECK(analysed + skipped == FRAMES);
 	CHECK(elsewhere);
+}
+
+TEST_CASE(
+	"a panel and a second reader see the same frames, and one leaves without the other", "[framegraph]"
+) {
+	Collecting collecting;
+	size_t panel = 0;
+	size_t beside = 0;
+	const auto frame = [] {
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("work"); }
+		FrameGraph::EndFrame();
+	};
+	FrameGraph::SetSink([&](const engine::core::AnalysedFrame &seen) { panel += seen.Spans.size(); });
+	engine::core::SetFrameReader([&](const engine::core::AnalysedFrame &seen) {
+		beside += seen.Spans.size();
+	});
+	frame();
+	FrameGraph::SetSink({});
+	frame();
+	engine::core::SetFrameReader({});
+	frame();
+	CHECK(panel == 1);
+	CHECK(beside == 2);
 }
 
 TEST_CASE("a rule met in the background keeps the frame that met it", "[framegraph]") {

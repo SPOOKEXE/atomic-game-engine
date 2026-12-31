@@ -8,6 +8,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/datastore/Backend.hpp>
 #include <engine/datastore/Http.hpp>
 #include <engine/datastore/Provider.hpp>
@@ -140,6 +141,12 @@ namespace server {
 		//
 		// Unauthenticated world control; disabled by default.
 		int ControlPort = -1;
+
+		// The loopback port of the page with the profilers' graphs, or -1 for off. A host that
+		// a driver started opens none: its driver has one, and both would want the same port.
+		//
+		// @since v0.28
+		int DashboardPort = -1;
 
 		// Starts with no compatibility world and exposes one MCP-owned world at a
 		// time through the engine data-factory lifecycle service. This mode is
@@ -1341,6 +1348,10 @@ namespace server {
 			"MCP-owned world through the data-factory lifecycle tools."
 		};
 		engine::control::HookLease ProductControlHook;
+		// The profilers in a browser, started by `Options::DashboardPort`.
+		engine::dashboard::Dashboard Web;
+		// Hands it the worlds and the clients' links when they are due.
+		void SampleDashboard();
 		// The last ten ticks, idle until `WatchFrames` or `frame_statistics`.
 		std::unique_ptr<FrameProfiler> Profiler;
 		// Whether `update_counts` was called.

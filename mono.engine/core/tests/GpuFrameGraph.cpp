@@ -1,3 +1,4 @@
+#include <engine/core/FrameReaders.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -104,5 +105,49 @@ TEST_CASE("disabling the gpu frame graph forgets undrained ranges", "[gpuframegr
 	GpuFrameSample sample;
 	GpuFrameGraph::Drain(sample);
 	CHECK(sample.Spans.empty());
+	GpuFrameGraph::SetEnabled(false);
+}
+
+TEST_CASE("a reader sees every device frame beside the panel that drains", "[gpuframegraph]") {
+	std::vector<std::pair<std::string, float>> read;
+	size_t frames = 0;
+	engine::core::SetGpuFrameReader([&](std::span<const engine::core::FrameSpan> ranges) {
+		frames++;
+		read.clear();
+		for (const auto &range : ranges)
+			read.emplace_back(range.Name, range.StartMilliseconds);
+	});
+	GpuFrameGraph::SetEnabled(true);
+	GpuFrameGraph::Report("gpu late", 0.5f);
+	GpuFrameGraph::Report("gpu opaque", 1.0f, 0.0f);
+	GpuFrameGraph::EndDeviceFrame();
+	CHECK(frames == 1);
+	REQUIRE(read.size() == 2);
+	// Placed before it is handed over, as a drain would have it.
+	CHECK(read[0] == std::pair<std::string, float>{"gpu late", 1.0f});
+	GpuFrameSample sample;
+	GpuFrameGraph::Drain(sample);
+	CHECK(sample.Spans.size() == 2);
+
+	// Nobody drains from here on, and nothing is refused for that.
+	constexpr size_t RANGES = 1000;
+	constexpr size_t FRAMES = 200;
+	for (size_t frame = 0; frame < FRAMES; frame++) {
+		for (size_t range = 0; range < RANGES; range++)
+			GpuFrameGraph::Report("gpu opaque", 1.0f, 0.0f);
+		GpuFrameGraph::EndDeviceFrame();
+	}
+	CHECK(frames == FRAMES + 1);
+	CHECK(read.size() == RANGES);
+	GpuFrameGraph::Drain(sample);
+	CHECK(sample.Dropped == 0);
+	CHECK(sample.Spans.size() < 65536);
+	CHECK(sample.LastFrame.second - sample.LastFrame.first == RANGES);
+	CHECK(sample.LastFrame.second == sample.Spans.size());
+
+	engine::core::SetGpuFrameReader({});
+	GpuFrameGraph::Report("gpu opaque", 1.0f, 0.0f);
+	GpuFrameGraph::EndDeviceFrame();
+	CHECK(frames == FRAMES + 1);
 	GpuFrameGraph::SetEnabled(false);
 }

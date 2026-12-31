@@ -139,7 +139,7 @@ the first, write an entry in `scripts/bench/entries.toml`. Its first lines expla
 - With background analysis on, a reading is one or two frames old. Call
   `FrameGraph::Flush` to wait for the last one. A frame that ends while
   `MAXIMUM_PENDING_FRAMES` wait is skipped and counted, never waited for.
-- Tests, the server and `--benchmark-report` runs analyse inline.
+- Tests, a server without `--dashboard` and `--benchmark-report` runs analyse inline.
 
 ## Two builds, and what the workers did
 
@@ -247,6 +247,50 @@ they are seen.
   target that waits in the pool belongs to `render`.
 - The heap panels stay the place for growth, peaks and leaks. A memory graph says what is
   held now.
+
+## The dashboard in a browser
+
+`--dashboard` shows the profilers of a running client, server or Studio as a page. It works
+without a window and beside one, so a second screen can watch a full-screen game.
+
+```sh
+.cache/build/dev/client/client --script SCENE.luau --dashboard
+.cache/build/dev/server/server --game SCENE.luau --dashboard-port 9000
+```
+
+The log says the address. Each program has a port of its own, so all three run at once:
+
+| Program | Address |
+|---|---|
+| Server | `http://127.0.0.1:8735` |
+| Client | `http://127.0.0.1:8737` |
+| Studio | `http://127.0.0.1:8739` |
+
+`--dashboard-port PORT` takes another one, and `0` a free one.
+
+| Tab | What it shows |
+|---|---|
+| `live` | Time of a frame or tick, frames a second, card, memory, processor and draw calls over the last minutes, and the worlds |
+| `worlds` | Every world: state, tick rate against the wanted one, tick time, owed ticks, entities, storage. A click shows its systems and components |
+| `flame` | CPU and GPU flame graph of one frame, or of the last seconds merged. Horizontal or vertical, all threads or one |
+| `memory` | The two memory graphs above |
+| `threads` | What each thread of the process uses, and how often it lost its core |
+| `worst` | The slowest frames, and what they spent the time on |
+| `updates` | The update profiler |
+| `GPU traffic` | What is sent to the card, by label |
+| `network` | Each connection: bytes, packets, losses, round trip |
+| `counters` | Every counter and gauge, with its course |
+| `compare` | Two kept profiles against each other |
+
+- The page reads what the panels read, so the figures agree. A profile can be saved for
+  [speedscope](https://www.speedscope.app), for Chrome's trace viewer or as CSV.
+- While the port is open the profilers run, whether or not a page looks. The section about
+  [what the profiler costs](#what-the-profiler-costs) applies. Do not take a benchmark with it.
+- It keeps ten minutes: at most 60 MB of whole frames, and sums of all of them. That memory is the
+  `dashboard` scope in the precise CPU graph.
+- Figures of threads and of cores come from `/proc`, so only Linux has them.
+- The port is open to this machine alone. For a server elsewhere, forward it:
+  `ssh -L 8735:127.0.0.1:8735 HOST`.
 
 ## What the card is sent and what it draws
 

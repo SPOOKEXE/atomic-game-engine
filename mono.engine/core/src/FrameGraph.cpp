@@ -1,10 +1,12 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameReaders.hpp>
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/SystemScope.hpp>
+#include <engine/core/ThreadName.hpp>
 #include <engine/core/WorkerLanes.hpp>
 
 #include <algorithm>
@@ -178,6 +180,8 @@ namespace engine::core {
 
 			std::mutex SinkGuard;
 			FrameGraph::Sink Sink;
+			// The one beside it, for `SetFrameReader`.
+			FrameGraph::Sink Reader;
 
 			// Held by whoever reads or writes anything below: the thread that
 			// analyses a frame, and the collecting thread asking about the window.
@@ -1256,9 +1260,11 @@ namespace engine::core {
 			}
 			const std::lock_guard sink(state.SinkGuard);
 			if (state.Sink) state.Sink(describe());
+			if (state.Reader) state.Reader(describe());
 		}
 
 		void AnalyseFrames(State &state) {
+			NameThread("frame analysis");
 			Pipeline &pipe = state.Pipe;
 			std::unique_lock lock(pipe.Guard);
 			for (;;) {
@@ -1312,6 +1318,12 @@ namespace engine::core {
 		State &state = Get();
 		const std::lock_guard lock(state.SinkGuard);
 		state.Sink = std::move(sink);
+	}
+
+	void SetFrameReader(FrameGraph::Sink reader) {
+		State &state = Get();
+		const std::lock_guard lock(state.SinkGuard);
+		state.Reader = std::move(reader);
 	}
 
 	void FrameGraph::Flush() {

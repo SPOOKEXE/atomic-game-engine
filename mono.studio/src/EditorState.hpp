@@ -48,6 +48,7 @@
 #include "VegetationPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/game/CollisionContent.hpp>
@@ -409,5 +410,7 @@ namespace studio {
 		size_t FlownViewport = NO_VIEWPORT;
 		UpdatesPanel Updates;
 		MemoryGraphs Memory;
+		// The page of `--dashboard`. Runs from the start to the end of the editor or not at all.
+		engine::dashboard::Dashboard Web;
 	};
 }

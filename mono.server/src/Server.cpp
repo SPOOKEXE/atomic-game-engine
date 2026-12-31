@@ -4453,6 +4453,17 @@ namespace server {
 		sendReplies();
 	}
 
+	void Server::SampleDashboard() {
+		engine::dashboard::HostSample sample;
+		sample.Worlds = engine::dashboard::ReadWorlds(Worlds(), Web.Wanted().WorldDetails);
+		if (Replication)
+			for (const auto &one : Replication->Links())
+				sample.Links.push_back(
+					engine::dashboard::ReadLink("client " + std::to_string(one.Client.Index), one.Link)
+				);
+		Web.Give(std::move(sample));
+	}
+
 	bool Server::ConfigureWorldPlacement() {
 		if (Settings.Worlds == 0) {
 			ENGINE_ERROR("--worlds must be at least one");
@@ -5108,6 +5119,20 @@ namespace server {
 			}
 		}
 
+		if (Settings.DashboardPort >= 0 && !IsHost()) {
+			const double rate = Settings.TickRate;
+			if (Web.Start(
+					{.Port = static_cast<uint16_t>(Settings.DashboardPort),
+					 .Program = "server",
+					 .Unit = "tick",
+					 .BudgetMilliseconds = rate > 0.0 ? static_cast<float>(1000.0 / rate) : 0.0f}
+				)) {
+				engine::core::FrameGraph::SetEnabled(true);
+				// A benchmark reads each tick's spans as soon as it ends.
+				engine::core::FrameGraph::SetBackgroundAnalysis(Settings.BenchmarkReport.empty());
+			}
+		}
+
 		if (Settings.ControlPort >= 0) {
 			ConfigureControlHooks();
 			if (ControlServer.Start(static_cast<uint16_t>(Settings.ControlPort))) {
@@ -5170,7 +5195,7 @@ namespace server {
 				!Settings.UpdatesReport.empty() && !reportingUpdates && elapsed >= Settings.UpdatesAfter;
 			reportingUpdates = reportingUpdates || begins;
 			DeltaProfile::SetEnabled(
-				Profiler->IsRunning() || reportingUpdates || UpdatesAsked ||
+				Profiler->IsRunning() || Web.IsRunning() || reportingUpdates || UpdatesAsked ||
 				(benchmarking && schedule.CountsUpdates())
 			);
 			// Another reader may have collected since the start, and the report leaves that out.
@@ -5463,6 +5488,7 @@ namespace server {
 			// Every world's tick has joined by here, so none is cut in two.
 			engine::core::DeltaProfile::EndFrame();
 			Profiler->AfterTick(Worlds());
+			if (Web.Due()) SampleDashboard();
 
 			// **Counted, because a partial flamegraph must not look complete.**
 			// The collector's per-frame budgets are `MAXIMUM_SPANS` and

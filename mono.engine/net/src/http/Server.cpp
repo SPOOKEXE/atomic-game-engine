@@ -66,7 +66,9 @@ namespace engine::net::http {
 			}
 
 			bool Bind(uint16_t port) {
-				const asio::ip::tcp::endpoint local(asio::ip::tcp::v4(), port);
+				const asio::ip::tcp::endpoint local(
+					Limits.LoopbackOnly ? asio::ip::address_v4::loopback() : asio::ip::address_v4::any(), port
+				);
 
 				std::error_code failure;
 				Acceptor.open(local.protocol(), failure);

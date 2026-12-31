@@ -55,6 +55,12 @@ namespace client {
 		// The loopback MCP port, or -1 when the control surface is disabled.
 		int ControlPort = -1;
 
+		// The loopback port of the page with the profilers' graphs, or -1 for off. Zero lets
+		// the system choose.
+		//
+		// @since v0.28
+		int DashboardPort = -1;
+
 		// The loopback port programs outside the engine feed virtual devices through, or -1
 		// for closed. Zero lets the system choose.
 		int DeviceBridgePort = -1;
@@ -302,9 +308,10 @@ namespace client {
 		std::filesystem::path ProfileFolded;
 		int64_t ProfileFoldedFrom = 0;
 
-		// Whether a file is asked for that needs every span recorded.
+		// Whether a file or the page in the browser is asked for, which needs every span recorded.
 		bool RecordsSpans() const {
-			return !ProfileSnapshot.empty() || !ProfileFolded.empty() || !BenchmarkReport.empty();
+			return !ProfileSnapshot.empty() || !ProfileFolded.empty() || !BenchmarkReport.empty() ||
+				   DashboardPort >= 0;
 		}
 
 		// Write a heap report here when the run ends. Empty writes none.

@@ -29,27 +29,31 @@ namespace studio {
 		ImGui::End();
 	}
 
+	void Editor::AddCpuMemory(std::vector<engine::core::MemoryRow> &rows) {
+		if (!client::HeapTagsCountAll()) {
+			if (Universe != nullptr) {
+				for (const WorldId world : Universe->Worlds()) {
+					if (Universe->IsRemote(world)) continue;
+					const std::string_view name = Universe->NameOf(world).Text();
+					Universe->Enter(world, [&](engine::ecs::Store &store) {
+						client::AddWorldMemory(store, name, rows);
+					});
+				}
+			}
+			client::AddSoundMemory(State->Sounds.Catalogue, rows);
+			client::AddVideoMemory(State->Videos.Catalogue(), rows);
+		}
+		for (const ProfiledRuntime &run : ProfiledRuntimes())
+			client::AddScriptMemory(*run.Runtime, run.Client ? run.Name + " (client)" : run.Name, rows);
+	}
+
 	void Editor::SampleMemoryGraphs() {
 		MemoryGraphs &graphs = State->Memory;
 		const double now = engine::core::Clock::Seconds();
 		if (graphs.Cpu.Due(now)) {
 			ENGINE_PROFILE_CAT("memory graph.cpu", engine::core::ProfileCategory::Engine);
 			std::vector<engine::core::MemoryRow> rows;
-			if (!client::HeapTagsCountAll()) {
-				if (Universe != nullptr) {
-					for (const WorldId world : Universe->Worlds()) {
-						if (Universe->IsRemote(world)) continue;
-						const std::string_view name = Universe->NameOf(world).Text();
-						Universe->Enter(world, [&](engine::ecs::Store &store) {
-							client::AddWorldMemory(store, name, rows);
-						});
-					}
-				}
-				client::AddSoundMemory(State->Sounds.Catalogue, rows);
-				client::AddVideoMemory(State->Videos.Catalogue(), rows);
-			}
-			for (const ProfiledRuntime &run : ProfiledRuntimes())
-				client::AddScriptMemory(*run.Runtime, run.Client ? run.Name + " (client)" : run.Name, rows);
+			AddCpuMemory(rows);
 			graphs.Cpu.Model.Take(client::ReadCpuMemory("studio", std::move(rows), graphs.Cpu.IsPrecise()));
 		}
 		if (graphs.Gpu.Due(now)) {

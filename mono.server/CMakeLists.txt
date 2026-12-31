@@ -29,6 +29,8 @@ mono_add_library(server
 		# L13, `shared`. The Model Context Protocol surface, opened only when
 		# `--mcp-port` asks for it.
 		Engine::control
+		# The profilers as a page in a browser, behind `--dashboard`.
+		Engine::dashboard
 
 		# L8, `shared`. The server is the authority, so the server is what
 		# simulates: a hosted game integrates its bodies and resolves its

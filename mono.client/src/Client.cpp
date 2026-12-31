@@ -1467,6 +1467,14 @@ namespace client {
 			}
 		}
 
+		if (Settings.DashboardPort >= 0)
+			(void)Web.Start(
+				{.Port = static_cast<uint16_t>(Settings.DashboardPort),
+				 .Program = "client",
+				 .Unit = "frame",
+				 .BudgetMilliseconds = 1000.0f / 60.0f}
+			);
+
 		if (Settings.DeviceBridgePort >= 0) {
 			std::string failure;
 			if (!Devices.Start(
@@ -3737,6 +3745,7 @@ namespace client {
 	}
 
 	void Client::KeepFrameRows(std::span<const engine::core::Counter> counters) {
+		Web.KeepCounters(counters);
 		SystemWindow.Begin();
 		Universe_->Enter(Rendered, [this](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
 			for (const auto &timing : scheduler.Timings())
@@ -3751,8 +3760,8 @@ namespace client {
 			!Settings.UpdatesReport.empty() && !UpdatesReporting && Clock.Now() >= Settings.UpdatesAfter;
 		UpdatesReporting = UpdatesReporting || begins;
 		DeltaProfile::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsUpdates() || UpdatesReporting || benchmarking ||
-			UpdatesAsked
+			Settings.ShowFrameGraph || Debug.RecordsUpdates() || Web.IsRunning() || UpdatesReporting ||
+			benchmarking || UpdatesAsked
 		);
 		// Another reader may have collected since the start, and the report leaves that out.
 		if (begins) {
@@ -4940,12 +4949,13 @@ namespace client {
 		// and enabled. A frame-timings file still needs device totals.
 		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
-		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
+		const bool recordsGpu = Debug.RecordsGpu() || Web.IsRunning();
+		engine::core::GpuFrameGraph::SetEnabled(recordsGpu);
 		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
 		Renderer.SetProfiling(
-			Debug.RecordsGpu() || !Settings.FrameTimings.empty() ? engine::render::ProfilingTier::Full
-			: FrameGraph::IsEnabled()							 ? engine::render::ProfilingTier::Cpu
-																 : engine::render::ProfilingTier::Off
+			recordsGpu || !Settings.FrameTimings.empty() ? engine::render::ProfilingTier::Full
+			: FrameGraph::IsEnabled()					 ? engine::render::ProfilingTier::Cpu
+														 : engine::render::ProfilingTier::Off
 		);
 
 		engine::render::FrameOverlayHook *hook = nullptr;
@@ -6169,7 +6179,12 @@ namespace client {
 	}
 
 	void Client::ClearCounters() {
-		if (Settings.BenchmarkReport.empty()) Metrics::Clear();
+		if (!Settings.BenchmarkReport.empty()) return;
+		// The page reads levels and distributions too, so those stay for it.
+		if (Web.IsRunning())
+			Web.KeepCounters(Metrics::Drain());
+		else
+			Metrics::Clear();
 	}
 
 	int Client::Run() {
@@ -6210,7 +6225,7 @@ namespace client {
 		engine::net::ConnectionStats initialLink;
 		int64_t benchmarkFirstFrame = 0;
 		uint64_t benchmarkDrawCalls = 0, benchmarkTriangles = 0, benchmarkDispatches = 0;
-		if (benchmarking) engine::core::GpuTraffic::SetEnabled(true);
+		if (benchmarking || Web.IsRunning()) engine::core::GpuTraffic::SetEnabled(true);
 		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
 		int intervalSnapshot = 1;
 		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
@@ -6239,7 +6254,11 @@ namespace client {
 				return 1;
 			}
 			// Most turns draw nothing, and what they did belongs to the next that draws.
-			if (LastFrame.Submitted) engine::core::DeltaProfile::EndFrame();
+			if (LastFrame.Submitted) {
+				engine::core::DeltaProfile::EndFrame();
+				if (engine::core::GpuTraffic::IsEnabled()) engine::core::GpuTraffic::EndFrame();
+			}
+			if (Web.Due()) SampleDashboard();
 			if (benchmarking) {
 				const bool ready = !Settings.BenchmarkWaitForJoin ||
 								   (Connection && Connection->Joined() && Connection->Live());
@@ -6255,8 +6274,6 @@ namespace client {
 					);
 					return EXIT_PROFILE_ARTIFACT;
 				}
-				// Most turns draw nothing, so a frame is closed by the one that did.
-				if (LastFrame.Submitted) engine::core::GpuTraffic::EndFrame();
 				if (measuring) {
 					benchmark.AddTurn(
 						FrameGraph::Spans(),
@@ -6525,35 +6542,66 @@ namespace client {
 		return heapStatus != 0 ? heapStatus : profileArtifactsWritten ? 0 : EXIT_PROFILE_ARTIFACT;
 	}
 
+	void Client::AddCpuMemory(std::vector<engine::core::MemoryRow> &rows) {
+		Universe_->EachWorld([&](engine::world::WorldId id) {
+			const std::string_view name = Universe_->NameOf(id).Text();
+			Universe_->Enter(id, [&](engine::ecs::Store &store) {
+				if (!HeapTagsCountAll()) AddWorldMemory(store, name, rows);
+				if (const engine::script::Runtime *runtime = RuntimeOf(id); runtime != nullptr)
+					AddScriptMemory(*runtime, name, rows);
+			});
+		});
+		if (HeapTagsCountAll()) return;
+		AddSoundMemory(Audible, rows);
+		AddVideoMemory(Videos.Catalogue(), rows);
+	}
+
+	void Client::SampleDashboard() {
+		ENGINE_PROFILE("dashboard.sample");
+		const engine::dashboard::Wants wants = Web.Wanted();
+		engine::dashboard::HostSample sample;
+		sample.Worlds = engine::dashboard::ReadWorlds(*Universe_, wants.WorldDetails);
+		for (engine::dashboard::WorldRow &world : sample.Worlds) {
+			if (Connection != nullptr && world.Name == Universe_->NameOf(Replicated).Text())
+				world.Role = "replica";
+			else if (world.Name == Universe_->NameOf(Rendered).Text())
+				world.Role = "shown";
+		}
+		if (Connection != nullptr)
+			sample.Links.push_back(engine::dashboard::ReadLink("server", Connection->LinkStats()));
+		sample.ImagesShown = static_cast<uint64_t>(FramesDrawn);
+		sample.HasGpu = true;
+		const engine::render::GpuMemoryStatistics gpu = Renderer.MemoryStatistics();
+		sample.Gpu = {
+			.LiveBytes = gpu.LiveBytes,
+			.BufferBytes = gpu.BufferBytes,
+			.TransferBufferBytes = gpu.TransferBufferBytes,
+			.TextureBytes = gpu.TextureBytes,
+			.DrawCalls = LastFrame.DrawCalls,
+			.Triangles = LastFrame.Triangles,
+		};
+		if (wants.Memory) {
+			AddCpuMemory(sample.CpuMemory);
+			engine::render::AddGpuMemory(Renderer, wants.PreciseMemory, sample.GpuMemory);
+			sample.PreciseMemory = wants.PreciseMemory;
+		}
+		Web.Give(std::move(sample));
+	}
+
 	void Client::SampleMemoryGraphs() {
 		const double now = engine::core::Clock::Seconds();
 		if (Debug.CpuMemory.Due(now)) {
 			ENGINE_PROFILE_CAT("memory graph.cpu", engine::core::ProfileCategory::Engine);
 			std::vector<engine::core::MemoryRow> rows;
-			Universe_->EachWorld([&](engine::world::WorldId id) {
-				const std::string_view name = Universe_->NameOf(id).Text();
-				Universe_->Enter(id, [&](engine::ecs::Store &store) {
-					if (!HeapTagsCountAll()) AddWorldMemory(store, name, rows);
-					if (const engine::script::Runtime *runtime = RuntimeOf(id); runtime != nullptr)
-						AddScriptMemory(*runtime, name, rows);
-				});
-			});
-			if (!HeapTagsCountAll()) {
-				AddSoundMemory(Audible, rows);
-				AddVideoMemory(Videos.Catalogue(), rows);
-			}
-			Debug.CpuMemory.Model.Take(
-				ReadCpuMemory("client", std::move(rows), Debug.CpuMemory.IsPrecise())
-			);
+			AddCpuMemory(rows);
+			Debug.CpuMemory.Model.Take(ReadCpuMemory("client", std::move(rows), Debug.CpuMemory.IsPrecise()));
 		}
 		if (Debug.GpuMemory.Due(now)) {
 			ENGINE_PROFILE_CAT("memory graph.gpu", engine::core::ProfileCategory::Render);
 			std::vector<engine::core::MemoryRow> rows;
 			const bool precise = Debug.GpuMemory.IsPrecise();
 			engine::render::AddGpuMemory(Renderer, precise, rows);
-			Debug.GpuMemory.Model.Take(
-				engine::core::BuildMemoryReading("graphics card", 0, rows, precise)
-			);
+			Debug.GpuMemory.Model.Take(engine::core::BuildMemoryReading("graphics card", 0, rows, precise));
 		}
 	}
 

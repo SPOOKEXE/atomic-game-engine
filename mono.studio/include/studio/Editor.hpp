@@ -132,6 +132,10 @@ struct ImGuiTableSortSpecs;
 // to name one parameter type would make a headless suite compile a UI library.
 struct ImGuiTableSortSpecs;
 
+namespace engine::core {
+	struct MemoryRow;
+}
+
 namespace engine::examples {
 	struct DemoEntry;
 }
@@ -614,6 +618,12 @@ namespace studio {
 		// Zero means "any free port", which is what a launcher wants - the one
 		// actually bound is logged and reported by `engine_info`.
 		int ControlPort = -1;
+
+		// The loopback port the profilers are shown on as a page in a browser, or -1 for
+		// off. Zero takes any free one, which is logged.
+		//
+		// @since v0.28
+		int DashboardPort = -1;
 
 		// The loopback port programs outside the engine feed virtual devices through, or -1
 		// for closed. Zero lets the system choose.
@@ -1209,6 +1219,10 @@ namespace studio {
 		void DrawMemoryGraph(bool gpu);
 		// Takes the readings they are due, after the frame.
 		void SampleMemoryGraphs();
+		// What the CPU Memory Graph shows that no heap tag tells.
+		void AddCpuMemory(std::vector<engine::core::MemoryRow> &rows);
+		// Hands the page of `--dashboard` the worlds, the links and the memory.
+		void SampleDashboard();
 		//@}
 
 		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each

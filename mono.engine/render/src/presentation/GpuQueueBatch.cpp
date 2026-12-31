@@ -12,6 +12,7 @@
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/ThreadName.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -227,6 +228,7 @@ namespace engine::render {
 		}
 
 		void Run(size_t worker) {
+			core::NameThread("gpu queue " + std::to_string(worker));
 			auto &target = Workers[worker];
 			for (;;) {
 				std::unique_lock lock(target.Mutex);

@@ -177,6 +177,7 @@ escapes a world's tick stops that world and leaves the others running.
 | Content (TCP) | The `cdn` program, and a server that hosts its content | HTTP/1.1, no TLS |
 | Script listener (TCP, `127.0.0.1` unless an address is named) | A server script, on a port `--websocket-listen` allows | WebSocket, no TLS |
 | Device bridge (TCP, `127.0.0.1`) | `client` or `studio` started with `--device-bridge` | See [section 7](#7-local-surfaces) |
+| Dashboard (TCP, `127.0.0.1`) | `client`, `server` or `studio` started with `--dashboard` | See [section 7](#7-local-surfaces) |
 | Control (TCP, `127.0.0.1`) | Any program started with `--mcp-port` | See [section 7](#7-local-surfaces) |
 
 A script listener accepts any program that can reach its port, so the game must
@@ -408,6 +409,12 @@ If you run games you did not write:
   asks for a token, which is in a file only the same user may read. It takes 4
   programs and lines of 64 KiB. It cannot run a script, read a world or press a
   key.
+- **Dashboard.** `--dashboard` serves the profilers as a web page to any program on
+  the same machine. It is off by default and has no authentication. It shows the
+  names of worlds, scripts, assets and threads, and no addresses of players. It
+  can start and stop nothing: the one request that changes anything empties the
+  kept profiles. A request whose `Host` is not this machine is refused, and no
+  answer allows another site to read it.
 - **Launcher.** Starts only the programs in its catalogue, with a list of
   arguments and no shell. It takes nothing from the network, and no program
   registers a URL handler.

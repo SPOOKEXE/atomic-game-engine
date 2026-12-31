@@ -63,6 +63,7 @@ The list of record is [`expected_graph.json`](../../mono.tools/architecture/expe
 | 11 | [`resources`](../../mono.engine/resources/AGENTS.md) | Built-in shaders and where the build stages them |
 | 11 | [`scripthost`](../../mono.engine/scripthost/AGENTS.md) | Picks the VM for a script language |
 | 12 | [`audio`](../../mono.engine/audio/AGENTS.md) | Mixer, spatial sound and the audio device |
+| 12 | [`dashboard`](../../mono.engine/dashboard/AGENTS.md) | The profilers of a running program as a page in a browser |
 | 12 | [`datastore`](../../mono.engine/datastore/AGENTS.md) | Persistence providers for data stores |
 | 12 | `examples` | Loads demo and example scenes for all programs |
 | 12 | [`game`](../../mono.engine/game/AGENTS.md) | The game file format and the play messages of client and server |

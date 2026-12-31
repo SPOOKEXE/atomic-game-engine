@@ -7,6 +7,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/ThreadName.hpp>
 #include <engine/core/WorkerLanes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Occupancy.hpp>
@@ -19,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -597,6 +599,7 @@ namespace engine::parallel {
 			// What a worker allocates for itself. A range goes under the tag of
 			// whoever dispatched it, see `DrainAsWorker`, and a task under its name.
 			ENGINE_HEAP_SCOPE("jobs.worker");
+			core::NameThread("worker " + std::to_string(workerIndex));
 
 			const bool pinned = platform::PinCurrentThread(pool.WorkerProcessors[workerIndex]);
 			{

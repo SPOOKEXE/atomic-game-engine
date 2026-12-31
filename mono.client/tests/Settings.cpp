@@ -74,6 +74,11 @@ TEST_CASE("a timed run opens the frame graph only for somebody who sees it", "[c
 	options.Headless = false;
 	options.BenchmarkReport = "report.json";
 	CHECK_FALSE(options.OpensFrameGraph());
+
+	client::Options page;
+	CHECK_FALSE(page.RecordsSpans());
+	page.DashboardPort = 0;
+	CHECK(page.RecordsSpans());
 }
 
 TEST_CASE(

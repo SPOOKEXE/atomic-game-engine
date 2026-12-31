@@ -15,6 +15,7 @@
 #include <engine/core/Locale.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/OpenFiles.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
@@ -146,6 +147,7 @@ int main(int argc, char **argv) {
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_CLIENT_PORT) + ")"
 	);
+	engine::dashboard::AddFlags(arguments, engine::dashboard::DEFAULT_CLIENT_PORT);
 	arguments.Value(
 		"device-bridge",
 		"PORT",
@@ -415,6 +417,12 @@ int main(int argc, char **argv) {
 	if (arguments.Has("mcp-port")) {
 		options.ControlPort =
 			static_cast<int>(arguments.GetInteger("mcp-port", engine::control::DEFAULT_CLIENT_PORT));
+	}
+	if (!engine::dashboard::ReadFlags(
+			arguments, engine::dashboard::DEFAULT_CLIENT_PORT, options.DashboardPort
+		)) {
+		std::fprintf(stderr, "--dashboard-port must be a port from 0 to 65535.\n");
+		return 2;
 	}
 	if (arguments.Has("device-bridge")) {
 		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));

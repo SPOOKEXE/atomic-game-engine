@@ -55,6 +55,8 @@ namespace studio {
 			{"content.intake", "Decodes and registers arrived assets, up to a number of bytes a frame."},
 			{"cull-bound.kept boxes",
 			 "Works out the boxes of moved rows again and keeps those of rows that stood."},
+			{"dashboard.sample", "Gathers worlds, links and memory for the page of --dashboard."},
+			{"dashboard.worlds", "Reads the tick rates, times and storage of every world for that page."},
 			{"data captures", "Takes the pictures and rows that running data captures have asked for."},
 			{"deform.cloth", "Steps the cloth of a world against the parts around it."},
 			{"deform.softbody", "Steps the soft bodies of a world."},
