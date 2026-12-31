@@ -1,6 +1,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/HeapThreadCounters.hpp>
+#include <engine/core/SystemScope.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -58,6 +59,10 @@ namespace engine::core {
 
 			uint32_t Parent;
 			uint32_t Depth;
+
+			// One more than the `ProfileCategory` it was opened for, or zero for that of its
+			// parent.
+			std::atomic<uint8_t> System;
 
 			// Head of this node's child list, or zero. Published with release
 			// once the child is fully built.
@@ -144,14 +149,16 @@ namespace engine::core {
 		constinit thread_local bool ThreadAllowsRegistration = true;
 		constinit thread_local HeapThreadCounters ThreadCounters{};
 
-		// Returns the child of `parent` named `name`, or zero.
-		uint32_t FindChild(uint32_t parent, std::string_view name) {
+		// Returns the child of `parent` named `name`, or zero. With a `system`, as `TagNode`
+		// writes it, only one filed under that.
+		uint32_t FindChild(uint32_t parent, std::string_view name, uint8_t system = 0) {
 			for (uint32_t child = Tree[parent].FirstChild.load(std::memory_order_acquire); child != 0;
 				 child = Tree[child].NextSibling.load(std::memory_order_acquire)) {
 				// The size compare rejects almost every mismatch before a byte
 				// is read, which matters because this runs on every scope of
 				// every frame.
-				if (Tree[child].Name == name) {
+				if (Tree[child].Name == name &&
+					(system == 0 || Tree[child].System.load(std::memory_order_relaxed) == system)) {
 					return child;
 				}
 			}
@@ -173,13 +180,13 @@ namespace engine::core {
 
 		// Creates, or finds under the lock, the child of `parent` named `name`.
 		// Returns zero when the tree is full.
-		uint32_t CreateChild(uint32_t parent, std::string_view name) {
+		uint32_t CreateChild(uint32_t parent, std::string_view name, uint8_t system = 0) {
 			while (CreationLock.test_and_set(std::memory_order_acquire)) {
 				// Contended only when two threads open a tag for the first time
 				// in the same breath, which happens once per tag per run.
 			}
 
-			uint32_t found = FindChild(parent, name);
+			uint32_t found = FindChild(parent, name, system);
 			if (found == 0) {
 				const uint32_t index = CreatedNodes.load(std::memory_order_relaxed) + 1;
 				const std::string_view kept =
@@ -189,6 +196,7 @@ namespace engine::core {
 					node.Name = kept;
 					node.Parent = parent;
 					node.Depth = Tree[parent].Depth + 1;
+					node.System.store(system, std::memory_order_relaxed);
 					node.NextSibling.store(
 						Tree[parent].FirstChild.load(std::memory_order_relaxed), std::memory_order_relaxed
 					);
@@ -557,6 +565,28 @@ namespace engine::core {
 
 		ThreadNode = child;
 		return previous;
+	}
+
+	void FileHeapTag(std::string_view name, ProfileCategory system) {
+		if constexpr (!TRACKING) return;
+		const auto wanted = static_cast<uint8_t>(static_cast<uint8_t>(system) + 1);
+		TagNode &open = Tree[ThreadNode];
+		uint8_t filed = open.System.load(std::memory_order_relaxed);
+		if (filed == wanted || ThreadNode == HeapProfile::ROOT || open.Name != name) return;
+		if (filed == 0 && open.System.compare_exchange_strong(filed, wanted, std::memory_order_relaxed))
+			return;
+		if (filed == wanted) return;
+		uint32_t own = FindChild(open.Parent, name, wanted);
+		if (own == 0 && ThreadAllowsRegistration) own = CreateChild(open.Parent, name, wanted);
+		if (own != 0) ThreadNode = own;
+	}
+
+	ProfileCategory SystemOfHeapTag(uint32_t node) {
+		if (node >= HeapProfile::NodeCount()) return ProfileCategory::Engine;
+		for (; node != HeapProfile::ROOT; node = Tree[node].Parent)
+			if (const uint8_t filed = Tree[node].System.load(std::memory_order_relaxed); filed != 0)
+				return static_cast<ProfileCategory>(filed - 1);
+		return ProfileCategory::Engine;
 	}
 
 	bool HeapProfile::PrepareRootPath(std::span<const std::string_view> names) {

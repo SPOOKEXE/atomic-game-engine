@@ -4,6 +4,7 @@
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/SystemScope.hpp>
 #include <engine/core/WorkerLanes.hpp>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1800,12 +1802,47 @@ namespace engine::core {
 		NoteCoreWait(*record, index);
 	}
 
+	namespace {
+		constinit thread_local ProfileCategory threadSystem = ProfileCategory::Engine;
+
+		// A scope keeps the system its thread worked for before it in the top byte of its
+		// index. A span's index and the two sentinels need 24 bits at most.
+		constexpr unsigned SYSTEM_SHIFT = std::numeric_limits<size_t>::digits - 8;
+		constexpr size_t INDEX_MASK = (size_t{1} << SYSTEM_SHIFT) - 1;
+		static_assert(FrameGraph::MAXIMUM_SPANS < INDEX_MASK - 1);
+
+		size_t EnterSystem(size_t index, std::string_view tag, ProfileCategory category) {
+			const auto before = static_cast<size_t>(threadSystem);
+			if (NamesSystem(category)) {
+				threadSystem = category;
+#if defined(MONO_HEAP_PROFILE)
+				FileHeapTag(tag, category);
+#else
+				(void)tag;
+#endif
+			}
+			return (index & INDEX_MASK) | before << SYSTEM_SHIFT;
+		}
+
+		// Gives back the index `Push` returned.
+		size_t LeaveSystem(size_t kept) {
+			threadSystem = static_cast<ProfileCategory>(kept >> SYSTEM_SHIFT);
+			const size_t index = kept & INDEX_MASK;
+			// The sentinels are the two highest numbers and lost their top byte.
+			return index >= INDEX_MASK - 1 ? index | ~INDEX_MASK : index;
+		}
+	}
+
+	ProfileCategory CurrentSystem() {
+		return threadSystem;
+	}
+
 	FrameGraph::Scope::Scope(std::string_view name, ProfileCategory category, ProfileOwner owner) {
-		Index = Push(name, category, owner);
+		Index = EnterSystem(Push(name, category, owner), name, category);
 	}
 
 	FrameGraph::Scope::~Scope() {
-		Pop(Index);
+		Pop(LeaveSystem(Index));
 	}
 
 	FrameGraph::CopiedScope::CopiedScope(
@@ -1813,16 +1850,13 @@ namespace engine::core {
 	) {
 		// An empty name is a caller that looked up nothing, because nothing was
 		// listening when it decided to.
-		if (name.empty()) {
-			Index = Push(fallback, category, owner);
-			return;
-		}
+		const size_t index = Push(name.empty() ? fallback : name, category, owner);
 		// Interned after the push, so a name is only copied for a span that exists.
-		Index = Push(name, category, owner);
-		if (Index != NOT_RECORDING && Index != DEPTH_ONLY) {
+		if (!name.empty() && index != NOT_RECORDING && index != DEPTH_ONLY) {
 			FrameRecord &record = *Recorder();
-			record.Spans[Index].Name = Intern(record, name);
+			record.Spans[index].Name = Intern(record, name);
 		}
+		Index = EnterSystem(index, fallback, category);
 	}
 
 	FrameGraph::ReportedScope::ReportedScope(

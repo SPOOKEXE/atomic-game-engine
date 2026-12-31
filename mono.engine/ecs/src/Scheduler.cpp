@@ -3,6 +3,7 @@
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/SystemScope.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -673,6 +674,7 @@ namespace engine::ecs {
 		// here, so this is where a game's time goes - and a category that only
 		// said "simulation" could not separate the systems from the driver
 		// around them.
+		// `core::SCHEDULER_SPAN`, by which the coarse frame graph knows the systems below.
 		ENGINE_PROFILE_CAT("ecs.systems", core::ProfileCategory::ECS);
 		std::shared_ptr<const Schedule> runningSchedule;
 		{
@@ -713,16 +715,19 @@ namespace engine::ecs {
 								std::shared_ptr<ParallelSystem> body;
 								std::optional<Invocation> invocation;
 								std::string_view label;
+								core::ProfileCategory category;
 								{
 									const std::lock_guard lock(state->Guard);
 									const Registered &system = state->Systems[wave.Systems[task]];
 									body = system.ParallelBody;
 									label = system.Name;
+									category = system.Category;
 									invocation.emplace(state.get(), body.get());
 								}
 								const uint64_t started = core::Clock::Nanoseconds();
 								{
 									ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("system", label);
+									core::FileHeapTag(label, category);
 									(*body)(static_cast<const Store &>(store));
 								}
 								const uint64_t finished = core::Clock::Nanoseconds();
@@ -770,6 +775,7 @@ namespace engine::ecs {
 					{
 						ENGINE_PROFILE_DYNAMIC("system", label, category);
 						ENGINE_HEAP_SCOPE(label);
+						core::FileHeapTag(label, category);
 						if (body)
 							(*body)(store);
 						else

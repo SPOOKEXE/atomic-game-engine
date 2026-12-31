@@ -1,5 +1,8 @@
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/core/SystemScope.hpp>
+#include <engine/core/SystemSpans.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -294,6 +297,39 @@ TEST_CASE("parallel system timings are reported on the frame owner", "[scheduler
 	REQUIRE(second != spans.end());
 	CHECK(first->Reported);
 	CHECK(second->Reported);
+}
+
+TEST_CASE("the coarse frame graph keeps the systems a real tick ran", "[scheduler]") {
+	Store store("test");
+	Scheduler scheduler;
+	const auto work = [] { ENGINE_PROFILE_CAT("inside", engine::core::ProfileCategory::Physics); };
+	std::vector<engine::core::ProfileCategory> seen;
+	scheduler.Add("first", Phase::Simulation, [&](Store &) {
+		seen.push_back(engine::core::CurrentSystem());
+		work();
+	});
+	scheduler.SetCategory("first", engine::core::ProfileCategory::Physics);
+	scheduler.Add("second", Phase::PostSimulation, [&](Store &) { work(); });
+
+	FrameGraph::SetEnabled(true);
+	FrameGraph::BeginFrame();
+	scheduler.Tick(store, 0.016f);
+	FrameGraph::EndFrame();
+	std::vector<engine::core::FrameSpan> folded;
+	engine::core::FoldToSystems(FrameGraph::Spans(), folded);
+	FrameGraph::SetEnabled(false);
+
+	const auto count = [&](std::string_view name) {
+		return std::count_if(folded.begin(), folded.end(), [&](const auto &span) {
+			return span.Name == name;
+		});
+	};
+	CHECK(seen == std::vector{engine::core::ProfileCategory::Physics});
+	CHECK(count(engine::core::SCHEDULER_SPAN) == 1);
+	CHECK(count("first") == 1);
+	CHECK(count("second") == 1);
+	// Physics inside the physics system says nothing new. Inside the other it does.
+	CHECK(count("inside") == 1);
 }
 
 // Phase order is fixed and does not need a named edge.

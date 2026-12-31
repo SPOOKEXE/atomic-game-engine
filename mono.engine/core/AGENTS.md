@@ -72,6 +72,9 @@ shares no code with this.
 - **Nothing in `HeapProfile.cpp` may have a dynamic initialiser.** `operator new`
   reaches it before they run, and a late one wipes the counts already taken. Every
   global there is `constinit`.
+- **A category names the system that pays.** `CurrentSystem` follows it in every
+  build, and the memory graphs charge what a scope makes to it. `Engine` means the
+  system that asked, so do not use it for a system of its own.
 - **`FrameGraph` records one thread.** A worker's scopes are dropped and counted in
   `FrameGraph::DROPPED_COUNTER` unless it holds a `TraceRecording`, whose trace the
   owner splices in after the join. Do not add locking to the per-scope path.
