@@ -326,6 +326,19 @@ local function followTransit(root: BasePart)
 	scale = crossed
 end
 
+-- What looks for blockers and for the ground goes through the subject itself. Stepping out of each
+-- of its parts instead would begin a cast below the ground, where a foot is a little in it.
+local passSubject = RaycastParams.new()
+local passed: Instance? = nil
+
+local function past(character: Instance?): RaycastParams
+	if character ~= passed then
+		passed = character
+		passSubject.FilterDescendantsInstances = if character ~= nil then { character } else {}
+	end
+	return passSubject
+end
+
 -- Whether the arm looks through `part`: the subject, any player's character,
 -- anything tagged IgnorePoppercam, and what is see-through or does not collide.
 local function isIgnored(part: Instance, character: Instance?): boolean
@@ -379,7 +392,7 @@ local function clearReach(from: Vector3, direction: Vector3, length: number, cha
 			return length, nil
 		end
 		local origin = from + direction * travelled
-		local hit = workspace:Raycast(origin, direction * remaining)
+		local hit = workspace:Raycast(origin, direction * remaining, past(character))
 		if hit == nil then
 			return length, nil
 		end
@@ -436,7 +449,11 @@ end
 -- hardly over the ground, so its own margin does not do that.
 local function overGround(eye: Vector3, up: Vector3, character: Instance?): Vector3
 	local margin = GROUND_MARGIN * scale
+<<<<<<< /home/declan/.cache/planets/lanes/eye/src/mono.engine/script/defaults/StarterPlayerScripts/PlayerModule/CameraController.luau
+	local hit = workspace:Raycast(eye, up * (-margin / STEEPEST_GROUND), past(character))
+=======
 	local hit = workspace:Raycast(eye, up * (-margin / STEEPEST_GROUND))
+>>>>>>> /home/declan/.cache/planets/lanes/eye/tmp/theirs
 	if hit == nil or isIgnored(hit.Instance, character) then
 		return eye
 	end

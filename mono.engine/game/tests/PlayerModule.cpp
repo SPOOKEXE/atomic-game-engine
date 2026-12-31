@@ -416,6 +416,31 @@ TEST_CASE("an eye turned low goes along the ground a hand over it, without a jum
 	}
 }
 
+<<<<<<< /home/declan/.cache/planets/lanes/eye/src/mono.engine/game/tests/PlayerModule.cpp
+TEST_CASE(
+	"an eye that looks up from right below stays over the ground its character stands in",
+	"[game][playermodule]"
+) {
+	using namespace game_player_module_test;
+	Client client;
+	client.Frames(120);
+	// A foot that reaches through the floor. Whoever steps out of it at its far end is below the ground.
+	const Entity foot = client.Part(CFrame(Vector3{0, 0, 0}), {1, 8.4f, 1});
+	REQUIRE(client.Store.SetParent(foot, client.Model));
+	physics::SyncBroadphase(client.Store);
+	client.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
+	float least = 100.0f;
+	for (int frame = 0; frame < 240; ++frame) {
+		client.Input().FrameMouseDelta = core::Vector2{0.0f, -8.0f};
+		client.Frames(1);
+		least = std::min(least, client.Eye().Position.Y);
+	}
+	CHECK(client.Eye().LookVector().Y > 0.99f);
+	CHECK(least > 0.2f);
+}
+
+=======
+>>>>>>> /home/declan/.cache/planets/lanes/eye/tmp/theirs
 TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;
