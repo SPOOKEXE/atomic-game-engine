@@ -840,6 +840,9 @@ namespace engine::render {
 				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
 			);
 		});
+		// The pipelines of shadow maps are made before the first map is, for the format that
+		// `ReadImageFormats` starts from too.
+		State->ShadowFormat = State->DepthFormat;
 		State->Caps = ProbeCapabilities(State->Device, hasTimestamps, State->DepthFormat);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
