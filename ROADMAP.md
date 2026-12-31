@@ -320,6 +320,7 @@ ENGINE/STUDIO:
 - [_] full user interface feature buildout + custom new items
 - [_] Remake either a custom javascript VM or find one I can actually use.
 - [_] deferred `D00106` - JavaScript and TypeScript breakpoints. The vendored QuickJS exposes no line hook and no debugger API at all, so this is a submodule decision rather than a feature. Asking for one on a .js/.ts chunk is refused with the reason, at the service, the gutter and the panel alike. **The TypeScript half of the entry shipped at v0.15 and is not part of this** - source maps are emitted and read, so the lines a debugger would land on are already the right ones.
+- [_] able to create custom components in studio (which export in the world) and then write C++ code that handles it inside the studio. sandboxed though so it only works on that C++ code. lots of work for this i think. server-capability-only? or client-driven settings to enable/disable it?
 
 ENGINE+TOOLS:
 - [_] consider adding C# as another scripting langauge?
