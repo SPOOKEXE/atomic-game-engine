@@ -1363,6 +1363,16 @@ namespace engine::replication {
 	// this slot.
 	void Authority::SignSlot(Signature &signature) {
 		const auto began = std::chrono::steady_clock::now();
+		const auto finish = [&] {
+			signature.Milliseconds = static_cast<float>(
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count()
+			);
+		};
+		const bool stood = HoldsRowsOf(signature);
+		if (stood && signature.HeldValues.size() == signature.HeldRows.size() * signature.Stride) {
+			SignWrittenRows(signature);
+			return finish();
+		}
 
 		signature.Hashed.clear();
 		core::ByteWriter crossing;
@@ -1404,12 +1414,84 @@ namespace engine::replication {
 		}
 
 		CompareSignature(signature);
-		signature.Milliseconds = static_cast<float>(
-			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count()
-		);
+		// The values are worth a copy where the rows stay and most are as they were. Where some
+		// come and go in every tick the copy would be thrown away each time, and where all of them
+		// move it is one more thing to read.
+		if (signature.Restless > 0) signature.Restless--;
+		const bool holds = stood && signature.Restless == 0;
+		for (const ColumnRun &run : signature.Runs) {
+			signature.HeldRows.insert(signature.HeldRows.end(), run.Entities, run.Entities + run.Rows);
+			if (holds)
+				signature.HeldValues.insert(
+					signature.HeldValues.end(), run.Values, run.Values + run.Rows * signature.Stride
+				);
+		}
+		finish();
+	}
+
+	bool Authority::HoldsRowsOf(const Signature &signature) {
+		size_t rows = 0;
+		for (const ColumnRun &run : signature.Runs) {
+			if (rows + run.Rows > signature.HeldRows.size() ||
+				std::memcmp(signature.HeldRows.data() + rows, run.Entities, run.Rows * sizeof(ecs::Entity)) !=
+					0)
+				return false;
+			rows += run.Rows;
+		}
+		return rows != 0 && rows == signature.HeldRows.size();
+	}
+
+	void Authority::SignWrittenRows(Signature &signature) {
+		const size_t stride = signature.Stride;
+		// Equal bytes have the hash they had, so only a row that was written is hashed.
+		constexpr size_t BLOCK = 64;
+		core::ByteWriter crossing;
+		signature.Hashed.clear();
+		size_t held = 0, cursor = 0;
+		for (const ColumnRun &run : signature.Runs) {
+			for (size_t first = 0; first < run.Rows; first += BLOCK) {
+				const size_t last = std::min(first + BLOCK, run.Rows);
+				std::byte *const kept = signature.HeldValues.data() + (held + first) * stride;
+				const std::byte *const values = run.Values + first * stride;
+				if (std::memcmp(kept, values, (last - first) * stride) == 0) continue;
+				for (size_t row = first; row < last; row++) {
+					const std::byte *const value = run.Values + row * stride;
+					if (std::memcmp(kept + (row - first) * stride, value, stride) == 0) continue;
+					std::span<const std::byte> signs(value, stride);
+					if (signature.Crosses != nullptr) {
+						crossing.Clear();
+						signature.Crosses(crossing, value, 1);
+						signs = crossing.Bytes();
+					}
+					const uint64_t entity = run.Entities[row].Id;
+					const uint64_t hash = HashBytes(signs.data(), signs.size());
+					// Rows are mostly in the order of their ids. One before the last looks from the start.
+					if (cursor >= signature.Hashes.size() || signature.Hashes[cursor].first > entity)
+						cursor = 0;
+					cursor = GallopTo(signature.Hashes, cursor, entity, [](const auto &pair) {
+						return pair.first;
+					});
+					uint64_t &known = signature.Hashes[cursor].second;
+					if (known != hash) signature.Hashed.emplace_back(entity, std::exchange(known, hash));
+				}
+				std::memcpy(kept, values, (last - first) * stride);
+			}
+			held += run.Rows;
+		}
+		if (!std::ranges::is_sorted(signature.Hashed)) std::ranges::sort(signature.Hashed);
+		for (const auto &[entity, before] : signature.Hashed)
+			signature.Changed.push_back(entity);
+		signature.Complete = true;
+		if (signature.Hashed.size() * 4 > signature.HeldRows.size()) {
+			signature.Restless = 60;
+			signature.HeldValues.clear();
+		}
 	}
 
 	void Authority::CompareSignature(Signature &signature) {
+		// The hashes may come from another authority, and then nothing here holds their values.
+		signature.HeldRows.clear();
+		signature.HeldValues.clear();
 		// A merge against `Hashed`, which is now sorted the same way
 		// `signature.Hashes` already is. `previous` only ever moves forward, so
 		// an entity the candidate set skipped past departed since last tick and

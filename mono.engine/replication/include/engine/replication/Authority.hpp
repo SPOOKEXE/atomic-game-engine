@@ -1720,8 +1720,20 @@ namespace engine::replication {
 			// one at a time and is a race now.** Held rather than local for the
 			// reason it always was: a vector whose size barely moves, rebuilt
 			// every tick, should not allocate every tick.
-			// After signing it holds the preceding hashes for optional row tracing.
+			// After signing it holds the preceding hashes for optional row tracing,
+			// of the rows that changed at least.
 			std::vector<std::pair<uint64_t, uint64_t>> Hashed;
+
+			// The rows `SignSlot` read last, run after run, and the bytes they had. A component
+			// somebody holds a pointer to is read whole every tick, and most rows are then as
+			// they were, which costs less to find out than their hashes. Both are empty when
+			// `Hashes` came from anywhere else, and the bytes until the rows stood for a tick.
+			//@{
+			std::vector<ecs::Entity> HeldRows;
+			std::vector<std::byte> HeldValues;
+			//@}
+			// For how many more signings `HeldValues` is not worth its keep, since much moved.
+			uint8_t Restless = 0;
 
 			// What this slot cost, so the panel keeps its row per component.
 			//
@@ -2076,6 +2088,10 @@ namespace engine::replication {
 		// runs and writes only into the signature handed to it, which is what
 		// makes a dozen of them at once safe.
 		static void SignSlot(Signature &signature);
+		// Whether the runs are the rows of the last time, each in its place.
+		static bool HoldsRowsOf(const Signature &signature);
+		// `SignSlot` for such rows once their values are held: hashes those whose bytes moved.
+		static void SignWrittenRows(Signature &signature);
 
 		// Bytes of a join still owed to a client, across both blobs.
 		static size_t Owed(const Client &client);

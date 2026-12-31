@@ -2606,6 +2606,76 @@ TEST_CASE(
 	CHECK(pair.Client.Get<Spot>(entity)->X == 9);
 }
 
+TEST_CASE(
+	"a column somebody holds a pointer to sends the rows that moved, whatever becomes of its rows",
+	"[replication][signature]"
+) {
+	const auto detection = GENERATE(ChangeDetection::Observed, ChangeDetection::Signature);
+	Pair pair;
+	pair.Authority_.Replicate(Name("replication_test.Spot"), detection);
+	pair.Authority_.Replicate(Name("replication_test.Marked"));
+	std::vector<Entity> rows;
+	const auto add = [&](float x) {
+		rows.push_back(pair.Server.Create());
+		pair.Server.Set(rows.back(), Spot{x, 0});
+	};
+	for (int row = 0; row < 300; ++row)
+		add(float(row));
+	// From here on a write may come without a word, so every row is read in every tick.
+	pair.Server.Each<Spot>([](Entity, Spot &) {});
+	REQUIRE(pair.Join());
+
+	uint32_t turn = 1;
+	const auto random = [&](size_t below) {
+		turn = turn * 1664525u + 1013904223u;
+		return size_t(turn >> 8) % below;
+	};
+	size_t moves = 0;
+	for (int tick = 0; tick < 240; ++tick) {
+		// Quiet ticks between the others, and now and then one where rows change places.
+		const int kind = tick % 6;
+		if (kind == 1 || kind == 2 || kind == 4) {
+			const size_t from = random(rows.size()), step = 1 + random(40);
+			size_t at = 0;
+			pair.Server.Each<Spot>([&](Entity, Spot &spot) {
+				if (at++ >= from && at % step == 0) spot.Y += 1;
+			});
+		}
+		if (kind == 2) {
+			// A row may go back to what it was two ticks ago.
+			pair.Server.Set(rows[random(rows.size())], Spot{1, 0});
+			pair.Server.Set(rows[random(rows.size())], Spot{1, 0});
+		}
+		if (kind == 4 && tick % 4 == 0) {
+			// Changed and moved to another table in the same tick, with nothing said of the value.
+			const Entity mover = rows[random(rows.size())];
+			pair.Server.GetMutable<Spot>(mover)->X += 0.5f;
+			if (pair.Server.Has<Marked>(mover))
+				pair.Server.Remove<Marked>(mover);
+			else
+				pair.Server.Set(mover, Marked{tick});
+			++moves;
+		}
+		if (kind == 5 && tick % 4 == 1) {
+			const size_t gone = random(rows.size());
+			pair.Server.Destroy(rows[gone]);
+			rows.erase(rows.begin() + ptrdiff_t(gone));
+			add(float(tick));
+			++moves;
+		}
+		pair.Tick();
+		size_t wrong = 0;
+		for (const Entity row : rows) {
+			const Spot *here = pair.Server.Get<Spot>(row), *there = pair.Client.Get<Spot>(row);
+			wrong += there == nullptr || here->X != there->X || here->Y != there->Y;
+		}
+		INFO("tick " << tick);
+		REQUIRE(wrong == 0);
+		if (kind == 0) CHECK(pair.Authority_.Stats().SignedRows == rows.size());
+	}
+	CHECK(moves > 20);
+}
+
 TEST_CASE("observed publication recovers writes cleared before survey", "[replication][observed]") {
 	Pair pair;
 	const Entity entity = pair.Server.Create();
@@ -2859,6 +2929,22 @@ TEST_CASE(
 	CHECK(first.Authority_.Stats().SignedRows + second.Authority_.Stats().SignedRows == 1);
 	CHECK(first.Client.Get<Spot>(entity)->X == 4);
 	CHECK(second.Client.Get<Spot>(entity)->X == 4);
+
+	// The second one reads the column itself, then takes a value from the first, then reads
+	// again what it had read before.
+	Spot *const held = first.Server.GetMutable<Spot>(entity);
+	const auto alone = [&](float x) {
+		held->X = x;
+		second.Authority_.Publish(first.Server, ++tick);
+		deliver(second);
+		CHECK(second.Client.Get<Spot>(entity)->X == x);
+	};
+	alone(5);
+	alone(5);
+	held->X = 6;
+	publish();
+	CHECK(second.Client.Get<Spot>(entity)->X == 6);
+	alone(5);
 }
 
 TEST_CASE(
