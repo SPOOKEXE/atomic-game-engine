@@ -34,8 +34,11 @@ namespace engine::graph {
 		// The revision the rows had before, or zero when nobody knows what was written. It
 		// names them wherever they lay then, so no two lists may share it.
 		uint64_t From = 0;
-		// The rows that may be others since then, in any order.
+		// The rows that may be others since then, in any order. Those behind the end of the
+		// list before are others without being named.
 		std::span<const uint32_t> Rows;
+		// How many rows the list had before, or zero for as many as it has now.
+		size_t Had = 0;
 	};
 
 	// One view's kept boxes. Not safe to use from two threads at once.

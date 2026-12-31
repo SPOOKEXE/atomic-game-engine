@@ -645,7 +645,8 @@ namespace engine::render {
 		}
 		core::AABB all;
 		graph::RowsWritten told;
-		if (written != nullptr && written->Tells(revision)) told = {written->From, written->Listed()};
+		if (written != nullptr && written->Names(revision))
+			told = {written->From, written->Listed(), written->RowsBefore(instances.size())};
 		Bounds.CullAndBound(instances, frustum, Visible, all, revision, smallest, told);
 		const std::span<const core::AABB> kept = Bounds.Boxes();
 		Rows = instances;

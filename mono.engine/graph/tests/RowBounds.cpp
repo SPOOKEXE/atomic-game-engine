@@ -249,6 +249,83 @@ TEST_CASE("only the written rows of a told list are read again", "[graph][row-bo
 	}
 }
 
+TEST_CASE("rows that come and go have only their own blocks read again", "[graph][row-bounds]") {
+	for (const size_t count : {size_t{128}, size_t{700}, size_t{20'000}}) {
+		const RunningJobs jobs;
+		World world(uint32_t(count) + 5);
+		std::vector<DrawInstance> rows = world.Rows(count);
+		RowBounds kept;
+		uint64_t revision = 1;
+		Frustum view = world.View();
+		CHECK(Agree(kept, rows, view, revision) == rows.size());
+		std::vector<DrawInstance> buffers[2];
+		std::vector<uint32_t> written;
+		for (int step = 0; step < 120; ++step) {
+			if (step % 2 == 0) view = world.View();
+			written.clear();
+			const size_t had = rows.size();
+			// The last row closes the gap of one that goes, and new ones come behind all others.
+			const auto takeOut = [&](size_t row) {
+				if (row + 1 != rows.size()) {
+					rows[row] = rows.back();
+					written.push_back(uint32_t(row));
+				}
+				rows.pop_back();
+			};
+			switch (step % 6) {
+			case 0:
+				takeOut(world.Below(rows.size()));
+				break;
+			case 1:
+				rows.push_back(world.Row());
+				break;
+			case 2:
+				// To the end of a block, and past it.
+				while (rows.size() % 64 != 0)
+					takeOut(world.Below(rows.size()));
+				break;
+			case 3:
+				for (int joined = 0; joined < 70; ++joined)
+					rows.push_back(world.Row());
+				break;
+			case 4:
+				// As many go as come.
+				takeOut(world.Below(rows.size()));
+				written.push_back(uint32_t(rows.size()));
+				rows.push_back(world.Row());
+				break;
+			default:
+				while (rows.size() + 1 > count)
+					takeOut(rows.size() - 1);
+				break;
+			}
+			const uint64_t from = revision++;
+			std::vector<DrawInstance> &next = buffers[step % 2];
+			next = rows;
+			const size_t came = rows.size() > had ? rows.size() - had : 0;
+			CHECK(Agree(kept, next, view, revision, {from, written, had}) <= written.size() + came + 63);
+			CHECK(Agree(kept, next, view, revision) == 0);
+		}
+
+		// Told wrongly, a row far from the end is not looked at, so no other row was.
+		const Vector3 before = rows[0].HalfExtent;
+		rows[0].HalfExtent.X += 1.0f;
+		const size_t had = rows.size();
+		rows.push_back(world.Row());
+		std::vector<uint32_t> visible;
+		AABB bounds;
+		kept.CullAndBound(rows, view, visible, bounds, revision + 1, {}, {revision, {}, had});
+		CHECK(kept.Made() <= 64);
+		CHECK(Agree(kept, rows, view) == 1);
+		rows[0].HalfExtent = before;
+		// Told of another length than the kept one, all of them are.
+		Agree(kept, rows, view, revision + 2);
+		rows[0].HalfExtent.X += 1.0f;
+		rows.push_back(world.Row());
+		Agree(kept, rows, view, revision + 3, {revision + 2, {}, had});
+	}
+}
+
 TEST_CASE("a list cut at a block's end forgets the rows after it", "[graph][row-bounds]") {
 	World world(5);
 	std::vector<DrawInstance> rows = world.Rows(256);

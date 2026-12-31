@@ -222,10 +222,12 @@ namespace engine::graph {
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
 		MadeCount = 0;
 		CallCount++;
-		const bool asLong = revision != 0 && instances.size() == Placements.size();
-		const bool promised = asLong && revision == PromisedRevision && instances.data() == PromisedRows;
+		const bool promised = revision != 0 && revision == PromisedRevision &&
+							  instances.data() == PromisedRows && instances.size() == Placements.size();
 		// Whoever says what was written since then may have written it into another buffer.
-		const bool told = asLong && !promised && written.From != 0 && written.From == PromisedRevision;
+		const bool told = revision != 0 && !promised && written.From != 0 &&
+						  written.From == PromisedRevision &&
+						  Placements.size() == (written.Had != 0 ? written.Had : instances.size());
 		PromisedRows = instances.data();
 		PromisedRevision = revision;
 		if (instances.empty()) {
@@ -253,6 +255,9 @@ namespace engine::graph {
 			Written.assign(blocks, 0);
 			for (const uint32_t row : written.Rows)
 				if (row < rows) Written[row / BLOCK_ROWS] = 1;
+			// The part block at the end of either list, and all behind it.
+			if (before != rows)
+				std::fill(Written.begin() + static_cast<ptrdiff_t>(known / BLOCK_ROWS), Written.end(), 1);
 		}
 		{
 			ENGINE_PROFILE_CAT("cull-bound.kept boxes", core::ProfileCategory::Render);

@@ -1115,8 +1115,12 @@ namespace engine::render {
 		}
 		(void)RowsObserved();
 		graph::RowsWritten written;
-		if (Prepared.Written.Tells(Prepared.InstanceRevision))
-			written = {Prepared.Written.From, Prepared.Written.Listed()};
+		if (Prepared.Written.Names(Prepared.InstanceRevision))
+			written = {
+				Prepared.Written.From,
+				Prepared.Written.Listed(),
+				Prepared.Written.RowsBefore(Prepared.Instances.size())
+			};
 		const bool looks = Prepared.Written.TellsPlaces(Prepared.InstanceRevision);
 		Facts = State->SlotAt(Input.TargetSlot)
 					.Facts.Read(

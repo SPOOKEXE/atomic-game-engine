@@ -11,6 +11,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
@@ -1153,6 +1154,58 @@ TEST_CASE("the lights of a crowded course are the ones a plain walk picks", "[re
 		check();
 		eye = eye * core::CFrame::Angles(0.0f, frame == 3 ? 3.0f : 0.3f, 0.0f);
 	}
+
+	// Rows that are said to come and go give the boxes of a walk over all of them.
+	render::LightReceivers following;
+	std::vector<scene::DrawInstance> buffers[2];
+	const auto same = [](std::span<const core::AABB> collected, std::span<const core::AABB> boxes) {
+		return std::ranges::equal(collected, boxes, [](const core::AABB &one, const core::AABB &other) {
+			return one.Minimum == other.Minimum && one.Maximum == other.Maximum;
+		});
+	};
+	const auto boxesSeen = [&] {
+		std::vector<core::AABB> boxes;
+		for (const scene::DrawInstance &row : rows)
+			if (const core::AABB box = graph::BoundsOf(row); graph::MaySee(seen(), row, box))
+				boxes.push_back(box);
+		return boxes;
+	};
+	(void)following.Collect(store, rows, seen(), 1000);
+	for (uint64_t step = 0; step < 40; step++) {
+		CAPTURE(step);
+		render::WrittenRows written;
+		written.From = 1000 + step;
+		written.To = written.From + 1;
+		written.Had = uint32_t(rows.size());
+		written.Replaced = true;
+		if (step % 3 != 0) {
+			const size_t gone = random() % (rows.size() - 1);
+			rows[gone] = rows.back();
+			rows.pop_back();
+			written.Add(uint32_t(gone));
+		}
+		if (step % 3 != 1) {
+			written.Add(uint32_t(rows.size()));
+			rows.push_back(rows[random() % rows.size()]);
+			rows.back().Frame.Position = {between(-90.0f, 90.0f), 0.0f, between(-90.0f, 90.0f)};
+		}
+		std::vector<scene::DrawInstance> &next = buffers[step % 2];
+		next = rows;
+		CHECK(same(following.Collect(store, next, seen(), written.To, {}, &written), boxesSeen()));
+	}
+	// A row nobody spoke of is not looked at.
+	const std::vector<core::AABB> before = boxesSeen();
+	REQUIRE_FALSE(before.empty());
+	const std::vector<scene::DrawInstance> stood = rows;
+	for (scene::DrawInstance &row : rows)
+		row.Frame.Position.Y += 0.5f;
+	render::WrittenRows silent;
+	silent.From = 1040;
+	silent.To = 1041;
+	silent.Had = uint32_t(rows.size());
+	silent.Replaced = true;
+	CHECK(same(following.Collect(store, rows, seen(), silent.To, {}, &silent), before));
+	rows = stood;
 
 	// Sixteen lit lamps all fit, however many are dark, so nothing has to be put in order.
 	for (size_t index = 0; index < lamps.size(); index++)
