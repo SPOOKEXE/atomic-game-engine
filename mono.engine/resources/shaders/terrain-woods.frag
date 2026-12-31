@@ -40,6 +40,7 @@ float GroundBend(vec3 way, vec3 normal) {
 const float BEND_SURE = 0.5, BEND_MOST = 0.75;
 
 void main() {
+	TerrainOnBodyOf(inPlace);
 	// What somebody painted is no wood.
 	if (inPainted > 0.02 || inShore < 0.0) discard;
 	vec3 up = TerrainUp(inPlace), normal = normalize(inNormal);

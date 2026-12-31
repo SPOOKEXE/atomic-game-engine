@@ -83,8 +83,11 @@ float TerrainLevel(vec3 normal, vec3 at) {
 	return normal.y;
 }
 #else
-// Which body a place belongs to: the one whose zero height is nearest.
+// Which body a place belongs to: the one whose zero height is nearest. A pixel asks for it some ten times, which is a
+// third of what far ground costs, so a program whose pixel has one place calls `TerrainOnBodyOf` first.
+int terrainOnBody = -1;
 int TerrainBodyAt(vec3 at) {
+	if (terrainOnBody >= 0) return terrainOnBody;
 	int nearest = 0, count = int(TERRAIN_PLACE.w);
 	if (TERRAIN_ROUND.w <= 0.0 || count < 2) return 0;
 	float least = 1e30;
@@ -97,6 +100,10 @@ int TerrainBodyAt(vec3 at) {
 		}
 	}
 	return nearest;
+}
+
+void TerrainOnBodyOf(vec3 at) {
+	terrainOnBody = TerrainBodyAt(at);
 }
 
 // The way up at a place, and how high it lies. Only by the first body is the eye near enough

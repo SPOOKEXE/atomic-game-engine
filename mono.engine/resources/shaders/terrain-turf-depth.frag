@@ -6,6 +6,7 @@
 #include "terrain-turf-slice.glsl"
 
 void main() {
+	TerrainOnBodyOf(inPlace);
 	vec3 placeX = dFdx(inPlace), placeY = dFdy(inPlace);
 	float width = TurfWidth(placeX, placeY);
 	CoverOn(CoverTiles(inPlace).First, inPlace);

@@ -16,6 +16,7 @@ layout(early_fragment_tests) in;
 layout(location = 0) out vec4 outColour;
 
 void main() {
+	TerrainOnBodyOf(inPlace);
 	TerrainSurface surface = TurfSurface(normalize(inNormal), dFdx(inPlace), dFdy(inPlace));
 	surface.Scatter = SCATTER_NONE;
 	outColour = TerrainLit(surface, inPlace);

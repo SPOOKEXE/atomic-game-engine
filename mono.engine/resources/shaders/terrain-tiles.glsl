@@ -12,7 +12,9 @@
 #define TERRAIN_TILES_GLSL
 
 const int TILE_SIDE = 16;		// tiles a face is long
-const float TILE_FADE = 0.12f; // the share of a tile next to its border over which it fades
+// The share of a tile next to its border over which it fades. There the ground is read twice, so it is no
+// wider than it takes to hide the border.
+const float TILE_FADE = 0.05f;
 const float TILE_ANGLE = 1.2732395447351628f; // four over pi
 
 struct TerrainTile {

@@ -9,6 +9,7 @@
 layout(early_fragment_tests) in;
 
 void main() {
+	TerrainOnBodyOf(inPlace);
 	TerrainSurface surface = TurfSurface(normalize(inNormal), dFdx(inPlace), dFdy(inPlace));
 	WriteFoliage(
 		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0, 0.0,

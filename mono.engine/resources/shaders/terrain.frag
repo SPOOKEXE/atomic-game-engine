@@ -24,6 +24,7 @@ layout(location = 6) in float inShore;
 #include "foliage-surface.glsl"
 
 void main() {
+	TerrainOnBodyOf(inPlace);
 	vec3 normal = TerrainRelief(inPlace, normalize(inNormal), dFdx(inPlace), dFdy(inPlace));
 	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
 	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore);
