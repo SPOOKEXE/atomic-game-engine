@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <random>
 #include <span>
 #include <utility>
 #include <vector>
@@ -31,7 +32,8 @@ namespace {
 	const core::Name LATE("promised-rows.late");
 
 	// A wall of boxes before the eye and as many again behind it. Some are see-through, some
-	// want a mesh that is not there yet.
+	// want a mesh that is not there yet. No two are in one place, where only their order in the
+	// list, which nobody promises, says which one is seen.
 	std::vector<scene::DrawInstance> Boxes(size_t count, float depth) {
 		std::vector<scene::DrawInstance> rows(count);
 		for (size_t at = 0; at < count; at++) {
@@ -40,7 +42,7 @@ namespace {
 			row.Frame.Position = {
 				static_cast<float>(at % 300) - 150.0f,
 				static_cast<float>(at / 300 % 60) - 30.0f,
-				at % 2 == 0 ? depth : -depth
+				(at % 2 == 0 ? 1.0f : -1.0f) * (depth - 3.0f * static_cast<float>(at / 18'000))
 			};
 			row.HalfExtent = {0.35f, 0.4f, 0.3f};
 			row.Tint = {static_cast<float>(at % 7) / 7.0f, static_cast<float>(at % 11) / 11.0f, 0.6f};
@@ -50,7 +52,7 @@ namespace {
 		// The first box behind the eye has a second part before it, far down the list.
 		rows.back().Source = 2;
 		rows.back().Variant = 1;
-		rows.back().Frame.Position = {0.0f, 0.0f, depth};
+		rows.back().Frame.Position = {0.0f, 0.0f, depth + 1.0f};
 		return rows;
 	}
 }
@@ -296,6 +298,117 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 	}
 }
 
+TEST_CASE(
+	"rows that come, go, fade and stop to cast are packed alone and seen as in a new list",
+	"[render][gpu][promised][.]"
+) {
+	const render::SceneTarget target{192, 192};
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	REQUIRE(fixture.Render.AddMesh(LATE, assets::MakeBuiltin(assets::BuiltinMesh::Sphere)));
+	constexpr size_t COUNT = 12'000;
+	const std::vector<scene::DrawInstance> other = Boxes(9'000, -45.0f);
+	uint64_t revision = 0;
+	render::WrittenRows written;
+	const auto shoot = [&](const std::vector<scene::DrawInstance> &rows) {
+		render::View view;
+		view.Target = &target;
+		view.World = 991;
+		view.WorldName = core::Name("joined-rows");
+		view.Instances = rows;
+		view.InstanceRevision = ++revision;
+		view.Written = &written;
+		view.Camera.FarPlane = 500;
+		view.OverrideLighting = true;
+		view.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+		view.Lighting.Direction = core::Vector3{0.3f, -0.4f, -0.8f}.Unit();
+		view.Lighting.Ambient = {0.2f, 0.22f, 0.26f};
+		render::OverlayImage overlay;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		return render::test::CaptureResource(
+				   fixture.Render,
+				   core::Name("composed-image"),
+				   view.Slot,
+				   target.Width,
+				   target.Height,
+				   render::test::ImageFormat::Bgra8Unorm
+		)
+			.Bytes;
+	};
+	constexpr int STEPS = 40;
+	const auto course = [&](bool afresh) {
+		std::mt19937 random(20270101);
+		std::vector<scene::DrawInstance> wall = Boxes(COUNT, -30.0f);
+		// Something for the shadows to fall on.
+		wall[1].Frame.Position = {0.0f, 0.0f, -40.0f};
+		wall[1].HalfExtent = {150.0f, 60.0f, 1.0f};
+		wall[1].Mesh = {};
+		uint64_t source = COUNT + 1;
+		written = {};
+		(void)shoot(wall);
+		(void)shoot(wall);
+		std::vector<std::vector<std::byte>> shots;
+		for (int step = 0; step < STEPS; step++) {
+			written = {};
+			written.Had = uint32_t(wall.size());
+			written.Replaced = step % 4 != 3;
+			// Mostly boxes before the eye, so that the pictures tell of them.
+			const auto any = [&] {
+				const uint32_t row = 6'000 + uint32_t(random() % 3'000);
+				return std::max(2u, std::min(row, uint32_t(wall.size() - 1)));
+			};
+			const uint32_t edits = step % 5 == 0 ? 40 : 1 + uint32_t(random() % 4);
+			for (uint32_t edit = 0; edit < edits; edit++) {
+				const uint32_t row = any();
+				written.Add(row);
+				if (written.Replaced && edit % 2 == 0) {
+					// As a list of the world does it: the last one fills the gap.
+					wall[row] = wall.back();
+					wall.pop_back();
+				} else if (written.Replaced && random() % 2 == 0) {
+					written.Add(uint32_t(wall.size()));
+					wall.push_back(wall[row]);
+					wall.back().Source = source++;
+					wall.back().Frame.Position = {
+						float(random() % 24) - 12.0f, float(random() % 24) - 12.0f, -26.0f
+					};
+				} else if (const uint32_t kind = random() % 4; kind == 0)
+					wall[row].Transparency = wall[row].Transparency > 0.0f ? 0.0f : 0.5f;
+				else if (kind == 1)
+					wall[row].CastShadow = !wall[row].CastShadow;
+				else if (kind == 2)
+					wall[row].Mesh = wall[row].Mesh.IsValid() ? core::Name() : LATE;
+				else
+					wall[row].Tint = {1.0f, 0.1f, 0.1f};
+			}
+			if (afresh) (void)shoot(other);
+			written.From = afresh ? 0 : revision;
+			written.To = revision + 1;
+			auto work = engine::testing::CountWork([&] { shots.push_back(shoot(wall)); });
+			if (afresh) {
+				CHECK(work["render.instances.rows.probe"].Visited == wall.size());
+				continue;
+			}
+			// Each of them gives its place in up to four runs to another one.
+			CHECK(work["render.instances.rows.probe"].Visited == 0);
+			CHECK(work["render.instances.rows.follow"].Visited <= 2 * edits);
+			CHECK(work["render.scene.order"].Hits == 0);
+			CHECK(work["render.instances.slots.write"].Changed <= 14 * edits);
+		}
+		return shots;
+	};
+	const auto kept = course(false);
+	const auto fresh = course(true);
+	size_t different = 0;
+	for (size_t at = 0; at < kept.size(); at++) {
+		INFO("step " << at);
+		CHECK((kept[at] == fresh[at]));
+		different += at > 0 && kept[at] != kept[at - 1] ? 1 : 0;
+	}
+	CHECK(different > STEPS / 3);
+	REQUIRE(fixture.Render.DropMesh(LATE));
+}
+
 TEST_CASE("an eye that flies on sees what one that starts there sees", "[render][gpu][promised][flight][.]") {
 	const render::SceneTarget target{192, 192};
 	render::test::FixtureDevice fixture;
@@ -397,7 +510,9 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 	for (size_t at = 0; at < flown.size(); at++) {
 		INFO("step " << at);
 		CHECK(flown[at].first == fresh[at].first);
-		CHECK(flown[at].second == fresh[at].second);
+		// The two that changed on the way are drawn by themselves until all are ordered anew.
+		CHECK(flown[at].second >= fresh[at].second);
+		CHECK(flown[at].second <= fresh[at].second + 2);
 		if (at == 0) continue;
 		// Pictures that never change would agree about nothing.
 		CHECK(flown[at].first != flown[at - 1].first);
@@ -408,8 +523,8 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 	render::test::FixtureDevice clean;
 	clean.Initialise();
 	prepare(clean);
-	CHECK(flown.back() == shootOn(clean, wall, 1, eyeAt(11)));
-	CHECK(flown[9] == shootOn(clean, passedOn, 2, eyeAt(9)));
+	CHECK(flown.back().first == shootOn(clean, wall, 1, eyeAt(11)).first);
+	CHECK(flown[9].first == shootOn(clean, passedOn, 2, eyeAt(9)).first);
 }
 
 TEST_CASE(

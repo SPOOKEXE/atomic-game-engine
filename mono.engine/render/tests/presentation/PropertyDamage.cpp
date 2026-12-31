@@ -64,9 +64,10 @@ namespace {
 		  "MaterialTexture0",
 		  "MaterialTexture1",
 		  // Only an editor asks. It is a member of `Visual`, whose rows are drawn.
-		  "Locked"}},
-		{Cost::Everything,
-		 {"Visible",
+		  "Locked",
+		  // The part joins the list or leaves it.
+		  "Visible",
+		  // Whatever stands below the part takes these over, so its rows are made again too.
 		  "ComputeEffectNode",
 		  "PostProcessEffectNode",
 		  "LODHideDistance",
@@ -109,6 +110,11 @@ TEST_CASE("a property reaches the draw list only when it shows", "[render][prese
 	scene::RegisterSceneClasses();
 	ecs::Store store("property-damage");
 	const ecs::Entity workspace = scene::InstallServices(store);
+	// The first distance of a world has all of its rows made again, as nobody has kept which
+	// part stands below which. This part has one from the start.
+	const ecs::Entity hider = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(hider, workspace));
+	store.Set(hider, scene::LODHider{40.0f});
 	std::set<std::string_view> met;
 	for (const char *kind : {"Part", "MeshPart"}) {
 		const ecs::ClassId owner = ecs::Classes::Find(core::Name(kind));
@@ -125,6 +131,8 @@ TEST_CASE("a property reaches the draw list only when it shows", "[render][prese
 			render::DrawList draw;
 			draw.Instances.emplace_back();
 			draw.Instances.back().Source = part.Id;
+			draw.Instances.emplace_back();
+			draw.Instances.back().Source = hider.Id;
 			render::FinalizePresentationSourceRows(store, draw, true);
 			const auto collect = [&] {
 				return render::CollectPresentationSourceDamage(
@@ -132,7 +140,8 @@ TEST_CASE("a property reaches the draw list only when it shows", "[render][prese
 				);
 			};
 			(void)collect();
-			draw.SourcesReady = true;
+			// The first look has everything built, which is done here.
+			render::FinalizePresentationSourceRows(store, draw, true);
 			(void)collect();
 			store.ClearChanges();
 
@@ -141,10 +150,10 @@ TEST_CASE("a property reaches the draw list only when it shows", "[render][prese
 				property.Set(store, part, held.data())) {
 				scene::SyncRendered(store);
 				const render::PresentationSourceDamage damage = collect();
-				const Cost cost = damage.Full || damage.Joined ? Cost::Everything
-								  : !damage.Rows.empty()	   ? Cost::Row
-								  : damage.Pose				   ? Cost::Pose
-															   : Cost::Nothing;
+				const Cost cost = damage.Full										? Cost::Everything
+								  : !damage.Rows.empty() || !damage.Members.empty() ? Cost::Row
+								  : damage.Pose										? Cost::Pose
+																					: Cost::Nothing;
 				Cost wanted = Cost::Nothing;
 				for (const Costly &row : TABLE)
 					if (std::ranges::find(row.Properties, property.Name.Text()) != row.Properties.end()) {
@@ -162,6 +171,8 @@ TEST_CASE("a property reaches the draw list only when it shows", "[render][prese
 				CHECK_FALSE(again.Joined);
 				CHECK_FALSE(again.Pose);
 				CHECK_FALSE(again.RowsWritten);
+				CHECK_FALSE(again.Inherited);
+				CHECK(again.Members.empty());
 			}
 			store.DestroyInstance(part);
 			store.ClearChanges();

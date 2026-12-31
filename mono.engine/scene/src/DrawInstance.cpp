@@ -724,10 +724,9 @@ namespace engine::scene {
 		std::span<const uint32_t> written,
 		bool moved
 	) {
-		const bool asLong = promise != 0 && rows.size() == Rows;
-		const bool same = asLong && promise == Promise && rows.data() == Of;
+		const bool same = promise != 0 && rows.size() == Rows && promise == Promise && rows.data() == Of;
 		// Whoever says what was written since then may have written it into another buffer.
-		const bool goesOn = asLong && !same && from != 0 && from == Promise;
+		const bool goesOn = promise != 0 && !same && from != 0 && from == Promise;
 		Of = rows.data();
 		Rows = rows.size();
 		Promise = promise;
@@ -745,6 +744,14 @@ namespace engine::scene {
 		constexpr size_t GRAIN = 2048;
 		if (std::exchange(Ready, true)) {
 			if (same) return this;
+			if (Facts.size() != rows.size()) {
+				for (size_t at = rows.size(); at < Facts.size(); at++)
+					Tally(Facts[at], size_t(-1));
+				Facts.resize(rows.size(), 0);
+				Places.resize(rows.size());
+				RowLooks.resize(rows.size());
+				Hashes.resize(rows.size());
+			}
 			if (moved) {
 				// The walk below does not ask which of them stood still.
 				const auto elsewhere = [&] {
@@ -1072,6 +1079,138 @@ namespace engine::scene {
 		return plan;
 	}
 
+	namespace {
+		// The runs of an order that hold plain things, and behind them those with no row.
+		enum SceneRun : size_t { CASTERS, SHADELESS, SURFACES, BLENDED, NOWHERE, SCENE_RUNS };
+
+		SceneRun RunOf(const DrawInstance &row) {
+			if (row.Surface >= 0) return SURFACES;
+			if (IsTransparent(row)) return BLENDED;
+			return row.CastShadow ? CASTERS : SHADELESS;
+		}
+
+		// An order cut into its runs, of which entries go from one to another.
+		struct RunsOfOrder {
+			ScenePlan &Plan;
+			std::vector<uint32_t> &Order;
+			std::vector<uint32_t> &Places;
+			// Behind the last entry of each run.
+			std::array<uint32_t, SCENE_RUNS> Ends;
+			// How far the surfaces went.
+			int32_t Shifted = 0;
+
+			SceneRun At(uint32_t place) const {
+				size_t run = CASTERS;
+				while (place >= Ends[run])
+					run++;
+				return static_cast<SceneRun>(run);
+			}
+
+			void Put(uint32_t row, uint32_t place) {
+				Order[place] = row;
+				Places[row] = place;
+			}
+
+			// Moves all surfaces by one place, as each of their ranges is one thing. The free place
+			// is before the first of them, or behind the last.
+			void Shift(bool back) {
+				const uint32_t first = Ends[SHADELESS], end = Ends[SURFACES];
+				if (back)
+					for (uint32_t place = first + 1; place < end; place++)
+						Put(Order[place], place - 1);
+				else
+					for (uint32_t place = end - 1; place > first; place--)
+						Put(Order[place - 1], place);
+				Shifted += back ? -1 : 1;
+			}
+
+			// Takes a row to another run. Each run on the way gives the place at its one end for
+			// the one at its other.
+			void Take(uint32_t row, SceneRun to) {
+				uint32_t hole = Places[row];
+				size_t run = At(hole);
+				for (; run < to; run++) {
+					const uint32_t last = Ends[run] - 1;
+					if (run == SURFACES) {
+						Shift(true);
+					} else if (hole != last)
+						Put(Order[last], hole);
+					hole = last;
+					Ends[run]--;
+				}
+				for (; run > to; run--) {
+					const uint32_t first = Ends[run - 1];
+					if (run == SURFACES) {
+						Shift(false);
+					} else if (hole != first)
+						Put(Order[first], hole);
+					hole = first;
+					Ends[run - 1]++;
+				}
+				Put(row, hole);
+			}
+		};
+	}
+
+	bool KeepSceneOrder(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> written,
+		ScenePlan &plan,
+		std::vector<uint32_t> &order,
+		std::vector<uint32_t> &places
+	) {
+		const auto had = static_cast<uint32_t>(order.size()), has = static_cast<uint32_t>(instances.size());
+		if (plan.TransparentSurfaces != 0 || places.size() != had || plan.Opaque + plan.Transparent != had)
+			return false;
+		RunsOfOrder runs{plan, order, places, {plan.ReflectedCasters, plan.Reflected, plan.Opaque, had, had}};
+		const auto stands = [&](uint32_t row) { return places[row] < had && order[places[row]] == row; };
+		size_t fresh = 0;
+		for (const uint32_t row : written) {
+			if (row >= has) return false;
+			const SceneRun to = RunOf(instances[row]);
+			if (row >= had) {
+				if (to == SURFACES) return false;
+				fresh++;
+				continue;
+			}
+			if (!stands(row)) return false;
+			if (to != SURFACES && runs.At(places[row]) != SURFACES) continue;
+			// A surface may be written where it stands in the range it belongs to.
+			if (to != runs.At(places[row]) || instances[row].Surface >= int32_t(MAX_SURFACES)) return false;
+			const SurfaceRun &own = plan.Runs[instances[row].Surface];
+			const uint32_t in = places[row] - own.OpaqueFirst;
+			if (IsTransparent(instances[row]) || places[row] < own.OpaqueFirst || in >= own.OpaqueCount ||
+				(in < own.OpaqueCasters) != instances[row].CastShadow)
+				return false;
+		}
+		if (has > had && fresh != has - had) return false;
+		for (uint32_t row = has; row < had; row++)
+			if (!stands(row) || runs.At(places[row]) == SURFACES) return false;
+
+		// New rows come from behind the last run, and the ones that are gone end there.
+		if (has > had) {
+			order.resize(has);
+			places.resize(has);
+			for (uint32_t row = had; row < has; row++)
+				runs.Put(row, row);
+			runs.Ends[NOWHERE] = has;
+		}
+		for (const uint32_t row : written)
+			if (const SceneRun to = RunOf(instances[row]); to != SURFACES) runs.Take(row, to);
+		for (uint32_t row = has; row < had; row++)
+			runs.Take(row, NOWHERE);
+		order.resize(has);
+		places.resize(has);
+		if (runs.Shifted != 0)
+			for (SurfaceRun &run : plan.Runs)
+				if (run.OpaqueCount != 0) run.OpaqueFirst += static_cast<uint32_t>(runs.Shifted);
+		plan.ReflectedCasters = runs.Ends[CASTERS];
+		plan.Reflected = runs.Ends[SHADELESS];
+		plan.Opaque = runs.Ends[SURFACES];
+		plan.Transparent = runs.Ends[BLENDED] - runs.Ends[SURFACES];
+		return true;
+	}
+
 	bool AnyLodHider(std::span<const DrawInstance> instances) {
 		return std::any_of(instances.begin(), instances.end(), [](const DrawInstance &instance) {
 			return instance.LodHideDistance > 0.0f;
@@ -1116,31 +1255,67 @@ namespace engine::scene {
 		return promise == 0 ? 0 : NonzeroSignature(MixSignature(MixSignature(promise, 0x4E656172), Choice));
 	}
 
-	bool NearRows::Follow(
+	void NearRows::TakeOut(uint32_t row) {
+		const uint32_t place = std::exchange(Places[row], NOWHERE);
+		if (place + 1 != Kept.size()) {
+			Kept[place] = Kept.back();
+			KeptRows[place] = KeptRows.back();
+			Places[KeptRows[place]] = place;
+			Renewed.push_back(place);
+		}
+		Kept.pop_back();
+		KeptRows.pop_back();
+		Crossed = true;
+	}
+
+	void NearRows::Append(const DrawInstance &instance, uint32_t row) {
+		Places[row] = static_cast<uint32_t>(Kept.size());
+		Renewed.push_back(Places[row]);
+		Kept.push_back(instance);
+		KeptRows.push_back(row);
+		Crossed = true;
+	}
+
+	void NearRows::Follow(
 		std::span<const DrawInstance> rows,
 		const core::Vector3 &eye,
 		float scale,
 		std::span<const uint32_t> written
 	) {
+		const auto has = static_cast<uint32_t>(rows.size());
+		for (uint32_t row = has; row < Places.size(); row++)
+			if (Places[row] != NOWHERE) TakeOut(row);
+		while (!Hiders.empty() && Hiders.back().Row >= has)
+			Hiders.pop_back();
+		Places.resize(has, NOWHERE);
 		for (const uint32_t row : written) {
-			if (row >= rows.size()) return false;
+			if (row >= has) continue;
+			const DrawInstance &instance = rows[row];
 			const auto hider = std::ranges::lower_bound(Hiders, row, {}, &Hider::Row);
 			const bool known = hider != Hiders.end() && hider->Row == row;
-			if (known != (rows[row].LodHideDistance > 0.0f)) return false;
-			if (!known) continue;
-			hider->Place = rows[row].Frame.Position;
-			hider->Distance = rows[row].LodHideDistance;
+			const Hider now{instance.Frame.Position, instance.LodHideDistance, row};
+			if (!(instance.LodHideDistance > 0.0f)) {
+				if (known) Hiders.erase(hider);
+				if (Places[row] == NOWHERE) {
+					Append(instance, row);
+					continue;
+				}
+			} else if (known)
+				*hider = now;
+			else
+				Hiders.insert(hider, now);
+			if (Places[row] == NOWHERE) continue;
+			Kept[Places[row]] = instance;
+			Renewed.push_back(Places[row]);
 		}
-		for (const Hider &hider : Hiders)
-			if (((hider.Place - eye).Magnitude() * scale >= hider.Distance) != hider.Hidden) return false;
-		for (const uint32_t row : written) {
-			const auto gone = std::ranges::lower_bound(Gone, row);
-			if (gone != Gone.end() && *gone == row) continue;
-			const auto place = row - static_cast<uint32_t>(gone - Gone.begin());
-			Kept[place] = rows[row];
-			Renewed.push_back(place);
+		for (const Hider &hider : Hiders) {
+			const bool hidden = (hider.Place - eye).Magnitude() * scale >= hider.Distance;
+			if (hidden == (Places[hider.Row] == NOWHERE)) continue;
+			if (hidden)
+				TakeOut(hider.Row);
+			else
+				Append(rows[hider.Row], hider.Row);
 		}
-		return true;
 	}
 
 	uint64_t NearRows::Read(
@@ -1151,32 +1326,35 @@ namespace engine::scene {
 		uint64_t from,
 		std::span<const uint32_t> written
 	) {
-		const bool same = promise != 0 && promise == Promise && rows.size() == Count;
-		const bool told = !same && promise != 0 && from != 0 && from == Promise && rows.size() == Count;
+		const bool same = promise != 0 && promise == Promise && rows.size() == Places.size();
+		const bool told = !same && promise != 0 && from != 0 && from == Promise;
 		Before = 0;
 		Renewed.clear();
-		const uint64_t before = PromiseOf(Promise);
+		Crossed = false;
+		Held = Kept.size();
 		if (same || told) {
-			if (Follow(rows, eye, scale, same ? std::span<const uint32_t>{} : written)) {
-				ENGINE_DELTA_ROWS("scene.rows.near", Hiders.size(), Renewed.size());
-				Promise = promise;
-				if (told) Before = before;
-				return PromiseOf(promise);
-			}
-			Renewed.clear();
+			const uint64_t before = PromiseOf(Promise);
+			Follow(rows, eye, scale, same ? std::span<const uint32_t>{} : written);
+			ENGINE_DELTA_ROWS("scene.rows.near", Hiders.size(), Renewed.size());
+			// One promise of the whole list goes with many choices, as the eye moves.
+			if (Crossed) Choice++;
+			Promise = promise;
+			if (told || Crossed) Before = before;
+			return PromiseOf(promise);
 		}
 		HideByDistance(rows, eye, Kept, {}, nullptr, scale);
 		Hiders.clear();
-		Gone.clear();
+		KeptRows.clear();
+		Places.assign(rows.size(), NOWHERE);
 		for (uint32_t row = 0; row < rows.size(); row++) {
 			const DrawInstance &instance = rows[row];
-			if (!(instance.LodHideDistance > 0.0f)) continue;
-			const bool hidden = PastHideDistance(instance, eye, scale);
-			Hiders.push_back({instance.Frame.Position, instance.LodHideDistance, row, hidden});
-			if (hidden) Gone.push_back(row);
+			if (instance.LodHideDistance > 0.0f)
+				Hiders.push_back({instance.Frame.Position, instance.LodHideDistance, row});
+			if (PastHideDistance(instance, eye, scale)) continue;
+			Places[row] = static_cast<uint32_t>(KeptRows.size());
+			KeptRows.push_back(row);
 		}
 		ENGINE_DELTA_ROWS("scene.rows.near", rows.size(), Kept.size());
-		Count = rows.size();
 		Promise = promise;
 		Choice++;
 		return PromiseOf(promise);
@@ -1184,13 +1362,9 @@ namespace engine::scene {
 
 	void NearRows::Carry(std::span<const uint32_t> marked, std::vector<uint32_t> &retained) const {
 		retained.clear();
-		size_t before = 0;
-		for (const uint32_t row : marked) {
-			while (before < Gone.size() && Gone[before] < row)
-				before++;
-			if (row >= Count || (before < Gone.size() && Gone[before] == row)) continue;
-			retained.push_back(row - static_cast<uint32_t>(before));
-		}
+		for (const uint32_t row : marked)
+			if (row < Places.size() && Places[row] != NOWHERE) retained.push_back(Places[row]);
+		std::sort(retained.begin(), retained.end());
 	}
 
 	void NearRows::Clear() {

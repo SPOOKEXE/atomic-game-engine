@@ -534,6 +534,7 @@ namespace engine::render {
 			}
 			for (const WrittenRows *report : {&missed, &written})
 				for (const uint32_t row : report->Listed()) {
+					if (row >= rows.size()) continue;
 					std::memcpy(&rows[row], &source[row], sizeof(scene::DrawInstance));
 					StampDrawRow(rows[row], world, joints);
 				}
@@ -688,8 +689,9 @@ namespace engine::render {
 					// write to rows that nobody lists.
 					const WrittenRows *const missed =
 						frame.InstanceRevision != 0 && sink->Missed ? sink->Missed() : nullptr;
-					if (missed != nullptr && draw->Written.TellsLooks(draw->RowsRevision) &&
-						missed->TellsLooks(revisionOf(draw->Written.From, UNDEFORMED))) {
+					if (missed != nullptr && draw->Written.TellsPlaces(draw->RowsRevision) &&
+						missed->TellsPlaces(revisionOf(draw->Written.From, UNDEFORMED)) &&
+						(missed->Replaced || draw->Written.Replaced || missed->Had == count)) {
 						RenewDrawRows(
 							draw->Instances, sunk, sink->SourceWorld, joints, *missed, draw->Written
 						);
@@ -722,7 +724,7 @@ namespace engine::render {
 			const uint64_t deformed = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
 			frame.InstanceRevision = draw != nullptr ? revisionOf(draw->RowsRevision, deformed) : 0;
 			frame.Written = {};
-			if (draw != nullptr && draw->Written.TellsLooks(draw->RowsRevision)) {
+			if (draw != nullptr && draw->Written.TellsPlaces(draw->RowsRevision)) {
 				frame.Written = draw->Written;
 				frame.Written.From = revisionOf(draw->Written.From, deformed);
 				frame.Written.To = frame.InstanceRevision;

@@ -991,10 +991,16 @@ namespace engine::render {
 			const size_t stretches = (rows.size() + SIGNED_ROWS - 1) / SIGNED_ROWS;
 			due.clear();
 			Remembered *known = nullptr;
-			if (view.Written != nullptr && view.Written->Tells(revision))
+			if (view.Written != nullptr && view.Written->Names(revision))
 				for (Remembered &entry : remembered)
-					if (entry.Revision == view.Written->From && entry.Count == rows.size()) known = &entry;
+					if (entry.Revision == view.Written->From &&
+						entry.Count == view.Written->RowsBefore(rows.size()))
+						known = &entry;
 			if (known != nullptr) {
+				// The last stretch is another one where rows came or went behind it.
+				if (known->Count != rows.size() && stretches != 0)
+					due.push_back(uint32_t(std::min(known->Count, rows.size() - 1) / SIGNED_ROWS));
+				known->Stretches.resize(stretches);
 				for (const uint32_t row : view.Written->Listed())
 					if (row < rows.size()) due.push_back(row / uint32_t(SIGNED_ROWS));
 				std::ranges::sort(due);
@@ -1429,6 +1435,7 @@ namespace engine::render {
 		// Kept at hand, since the list may be made another way after all.
 		WrittenRows wrote;
 		wrote.From = drawList->RowsRevision;
+		wrote.Had = static_cast<uint32_t>(drawList->Instances.size());
 		{
 			ENGINE_PROFILE_CAT("source changes", engine::core::ProfileCategory::Simulation);
 			sourceChanges = CollectPresentationSourceDamage(store, *drawList, matching, skeletons, bones);
@@ -1438,24 +1445,28 @@ namespace engine::render {
 			bool changed = drawList->Instances.size() != drawList->BaseInstanceCount;
 			drawList->Instances.resize(drawList->BaseInstanceCount);
 			if (changed || drawList->RowsRevision != wrote.From) wrote.Lose();
-			bool whole = true;
+			bool whole = JoinPresentationSourceRows(
+				store, *drawList, sourceChanges.Members, alpha, sourceChanges.Rows, changed, wrote
+			);
+			whole = whole && drawList->DrawableSourceOrder.size() == matching;
+			if (whole && !sourceChanges.Rows.empty())
+				whole =
+					PatchPresentationSourceRows(store, *drawList, sourceChanges.Rows, alpha, changed, wrote);
 			const bool placed = drawList->HasInterpolation || sourceChanges.Pose;
-			if (placed) {
+			if (whole && placed) {
 				ENGINE_PROFILE_CAT("update draw frames", engine::core::ProfileCategory::Simulation);
 				whole = RefreshPresentationSourceRows(
 					store, *drawList, alpha, DRAW_LIST_GRAIN, sourceChanges.Pose, changed, wrote
 				);
 			}
-			if (whole && !sourceChanges.Rows.empty())
-				whole =
-					PatchPresentationSourceRows(store, *drawList, sourceChanges.Rows, alpha, changed, wrote);
+			drawList->BaseInstanceCount = drawList->Instances.size();
 			if (whole) {
 				if (skeletons == 0) {
 					drawList->JointFrames.clear();
 					drawList->SkinPoses.clear();
 					drawList->PosesMove = false;
-				} else if (placed || drawList->PosesMove || !sourceChanges.Rows.empty()) {
-					CollectSkinPalettes(store, *drawList, alpha, true);
+				} else if (placed || drawList->PosesMove || !sourceChanges.Rows.empty() || wrote.Replaced) {
+					CollectSkinPalettes(store, *drawList, alpha, !wrote.Replaced);
 					changed = true;
 					for (const uint32_t row : drawList->SkinnedRows)
 						wrote.Add(row);
@@ -1486,8 +1497,8 @@ namespace engine::render {
 				}
 				return;
 			}
-			// A row appeared or went, many were written, or a source query changed
-			// shape without a matching component epoch: every row is built again.
+			// Many were written, or a source query changed shape without a matching
+			// component epoch: every row is built again.
 		}
 
 		{

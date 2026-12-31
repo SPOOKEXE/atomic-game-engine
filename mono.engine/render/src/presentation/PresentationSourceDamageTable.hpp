@@ -23,7 +23,8 @@ namespace engine::render {
 			Pose,
 			// The look of the written rows alone.
 			Rows,
-			Full,
+			// The look of everything below what was written.
+			Below,
 		};
 
 		enum class ChangePolicy {
@@ -57,7 +58,9 @@ namespace engine::render {
 
 				if (membership != seen.Membership) {
 					seen.Membership = membership;
-					if constexpr (Policy == ChangePolicy::ChangedRows) {
+					if constexpr (Class == DamageClass::Below) {
+						damage.Inherited = true;
+					} else if constexpr (Policy == ChangePolicy::ChangedRows) {
 						damage.Joined = true;
 					} else {
 						seen.Writes = writes;
@@ -65,7 +68,10 @@ namespace engine::render {
 						return;
 					}
 				}
-				if constexpr (Class == DamageClass::Rows) {
+				if constexpr (Class == DamageClass::Below) {
+					damage.Inherited |= writes != seen.Writes;
+					seen.Writes = writes;
+				} else if constexpr (Class == DamageClass::Rows) {
 					if (writes == seen.Writes) return;
 					damage.RowsWritten = true;
 					damage.RowsCleared |= store.ComponentClearedChangeVersion<Component>() > seen.Writes;
@@ -94,19 +100,15 @@ namespace engine::render {
 						seen.Writes = writes;
 					}
 
-					if constexpr (Class == DamageClass::Pose) {
-						damage.Pose |= changed;
-					} else {
-						damage.Full |= changed;
-					}
+					damage.Pose |= changed;
 				}
 			}
 		};
 
 		// Component type, epoch slot, and damage class live together here. Adding
 		// a source cannot silently omit its invalidation check from the collector.
-		// The LOD and hider rows are revision-only because a `Model` or `Folder`
-		// holding one is not drawable itself, yet its rows reach every descendant.
+		// A `Model` or `Folder` holding a LOD or hider row is not drawable itself, yet its
+		// rows reach every descendant.
 		constexpr auto SOURCE_TABLE = std::tuple{
 			Source<
 				scene::Transform,
@@ -171,33 +173,33 @@ namespace engine::render {
 			Source<
 				scene::Rendered,
 				&DrawList::SourceRevisions::Rendered,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Rows,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODAuto,
 				&DrawList::SourceRevisions::LODAuto,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODCustom,
 				&DrawList::SourceRevisions::LODCustom,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODSettings,
 				&DrawList::SourceRevisions::LODSettings,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODHider,
 				&DrawList::SourceRevisions::LODHider,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODImpostor,
 				&DrawList::SourceRevisions::LODImpostor,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::RenderEffects,
 				&DrawList::SourceRevisions::RenderEffects,

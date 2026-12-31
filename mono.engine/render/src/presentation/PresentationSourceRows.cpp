@@ -18,7 +18,10 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -30,6 +33,99 @@ namespace engine::render {
 		// Rows looked up one at a time cost several times what a walk over the
 		// columns does, so past this share of the list the walk is taken.
 		constexpr size_t LOOKUP_SHARE = 8;
+
+		// The place of a listed source. Only for one that is known to be there.
+		uint32_t &PlaceOf(DrawList &drawList, uint64_t source) {
+			const std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
+			return drawList.DrawableSourcePositions[static_cast<size_t>(
+				std::lower_bound(ids.begin(), ids.end(), source) - ids.begin()
+			)];
+		}
+
+		// Whether the rows carry labels for a capture, which are given out by their order.
+		bool Labelled(const DrawList &drawList) {
+			return !drawList.ObjectLabels.empty() || !drawList.SemanticLabels.empty() ||
+				   !drawList.PartLabels.empty();
+		}
+
+		// Has every place name its row, which goes without saying until one has none.
+		void NameRows(DrawList &drawList) {
+			if (!drawList.SourceRows.empty() || drawList.DrawableSourceOrder.empty()) return;
+			drawList.SourceRows.resize(drawList.DrawableSourceOrder.size());
+			std::iota(drawList.SourceRows.begin(), drawList.SourceRows.end(), 0u);
+		}
+
+		// Whether the source of a place is drawn between two ticks.
+		void SetMoving(DrawList &drawList, size_t place, bool moves) {
+			// Nobody has looked yet, and whoever does looks at all of them.
+			if (drawList.SourceMoves.empty()) {
+				drawList.HasInterpolation |= moves;
+				return;
+			}
+			drawList.MovingSources += (moves ? 1 : 0) - (drawList.SourceMoves[place] != 0 ? 1 : 0);
+			drawList.SourceMoves[place] = moves ? 1 : 0;
+			drawList.HasInterpolation = drawList.MovingSources != 0;
+		}
+
+		// Closes the gap of a row that goes with the last one. The place that had it names a
+		// row that is not its own until the caller says otherwise.
+		void TakeRowOut(DrawList &drawList, uint32_t slot, WrittenRows &written) {
+			const uint32_t last = static_cast<uint32_t>(drawList.Instances.size() - 1);
+			if (slot != last) {
+				drawList.Instances[slot] = drawList.Instances[last];
+				if (!drawList.SourceRows.empty())
+					drawList.SourceRows[PlaceOf(drawList, drawList.Instances[slot].Source)] = slot;
+				written.Add(slot);
+			}
+			drawList.Instances.pop_back();
+			written.Replaced = true;
+		}
+
+		void TakePlaceOut(DrawList &drawList, uint64_t source, WrittenRows &written) {
+			const uint32_t place = PlaceOf(drawList, source);
+			const uint32_t slot = RowAt(drawList, place);
+			if (slot != DrawList::NO_ROW) TakeRowOut(drawList, slot, written);
+			SetMoving(drawList, place, false);
+			const size_t last = drawList.DrawableSourceOrder.size() - 1;
+			if (place != last) {
+				drawList.DrawableSourceOrder[place] = drawList.DrawableSourceOrder[last];
+				if (!drawList.SourceRows.empty()) drawList.SourceRows[place] = drawList.SourceRows[last];
+				if (!drawList.SourceMoves.empty()) drawList.SourceMoves[place] = drawList.SourceMoves[last];
+				PlaceOf(drawList, drawList.DrawableSourceOrder[place]) = place;
+			}
+			drawList.DrawableSourceOrder.pop_back();
+			if (!drawList.SourceRows.empty()) drawList.SourceRows.pop_back();
+			if (!drawList.SourceMoves.empty()) drawList.SourceMoves.pop_back();
+		}
+
+		// A source as it is made from its components, and whether it is drawn between two ticks.
+		struct MadeRow {
+			scene::DrawInstance Row;
+			bool Moves = false;
+		};
+		std::optional<MadeRow> MakeRow(const ecs::Store &store, ecs::Entity source, float alpha) {
+			const auto *transform = store.Get<scene::Transform>(source);
+			const auto *previous = store.Get<scene::PreviousTransform>(source);
+			if (transform == nullptr || previous == nullptr) return std::nullopt;
+			MadeRow made{
+				PresentationSource::MakeDrawInstance(
+					store, source, PresentedFrame(previous->Frame, transform->Frame, alpha)
+				),
+				!SamePresentedFrame(previous->Frame, transform->Frame)
+			};
+			if (const auto *reveal = store.Get<scene::LocalReveal>(source)) made.Row.Reveal = reveal->Share;
+			if (const auto *cut = store.Get<scene::PlacementCut>(source))
+				made.Row.Cuts = static_cast<uint16_t>(cut->Count);
+			return made;
+		}
+
+		uint32_t AppendRow(DrawList &drawList, const scene::DrawInstance &row, WrittenRows &written) {
+			const auto slot = static_cast<uint32_t>(drawList.Instances.size());
+			drawList.Instances.push_back(row);
+			written.Add(slot);
+			written.Replaced = true;
+			return slot;
+		}
 
 		// Lists the sources that may stand somewhere else since the last call: those whose
 		// placement was written, those that joined or left what is drawn, the bodies or the
@@ -87,6 +183,94 @@ namespace engine::render {
 			}
 			return true;
 		}
+	}
+
+	bool JoinPresentationSourceRows(
+		const ecs::Store &store,
+		DrawList &drawList,
+		std::span<const ecs::Entity> members,
+		float alpha,
+		std::vector<ecs::Entity> &stayed,
+		bool &changed,
+		WrittenRows &written
+	) {
+		if (members.empty()) return true;
+		if (!drawList.DrawableSourcesReady || Labelled(drawList)) return false;
+		ENGINE_PROFILE_CAT("join draw rows", core::ProfileCategory::Simulation);
+		std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
+		std::vector<uint64_t> gone;
+		std::vector<std::pair<uint64_t, uint32_t>> came;
+		for (const ecs::Entity member : members) {
+			const bool listed = std::binary_search(ids.begin(), ids.end(), member.Id);
+			const bool drawn = PresentationSource::IsWorldDrawable(store, member);
+			if (listed && drawn)
+				stayed.push_back(member);
+			else if (listed) {
+				TakePlaceOut(drawList, member.Id, written);
+				gone.push_back(member.Id);
+			} else if (drawn)
+				came.emplace_back(member.Id, 0u);
+		}
+		// Its look may have been written as well, and one row is made once.
+		std::ranges::sort(stayed, {}, &ecs::Entity::Id);
+		const auto repeated = std::ranges::unique(stayed, {}, &ecs::Entity::Id);
+		stayed.erase(repeated.begin(), repeated.end());
+		if (gone.empty() && came.empty()) return true;
+		changed = true;
+		for (auto &[source, place] : came) {
+			const std::optional<MadeRow> made = MakeRow(store, ecs::Entity(source), alpha);
+			if (!made) {
+				// The build that follows must not take this order for the sorted one.
+				drawList.DrawableSourceOrder.clear();
+				return false;
+			}
+			drawList.RowsMade++;
+			place = static_cast<uint32_t>(drawList.DrawableSourceOrder.size());
+			const bool unseen = made->Row.Transparency >= 1.0f;
+			if (unseen) NameRows(drawList);
+			drawList.DrawableSourceOrder.push_back(source);
+			const uint32_t slot = unseen ? DrawList::NO_ROW : AppendRow(drawList, made->Row, written);
+			if (!drawList.SourceRows.empty() || unseen) drawList.SourceRows.push_back(slot);
+			if (!drawList.SourceMoves.empty()) drawList.SourceMoves.push_back(0);
+			if (!unseen) SetMoving(drawList, place, made->Moves);
+			if (!drawList.LodResolvedParents.empty())
+				PresentationSource::RecordLodAncestry(
+					store, ecs::Entity(source), drawList.LodResolvedParents
+				);
+		}
+
+		// Both lists are by entity, as the ones they are worked into.
+		static thread_local std::vector<uint64_t> mergedIds;
+		static thread_local std::vector<uint32_t> mergedPlaces;
+		mergedIds.clear();
+		mergedPlaces.clear();
+		mergedIds.reserve(ids.size() + came.size());
+		mergedPlaces.reserve(ids.size() + came.size());
+		const std::vector<uint32_t> &places = drawList.DrawableSourcePositions;
+		size_t at = 0;
+		const auto copyTo = [&](size_t end) {
+			mergedIds.insert(mergedIds.end(), ids.begin() + at, ids.begin() + end);
+			mergedPlaces.insert(mergedPlaces.end(), places.begin() + at, places.begin() + end);
+			at = end;
+		};
+		size_t left = 0, joined = 0;
+		while (left < gone.size() || joined < came.size()) {
+			const bool leaves =
+				left < gone.size() && (joined == came.size() || gone[left] < came[joined].first);
+			const uint64_t source = leaves ? gone[left] : came[joined].first;
+			copyTo(static_cast<size_t>(std::lower_bound(ids.begin() + at, ids.end(), source) - ids.begin()));
+			if (leaves) {
+				at++;
+				left++;
+			} else {
+				mergedIds.push_back(source);
+				mergedPlaces.push_back(came[joined++].second);
+			}
+		}
+		copyTo(ids.size());
+		ids.swap(mergedIds);
+		drawList.DrawableSourcePositions.swap(mergedPlaces);
+		return true;
 	}
 
 	bool RefreshPresentationSourceRows(
@@ -293,28 +477,34 @@ namespace engine::render {
 		WrittenRows &written
 	) {
 		const std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
-		constexpr size_t FEW = 64;
-		if (!drawList.DrawableSourcesReady || sources.size() > std::max(FEW, ids.size() / LOOKUP_SHARE))
-			return false;
+		if (!drawList.DrawableSourcesReady || sources.size() > MostPatchedRows(drawList)) return false;
 		ENGINE_PROFILE_CAT("patch draw rows", core::ProfileCategory::Simulation);
 		size_t renewed = 0;
 		for (const ecs::Entity source : sources) {
 			const auto found = std::lower_bound(ids.begin(), ids.end(), source.Id);
 			if (found == ids.end() || *found != source.Id) continue;
-			const auto *transform = store.Get<scene::Transform>(source);
-			const auto *previous = store.Get<scene::PreviousTransform>(source);
-			if (transform == nullptr || previous == nullptr) return false;
-			scene::DrawInstance made = PresentationSource::MakeDrawInstance(
-				store, source, PresentedFrame(previous->Frame, transform->Frame, alpha)
-			);
+			std::optional<MadeRow> maybe = MakeRow(store, source, alpha);
+			if (!maybe) return false;
+			scene::DrawInstance &made = maybe->Row;
 			drawList.RowsMade++;
-			const uint32_t slot =
-				RowAt(drawList, drawList.DrawableSourcePositions[static_cast<size_t>(found - ids.begin())]);
-			if ((made.Transparency >= 1.0f) != (slot == DrawList::NO_ROW)) return false;
+			const uint32_t place = drawList.DrawableSourcePositions[static_cast<size_t>(found - ids.begin())];
+			const uint32_t slot = RowAt(drawList, place);
+			const bool unseen = made.Transparency >= 1.0f;
+			if (unseen != (slot == DrawList::NO_ROW)) {
+				// The place stays, and with it the answer to whether the thing is drawn at all.
+				if (Labelled(drawList)) return false;
+				NameRows(drawList);
+				if (unseen) {
+					TakeRowOut(drawList, slot, written);
+					drawList.SourceRows[place] = DrawList::NO_ROW;
+				} else
+					drawList.SourceRows[place] = AppendRow(drawList, made, written);
+				SetMoving(drawList, place, !unseen && maybe->Moves);
+				changed = true;
+				renewed++;
+				continue;
+			}
 			if (slot == DrawList::NO_ROW) continue;
-			if (const auto *reveal = store.Get<scene::LocalReveal>(source)) made.Reveal = reveal->Share;
-			if (const auto *cut = store.Get<scene::PlacementCut>(source))
-				made.Cuts = static_cast<uint16_t>(cut->Count);
 			// What later steps of a collection wrote on the row. The skin run is not
 			// kept: palettes are collected again after a patch.
 			scene::DrawInstance &row = drawList.Instances[slot];

@@ -203,6 +203,95 @@ TEST_CASE("only the rows that were written are compared, if somebody lists them"
 	}
 }
 
+TEST_CASE("rows that come and go are followed, if somebody lists them", "[render][row-watch]") {
+	const RunningJobs jobs;
+	std::mt19937 random(12);
+	const auto same = [](const DrawInstance &left, const DrawInstance &right) {
+		return std::memcmp(&left, &right, sizeof(DrawInstance)) == 0;
+	};
+	for (const bool tell : {false, true}) {
+		SceneRowWatch watch;
+		std::vector<DrawInstance> rows = Scene(3000);
+		// What the watch should know, by its own words.
+		std::vector<DrawInstance> known = rows;
+		uint64_t revision = 1, source = 1'000'000;
+		watch.Observe(rows, revision, tell);
+		for (int frame = 0; frame < 300; frame++) {
+			CAPTURE(tell, frame);
+			WrittenRows written;
+			written.From = revision;
+			written.To = ++revision;
+			written.Had = uint32_t(rows.size());
+			written.Replaced = true;
+			const size_t most = frame % 10 == 0 ? 60 : 4;
+			size_t moved = 0;
+			for (size_t edits = random() % 3; edits > 0; edits--, moved++) {
+				const uint32_t row = random() % rows.size();
+				rows[row].Frame.Position.Y += 1.0f;
+				written.Add(row);
+			}
+			size_t gone = random() % most, came = random() % most;
+			for (size_t at = 0; at < gone; at++) {
+				const uint32_t row = random() % rows.size();
+				rows[row] = rows.back();
+				rows.pop_back();
+				written.Add(row);
+			}
+			for (size_t at = 0; at < came; at++) {
+				written.Add(uint32_t(rows.size()));
+				rows.push_back(rows[random() % rows.size()]);
+				rows.back().Source = source++;
+			}
+
+			auto work = engine::testing::CountWork([&] { watch.Observe(rows, revision, tell, &written); });
+			const SceneRowWatch::Changes &changes = watch.Observe(rows, revision, tell);
+			CHECK(work["render.rows.watch"].Visited <= gone + came + moved);
+			// The second look at the same list says that nothing is new, so it is asked once more
+			// with a watch of its own below.
+			REQUIRE(changes.Known);
+			REQUIRE(changes.Rows.empty());
+
+			SceneRowWatch other;
+			other.Observe(known, written.From, tell);
+			const SceneRowWatch::Changes &told = other.Observe(rows, revision, tell, &written);
+			REQUIRE(told.Known);
+			REQUIRE(told.Had == known.size());
+			CHECK(told.PlacedOnly == (gone + came == 0));
+			CHECK(told.OrderStands == (gone + came == 0));
+			REQUIRE(told.Told == tell);
+			if (tell) {
+				// By what they draw: all that stays is in neither, wherever it stands now.
+				std::vector<DrawInstance> left = known;
+				for (const DrawInstance &row : told.Gone) {
+					const auto at =
+						std::ranges::find_if(left, [&](const auto &held) { return same(held, row); });
+					REQUIRE(at != left.end());
+					*at = left.back();
+					left.pop_back();
+				}
+				for (const uint32_t row : told.Came)
+					left.push_back(rows[row]);
+				CHECK(told.Came.size() <= came + moved);
+				CHECK(told.Gone.size() <= gone + moved);
+				std::vector<DrawInstance> right = rows;
+				std::ranges::sort(left, {}, &DrawInstance::Source);
+				std::ranges::sort(right, {}, &DrawInstance::Source);
+				REQUIRE(std::ranges::equal(left, right, same));
+			}
+			known.resize(rows.size());
+			for (const uint32_t row : told.Rows)
+				known[row] = rows[row];
+			REQUIRE(std::ranges::equal(known, rows, same));
+		}
+		// The length alone is not enough to go by.
+		WrittenRows unsaid;
+		unsaid.From = revision;
+		unsaid.To = ++revision;
+		rows.pop_back();
+		CHECK_FALSE(watch.Observe(rows, revision, tell, &unsaid).Known);
+	}
+}
+
 TEST_CASE("a list too long to keep is known for as long as it is promised", "[render][row-watch]") {
 	SceneRowWatch watch;
 	std::vector<DrawInstance> many(SceneRowWatch::MAXIMUM_ROWS + 1);

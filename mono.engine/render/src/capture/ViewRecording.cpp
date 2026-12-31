@@ -701,7 +701,8 @@ namespace engine::render {
 			State->SlotJoins,
 			State->SlotRuns,
 			State->SlotStamps,
-			State->MovedSlots
+			State->MovedSlots,
+			State->SlotsLeft
 		);
 		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
 		offer(
@@ -762,15 +763,15 @@ namespace engine::render {
 							  filter.Count == all.size() &&
 							  (filter.Complete || std::ranges::equal(filter.HiddenOf, source.EyeHiddenRows));
 			Prepared.Written = {};
-			if (source.Written != nullptr && source.Written->TellsLooks(source.InstanceRevision)) {
+			if (source.Written != nullptr && source.Written->TellsPlaces(source.InstanceRevision)) {
 				Prepared.Written = *source.Written;
 				Prepared.Written.From = RowFilterKey(source, source.Written->From, State->Meshes.Edition());
 				Prepared.Written.To = key;
 			}
 			if (!kept) {
 				// Where all rows stayed, only a written one can be a row that does not.
-				const bool told = Prepared.Written.TellsLooks(key) && Prepared.Written.From == filter.Key &&
-								  filter.Count == all.size() && filter.Complete;
+				const bool told = Prepared.Written.TellsPlaces(key) && Prepared.Written.From == filter.Key &&
+								  filter.Count == Prepared.Written.RowsBefore(all.size()) && filter.Complete;
 				filter.Rows = all.data();
 				filter.Count = all.size();
 				filter.Key = key;
@@ -807,6 +808,8 @@ namespace engine::render {
 				// No row was removed, so source indices remain the drawable indices.
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
 			} else {
+				// A list that rows were left out of is not the one a writer speaks of.
+				if (key != 0) Prepared.InstanceRevision = scene::MixSignature(key, 0x4C656674);
 				Prepared.Instances = State->Drawable;
 				// The written rows are named by their places in the whole list.
 				Prepared.Written = {};
@@ -818,10 +821,10 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
 				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::NearRows &near = State->DrawableNear;
-				const bool told = Prepared.Written.Tells(key);
+				const bool told = Prepared.Written.Names(key);
 				Prepared.InstanceRevision = near.Read(
 					Prepared.Instances,
-					key,
+					Prepared.InstanceRevision,
 					afar.Position,
 					afar.DistanceScale(),
 					told ? Prepared.Written.From : 0,
@@ -834,6 +837,8 @@ namespace engine::render {
 				Prepared.Written = {};
 				Prepared.Written.From = near.From();
 				Prepared.Written.To = Prepared.InstanceRevision;
+				Prepared.Written.Replaced = near.Replaced();
+				Prepared.Written.Had = static_cast<uint32_t>(near.Had());
 				for (const uint32_t row : near.Written())
 					Prepared.Written.Add(row);
 			} else
@@ -1112,7 +1117,7 @@ namespace engine::render {
 		graph::RowsWritten written;
 		if (Prepared.Written.Tells(Prepared.InstanceRevision))
 			written = {Prepared.Written.From, Prepared.Written.Listed()};
-		const bool looks = Prepared.Written.TellsLooks(Prepared.InstanceRevision);
+		const bool looks = Prepared.Written.TellsPlaces(Prepared.InstanceRevision);
 		Facts = State->SlotAt(Input.TargetSlot)
 					.Facts.Read(
 						Prepared.Instances,
@@ -1888,40 +1893,71 @@ namespace engine::render {
 		}
 	}
 
+	// Lists the blended rows of an order by their places in the draw list, as `OrderSubset` keeps
+	// rows that are equally far away in the order it is given.
+	static void
+	KeepBlended(RendererAccess::Impl::SceneSlot::SourcePlan &kept, std::span<const uint32_t> order) {
+		const auto blended = order.subspan(kept.Plan.Opaque);
+		kept.Blended.assign(blended.begin(), blended.end());
+		std::sort(kept.Blended.begin(), kept.Blended.end());
+	}
+
 	bool ViewPreparation::KeepWorldOrder() {
 		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
 		Impl::SceneSlot::SourcePlan &kept = slot.SourceOrdering;
 		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
-		// A row that moved, or gave its shader other values, stays where it is; anything else may
-		// change its run or its look.
-		if (!kept.Ready || (!changes.Known && !changes.OnlyMoved) || !changes.OrderStands ||
-			slot.InstanceSourceOrder.size() != State->SceneInstances.size())
+		const size_t rows = State->SceneInstances.size();
+		const size_t had = changes.Known ? changes.Had : rows;
+		if (!kept.Ready || (!changes.Known && !changes.OnlyMoved) || changes.OrderOld ||
+			slot.InstanceSourceOrder.size() != had)
 			return false;
+		// Rows that were taken to another run lie with no other of their look, which costs draws.
+		if (kept.Taken > 0 && ++kept.Age >= SceneRowWatch::ORDER_FRAMES) return false;
 		ENGINE_PROFILE_CAT("keep scene order", core::ProfileCategory::Render);
 		if (State->SceneOrderTarget != Input.TargetSlot)
 			State->SceneOrder.assign(slot.InstanceSourceOrder.begin(), slot.InstanceSourceOrder.end());
 		State->SceneOrderTarget = Input.TargetSlot;
+		// A row that moved, or gave its shader other values, stays where it is; anything else may
+		// change its run or its look.
+		if (!changes.OrderStands) {
+			// Past so many it is no more work to put all in order.
+			constexpr size_t FEW = 256, SHARE = 16;
+			kept.Taken += changes.Rows.size() + (had - std::min(had, rows));
+			State->SceneOrderTarget = std::numeric_limits<size_t>::max();
+			if (kept.Taken > std::max(FEW, rows / SHARE) || State->PackedMetadataTarget != Input.TargetSlot ||
+				!scene::KeepSceneOrder(
+					State->SceneInstances,
+					changes.Rows,
+					kept.Plan,
+					State->SceneOrder,
+					State->SceneSlotOfSource
+				))
+				return false;
+			// arch-waiver delta-name: the list holds only rows that changed
+			ENGINE_DELTA_ROWS("render.scene.order.keep", changes.Rows.size(), changes.Rows.size());
+			kept.BlendedOld = true;
+		}
 		// Only a capture and a doorway draw these blended rows, and the camera has a range of its
 		// own. While there is neither they stay where they are, and with them all that is kept
 		// for each slot: a flight sorts and writes thousands of them again otherwise.
 		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
-		if (drawn && kept.Transparent > 0 &&
-			(kept.Eye != Prepared.SceneEye || changes.OnlyMoved || !changes.Rows.empty())) {
+		if (drawn && kept.Plan.Transparent > 0 &&
+			(kept.BlendedOld || kept.Eye != Prepared.SceneEye || changes.OnlyMoved ||
+			 !changes.Rows.empty())) {
 			ENGINE_DELTA("render.scene.blended.order");
+			if (std::exchange(kept.BlendedOld, false)) KeepBlended(kept, State->SceneOrder);
 			scene::OrderSubset(
 				State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder, State->SceneLooks
 			);
 			std::copy(
 				State->BlendedOrder.begin(),
 				State->BlendedOrder.end(),
-				State->SceneOrder.begin() + static_cast<ptrdiff_t>(kept.Opaque)
+				State->SceneOrder.begin() + static_cast<ptrdiff_t>(kept.Plan.Opaque)
 			);
 			State->SceneOrderTarget = std::numeric_limits<size_t>::max();
 			kept.Eye = Prepared.SceneEye;
 		}
-		Prepared.Plan.Opaque = Prepared.Plan.Reflected = kept.Opaque;
-		Prepared.Plan.Transparent = kept.Transparent;
-		Prepared.Plan.ReflectedCasters = kept.ReflectedCasters;
+		Prepared.Plan = kept.Plan;
 		return true;
 	}
 
@@ -1956,8 +1992,9 @@ namespace engine::render {
 				inspected.Rows == source.data() && inspected.Count == rows && inspected.Joints == joints;
 			// A flag of a row that lost it since stays until all rows are read, which costs a
 			// walk that finds nothing. Not that one for which the rows are copied.
-			const bool told = !known && Prepared.Written.TellsLooks(Prepared.InstanceRevision) &&
-							  inspected.Revision == Prepared.Written.From && inspected.Count == rows &&
+			const bool told = !known && Prepared.Written.TellsPlaces(Prepared.InstanceRevision) &&
+							  inspected.Revision == Prepared.Written.From &&
+							  inspected.Count == Prepared.Written.RowsBefore(rows) &&
 							  inspected.Joints == joints && (inspected.Flags & SCENE_ROWS_NEED_CLEARING) == 0;
 			const std::span<const uint32_t> listed =
 				told ? Prepared.Written.Listed() : std::span<const uint32_t>{};
@@ -2054,17 +2091,13 @@ namespace engine::render {
 				State->SceneOrderTarget = std::numeric_limits<size_t>::max();
 				Prepared.Plan = scene::OrderScene(rows, Prepared.SceneEye, State->SceneOrder, &State->Looks);
 				Impl::SceneSlot::SourcePlan &kept = State->SlotAt(Input.TargetSlot).SourceOrdering;
-				kept.Ready = Prepared.Plan.Surfaces == 0 && Prepared.Plan.TransparentSurfaces == 0;
+				kept.Ready = Prepared.Plan.TransparentSurfaces == 0;
 				kept.Eye = Prepared.SceneEye;
-				kept.Opaque = Prepared.Plan.Opaque;
-				kept.Transparent = Prepared.Plan.Transparent;
-				kept.ReflectedCasters = Prepared.Plan.ReflectedCasters;
+				kept.Taken = kept.Age = 0;
+				kept.BlendedOld = false;
 				if (kept.Ready) {
-					kept.Blended.assign(
-						State->SceneOrder.begin() + static_cast<ptrdiff_t>(kept.Opaque),
-						State->SceneOrder.end()
-					);
-					std::sort(kept.Blended.begin(), kept.Blended.end());
+					kept.Plan = Prepared.Plan;
+					KeepBlended(kept, State->SceneOrder);
 				}
 			}
 			if (profileCpuNodes) {

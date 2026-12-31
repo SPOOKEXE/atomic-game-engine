@@ -518,10 +518,8 @@ namespace engine::render {
 					Slack = std::min(Slack, 0.125f * SunTexel(maps[map].Light, maps[map].Texels));
 			Kept.resize(ranges);
 			Ranges.resize(ranges);
-			const Question question{
-				slots.Reflected, slots.SurfaceFirst, slots.Surface, WidePlaces, every, copies
-			};
-			const bool same = steady && answered == question;
+			const Question question{slots.Reflected, slots.SurfaceFirst, end, WidePlaces, every, copies};
+			const bool same = steady && answered && answered->AsksLike(question);
 			if (steady) Answered = question;
 			const auto untilOf = [&](size_t at) { return uint32_t(std::min<size_t>(end, (at + 1) * range)); };
 			// A part with levels of detail may be drawn by another of them in every frame.
@@ -534,7 +532,8 @@ namespace engine::render {
 			};
 			const auto standing = [&](size_t at) {
 				const Range &told = Ranges[at];
-				if (!same || told.Stamp == 0 || told.Stamp != state.StretchStamps[at] || !finest(at))
+				if (!same || told.Stamp == 0 || told.Stamp != state.StretchStamps[at] || !finest(at) ||
+					!answered->SameSlots(question, uint32_t(at * range), uint32_t((at + 1) * range)))
 					return false;
 				return std::ranges::all_of(told.Loose, [&](const Pick &before) {
 					Pick now;
@@ -608,8 +607,8 @@ namespace engine::render {
 				))
 				Places[state.ActiveSlot].Owed = true;
 			// The rows of the wide maps stand as well then, and are on the device already.
-			stands =
-				joined.has_value() && *joined == Copies.Edition() && Copies.Waiting() == 0 && Due.empty();
+			stands = same && joined.has_value() && *joined == Copies.Edition() && Copies.Waiting() == 0 &&
+					 Due.empty();
 		}
 		if (nearest) {
 			ENGINE_PROFILE_CAT("sun casters.near", core::ProfileCategory::Render);

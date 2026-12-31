@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -112,6 +113,19 @@ namespace engine::render {
 		//                back to zero when `slots` holds another slot than before.
 		void TouchAll(std::span<const uint32_t> slots, bool alone, uint64_t &covered);
 
+		// Whether the last `TouchAll` with this memory saw all there is, and nothing came or
+		// went since. Asked before a view brings rows of its own, for `TouchAllBut`.
+		bool Covers(uint64_t covered) const {
+			return covered == Membership;
+		}
+
+		// `TouchAll` for a view that covered everything until it changed some rows: all is
+		// seen but what it let go of, and only that is looked at when the frame ends.
+		//
+		// @param left    The slots the view named before and does not any more.
+		// @param covered The caller's memory of the last call.
+		void TouchAllBut(std::span<const uint32_t> left, uint64_t &covered);
+
 		// One job range's share of a parallel refresh, folded in by `MergeHeld`.
 		struct HeldPass {
 			std::vector<uint32_t> Dirty;
@@ -176,6 +190,12 @@ namespace engine::render {
 		// Slots a caller recorded under an equal generation are all still held.
 		uint64_t Generation() const {
 			return CurrentGeneration;
+		}
+
+		// The slots that were released since `generation`, or nothing when that is not known.
+		std::optional<std::span<const uint32_t>> ReleasedSince(uint64_t generation) const {
+			if (generation != FormerGeneration) return std::nullopt;
+			return Released;
 		}
 
 		void EndFrame();
@@ -273,6 +293,7 @@ namespace engine::render {
 		void MarkDirty(uint32_t slot);
 		// Marks an occupied entry seen in the current frame, counting it once.
 		void MarkSeen(Entry &entry);
+		void Release(uint32_t slot);
 		void ReleaseUnseen();
 
 		std::unordered_map<InstanceKey, uint32_t, InstanceKeyHash> Slots;
@@ -293,8 +314,14 @@ namespace engine::render {
 		// Occupied entries seen in the current frame. Equal to `Live` means
 		// nothing is unseen, so a release needs no scan.
 		uint32_t SeenLive = 0;
-		// Every live row counts as seen, whatever its own mark and `SeenLive` say.
+		// Every live row but those of `Left` counts as seen, whatever its own mark and
+		// `SeenLive` say.
 		bool AllSeen = false;
+		// Slots that go when the frame ends, unless another view marked one as seen.
+		std::vector<uint32_t> Left;
+		// What the last release took, and the generation before it.
+		std::vector<uint32_t> Released;
+		uint64_t FormerGeneration = 0;
 		// Another number whenever a row came or went. No two tables ever share one.
 		uint64_t Membership = NextGeneration();
 		bool TokenMode = false;

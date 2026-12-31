@@ -223,7 +223,8 @@ namespace client {
 		// Whoever opened the slot may write to it and never close it.
 		Slot::Standing &standing = slot->Stand[slot->Channel->OpenedSlot()];
 		slot->OpenedMissed = standing.Missed;
-		if (standing.Rows != rows || standing.Joints != joints) slot->OpenedMissed.From = 0;
+		slot->OpenedMissed.Had = static_cast<uint32_t>(standing.Rows);
+		if (standing.Joints != joints) slot->OpenedMissed.From = 0;
 		standing.Missed.From = 0;
 		return {reinterpret_cast<engine::scene::DrawInstance *>(slot->Opened.data() + sizeof(Prefix)), rows};
 	}
@@ -251,7 +252,7 @@ namespace client {
 		if (slot == nullptr || slot->Opened.empty()) return false;
 		const std::span<std::byte> out = std::exchange(slot->Opened, {});
 		const uint32_t closed = slot->Channel->OpenedSlot();
-		if (written != nullptr && !written->TellsLooks(rows)) written = nullptr;
+		if (written != nullptr && !written->TellsPlaces(rows)) written = nullptr;
 		for (uint32_t index = 0; index < slot->Stand.size(); index++) {
 			Slot::Standing &standing = slot->Stand[index];
 			if (index != closed) {
@@ -406,20 +407,20 @@ namespace client {
 			}
 
 			revised = revised && prefix.Rows != 0;
-			const auto folded = [&](uint64_t before, uint64_t published) {
+			const auto folded = [&](uint64_t before, uint64_t published, size_t rowCount) {
 				for (const uint64_t part :
 					 {published,
 					  uint64_t(index),
 					  uint64_t(slot.State.World.Id()),
-					  uint64_t(count),
+					  uint64_t(rowCount),
 					  uint64_t(jointCount)})
 					before = engine::scene::MixSignature(before, part);
 				return before;
 			};
 			// Only a view that is drawn alone keeps its rows' places.
-			if (Parts.empty() && prefix.Written.TellsLooks(prefix.Rows)) DrawnWritten = prefix.Written;
-			earlier = folded(revision, prefix.Written.From);
-			revision = folded(revision, prefix.Rows);
+			if (Parts.empty() && prefix.Written.TellsPlaces(prefix.Rows)) DrawnWritten = prefix.Written;
+			earlier = folded(revision, prefix.Written.From, prefix.Written.RowsBefore(count));
+			revision = folded(revision, prefix.Rows, count);
 
 			// `Publish` already stamped each row's source world and dropped
 			// skin ranges past its joints, so the slot's rows are drawable as

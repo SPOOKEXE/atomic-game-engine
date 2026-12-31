@@ -65,7 +65,9 @@ namespace {
 			// Whether the one that joined is drawn is asked of the journal later on.
 			constexpr bool named = Descriptor::Change == ChangePolicy::ChangedRows;
 			CHECK(added.Full == !named);
-			CHECK(added.Joined == named);
+			constexpr bool below = Descriptor::Damage == DamageClass::Below;
+			CHECK(added.Joined == (named && !below));
+			CHECK(added.Inherited == below);
 			checkEpoch();
 			store.ClearChanges();
 			const auto steadyAfterAdd = collect();
@@ -83,7 +85,8 @@ namespace {
 			} else {
 				store.Set(part, Component{});
 				const auto changed = collect();
-				CHECK(changed.Full == (Descriptor::Damage == DamageClass::Full));
+				CHECK_FALSE(changed.Full);
+				CHECK(changed.Inherited == (Descriptor::Damage == DamageClass::Below));
 				CHECK(changed.Pose == (Descriptor::Damage == DamageClass::Pose));
 				CHECK(changed.Rows.size() == (Descriptor::Damage == DamageClass::Rows ? 1 : 0));
 				checkEpoch();
@@ -97,7 +100,8 @@ namespace {
 			CHECK_FALSE(store.Has<Component>(part));
 			const auto removed = collect();
 			CHECK(removed.Full == !named);
-			CHECK(removed.Joined == named);
+			CHECK(removed.Joined == (named && !below));
+			CHECK(removed.Inherited == below);
 			checkEpoch();
 			store.ClearChanges();
 			const auto steadyAfterRemove = collect();
@@ -138,8 +142,9 @@ namespace {
 						},
 						damage
 					);
-					CHECK(visited == 1);
-					CHECK(damage.Full == (relevant && Descriptor::Damage == DamageClass::Full));
+					// Who stands below one that was written is looked for later on.
+					CHECK(visited == (Descriptor::Damage == DamageClass::Below ? 0 : 1));
+					CHECK_FALSE(damage.Full);
 					CHECK(damage.Pose == (relevant && Descriptor::Damage == DamageClass::Pose));
 					CHECK(
 						damage.Rows.size() == (relevant && Descriptor::Damage == DamageClass::Rows ? 1 : 0)
@@ -213,6 +218,8 @@ TEST_CASE(
 	draw.Instances.emplace_back();
 	draw.Instances.back().Source = visible.Id;
 	draw.Instances.back().Transparency = 1.0f;
+	// The first look has everything built, and from then on it is known who joins.
+	CHECK(render::CollectPresentationSourceDamage(store, draw, 0, 0, 0).Full);
 	render::FinalizePresentationSourceRows(store, draw, true);
 	CHECK(draw.Instances.empty());
 	REQUIRE(draw.DrawableSourcesReady);
@@ -258,8 +265,9 @@ TEST_CASE(
 		draw.SkeletonCount,
 		draw.BoneCount
 	);
-	CHECK(addition.Full);
-	CHECK_FALSE(draw.DrawableSourcesReady);
+	CHECK_FALSE(addition.Full);
+	CHECK(addition.Members == std::vector{added});
+	CHECK(draw.DrawableSourcesReady);
 
 	draw.Instances.clear();
 	draw.Instances.resize(2);
@@ -281,6 +289,7 @@ TEST_CASE(
 		draw.SkeletonCount,
 		draw.BoneCount
 	);
-	CHECK(removal.Full);
-	CHECK_FALSE(draw.DrawableSourcesReady);
+	CHECK_FALSE(removal.Full);
+	CHECK(removal.Members == std::vector{added});
+	CHECK(draw.DrawableSourcesReady);
 }

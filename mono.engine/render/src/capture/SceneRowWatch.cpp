@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <type_traits>
 
 namespace engine::render {
@@ -41,7 +42,7 @@ namespace engine::render {
 		// called a new one.
 		constexpr size_t MOST_LOST = 32;
 		constexpr size_t MOST_TOLD = 4096;
-		// So few rows are told by their places, without matching the lists.
+		// So few rows are told by themselves, without matching the lists.
 		constexpr size_t FEW = 64;
 
 		// Whether two rows draw the same thing, whatever it looks like.
@@ -175,7 +176,8 @@ namespace engine::render {
 		for (size_t index = 0; index < rows.size(); index++) {
 			if (next < ChangedRows.size() && ChangedRows[next] == index)
 				next++;
-			else if (std::memcmp(&Last[index], &rows[index], sizeof(scene::DrawInstance)) != 0)
+			else if (index >= Last.size() ||
+					 std::memcmp(&Last[index], &rows[index], sizeof(scene::DrawInstance)) != 0)
 				return false;
 		}
 		return true;
@@ -202,12 +204,13 @@ namespace engine::render {
 			return Result;
 		}
 		const bool listed =
-			written != nullptr && written->Tells(revision) && written->From == PromisedRevision;
+			written != nullptr && written->Names(revision) && written->From == PromisedRevision;
 		PromisedRows = rows.data();
 		PromisedCount = rows.size();
 		PromisedRevision = revision;
 		// A promise holds whether or not there is anything to compare with.
 		Result.Known = Result.Told = samePromise;
+		Result.Had = rows.size();
 		if (Resting > 0) {
 			// Nothing is kept meanwhile, so the frame after the rest can only be a new start.
 			--Resting;
@@ -215,15 +218,17 @@ namespace engine::render {
 			return Result;
 		}
 
-		const bool comparable = Ready && Last.size() == rows.size();
+		const size_t had = Last.size();
+		const bool comparable = Ready && had == (listed ? written->RowsBefore(rows.size()) : rows.size());
 		if (comparable && samePromise) {
-			Result.OrderStands = !OrderIsOld(false);
+			Result.OrderOld = OrderIsOld(false);
+			Result.OrderStands = !Result.OrderOld;
 			return Result;
 		}
 
 		// What was is needed until all is told.
 		if (tell && Ready && !comparable) (void)Match(rows);
-		Last.resize(rows.size());
+		if (!comparable || !tell) Last.resize(rows.size());
 		const auto begins = [](Range &range) {
 			range.Changed.clear();
 			range.PlacedOnly = true;
@@ -243,8 +248,20 @@ namespace engine::render {
 			ranges = std::min<size_t>(ranges, 1);
 			for (Range &range : std::span(Ranges).first(ranges)) {
 				begins(range);
-				for (const uint32_t index : Listed)
-					if (index < rows.size()) CompareRow(now[index], index, tell, range);
+				for (const uint32_t index : Listed) {
+					if (index >= rows.size()) break;
+					if (index < had) {
+						CompareRow(now[index], index, tell, range);
+						continue;
+					}
+					if (!tell) before[index] = now[index];
+					range.Changed.push_back(index);
+				}
+				// Whoever comes or goes has its place in the order as well.
+				if (had != rows.size()) {
+					range.PlacedOnly = range.OrderStands = false;
+					range.Swapped = true;
+				}
 			}
 		} else {
 			parallel::Jobs::For(
@@ -297,13 +314,18 @@ namespace engine::render {
 		// An order made anew for another reason knows of all values.
 		if (!Result.OrderStands)
 			OrderAge = 0;
-		else if (OrderIsOld(!Result.PlacedOnly))
+		else if (OrderIsOld(!Result.PlacedOnly)) {
 			Result.OrderStands = false;
+			Result.OrderOld = true;
+		}
 		Result.Known = true;
+		Result.Had = had;
 		Result.Rows = ChangedRows;
 		// As many came as went, and all between the two is in another place now.
-		const bool matched = swapped && ChangedRows.size() > FEW && Match(rows);
-		if (tell) TakeUp(rows, !matched);
+		// Listed rows are few enough for a table of their own, and no other row is looked at.
+		const bool matched =
+			tell && swapped && looked == rows.size() && ChangedRows.size() > FEW && Match(rows);
+		if (tell) TakeUp(rows, !matched, swapped);
 		if (Busy(matched ? RowsCame.size() : ChangedRows.size(), rows.size())) {
 			Resting = REST_FRAMES;
 			Ready = false;
@@ -311,7 +333,50 @@ namespace engine::render {
 		return Result;
 	}
 
-	void SceneRowWatch::TakeUp(std::span<const scene::DrawInstance> rows, bool tell) {
+	void SceneRowWatch::TellFew(std::span<const scene::DrawInstance> rows) {
+		RowsCame.clear();
+		RowsGone.clear();
+		for (const uint32_t index : ChangedRows)
+			if (index < Last.size()) RowsGone.push_back(Last[index]);
+		for (size_t index = rows.size(); index < Last.size(); index++)
+			RowsGone.push_back(Last[index]);
+		// A row that only stands elsewhere now is neither.
+		BySource.clear();
+		for (uint32_t at = 0; at < RowsGone.size(); at++)
+			BySource.emplace_back(RowsGone[at].Source, at);
+		std::ranges::sort(BySource);
+		Stayed.clear();
+		for (const uint32_t index : ChangedRows) {
+			const scene::DrawInstance &row = rows[index];
+			auto found = std::ranges::lower_bound(BySource, std::pair{row.Source, uint32_t{0}});
+			// A place that was taken by another row is not taken twice.
+			while (found != BySource.end() && found->first == row.Source &&
+				   (found->second == NOWHERE ||
+					std::memcmp(&RowsGone[found->second], &row, sizeof(row)) != 0))
+				++found;
+			if (found == BySource.end() || found->first != row.Source) {
+				RowsCame.push_back(index);
+				continue;
+			}
+			Stayed.push_back(found->second);
+			found->second = NOWHERE;
+		}
+		std::ranges::sort(Stayed, std::greater{});
+		for (const uint32_t at : Stayed) {
+			RowsGone[at] = RowsGone.back();
+			RowsGone.pop_back();
+		}
+		Result.Told = true;
+		Result.Came = RowsCame;
+		Result.Gone = RowsGone;
+	}
+
+	void SceneRowWatch::TakeUp(std::span<const scene::DrawInstance> rows, bool tell, bool swapped) {
+		if (tell && swapped) {
+			TellFew(rows);
+			tell = false;
+		}
+		Last.resize(rows.size());
 		if (tell) {
 			RowsGone.resize(ChangedRows.size());
 			Result.Told = true;

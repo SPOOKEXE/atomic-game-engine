@@ -47,7 +47,8 @@ namespace engine::scene {
 		// @param from    The promise these rows had before `written` of them were written, or
 		//                zero when nobody knows. It names the rows wherever they lay then, so
 		//                no two lists may share it.
-		// @param written The rows that may be others since then, in any order.
+		// @param written The rows that may be others since then, in any order. New ones are
+		//                behind all others, and those that are gone were the last.
 		// @param moved   Whether any other row may stand somewhere else, and is the same in
 		//                all else.
 		// @return These facts from the second time a promise is given on, or from the first

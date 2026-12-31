@@ -18,6 +18,7 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <random>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -523,12 +524,24 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 	for (int step = 0; step < 40; step++) {
 		written.clear();
 		for (uint32_t count = below(4); count-- > 0;) {
-			const uint32_t row = below(COUNT);
+			const uint32_t row = below(uint32_t(rows.size()));
 			write(rows[row]);
 			written.push_back(row);
 			// One may be there twice, and one past the end is no row.
 			if (below(5) == 0) written.push_back(row);
-			if (below(5) == 0) written.push_back(COUNT + 3);
+			if (below(5) == 0) written.push_back(COUNT + 300);
+		}
+		// Some rows go, for which the last ones stand in, or others come behind all.
+		for (uint32_t count = below(4); count-- > 0;) {
+			if (step % 4 < 2) {
+				const uint32_t row = below(uint32_t(rows.size()));
+				rows[row] = rows.back();
+				rows.pop_back();
+				written.push_back(row);
+			} else {
+				written.push_back(uint32_t(rows.size()));
+				write(rows.emplace_back());
+			}
 		}
 		const uint64_t from = promise++;
 		// All of them may have moved, whoever is listed.
@@ -544,7 +557,7 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 	}
 	// The last row with a fact loses it.
 	written.clear();
-	for (uint32_t row = 0; row < COUNT; row++)
+	for (uint32_t row = 0; row < rows.size(); row++)
 		if (rows[row].Surface >= 0) {
 			rows[row].Surface = -1;
 			written.push_back(row);
@@ -568,7 +581,7 @@ TEST_CASE("kept row facts take up written rows alone", "[scene][drawinstance]") 
 	// What does not go on from the last promise is another list.
 	CHECK(kept.Read(rows, promise + 5, promise + 4, one) == nullptr);
 	CHECK(kept.Read(rows, promise + 6, 0, one) == nullptr);
-	CHECK(kept.Read(std::span(rows).first(9), promise + 7, promise + 6, one) == nullptr);
+	CHECK(kept.Read(std::span(rows).first(9), promise + 7, promise + 5, one) == nullptr);
 }
 
 TEST_CASE("known looks group in long runs and short ones as the rows do", "[scene][drawinstance]") {
@@ -816,6 +829,118 @@ TEST_CASE(
 	const ScenePlan cappedPlan = OrderScene(capped, Vector3::Zero, order);
 	CHECK(cappedPlan.Surfaces == 2);
 	CHECK(cappedPlan.Runs[0].OpaqueCount == 1);
+}
+
+TEST_CASE("an order kept row by row has the runs of a new one", "[scene][drawinstance]") {
+	std::mt19937 random(20270101);
+	const auto below = [&](uint32_t end) { return uint32_t(random() % end); };
+	const auto dress = [&](DrawInstance &row, uint32_t surfaces) {
+		row.Source = random();
+		row.CastShadow = below(3) != 0;
+		row.Transparency = below(4) == 0 ? 0.5f : 0.0f;
+		row.Surface =
+			surfaces != 0 && row.Transparency == 0.0f && below(6) == 0 ? int16_t(below(surfaces)) : -1;
+	};
+	const Vector3 eye(1.0f, 2.0f, 3.0f);
+	size_t kept = 0, refused = 0;
+	// Without surfaces, with a few, and with runs that are often empty.
+	for (const auto &[count, surfaces] : {std::pair{300u, 0u}, {300u, 4u}, {5u, 0u}, {6u, 2u}}) {
+		std::vector<DrawInstance> rows(count);
+		for (DrawInstance &row : rows)
+			dress(row, surfaces);
+		std::vector<uint32_t> order, places, fresh, written;
+		ScenePlan plan = OrderScene(rows, eye, order);
+		const auto place = [&] {
+			places.resize(order.size());
+			for (uint32_t at = 0; at < order.size(); at++)
+				places[order[at]] = at;
+		};
+		place();
+		for (int step = 0; step < 800; step++) {
+			CAPTURE(count, surfaces, step);
+			written.clear();
+			const size_t had = rows.size();
+			for (uint32_t edits = below(6); edits > 0 && !rows.empty(); edits--) {
+				const uint32_t row = below(uint32_t(rows.size()));
+				// One of a surface stays in its range, or the whole order is made anew.
+				if (rows[row].Surface >= 0 && below(20) != 0)
+					rows[row].Tint.R += 1.0f;
+				else
+					dress(rows[row], below(20) == 0 ? surfaces : 0);
+				written.push_back(row);
+			}
+			// The last row takes the place of one that goes, and new ones come behind it.
+			if (below(2) == 0)
+				for (uint32_t gone = below(4); gone > 0 && !rows.empty(); gone--) {
+					const uint32_t row = below(uint32_t(rows.size()));
+					rows[row] = rows.back();
+					rows.pop_back();
+					written.push_back(row);
+				}
+			else
+				for (uint32_t came = below(4); came > 0; came--) {
+					written.push_back(uint32_t(rows.size()));
+					dress(rows.emplace_back(), 0);
+				}
+			std::erase_if(written, [&](uint32_t row) { return row >= rows.size(); });
+			std::sort(written.begin(), written.end());
+			written.erase(std::unique(written.begin(), written.end()), written.end());
+
+			const std::vector<uint32_t> orderBefore = order, placesBefore = places;
+			const ScenePlan now = OrderScene(rows, eye, fresh);
+			if (!engine::scene::KeepSceneOrder(rows, written, plan, order, places)) {
+				refused++;
+				REQUIRE(surfaces != 0);
+				REQUIRE(order == orderBefore);
+				REQUIRE(places == placesBefore);
+				plan = OrderScene(rows, eye, order);
+				place();
+				continue;
+			}
+			kept++;
+			REQUIRE(order.size() == rows.size());
+			REQUIRE(places.size() == rows.size());
+			for (uint32_t at = 0; at < order.size(); at++)
+				REQUIRE(places[order[at]] == at);
+			// Each row that was not written goes at most to the end of its own run, and there are
+			// five of them for each that was.
+			size_t went = 0;
+			for (size_t at = 0; at < std::min(order.size(), orderBefore.size()); at++)
+				went += order[at] != orderBefore[at] ? 1 : 0;
+			const size_t surfaceRows = plan.Surfaces;
+			REQUIRE(
+				went <= (written.size() + (had > rows.size() ? had - rows.size() : 0)) * (5 + surfaceRows)
+			);
+
+			REQUIRE(plan.Opaque == now.Opaque);
+			REQUIRE(plan.Transparent == now.Transparent);
+			REQUIRE(plan.Reflected == now.Reflected);
+			REQUIRE(plan.Surfaces == now.Surfaces);
+			REQUIRE(plan.ReflectedCasters == now.ReflectedCasters);
+			REQUIRE(plan.SurfaceCasters == now.SurfaceCasters);
+			const auto sameRows = [&](size_t first, size_t size) {
+				std::vector<uint32_t> left(order.begin() + first, order.begin() + first + size);
+				std::vector<uint32_t> right(fresh.begin() + first, fresh.begin() + first + size);
+				std::sort(left.begin(), left.end());
+				std::sort(right.begin(), right.end());
+				return left == right;
+			};
+			REQUIRE(sameRows(0, plan.ReflectedCasters));
+			REQUIRE(sameRows(plan.ReflectedCasters, plan.Reflected - plan.ReflectedCasters));
+			REQUIRE(sameRows(plan.Opaque, plan.Transparent));
+			for (uint32_t surface = 0; surface < surfaces; surface++) {
+				const SurfaceRun &run = plan.Runs[surface], &other = now.Runs[surface];
+				REQUIRE(run.OpaqueCount == other.OpaqueCount);
+				REQUIRE(run.OpaqueCasters == other.OpaqueCasters);
+				if (run.OpaqueCount == 0) continue;
+				REQUIRE(run.OpaqueFirst == other.OpaqueFirst);
+				REQUIRE(sameRows(run.OpaqueFirst, run.OpaqueCasters));
+				REQUIRE(sameRows(run.OpaqueFirst, run.OpaqueCount));
+			}
+		}
+	}
+	CHECK(kept > 2000);
+	CHECK(refused > 20);
 }
 
 TEST_CASE("surface runs retain every facet of a 320-pane scene", "[scene][drawinstance][surface-wide]") {

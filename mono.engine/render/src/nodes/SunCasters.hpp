@@ -33,6 +33,7 @@
 
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -268,10 +269,23 @@ namespace engine::render {
 		Maps WideTold;
 		// What was asked for when `Kept` was picked.
 		struct Question {
-			uint32_t Reflected = 0, SurfaceFirst = 0, Surface = 0, WidePlaces = 0;
+			uint32_t Reflected = 0, SurfaceFirst = 0, End = 0, WidePlaces = 0;
 			uint8_t Every = 0;
 			bool Copies = false;
-			bool operator==(const Question &) const = default;
+			// Whether a slot that casts in both casts into the same maps.
+			bool AsksLike(const Question &other) const {
+				return WidePlaces == other.WidePlaces && Every == other.Every && Copies == other.Copies;
+			}
+			// Whether the same ones of these slots cast. A part that begins to cast moves the
+			// end of all that do by one, which is far away from most of them.
+			bool SameSlots(const Question &other, uint32_t first, uint32_t last) const {
+				const auto of = [=](const Question &asked) {
+					const uint32_t plain = std::clamp(asked.Reflected, first, last);
+					const uint32_t from = std::clamp(std::max(asked.SurfaceFirst, plain), first, last);
+					return std::array{plain, from, std::clamp(asked.End, from, last)};
+				};
+				return of(*this) == of(other);
+			}
 		};
 		std::optional<Question> Answered;
 		// The coarse copies that `Wide` was joined with, when it can stand.

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 namespace engine::render {
 	static_assert(std::is_standard_layout_v<scene::DrawInstance>);
@@ -136,7 +137,7 @@ namespace engine::render {
 	}
 
 	void InstanceResidency::MarkSeen(Entry &entry) {
-		if (AllSeen || entry.Seen == Frame) return;
+		if (entry.Seen == Frame) return;
 		entry.Seen = Frame;
 		SeenLive++;
 	}
@@ -153,6 +154,22 @@ namespace engine::render {
 		for (const uint32_t slot : slots)
 			MarkSeen(Entries[slot]);
 		covered = alone && !AllSeen && SeenLive == Live ? Membership : 0;
+	}
+
+	void InstanceResidency::TouchAllBut(std::span<const uint32_t> left, uint64_t &covered) {
+		if (left.empty()) {
+			AllSeen = true;
+			covered = Membership;
+			return;
+		}
+		// Another view saw every row, those of `left` as well.
+		if (std::exchange(AllSeen, true)) {
+			covered = 0;
+			return;
+		}
+		Left.assign(left.begin(), left.end());
+		// Who else covered everything until now also named what goes.
+		covered = Membership = NextGeneration();
 	}
 
 	uint32_t InstanceResidency::Upsert(
@@ -329,31 +346,46 @@ namespace engine::render {
 		ReleaseUnseen();
 	}
 
+	void InstanceResidency::Release(uint32_t slot) {
+		Entry &entry = Entries[slot];
+		Slots.erase(entry.Key);
+		entry.Occupied = false;
+		entry.Dirty = false;
+		Free.push_back(slot);
+		Live--;
+		Released.push_back(slot);
+	}
+
 	void InstanceResidency::ReleaseUnseen() {
 		// Every live entry was seen this frame, so there is nothing to release
 		// and the tail and dirty list are already compact.
-		if (AllSeen || SeenLive == Live) return;
+		if (AllSeen ? Left.empty() : SeenLive == Live) return;
+		Released.clear();
+		bool kept = false;
+		for (const uint32_t slot : Left) {
+			if (slot >= Entries.size() || !Entries[slot].Occupied) continue;
+			if (Entries[slot].Seen == Frame)
+				kept = true;
+			else
+				Release(slot);
+		}
+		// Whoever let go of it does not cover everything as long as another view shows it.
+		if (kept) Membership = NextGeneration();
+		Left.clear();
 		// Exactly `Live - SeenLive` entries are unseen, so the scan stops once
 		// they are all released. From the back, where recent churn usually sits.
-		uint32_t unseen = Live - SeenLive;
-		bool released = false;
+		uint32_t unseen = AllSeen ? 0 : Live - SeenLive;
+		if (unseen > 0) Membership = NextGeneration();
 		for (uint32_t slot = static_cast<uint32_t>(Entries.size()); slot-- > 0 && unseen > 0;) {
 			Entry &entry = Entries[slot];
 			if (!entry.Occupied || entry.Seen == Frame) {
 				continue;
 			}
-			Slots.erase(entry.Key);
-			entry.Occupied = false;
-			entry.Dirty = false;
-			Free.push_back(slot);
-			Live--;
+			Release(slot);
 			unseen--;
-			released = true;
 		}
-		if (released) {
-			CurrentGeneration = NextGeneration();
-			Membership = NextGeneration();
-		}
+		FormerGeneration = CurrentGeneration;
+		if (!Released.empty()) CurrentGeneration = NextGeneration();
 
 		while (!Entries.empty() && !Entries.back().Occupied) {
 			Entries.pop_back();

@@ -897,6 +897,29 @@ namespace engine::scene {
 	// @since v0.8
 	uint64_t SignatureOf(std::span<const DrawInstance> instances);
 
+	// Has an order of `OrderScene` fit a list of which some rows were written since, by moving
+	// those and one more for each run they pass, whatever the length of the list.
+	//
+	// Each run holds what it would after `OrderScene`, in another order: a row that joins a run
+	// stands at an end of it, not with those that look like it, and blended rows are not sorted.
+	//
+	// @param instances The list now. Rows behind the last one it had are new, and if it is
+	//                  shorter, the ones that are missing were the last ones.
+	// @param written   The rows that may be others than they were, each once, with all new ones.
+	// @param plan      Where the runs start. Has to be without blended surfaces.
+	// @param order     The order that belongs to the list as it was.
+	// @param places    Where each row stands in `order`.
+	// @return False, with nothing changed, when a surface is among them or `places` is not of
+	//         this order.
+	// @since v0.28
+	bool KeepSceneOrder(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> written,
+		ScenePlan &plan,
+		std::vector<uint32_t> &order,
+		std::vector<uint32_t> &places
+	);
+
 	// Divides one view's draw list into the runs its passes submit.
 	//
 	// Orders the list - opaque in world order, blended back to front from `eye`

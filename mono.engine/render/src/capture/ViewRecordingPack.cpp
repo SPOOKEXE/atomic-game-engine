@@ -163,28 +163,42 @@ namespace engine::render {
 		if (std::exchange(target.InstanceSourceSignature, sourceSignature) != sourceSignature)
 			target.InstanceSourcesReady = false;
 		const bool seenNone = residency.SeenNone();
-		bool haveOwnSources = target.InstanceSourcesReady && target.InstanceSources.size() == sceneCount;
+		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
+		// A list that is longer or shorter by what is known is followed like any other.
+		const size_t hadRows = target.InstanceSources.size();
+		const bool resized = hadRows != sceneCount;
+		bool haveOwnSources =
+			target.InstanceSourcesReady && hadRows == (changes.Known ? changes.Had : sceneCount);
 		// Targets drawing one world share its resident rows, so a frame of another
 		// target can release a slot this one retained, or this target can now draw
 		// a different world. Retained slots are reused only while still held.
 		if (haveOwnSources && target.InstanceSourcesGeneration != residency.Generation()) {
 			ENGINE_PROFILE_CAT("resident.scene.revalidate", core::ProfileCategory::Render);
-			for (const Impl::SceneSlot::InstanceSourceRow &cached : target.InstanceSources) {
-				if (!residency.Holds(cached.ResidentSlot, cached.Key)) {
-					haveOwnSources = false;
-					target.InstanceSourcesReady = false;
-					break;
+			const auto released = residency.ReleasedSince(target.InstanceSourcesGeneration);
+			const auto free = [&](uint32_t slot) {
+				return slot >= target.InstanceOwners.size() || target.InstanceOwners[slot] == 0;
+			};
+			// Few slots that went are looked up among those this target names.
+			if (target.InstanceOwnersReady && !target.InstanceSourcesShared && released &&
+				std::ranges::all_of(*released, free))
+				target.InstanceSourcesGeneration = residency.Generation();
+			else
+				for (const Impl::SceneSlot::InstanceSourceRow &cached : target.InstanceSources) {
+					if (!residency.Holds(cached.ResidentSlot, cached.Key)) {
+						haveOwnSources = false;
+						target.InstanceSourcesReady = false;
+						break;
+					}
 				}
-			}
 			if (haveOwnSources) target.InstanceSourcesGeneration = residency.Generation();
 		}
 		// The rows that changed, when they are known and few enough to follow one by one.
 		// `Known` compares with the rows this target packed last, so nothing else moved.
 		constexpr size_t MOST_FOLLOWED = 4096;
-		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
 		const bool followChanges = haveOwnSources && changes.Known && !target.InstanceSourcesShared &&
 								   changes.Rows.size() <= MOST_FOLLOWED &&
 								   changes.Rows.size() * SceneRowWatch::BUSY_SHARE <= sceneCount;
+		if (resized && !followChanges) haveOwnSources = false;
 		// Or every row is the one it was, and may only stand somewhere else.
 		const bool followMoved =
 			haveOwnSources && !followChanges && changes.OnlyMoved && !target.InstanceSourcesShared;
@@ -193,9 +207,28 @@ namespace engine::render {
 								(Prepared.Damage.Objects || (changes.Known && !changes.Rows.empty())));
 		bool sourceOrderRetained = false;
 		bool metadataRetained = false;
+		// The slots this target names no more, when it named every live one before.
+		const bool coversAll = followChanges && residency.Covers(target.InstanceCoverage);
+		std::vector<uint32_t> &left = State->SlotsLeft;
+		left.clear();
+		const auto knowOwners = [&] {
+			if (std::exchange(target.InstanceOwnersReady, true)) return;
+			target.InstanceOwners.assign(residency.SlotCount(), 0);
+			for (size_t source = 0; source < std::min<size_t>(hadRows, sceneCount); source++)
+				target.InstanceOwners[target.InstanceSources[source].ResidentSlot] = uint32_t(source + 1);
+		};
 		if (!haveOwnSources) {
 			target.InstanceSources.resize(sceneCount);
 			target.InstanceSourcesReady = false;
+		} else if (resized) {
+			knowOwners();
+			for (size_t source = sceneCount; source < hadRows; source++) {
+				left.push_back(target.InstanceSources[source].ResidentSlot);
+				target.InstanceOwners[left.back()] = 0;
+			}
+			target.InstanceSources.resize(sceneCount);
+			target.InstanceCoverage = 0;
+			target.SceneIndexStamp++;
 		}
 
 		const core::Name viewWorld = Input.Source->WorldName;
@@ -317,9 +350,10 @@ namespace engine::render {
 				}
 				if (!rebuildOwnSources) {
 					const size_t rows = State->SceneOrder.size();
+					const size_t ordered = target.InstanceSourceOrder.size();
 					metadataRetained = State->PackedMetadataTarget == Input.TargetSlot &&
-									   target.InstanceSourceOrder.size() == rows &&
-									   State->SlotJoins.size() == rows;
+									   ordered == hadRows && State->SlotJoins.size() == ordered;
+					if (metadataRetained && resized) State->ResizeSlots(rows);
 					if (!metadataRetained || !sourceOrderRetained) {
 						ENGINE_PROFILE_CAT("resident.scene.reuse copy", core::ProfileCategory::Render);
 						const uint32_t *const order = State->SceneOrder.data();
@@ -329,9 +363,11 @@ namespace engine::render {
 						moved.clear();
 						if (metadataRetained) {
 							const uint32_t *const before = target.InstanceSourceOrder.data();
-							for (size_t index = 0; index < rows; index++)
+							for (size_t index = 0; index < std::min(rows, ordered); index++)
 								if (order[index] != before[index])
 									moved.push_back(static_cast<uint32_t>(index));
+							for (size_t index = ordered; index < rows; index++)
+								moved.push_back(static_cast<uint32_t>(index));
 							for (const uint32_t index : moved)
 								State->ForgetSlotJoins(index);
 						}
@@ -370,6 +406,18 @@ namespace engine::render {
 						ENGINE_DELTA_ROWS(
 							"render.instances.rows.follow", changes.Rows.size(), changes.Rows.size()
 						);
+						std::vector<uint32_t> &owners = target.InstanceOwners;
+						knowOwners();
+						// What the changed rows had is free for any of them.
+						for (const uint32_t source : changes.Rows) {
+							if (source >= hadRows) continue;
+							left.push_back(target.InstanceSources[source].ResidentSlot);
+							owners[left.back()] = 0;
+						}
+						const auto own = [&](uint32_t source, uint32_t slot) {
+							if (slot >= owners.size()) owners.resize(size_t(slot) + 1, 0);
+							target.InstanceSourcesShared |= std::exchange(owners[slot], source + 1) != 0;
+						};
 						for (const uint32_t source : changes.Rows) {
 							const uint32_t index = State->SceneSlotOfSource[source];
 							const scene::DrawInstance &instance = State->SceneInstances[source];
@@ -378,11 +426,12 @@ namespace engine::render {
 							finishResident(index, instance, *State->SlotMesh[index]);
 							rememberSource(source, index);
 							if (metadataRetained) State->ForgetSlotJoins(index);
+							// Where another row has the slot as well the two look like one, which
+							// takes a rebuild to draw as ever.
+							own(source, target.InstanceIndices[index]);
 							if (target.InstanceIndices[index] == before) continue;
 							target.SceneIndexStamp++;
 							target.InstanceCoverage = 0;
-							// It may be the slot of another row now, which the next rebuild finds out.
-							target.InstanceSourcesShared = true;
 						}
 					}
 					if (followMoved) {
@@ -434,11 +483,17 @@ namespace engine::render {
 					}
 					{
 						ENGINE_PROFILE_CAT("resident.scene.reuse touch", core::ProfileCategory::Render);
-						residency.TouchAll(
-							std::span<const uint32_t>(target.InstanceIndices).first(sceneCount),
-							seenNone,
-							target.InstanceCoverage
-						);
+						if (coversAll && !target.InstanceSourcesShared) {
+							std::erase_if(left, [&](uint32_t slot) {
+								return target.InstanceOwners[slot] != 0;
+							});
+							residency.TouchAllBut(left, target.InstanceCoverage);
+						} else
+							residency.TouchAll(
+								std::span<const uint32_t>(target.InstanceIndices).first(sceneCount),
+								seenNone,
+								target.InstanceCoverage
+							);
 					}
 				} else {
 					target.InstanceCoverage = 0;
@@ -577,6 +632,7 @@ namespace engine::render {
 						target.InstanceSourcesShared =
 							!residency.ClaimHeld(slot) || target.InstanceSourcesShared;
 					target.InstanceSourcesReady = true;
+					target.InstanceOwnersReady = false;
 				}
 				target.InstanceSourcesGeneration = residency.Generation();
 				if (!metadataRetained) {
@@ -597,8 +653,9 @@ namespace engine::render {
 				// The tail of the last view still stands when it was gathered in this order
 				// from these scene slots, and none of them has another row since. An occlusion
 				// plan moves the tail's indices about, so it never does.
-				const bool ordered = metadataRetained && sourceOrderRetained && State->PackedCameraReady &&
-									 !occlusionCulling && State->PackedCameraOrder == State->DrawOrder;
+				const bool ordered = metadataRetained && !resized && sourceOrderRetained &&
+									 State->PackedCameraReady && !occlusionCulling &&
+									 State->PackedCameraOrder == State->DrawOrder;
 				State->PackedCameraReady = !occlusionCulling;
 				if (!ordered || (followChanges && !changes.Rows.empty())) {
 					ENGINE_DELTA("render.instances.camera.gather");

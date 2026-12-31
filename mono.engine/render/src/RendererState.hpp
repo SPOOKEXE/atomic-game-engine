@@ -2096,8 +2096,19 @@ namespace engine::render {
 			SlotStamps.assign(sceneSlots, ++LastSlotStamp);
 			StretchStamps.assign((sceneSlots + SLOT_STRETCH - 1) / SLOT_STRETCH, LastSlotStamp);
 		}
+		// Has room for a scene of another length, with all that is kept of the slots that stay.
+		void ResizeSlots(size_t sceneSlots) {
+			SlotJoins.resize(sceneSlots, SlotJoin::Unknown);
+			SlotRunsKnown = std::min(SlotRunsKnown, sceneSlots);
+			const uint32_t stamp = ++LastSlotStamp;
+			SlotStamps.resize(sceneSlots, stamp);
+			StretchStamps.resize((sceneSlots + SLOT_STRETCH - 1) / SLOT_STRETCH, stamp);
+			if (!StretchStamps.empty()) StretchStamps.back() = stamp;
+		}
 		// The scene slots that hold another row than in this target's last view.
 		std::vector<uint32_t> MovedSlots;
+		// The resident slots that no row of this target names since its last view.
+		std::vector<uint32_t> SlotsLeft;
 		std::vector<uint32_t> BlendedOrder;
 		TargetPipeline ImagePipeline;
 		TargetPipeline OverlayPipeline;
@@ -3583,16 +3594,23 @@ namespace engine::render {
 			uint64_t BoundsFrame = 0;
 			scene::RowFacts Facts;
 			ScratchTrim RowTrim;
-			// What `InstanceSourceOrder` was ordered as. Kept only for a scene without
-			// surfaces, whose runs are these counts and no table.
+			// For each resident slot the row whose `InstanceSources` names it, and one more.
+			// Zero for none. Made with the first row that is followed after a rebuild.
+			std::vector<uint32_t> InstanceOwners;
+			bool InstanceOwnersReady = false;
+			// What `InstanceSourceOrder` was ordered as. Kept only for a scene without blended
+			// surfaces, which are drawn behind the other blended things and sorted with none.
 			struct SourcePlan {
 				bool Ready = false;
 				core::Vector3 Eye;
-				uint32_t Opaque = 0;
-				uint32_t Transparent = 0;
-				uint32_t ReflectedCasters = 0;
-				// The blended rows in source order.
+				scene::ScenePlan Plan;
+				// How many rows were moved from run to run since all were put in order, and how
+				// many frames ago that began.
+				size_t Taken = 0;
+				uint32_t Age = 0;
+				// The blended rows in source order, and whether another one is among them now.
 				std::vector<uint32_t> Blended;
+				bool BlendedOld = false;
 			} SourceOrdering;
 			std::vector<uint32_t> SkinOffsets;
 			// Whether every one of `SkinOffsets` says that there is no skin.

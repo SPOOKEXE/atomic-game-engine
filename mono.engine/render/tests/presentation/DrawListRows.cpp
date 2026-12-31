@@ -160,10 +160,60 @@ TEST_CASE(
 	REQUIRE(row != list.Instances.end());
 	CHECK(row->Frame.Position.X == 6.0f);
 
-	// Shown again, it needs a row that is not there.
+	// A tick in which nothing goes on, and a picture of it.
+	const auto settle = [&] {
+		scene::CapturePreviousTransforms(world.Store);
+		world.Store.ClearChanges();
+		// The parts that stand still are let go by a look that knows of a write.
+		world.Write<scene::Transform>(30, [](scene::Transform &) {});
+		(void)work(1.0f);
+		world.Store.ClearChanges();
+		(void)work(1.0f);
+	};
+	// Shown again, it gets the row that is not there, and no other is made.
+	settle();
 	world.Write<scene::Visual>(7, [](scene::Visual &visual) { visual.Transparency = 0.0f; });
-	CHECK(work(0.5f)[0] >= PARTS);
+	CHECK(work(1.0f) == Work{1, 0, 1});
 	CHECK(list.Instances.size() == PARTS);
+	CHECK(list.Instances.back().Source == world.Parts[7].Id);
+	CHECK(list.Written.Replaced);
+	CHECK(list.Written.Had == PARTS - 1);
+	CHECK(list.Written.TellsPlaces(list.RowsRevision));
+	CHECK_FALSE(list.Written.TellsLooks(list.RowsRevision));
+	// The last row stands where one is taken out.
+	const uint64_t last = list.Instances.back().Source;
+	settle();
+	world.Write<scene::Visual>(20, [](scene::Visual &visual) { visual.Transparency = 1.0f; });
+	CHECK(work(1.0f) == Work{1, 0, 1});
+	CHECK(list.Instances.size() == PARTS - 1);
+	REQUIRE(list.Written.Listed().size() == 1);
+	CHECK(list.Instances[list.Written.Listed()[0]].Source == last);
+	// Hidden and shown again as one thing, which is a row less and a row more.
+	for (const size_t many : {size_t{1}, size_t{100}}) {
+		INFO(many << " hidden");
+		for (const bool shown : {false, true}) {
+			settle();
+			for (size_t part = 100; part < 100 + many; part++)
+				world.Write<scene::Visual>(part, [&](scene::Visual &visual) { visual.Visible = shown; });
+			CHECK(work(1.0f) == Work{shown ? many : 0, 0, 1});
+			CHECK(list.Instances.size() == PARTS - 1 - (shown ? 0 : many));
+		}
+	}
+	settle();
+	// The first distance has all looked at, as nobody knew who stands below whom.
+	world.Write<scene::LODHider>(200, [](scene::LODHider &hider) { hider.Distance = 40.0f; });
+	CHECK(work(1.0f)[0] == PARTS);
+	settle();
+	world.Write<scene::LODHider>(200, [](scene::LODHider &hider) { hider.Distance = 50.0f; });
+	CHECK(work(1.0f) == Work{1, 0, 1});
+	settle();
+	world.Write<scene::LODHider>(201, [](scene::LODHider &hider) { hider.Distance = 50.0f; });
+	world.Store.ClearChanges();
+	// The one that was already seen is listed again, for the same reason as above.
+	CHECK(work(1.0f) == Work{2, 0, 1});
+	settle();
+	world.Store.Remove<scene::LODHider>(world.Parts[200]);
+	CHECK(work(1.0f) == Work{1, 0, 1});
 }
 
 TEST_CASE("one part that moves has no other placed", "[render][presentation][draw-list]") {
@@ -308,16 +358,18 @@ TEST_CASE(
 		CHECK(made() == 0);
 	}
 
-	// A drawn thing that gains or loses such a component still has all rows made again.
+	// A drawn thing that gains or loses such a component has its own row made again.
 	world.Store.Set(world.Parts[9], scene::RenderEffects{});
-	CHECK(made() == PARTS);
+	CHECK(made() == 1);
+	world.Store.ClearChanges();
+	CHECK(made() == 0);
 	world.Store.Remove<scene::RenderEffects>(world.Parts[9]);
-	CHECK(made() == PARTS);
+	CHECK(made() == 1);
 	// So does one drawn thing that leaves in the tick in which another comes.
 	world.Store.DestroyInstance(world.Parts[4]);
 	const ecs::Entity other = scene::MakePart(world.Store, scene::PartDesc{});
 	REQUIRE(world.Store.SetParent(other, world.Workspace));
-	CHECK(made() == PARTS);
+	CHECK(made() == 1);
 	CHECK(std::ranges::count(list.Instances, other.Id, &scene::DrawInstance::Source) == 1);
 }
 
@@ -336,9 +388,9 @@ TEST_CASE("few rows that moved are named though all were looked at", "[render][p
 		INFO(moved << " moved");
 		world.Store.ClearChanges();
 		scene::CapturePreviousTransforms(world.Store);
-		// The transparent one is none of them, as a multiple of 16 is never 11.
+		// The transparent one is none of them, as an even number is never 11.
 		for (size_t part = 0; part < moved; part++)
-			world.Write<scene::Transform>(part * 16, [&](scene::Transform &at) {
+			world.Write<scene::Transform>(part * 2, [&](scene::Transform &at) {
 				at.Frame.Position.Y += 1.0f + float(moved);
 			});
 		const uint64_t placed = list.RowsPlaced;
@@ -388,17 +440,23 @@ TEST_CASE("many rows take what their ancestors say of distance", "[render][prese
 TEST_CASE("a list kept row by row is the one built from nothing", "[render][presentation][draw-list]") {
 	scene::RegisterSceneClasses();
 	render::RegisterPresentationComponents();
-	// With so many limbs that all rows are placed, and with so few that only some are.
-	const size_t limbEach = GENERATE(4, 150);
-	World kept("draw-list-kept", 300, limbEach);
-	World built("draw-list-built", 300, limbEach);
+	// With so many limbs that all rows are placed, with so few that only some are, and with
+	// more parts than a list can name.
+	struct Scale {
+		size_t LimbEach, Parts;
+		int Steps;
+	};
+	const auto [limbEach, parts, steps] =
+		GENERATE(Scale{4, 300, 2000}, Scale{150, 300, 2000}, Scale{150, 1600, 400});
+	World kept("draw-list-kept", parts, limbEach);
+	World built("draw-list-built", parts, limbEach);
 	std::mt19937 random(20261227);
 	std::vector<scene::DrawInstance> before;
 	uint64_t beforeRevision = 0;
-	size_t listed = 0, moved = 0;
+	size_t listed = 0, moved = 0, replaced = 0;
 	const auto pick = [&random](size_t below) { return static_cast<size_t>(random() % below); };
 
-	for (int step = 0; step < 2000; step++) {
+	for (int step = 0; step < steps; step++) {
 		const size_t edits = pick(40) == 0 ? 120 : pick(4);
 		for (size_t edit = 0; edit < edits; edit++) {
 			const size_t kind = pick(100);
@@ -443,9 +501,24 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 							world->Store, world->Parts[part], core::CFrame(core::Vector3(value, 1.0f, 0.0f))
 						)
 					);
-				else if (kind < 89)
+				else if (kind < 88)
 					world->Write<scene::LODHider>(part, [&](scene::LODHider &hider) {
 						hider.Distance = value * 50.0f;
+					});
+				else if (kind < 89) {
+					// One that others stand under, and says something of distance or not any more.
+					const ecs::Entity above = world->Parts[part % 5];
+					if (value < 0.3f)
+						world->Store.Remove<scene::LODHider>(above);
+					else if (value < 0.6f)
+						world->Store.Set(above, scene::LODHider{value * 90.0f});
+					else if (part >= 5)
+						(void)world->Store.SetParent(
+							world->Parts[part], value < 0.9f ? above : world->Workspace
+						);
+				} else if (kind < 90)
+					world->Write<scene::Visual>(part, [&](scene::Visual &visual) {
+						visual.Visible = value < 0.5f;
 					});
 				else if (kind < 92)
 					world->Write<scene::RenderEffects>(part, [&](scene::RenderEffects &effects) {
@@ -486,7 +559,15 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 		CheckSame(list, full);
 
 		// What says which rows were written has left none out.
-		if (list.RowsRevision != beforeRevision && list.Written.TellsLooks(list.RowsRevision)) {
+		if (list.RowsRevision != beforeRevision && list.Written.TellsPlaces(list.RowsRevision)) {
+			REQUIRE(list.Written.Had == before.size());
+			if (list.Written.Replaced) {
+				replaced++;
+				REQUIRE_FALSE(list.Written.TellsLooks(list.RowsRevision));
+				before.resize(list.Instances.size());
+			} else
+				for (size_t row = 0; row < before.size(); row++)
+					REQUIRE(before[row].Source == list.Instances[row].Source);
 			if (list.Written.Moved) {
 				REQUIRE_FALSE(list.Written.Tells(list.RowsRevision));
 				REQUIRE(before.size() == list.Instances.size());
@@ -498,7 +579,7 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 			REQUIRE(list.Written.From == beforeRevision);
 			REQUIRE(before.size() == list.Instances.size());
 			for (const uint32_t row : list.Written.Listed())
-				before[row] = list.Instances[row];
+				if (row < before.size()) before[row] = list.Instances[row];
 			REQUIRE(
 				std::memcmp(
 					before.data(), list.Instances.data(), before.size() * sizeof(scene::DrawInstance)
@@ -508,8 +589,9 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 		before = list.Instances;
 		beforeRevision = list.RowsRevision;
 	}
-	CHECK(listed > 400);
-	CHECK(moved > 40);
+	CHECK(listed > size_t(steps) / 5);
+	CHECK((moved > 5) == (parts > render::WrittenRows::MOST));
+	CHECK(replaced > size_t(steps) / 14);
 	const auto &work = *kept.Store.Resource<render::DrawList>();
-	CHECK(work.RowsMade < built.Store.Resource<render::DrawList>()->RowsMade / 2);
+	CHECK(work.RowsMade < built.Store.Resource<render::DrawList>()->RowsMade / 5);
 }

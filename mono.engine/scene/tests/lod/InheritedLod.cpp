@@ -226,11 +226,22 @@ TEST_CASE("HideByDistance drops rows past their distance from the view eye", "[s
 TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene][lod]") {
 	std::mt19937 random(20261231);
 	const auto coin = [&random](uint32_t sides) { return random() % sides; };
-	constexpr uint32_t ROWS = 400;
+	uint32_t count = 400;
+	// By what they are, whatever their places.
+	const auto sorted = [](std::span<const DrawInstance> rows) {
+		std::vector<DrawInstance> all(rows.begin(), rows.end());
+		std::ranges::sort(all, {}, &DrawInstance::Source);
+		return SignatureOf(all);
+	};
 	// Two lists that take turns, as a client writes each new one into another buffer.
 	std::vector<DrawInstance> lists[2];
-	for (uint32_t row = 0; row < ROWS; row++)
-		lists[0].push_back(RowAt(float(coin(1000)), row % 3 == 0 ? 0.0f : 100.0f + float(coin(400))));
+	uint64_t source = 1;
+	const auto add = [&](std::vector<DrawInstance> &rows) {
+		rows.push_back(RowAt(float(coin(1000)), rows.size() % 3 == 0 ? 0.0f : 100.0f + float(coin(400))));
+		rows.back().Source = source++;
+	};
+	for (uint32_t row = 0; row < count; row++)
+		add(lists[0]);
 	lists[1] = lists[0];
 
 	NearRows near;
@@ -240,7 +251,7 @@ TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene]
 	std::vector<uint32_t> marked, retained, carried;
 	uint64_t last = 0;
 	std::set<uint64_t> given;
-	size_t kept = 0, followed = 0, made = 0;
+	size_t kept = 0, followed = 0, crossed = 0, made = 0;
 	for (int step = 0; step < 600; step++) {
 		std::vector<DrawInstance> &rows = lists[step % 2];
 		rows = lists[(step + 1) % 2];
@@ -248,12 +259,25 @@ TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene]
 		const uint64_t from = promise;
 		if (coin(2) == 0) {
 			for (uint32_t turn = coin(6) + 1; turn > 0; turn--) {
-				const uint32_t row = coin(ROWS);
+				const uint32_t row = coin(count);
 				written.push_back(row);
 				rows[row].Tint.R += 0.125f;
 				if (coin(20) == 0) rows[row].Frame.Position.X = float(coin(1000));
 				if (coin(80) == 0) rows[row].LodHideDistance = coin(2) == 0 ? 0.0f : 250.0f;
 			}
+			// Some go, and the last ones stand in their places, or some come behind all.
+			for (uint32_t turn = coin(4); turn > 0; turn--) {
+				if (step % 6 < 3) {
+					const uint32_t row = coin(uint32_t(rows.size()));
+					rows[row] = rows.back();
+					rows.pop_back();
+					written.push_back(row);
+				} else {
+					written.push_back(uint32_t(rows.size()));
+					add(rows);
+				}
+			}
+			count = uint32_t(rows.size());
 			promise++;
 		}
 		// An eye that rests, creeps or leaps.
@@ -264,13 +288,20 @@ TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene]
 			near.Read(rows, promise, eye, scale, tells ? from : 0, tells ? written : std::vector<uint32_t>{});
 
 		marked.clear();
-		for (uint32_t row = coin(9); row < ROWS; row += 1 + coin(9))
+		for (uint32_t row = coin(9); row < count; row += 1 + coin(9))
 			marked.push_back(row);
 		HideByDistance(rows, eye, expected, marked, &retained, scale);
 		near.Carry(marked, carried);
-		REQUIRE(carried == retained);
+		REQUIRE(std::ranges::is_sorted(carried));
+		REQUIRE(carried.size() == retained.size());
+		std::vector<DrawInstance> left, right;
+		for (size_t at = 0; at < carried.size(); at++) {
+			left.push_back(near.Rows()[carried[at]]);
+			right.push_back(expected[retained[at]]);
+		}
+		REQUIRE(sorted(left) == sorted(right));
 		REQUIRE(near.Rows().size() == expected.size());
-		REQUIRE(SignatureOf(near.Rows()) == SignatureOf(expected));
+		REQUIRE(sorted(near.Rows()) == sorted(expected));
 
 		// What the promises say is true of the rows: the same ones, or the same but for some.
 		REQUIRE(now != 0);
@@ -281,8 +312,15 @@ TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene]
 			followed++;
 			REQUIRE(near.From() == last);
 			REQUIRE(given.insert(now).second);
+			REQUIRE(near.Had() == shadow.size());
+			if (near.Replaced())
+				crossed++;
+			else
+				for (const uint32_t row : near.Written())
+					REQUIRE(shadow[row].Source == near.Rows()[row].Source);
+			shadow.resize(near.Rows().size());
 			for (const uint32_t row : near.Written())
-				shadow[row] = near.Rows()[row];
+				if (row < shadow.size()) shadow[row] = near.Rows()[row];
 			REQUIRE(SignatureOf(shadow) == SignatureOf(near.Rows()));
 		} else {
 			made++;
@@ -292,7 +330,8 @@ TEST_CASE("kept near rows are the rows that hiding by distance leaves", "[scene]
 		last = now;
 	}
 	CHECK(kept > 100);
-	CHECK(followed > 50);
+	CHECK(followed > 250);
+	CHECK(crossed > 100);
 	CHECK(made > 20);
 
 	// Without a promise nothing is kept, and none is given on.

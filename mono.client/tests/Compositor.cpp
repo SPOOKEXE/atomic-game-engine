@@ -367,7 +367,7 @@ TEST_CASE("a channel slot renewed by what was written is the slot of a full copy
 		.Missed =
 			[&] {
 				const render::WrittenRows *missed = views.MissedRows(world);
-				++(missed != nullptr && missed->TellsLooks(missed->To) ? renewed : copied);
+				++(missed != nullptr && missed->TellsPlaces(missed->To) ? renewed : copied);
 				return missed;
 			},
 	};
@@ -385,6 +385,7 @@ TEST_CASE("a channel slot renewed by what was written is the slot of a full copy
 			render::WrittenRows wrote;
 			wrote.From = list.RowsRevision;
 			const size_t count = list.Instances.size();
+			wrote.Had = uint32_t(count);
 			if (below(3) != 0) {
 				wrote.Moved = true;
 				for (size_t row = below(4); row < count; row += 1 + below(4))
@@ -398,6 +399,20 @@ TEST_CASE("a channel slot renewed by what was written is the slot of a full copy
 				list.Instances[row].SkinFirst = uint32_t(below(10));
 				list.Instances[row].SkinCount = uint32_t(below(3));
 				wrote.Add(row);
+			}
+			// Some go, and the last ones stand in their places, and others come behind all.
+			if (below(3) == 0) {
+				wrote.Replaced = true;
+				for (size_t gone = below(5); gone > 0; gone--) {
+					const auto row = uint32_t(below(list.Instances.size()));
+					list.Instances[row] = list.Instances.back();
+					list.Instances.pop_back();
+					wrote.Add(row);
+				}
+				for (size_t came = below(5); came > 0; came--) {
+					wrote.Add(uint32_t(list.Instances.size()));
+					list.Instances.push_back(list.Instances[below(count / 2)]);
+				}
 			}
 			switch (below(40)) {
 			case 0:

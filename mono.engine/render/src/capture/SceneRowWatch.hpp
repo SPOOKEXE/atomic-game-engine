@@ -8,8 +8,9 @@
 // them again. Comparing reads each row once, which is less than packing it does.
 //
 // It gives two answers. The packing goes by places in the list, so for it a list of another
-// length is a new one. Who asks what a picture shows does not care for places: for them the
-// rows are matched by what they draw, and a part that came or went is one row and not all.
+// length is a new one, unless somebody says what was written. Who asks what a picture shows
+// does not care for places: for them the rows are matched by what they draw, and a part that
+// came or went is one row and not all.
 //
 // **It gives up rather than cost more than it saves.** A list too long to keep, or one
 // whose rows mostly changed, is answered with `Changes::Known` false, and after such a
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -36,9 +38,12 @@ namespace engine::render {
 		static constexpr uint8_t ORDER_FRAMES = 64;
 
 		struct Changes {
-			// Whether the last list had as many rows and was compared, or was promised to be
-			// this one. When not, every row may be another.
+			// Whether the last list was compared, or was promised to be this one. When not, every
+			// row may be another.
 			bool Known = false;
+			// How many rows the last list had, if that is known. All behind them are changed, and
+			// those behind the end of this list are gone.
+			size_t Had = 0;
 			// Whether the changed rows differ in nothing but where they are and how big, so
 			// that each still draws with the same things as before.
 			bool PlacedOnly = true;
@@ -47,6 +52,8 @@ namespace engine::render {
 			// together. False once in a while after such values, so that rows which came to
 			// look alike are drawn together again.
 			bool OrderStands = true;
+			// Whether that is so only because such values have changed for long enough.
+			bool OrderOld = false;
 			// Whether it was promised that the rows are those of the last list, each perhaps
 			// somewhere else. It may be so without `Known`, and says nothing of who moved.
 			bool OnlyMoved = false;
@@ -70,7 +77,8 @@ namespace engine::render {
 		//                 the same, or zero for no promise. See `View::InstanceRevision`.
 		// @param tell     Whether to say what came and what is gone.
 		// @param written  The rows written since an earlier revision, or null. When the last
-		//                 list had that one, only these are compared.
+		//                 list had that one, only these are compared, and the list may have
+		//                 another length.
 		// @return What changed. The spans are good until the next call.
 		const Changes &Observe(
 			std::span<const scene::DrawInstance> rows,
@@ -103,7 +111,10 @@ namespace engine::render {
 		// Gives a new row the place in `Last` of the same thing, for those in both lists.
 		bool Pair(std::span<const scene::DrawInstance> rows);
 		// Keeps the changed rows for the next list, and first says what they were if `tell`.
-		void TakeUp(std::span<const scene::DrawInstance> rows, bool tell);
+		void TakeUp(std::span<const scene::DrawInstance> rows, bool tell, bool swapped);
+		// Says what came and what is gone where some rows stand in the places of others. One that
+		// only stands elsewhere did neither.
+		void TellFew(std::span<const scene::DrawInstance> rows);
 		// Counts the lists since a shader's values changed, and says when they are enough.
 		bool OrderIsOld(bool valued);
 		// Whether so many changes are followed by a rest.
@@ -116,6 +127,9 @@ namespace engine::render {
 		std::vector<uint32_t> Listed;
 		std::vector<uint32_t> RowsCame;
 		std::vector<scene::DrawInstance> RowsGone;
+		// The entries of `RowsGone` by the thing they show, and those that only stand elsewhere.
+		std::vector<std::pair<uint64_t, uint32_t>> BySource;
+		std::vector<uint32_t> Stayed;
 		// For each new row its place in `Last`, or `NOWHERE`.
 		std::vector<uint32_t> Pairs;
 		Changes Result;
