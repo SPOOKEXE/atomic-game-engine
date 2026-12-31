@@ -2958,6 +2958,11 @@ namespace engine::render {
 			core::AABB Bounds;
 			bool Cullable = false;
 			double CullableAfter = 0.0;
+			// Those of its cloud, times its particles.
+			//@{
+			float Area = 0.0f;
+			float Density = 0.0f;
+			//@}
 		};
 
 		struct ParticleDrawRun {
@@ -3197,6 +3202,15 @@ namespace engine::render {
 			std::vector<ParticleCullSpan> PreparedSpans;
 			std::vector<uint32_t> PreparedOrder;
 			std::vector<ParticleWorkBlock> PreparedWorkBlocks;
+			// The span of each batch, or `NO_SPAN` for one that is not drawn.
+			static constexpr uint32_t NO_SPAN = std::numeric_limits<uint32_t>::max();
+			std::vector<uint32_t> PreparedSpanOf;
+			// The list the rows were read from and the last `ParticleBatch::Changed` in it. From
+			// the same list only the rows with a greater one are read again.
+			//@{
+			const ParticleBatch *PreparedSource = nullptr;
+			uint64_t PreparedChange = 0;
+			//@}
 			bool VariableTimeline = false;
 
 			// Emitter bounds and their folded runs are host facts. Keep the last

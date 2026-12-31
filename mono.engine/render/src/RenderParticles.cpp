@@ -1659,6 +1659,7 @@ namespace engine::render {
 		if (total == 0 || !ReserveParticles(total)) {
 			return {};
 		}
+		const uint32_t tableRows = Particles.TableRows;
 		if (!ReserveParticlePool(view.ParticlePool, command) ||
 			!ReserveParticleTables(view.ParticleBlocks, command)) {
 			return {};
@@ -1719,6 +1720,29 @@ namespace engine::render {
 			ParticleSpans.clear();
 		}
 
+		// Which batches may have become others since their rows were read. While they are few,
+		// only their rows are read again: an emitter that stands costs nothing beside one that
+		// moves.
+		static thread_local std::vector<uint32_t> touched;
+		touched.clear();
+		uint64_t change = 0;
+		bool narrow =
+			refreshResident && !rebuildLayout && !ActiveParticleWorld->ResidentRefreshPending &&
+			!Particles.Trails && tableRows == Particles.TableRows &&
+			ActiveParticleWorld->PreparedSource == batches.data() &&
+			world::MoveBetween(ActiveParticleWorld->BoundsOrigin, view.ParticleOrigin) == core::Vector3{};
+		if (refreshResident) {
+			for (uint32_t index = 0; index < batches.size(); index++) {
+				const ParticleBatch &batch = batches[index];
+				change = std::max(change, batch.Changed);
+				if (!narrow || (batch.Changed != 0 && batch.Changed <= ActiveParticleWorld->PreparedChange))
+					continue;
+				touched.push_back(index);
+				narrow = touched.size() <= PARTICLE_UPDATE_BUDGET &&
+						 (batch.Spawn == nullptr || !batch.Spawn->Trails);
+			}
+		}
+
 		MoveParticleBounds(view.ParticleOrigin);
 
 		uint32_t written = rebuildLayout ? 0 : ActiveParticleWorld->PreparedCount;
@@ -1732,18 +1756,17 @@ namespace engine::render {
 		static thread_local std::vector<uint8_t> drawable;
 		if (refreshResident) {
 			ENGINE_PROFILE_CAT("particles.stage", core::ProfileCategory::Particles);
-			drawable.assign(batches.size(), 0);
 			const auto count = static_cast<uint32_t>(ParticleOrder.size());
 			const uint32_t start = Particles.UpdateFrom < count ? Particles.UpdateFrom : 0;
 			Particles.UpdateFrom = 0;
 			bool spent = false;
-			for (uint32_t step = 0; step < count; step++) {
-				const uint32_t place = (start + step) % count;
-				const uint32_t index = ParticleOrder[place];
+			// Stages what the device does not know yet of the batch at one place of the order.
+			// @return Whether it can be drawn.
+			const auto stage = [&](uint32_t index, uint32_t place) -> bool {
 				const render::ParticleBatch &batch = batches[index];
 				if (batch.Block == nullptr || batch.Spawn == nullptr || batch.Runtime == nullptr ||
 					batch.Block->Capacity == 0 || batch.Index >= Particles.TableRows) {
-					continue;
+					return false;
 				}
 				const effects::EmitterBlock &block = *batch.Block;
 				uint32_t timelineOffset = 0;
@@ -1757,7 +1780,7 @@ namespace engine::render {
 						found->second == 0 ||
 						Textures.TimingOf(batch.Texture, owner).size() != block.Frames) {
 						residentIncomplete = leftOut = true;
-						continue;
+						return false;
 					}
 					timelineOffset = found->second;
 				}
@@ -1774,11 +1797,11 @@ namespace engine::render {
 					// is in its rows from before, so it is left out.
 					residentIncomplete = true;
 					if (!std::exchange(spent, true)) Particles.UpdateFrom = place;
-					drawable[index] = sentParams != ParticlePool::UNUPLOADED_REVISION &&
-									  sentCurves != ParticlePool::UNUPLOADED_REVISION &&
-									  Particles.SentRows[batch.Index] == rows;
-					leftOut = leftOut || drawable[index] == 0;
-					continue;
+					const bool known = sentParams != ParticlePool::UNUPLOADED_REVISION &&
+									   sentCurves != ParticlePool::UNUPLOADED_REVISION &&
+									   Particles.SentRows[batch.Index] == rows;
+					leftOut = leftOut || !known;
+					return known;
 				}
 				if (needParams) {
 					uint32_t *const row = changedParams + params * (PARTICLE_PARAM_WORDS + 1);
@@ -1795,10 +1818,9 @@ namespace engine::render {
 					sentCurves = block.CurveRevision;
 					curves++;
 				}
-				drawable[index] = 1;
-			}
-			for (const uint32_t index : ParticleOrder) {
-				if (drawable[index] == 0) continue;
+				return true;
+			};
+			const auto observe = [&](uint32_t index) {
 				const render::ParticleBatch &batch = batches[index];
 				const effects::EmitterBlock &block = *batch.Block;
 				auto &record = Particles.CullRecords[batch.Index];
@@ -1825,8 +1847,28 @@ namespace engine::render {
 							if (burst.Start.Placed) record.ElsewhereUntil = gone;
 						}
 				}
+			};
+			if (narrow) {
+				for (const uint32_t index : touched)
+					if (stage(index, 0)) observe(index);
+			} else {
+				drawable.resize(batches.size());
+				for (uint32_t step = 0; step < count; step++) {
+					const uint32_t place = (start + step) % count;
+					drawable[ParticleOrder[place]] = stage(ParticleOrder[place], place);
+				}
+				if (rebuildLayout)
+					ActiveParticleWorld->PreparedSpanOf.assign(batches.size(), ParticleWorld::NO_SPAN);
+			}
+			for (size_t place = 0; !narrow && place < ParticleOrder.size(); place++) {
+				const uint32_t index = ParticleOrder[place];
+				if (drawable[index] == 0) continue;
+				observe(index);
 
 				if (rebuildLayout) {
+					const render::ParticleBatch &batch = batches[index];
+					const effects::EmitterBlock &block = *batch.Block;
+					ActiveParticleWorld->PreparedSpanOf[index] = static_cast<uint32_t>(ParticleSpans.size());
 					if (ParticleGroups.empty() ||
 						!SameParticleState(batches[ParticleGroups.back().Batch], batch)) {
 						ParticleGroup group;
@@ -1859,39 +1901,25 @@ namespace engine::render {
 		}
 
 		if (refreshResident) {
-			Particles.Trails = false;
-			for (const ParticleBatch &batch : batches) {
-				if (batch.Block == nullptr || batch.Spawn == nullptr || !batch.Spawn->Trails ||
-					batch.Index >= Particles.CullRecords.size())
-					continue;
-				Particles.Trails = true;
-				ParticleCullRecord &record = Particles.CullRecords[batch.Index];
-				// Nobody can tell from its settings where they are, so it is not counted.
-				record.Cloud = {};
-				if (batch.Block->Source >= Particles.CullRecords.size()) continue;
-				record.Follow(Particles.CullRecords[batch.Block->Source], *batch.Block, *batch.Spawn);
-			}
-			for (ParticleGroup &group : ParticleGroups) {
-				group.HasBounds = false;
-				group.Cullable = true;
-				group.CullableAfter = 0.0;
-				group.Area = group.Density = 0.0f;
-			}
-			for (ParticleCullSpan &span : ParticleSpans) {
+			const auto settleSpan = [&](ParticleCullSpan &span) {
 				const render::ParticleBatch &batch = batches[span.Batch];
 				const ParticleCullRecord &record = Particles.CullRecords[batch.Index];
 				span.Bounds = record.Bounds;
 				span.Cullable = record.Cullable && record.Generation == batch.Block->Generation;
 				span.CullableAfter = record.CullableAfter;
-			}
-			for (ParticleGroup &group : ParticleGroups) {
+				span.Area = record.Cloud.Known ? record.Cloud.Area * static_cast<float>(span.Count) : 0.0f;
+				span.Density =
+					record.Cloud.Known ? record.Cloud.Density * static_cast<float>(span.Count) : 0.0f;
+			};
+			const auto settleGroup = [&](ParticleGroup &group) {
+				group.HasBounds = false;
+				group.Cullable = true;
+				group.CullableAfter = 0.0;
+				group.Area = group.Density = 0.0f;
 				for (uint32_t offset = 0; offset < group.SpanCount; offset++) {
 					const ParticleCullSpan &span = ParticleSpans[group.FirstSpan + offset];
-					const ParticleCloud &cloud = Particles.CullRecords[batches[span.Batch].Index].Cloud;
-					if (cloud.Known) {
-						group.Area += cloud.Area * static_cast<float>(span.Count);
-						group.Density += cloud.Density * static_cast<float>(span.Count);
-					}
+					group.Area += span.Area;
+					group.Density += span.Density;
 					if (!span.Cullable) {
 						group.Cullable = false;
 						continue;
@@ -1905,6 +1933,42 @@ namespace engine::render {
 						group.Bounds.Maximum = group.Bounds.Maximum.Max(span.Bounds.Maximum);
 					}
 				}
+			};
+			if (narrow) {
+				static thread_local std::vector<uint32_t> spans;
+				spans.clear();
+				for (const uint32_t index : touched)
+					if (const uint32_t span = ActiveParticleWorld->PreparedSpanOf[index];
+						span != ParticleWorld::NO_SPAN) {
+						settleSpan(ParticleSpans[span]);
+						spans.push_back(span);
+					}
+				std::ranges::sort(spans);
+				// The groups own the spans one after another.
+				size_t next = 0;
+				for (ParticleGroup &group : ParticleGroups) {
+					const size_t first = next;
+					while (next < spans.size() && spans[next] < group.FirstSpan + group.SpanCount)
+						next++;
+					if (next != first) settleGroup(group);
+				}
+			} else {
+				Particles.Trails = false;
+				for (const ParticleBatch &batch : batches) {
+					if (batch.Block == nullptr || batch.Spawn == nullptr || !batch.Spawn->Trails ||
+						batch.Index >= Particles.CullRecords.size())
+						continue;
+					Particles.Trails = true;
+					ParticleCullRecord &record = Particles.CullRecords[batch.Index];
+					// Nobody can tell from its settings where they are, so it is not counted.
+					record.Cloud = {};
+					if (batch.Block->Source >= Particles.CullRecords.size()) continue;
+					record.Follow(Particles.CullRecords[batch.Block->Source], *batch.Block, *batch.Spawn);
+				}
+				for (ParticleCullSpan &span : ParticleSpans)
+					settleSpan(span);
+				for (ParticleGroup &group : ParticleGroups)
+					settleGroup(group);
 			}
 		}
 
@@ -1950,8 +2014,15 @@ namespace engine::render {
 		ActiveParticleWorld->PreparedFrame = FrameCounter;
 		ActiveParticleWorld->PreparedRevision = view.ParticleRevision;
 		ActiveParticleWorld->PreparedLayoutRevision = view.ParticleLayoutRevision;
+		const bool planStands = narrow && touched.empty();
 		if (!residentIncomplete) {
+			if (planStands)
+				ActiveParticleWorld->DrawPlanStamp.ResidentRevision = view.ParticleResidentRevision;
 			ActiveParticleWorld->PreparedResidentRevision = view.ParticleResidentRevision;
+		}
+		if (refreshResident) {
+			ActiveParticleWorld->PreparedSource = batches.data();
+			ActiveParticleWorld->PreparedChange = change;
 		}
 		// A layout without all of them is made again. One that only waits for updates stands.
 		ActiveParticleWorld->PreparedRevisionValid = !(leftOut && rebuildLayout);
@@ -1968,7 +2039,7 @@ namespace engine::render {
 				ParticleWorkBlockOf
 			);
 		}
-		if (rebuildLayout || refreshResident) {
+		if (refreshResident && !planStands) {
 			// An incomplete resident refresh can change the prepared groups before
 			// its public resident revision advances. Invalidate directly so a partial
 			// plan is never reused for the larger prepared list.

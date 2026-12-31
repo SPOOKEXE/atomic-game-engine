@@ -1,0 +1,139 @@
+// The renderer reads the rows of an emitter again only when its batch says that they may have
+// changed, and draws what it would draw had it read them all.
+
+#include "../RenderFixture.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/Registration.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Attachments.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.particlerowsgpu")
+TEST_DEPENDS("engine.render.particlepicturegpu")
+
+TEST_CASE("emitters that stand are not read again beside one that moves", "[render][gpu][particles]") {
+	using namespace engine;
+	using namespace engine::render;
+	test::FixtureDevice device;
+	device.Initialise();
+	if (!device.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr uint32_t SIZE = 96;
+	const SceneTarget target{SIZE, SIZE};
+
+	ecs::Store store("particle-rows");
+	effects::RegisterEffectClasses();
+	effects::InstallParticles(store, 4096, 4096);
+	store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = true;
+	std::vector<ecs::Entity> parts, emitters;
+	for (int at = 0; at < 9; ++at) {
+		scene::PartDesc description;
+		description.Simulated = false;
+		description.Frame.Position = {float(at % 3 - 1) * 6.0f, float(at / 3 - 1) * 6.0f, -12};
+		parts.push_back(scene::MakePart(store, description));
+		emitters.push_back(store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter"))));
+		REQUIRE(store.SetParent(emitters.back(), parts.back()));
+		auto *settings = store.GetMutable<effects::ParticleEmitter>(emitters.back());
+		settings->Rate = 10;
+		settings->Lifetime = core::NumberRange{0.5f, 0.5f};
+		settings->Speed = core::NumberRange{1, 2};
+		settings->Size = core::NumberSequence{1.5f};
+		settings->LightInfluence = 0;
+		settings->Additive = at % 2 == 0;
+	}
+
+	// The second list says of no batch when it changed.
+	ParticleFrame particles;
+	std::vector<ParticleBatch> untold;
+	const auto draw = [&](std::span<const ParticleBatch> batches, uint64_t world, float seconds) {
+		View view;
+		view.World = world;
+		view.WorldName = core::Name(world == 1 ? "particle-rows.told" : "particle-rows.untold");
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.5707963f;
+		view.Camera.FarPlane = 100.0f;
+		view.Particles = batches;
+		view.ParticleRevision = particles.Revision;
+		view.ParticleBirths = particles.Births;
+		view.ParticleLayoutRevision = particles.LayoutRevision;
+		view.ParticleResidentRevision = particles.ResidentRevision;
+		view.ParticleBlocks = particles.BlockCount;
+		view.ParticlePool = particles.Pool;
+		view.ParticleOrigin = particles.Origin;
+		view.ParticleDelta = seconds;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		REQUIRE(device.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		return test::CaptureResource(
+				   device.Render,
+				   core::Name("composed-image"),
+				   view.Slot,
+				   SIZE,
+				   SIZE,
+				   test::ImageFormat::Bgra8Unorm
+		)
+			.Bytes;
+	};
+
+	std::vector<std::byte> last;
+	for (int frame = 0; frame < 60; ++frame) {
+		const float seconds = 1.0f / 30.0f;
+		store.GetMutable<scene::Transform>(parts[4])->Frame.Position.X = float(frame % 20) * 0.2f - 2.0f;
+		if (frame == 20) store.GetMutable<effects::ParticleEmitter>(emitters[2])->Brightness = 4;
+		// One that leaves the picture, whose particles outlive the box they are asked by.
+		if (frame == 30) store.GetMutable<scene::Transform>(parts[0])->Frame.Position.X = 400;
+		if (frame == 45) store.GetMutable<effects::ParticleEmitter>(emitters[7])->Enabled = false;
+		scene::ResolveAttachments(store);
+		effects::RefreshEmitters(store);
+		(void)effects::StepParticles(store, seconds);
+		store.ClearChanges();
+		CollectParticleBatches(store, particles);
+		particles.Detach();
+		if (frame == 10) {
+			// Only the one that moves was changed since the last picture.
+			const uint64_t newest = std::ranges::max(particles.Batches, {}, &ParticleBatch::Changed).Changed;
+			CHECK(std::ranges::count(particles.Batches, newest, &ParticleBatch::Changed) == 1);
+		}
+		untold = particles.Batches;
+		for (ParticleBatch &batch : untold)
+			batch.Changed = 0;
+		last = draw(particles.Batches, 1, seconds);
+		INFO("frame " << frame);
+		REQUIRE(last == draw(untold, 2, seconds));
+	}
+	const auto lit = [&] {
+		return std::ranges::any_of(last, [at = size_t(0)](std::byte value) mutable {
+			return at++ % 4 != 3 && std::to_integer<int>(value) > 100;
+		});
+	};
+	CHECK(lit());
+
+	// The contract from its other side: what no batch tells of is not read.
+	const auto moved = [&](bool tell) {
+		particles.ResidentRevision++;
+		for (effects::EmitterBlock &block : particles.Blocks) {
+			block.Frame.Position.Y += 30;
+			block.Revision++;
+		}
+		if (tell)
+			for (ParticleBatch &batch : particles.Batches)
+				batch.Changed = 0;
+		for (int step = 0; step < 30; ++step)
+			last = draw(particles.Batches, 1, 1.0f / 30.0f);
+		return lit();
+	};
+	CHECK(moved(false));
+	CHECK_FALSE(moved(true));
+}
