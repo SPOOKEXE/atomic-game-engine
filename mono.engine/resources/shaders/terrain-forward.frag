@@ -13,7 +13,7 @@ layout(location = 6) in float inShore;
 
 layout(location = 0) out vec4 outColour;
 
-#define CROWN_ROWS_BINDING 5
+#define CROWN_ROWS_BINDING 7
 #include "crown-sky.glsl"
 #define TERRAIN_RULES 0
 #define TERRAIN_CLIMATES 4
@@ -21,7 +21,7 @@ layout(location = 0) out vec4 outColour;
 #define TERRAIN_COLOURS 1
 #define TERRAIN_TURF_WITHIN
 #define TERRAIN_MAPS 1
-#define TERRAIN_RIVERS 6
+#define TERRAIN_RIVERS 8
 #include "terrain-cover.glsl"
 #include "terrain-turf.glsl"
 #include "terrain-lit.glsl"
