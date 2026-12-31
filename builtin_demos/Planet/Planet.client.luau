@@ -449,7 +449,7 @@ reading.TextSize = 14
 reading.TextXAlignment = Enum.TextXAlignment.Left
 
 local function metres(length: number): string
-	return if length >= 10000 then string.format("%.0f km", length / 1000) elseif length >= 1000 then string.format("%.2f km", length / 1000) else string.format("%.0f m", length)
+	return if length >= 10000 then string.format("%.0f km", length / 1000) elseif length >= 1000 then string.format("%.2f km", length / 1000) else string.format(if length < 10 then "%.1f m" else "%.0f m", length)
 end
 
 local since, frames, worst = 0, 0, 0

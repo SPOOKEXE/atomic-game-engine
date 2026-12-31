@@ -1,5 +1,5 @@
 // The world of the planet demo and its flight: down from space, along the ground and out again,
-// over the land as the engine has it and never through it. And what grows there.
+// over the land as the engine has it and never through it. What grows there, and how low the free eye goes.
 
 #include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
@@ -11,6 +11,7 @@
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -193,6 +194,146 @@ workspace:SetAttribute("Heavy", heavy)
 workspace:SetAttribute("Far", far)
 )";
 
+// The free eye down onto a steep slope and along it, and through the surface of half a metre of water, where
+// it stops half in, goes on to the bed and comes out again. Both begin with a look for such a place about
+// `Latitude` and `Longitude`, from far off first and then, with the world's zero there, on the metre.
+constexpr const char *PLACES = R"(
+local ground = workspace.Terrain
+local planet = ground[BODY]
+local METRE = 360 / (2 * math.pi * planet.Radius)
+local function heightAt(latitude, longitude)
+	local high = planet.Relief * 2
+	local above = planet:PointAt(latitude, longitude, high)
+	local found = ground:FindGround(above, (planet:PointAt(latitude, longitude, 0) - above) * 2)
+	return if found then planet:GetAltitudeAt(found) else 0
+end
+local function search(steep, latitude, longitude, within, wide, tries)
+	local random = Random.new(9)
+	local most, best = 0, nil
+	for _ = 1, tries do
+		local a, b = latitude + random:NextNumber(-within, within), longitude + random:NextNumber(-within, within)
+		local height = heightAt(a, b)
+		if steep and (height > 5 or not planet.HasSea) then
+			local east = heightAt(a, b + wide * METRE / math.cos(math.rad(a))) - height
+			local north = heightAt(a + wide * METRE, b) - height
+			local rises = math.sqrt(east * east + north * north) / wide
+			-- Of a cliff nobody can say how steep it is just where the eye comes down.
+			if rises > most and rises < 1.2 then
+				most, best = rises, { a, b, height }
+			end
+		elseif not steep and math.abs(height) < 100 then
+			-- Along the shore to where the sea is as deep as that.
+			local near, far = a, a + math.min(within, 0.05)
+			local under = height + 0.5 < 0
+			if (heightAt(far, b) + 0.5 < 0) ~= under then
+				for _ = 1, 40 do
+					local middle = (near + far) / 2
+					if (heightAt(middle, b) + 0.5 < 0) == under then near = middle else far = middle end
+				end
+				best = { near, b, heightAt(near, b) }
+				break
+			end
+		end
+	end
+	assert(best, "no such place")
+	return best[1], best[2], best[3], math.deg(math.atan(most))
+end
+)";
+
+constexpr const char *COARSE = R"(
+local latitude, longitude = search(STEEP, 0, SIDE, 60, 20, 6000)
+workspace:SetAttribute("Latitude", latitude)
+workspace:SetAttribute("Longitude", longitude)
+local at = planet:PointAt(latitude, longitude, 0)
+workspace:SetAttribute("X", at.X)
+workspace:SetAttribute("Y", at.Y)
+workspace:SetAttribute("Z", at.Z)
+)";
+
+constexpr const char *SINKS = R"(
+local folder = game:GetService("ServerScriptService"):FindFirstChild("PlanetFree", true).Parent
+local PlanetFree = require(folder.PlanetFree)
+local DOWN, UP, AHEAD = Vector3.new(0, -1, 0), Vector3.new(0, 1, 0), Vector3.new(0, 0, 1)
+local latitude, longitude, height, slope =
+	search(STEEP, workspace:GetAttribute("Latitude"), workspace:GetAttribute("Longitude"), 100 * METRE, 1, 1500)
+local function say(name, value)
+	workspace:SetAttribute(name, value)
+end
+local eye = { CFrame = CFrame.identity, FieldOfView = 60, NearPlaneZ = 0.1 }
+local free = PlanetFree.new(eye, ground, { planet })
+do
+	local at = planet:PointAt(latitude, longitude, height + 4)
+	local up = workspace:GetUpAt(at)
+	eye.CFrame = CFrame.lookAlong(at, up:Cross(Vector3.yAxis).Unit, up)
+end
+-- Whether there is ground in any of many directions, without what the eye itself goes by: 0.17 m is further than
+-- any corner of its near plane.
+local function touches(at)
+	for index = 0, 63 do
+		local high = 1 - (2 * index + 1) / 64
+		local turn = index * 2.39996
+		local wide = math.sqrt(1 - high * high)
+		if ground:GetDistance(at + Vector3.new(wide * math.cos(turn), high, wide * math.sin(turn)) * 0.17) < 0 then
+			return true
+		end
+	end
+	return false
+end
+local function over()
+	return planet:GetAltitudeAt(eye.CFrame.Position) - planet.SeaLevel
+end
+local touched, jolt, before, passes, fastest = 0, 0, Vector3.zero, 0, 0
+local function fly(frames, way)
+	for _ = 1, frames do
+		local from, high = eye.CFrame.Position, over()
+		free:Step(1 / 60, way, Vector2.zero)
+		local went, now = (eye.CFrame.Position - from) * 60, over()
+		touched += if touches(eye.CFrame.Position) then 1 else 0
+		if ground:GetDistance(from) < 4 then
+			jolt = math.max(jolt, (went - before).Magnitude)
+		end
+		before = went
+		passes += if (now < 0) ~= (high < 0) then 1 else 0
+		if math.abs(now) < 0.1 then
+			fastest = math.max(fastest, math.abs(now - high) * 60)
+		end
+	end
+end
+if STEEP then
+	fly(480, DOWN)
+	fly(60, Vector3.zero)
+	say("Slope", slope)
+	say("Rest", (free:Nearness(eye.CFrame.Position)))
+	say("Down", ground:GetDistance(eye.CFrame.Position))
+	local from = eye.CFrame.Position
+	fly(300, AHEAD)
+	fly(300, (AHEAD + DOWN).Unit)
+	say("Went", (eye.CFrame.Position - from).Magnitude)
+else
+	say("Deep", workspace:GetWaterAt(planet:PointAt(latitude, longitude, height + 0.1)).RestHeight - height)
+	local frames = 0
+	while over() > 0.01 and frames < 900 do
+		fly(1, DOWN)
+		frames += 1
+	end
+	fly(120, Vector3.zero)
+	say("HalfIn", over())
+	fly(480, DOWN)
+	say("Under", over())
+	say("Rest", (free:Nearness(eye.CFrame.Position)))
+	fly(240, UP)
+	say("Out", over())
+end
+say("Passes", passes)
+say("PassSpeed", fastest)
+say("Touched", touched)
+say("Jolt", jolt)
+-- A lens so wide that its corners would reach further.
+eye.FieldOfView, eye.NearPlaneZ = 110, 0.2
+fly(600, DOWN)
+say("WideRest", (free:Nearness(eye.CFrame.Position)))
+)";
+
 TEST_CASE(
 	"the flight of the planet demo keeps over the land from space and back, plants stand along its up, and "
 	"each water holds what lives in such water",
@@ -246,6 +387,57 @@ TEST_CASE(
 	CHECK(NumberAttribute(store, "Upright") > 80.0);
 	CHECK(NumberAttribute(store, "Tilt") < 1.0);
 	CHECK(NumberAttribute(store, "High") < 0.01);
+
+	const auto run = [&](const std::string &source, const char *name) {
+		const bool ran_ = runtime->Run(source, name);
+		INFO(runtime->LastError());
+		REQUIRE(ran_);
+		REQUIRE(runtime->LastError().empty());
+	};
+	for (const std::string body : {"Aurelia", "Ihy"})
+		for (const double side : {0.0, 180.0})
+			for (const bool steep : {true, false}) {
+				if (!steep && body != "Aurelia") continue;
+				INFO(body << ", side " << side << (steep ? ", a slope" : ", a shore"));
+				const std::string places = "local BODY, SIDE, STEEP = '" + body + "', " +
+										   std::to_string(side) + (steep ? ", true" : ", false") + PLACES;
+				run(places + COARSE, "coarse");
+				// A client's zero follows its camera, and half a million metres from it a float knows no
+				// hand's breadth.
+				const double step = engine::world::WorldOriginOf(store).Step;
+				const auto steps = [&](const char *axis) {
+					return int64_t(std::llround(NumberAttribute(store, axis) / step));
+				};
+				REQUIRE(engine::world::ShiftWorldOrigin(store, {steps("X"), steps("Y"), steps("Z")}));
+				run(places + SINKS, "sinks");
+				CHECK(NumberAttribute(store, "Rest") > 0.2);
+				CHECK(NumberAttribute(store, "Rest") < 0.3);
+				// 3 m a second come within some frames: whoever holds a key is not shaken.
+				CHECK(NumberAttribute(store, "Touched") == 0.0);
+				CHECK(NumberAttribute(store, "Jolt") < 1.0);
+				CHECK(NumberAttribute(store, "WideRest") > 0.75);
+				if (steep) {
+					// Without its map the planet has none but gentle slopes. The asteroid is rugged.
+					const double slope = NumberAttribute(store, "Slope");
+					CHECK(slope > (body == "Aurelia" ? 5.0 : 35.0));
+					// It went straight down, and it is that much further that way than to the nearest ground.
+					const double leans = std::cos(slope * 3.14159265 / 180.0);
+					CHECK(
+						std::abs(
+							NumberAttribute(store, "Down") * leans / NumberAttribute(store, "Rest") - 1.0
+						) < 0.1
+					);
+					CHECK(NumberAttribute(store, "Went") > 12.0);
+					continue;
+				}
+				CHECK(std::abs(NumberAttribute(store, "Deep") - 0.5) < 0.05);
+				CHECK(std::abs(NumberAttribute(store, "HalfIn")) < 0.1);
+				CHECK(NumberAttribute(store, "Under") < -0.15);
+				CHECK(NumberAttribute(store, "Out") > 0.5);
+				// Once in and once out, and slowly both times.
+				CHECK(NumberAttribute(store, "Passes") == 2.0);
+				CHECK(NumberAttribute(store, "PassSpeed") < 0.7);
+			}
 
 	const bool dived = runtime->Run(WATERS, "waters");
 	INFO(runtime->LastError());
