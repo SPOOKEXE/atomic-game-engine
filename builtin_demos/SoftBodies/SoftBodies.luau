@@ -21,9 +21,11 @@
 --              regions (the capsule and pear deform their own EditableMesh in
 --              place); every four seconds they dash six studs with a hop and
 --              stop dead, their lumps run on and then settle
---   turntable  two SoftBody balls on an arm that swings them through posts;
---              the red one has a TearStretch, splits on a hard hit and Mends
---              every six seconds (GetVolumeRatio reports it)
+--   turntable  two SoftBody balls on an arm that swings them past four posts,
+--              each standing half a stud into their way; the green one dents
+--              and rounds out again, the red one has a TearStretch, splits
+--              open post by post and Mends once a turn (GetVolumeRatio
+--              reports it)
 --   blob       a SoftBody whose Mesh part is carried round a circle, wobbling
 --              behind it, and Poked from the side every three seconds
 --   tear ball  a MeshSoftBody with a TearStretch struck from above every three
@@ -433,7 +435,9 @@ local function Dash(elapsed: number)
 end
 Dash(0)
 
--- The turntable: an arm carrying two soft balls through four posts.
+-- The turntable: an arm carrying two soft balls past four posts. The posts
+-- stand outside the circle the balls' middles go round, so each strikes the
+-- side of a ball and lets it by.
 local SPIN = Vector3.new(-2, 0, 0)
 local carriers: { MeshPart } = {}
 local spinners: { SoftBody } = {}
@@ -450,7 +454,7 @@ for index, color in { Color3.fromRGB(240, 110, 90), Color3.fromRGB(110, 210, 160
 end
 for k = 0, 3 do
 	local a = k * math.pi / 2 + math.pi / 4
-	Block(`Post{k}`, SPIN + Vector3.new(5 * math.cos(a), 2, 5 * math.sin(a)), Vector3.new(0.6, 4, 0.6), STONE)
+	Block(`Post{k}`, SPIN + Vector3.new(6.2 * math.cos(a), 2, 6.2 * math.sin(a)), Vector3.new(0.6, 4, 0.6), STONE)
 end
 Block("Turntable", SPIN + Vector3.new(0, 0.1, 0), Vector3.new(1.6, 0.2, 1.6), STONE)
 local hub = Instance.new("Part")
@@ -767,13 +771,15 @@ for i in tracked do
 end
 local vertexMarker = Marker("VertexZero", 0.4, Color3.fromRGB(255, 255, 255))
 
-local elapsed, poked, struck, mended, tailPrinted = 0, 0, 0, 0, 0
+local elapsed, poked, struck, mended, turns, tailPrinted = 0, 0, 0, 0, 0, 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 
-	-- The presses dip 1.4 into their primitives, a beat apart.
+	-- The presses dip 1.2 into their primitives, a beat apart. They start
+	-- lifted and rising: a body made round a press that is already down hangs
+	-- on it.
 	for i, press in presses do
-		press.Position = Vector3.new(press.Position.X, 3.8 + 1.4 * math.cos(elapsed * 1.3 + i * 0.7), BENCH)
+		press.Position = Vector3.new(press.Position.X, 3.8 + 1.4 * math.cos(elapsed * 1.3 + (i - 3) * 0.7), BENCH)
 	end
 	-- The pendulum swings on a 5-stud arm through the wedge's slope.
 	local swing = 1.1 * math.sin(elapsed * 1.6)
@@ -808,6 +814,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 	if elapsed - mended > 6 then
 		mended = elapsed
 		tear:Mend()
+	end
+	-- Whole again halfway between two posts, once a turn.
+	if elapsed // 3 > turns then
+		turns = elapsed // 3
 		local split = spinners[1]:Mend()
 		if split > 0 then
 			print(`spinner: mended {split} edges, volume {string.format("%.2f", spinners[1]:GetVolumeRatio() or 1)}`)
