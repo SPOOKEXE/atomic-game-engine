@@ -64,10 +64,11 @@ Rays never meet an impostor. A traced reflection shows parts as meshes and plant
   A plant with coarser meshes has one more chance. Where its impostor would begin it is
   drawn with one of those, so that mesh is compared with the finest one the same way. The
   impostor is shown when it is no worse than that mesh in outline, worst view, shade and
-  colour, and when the area it covers is no further from the finest mesh's, or within a
-  tenth of it. A beech is such a plant: its mesh of 600 triangles covers 1.2 to 1.3 times
-  what its leaves do, and its impostor 1.0 to 1.1 times. A crown so airy that its impostor
-  closes the gaps, 1.26 times against 1.13 of its simplest mesh, stays a mesh.
+  colour, and when the area it covers is no further from the finest mesh's, or within 0.15
+  of it. A beech is such a plant: its simplest mesh shares 0.6 to 0.7 of its outline with the
+  finest one, and its impostor 0.8 to 0.9, while it covers 1.10 to 1.13 times the area. A crown
+  so airy that its impostor closes the gaps, 1.26 times against 1.13 of its simplest mesh,
+  stays a mesh.
 
   Nobody lists such meshes, and a changed mesh is tried again. The debug log names
   the numbers of every mesh that was tried. A plant that is refused may still

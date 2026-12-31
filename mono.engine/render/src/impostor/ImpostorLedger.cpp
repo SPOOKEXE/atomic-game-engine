@@ -21,8 +21,9 @@ namespace engine::render {
 		// What an impostor has to stay under to cast its mesh's shade.
 		constexpr float IMPOSTOR_MOST_SHADE = 0.15f, IMPOSTOR_MOST_VIEW_SHADE = 0.3f;
 		// How far from its mesh's area an impostor may cover without a coarser mesh that is
-		// further off.
-		constexpr float IMPOSTOR_MOST_COVER = 0.1f;
+		// further off. Beeches cover 1.10 to 1.13 times it and leafy crowns that close their holes
+		// 1.26 times, and a wood of beeches as meshes is tens of millions of triangles.
+		constexpr float IMPOSTOR_MOST_COVER = 0.15f;
 		// Frames a half baked mesh waits for something to want it again.
 		constexpr uint64_t IMPOSTOR_WAIT_FRAMES = 30;
 		// Frames after which an atlas nothing asked for is worth half of what it was.

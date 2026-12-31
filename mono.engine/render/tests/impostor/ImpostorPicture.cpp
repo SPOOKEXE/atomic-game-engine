@@ -529,6 +529,15 @@ TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {
 	const ImpostorMatch beech{0.824f, 0.731f, 0.0056f, 0.125f, 0.16f, 1.106f};
 	CHECK_FALSE(AcceptsImpostor(beech));
 	CHECK(ReplacesMesh(beech, coarse));
+	// Also where the coarse mesh has the area right and nothing else, as those of the beeches
+	// have that fill the island and the wild forest. As meshes they were most of the triangles
+	// there.
+	CHECK(ReplacesMesh(
+		{0.823f, 0.728f, 0.0065f, 0.123f, 0.192f, 1.103f}, {0.613f, 0.514f, 0.0157f, 0.267f, 0.4f, 1.052f}
+	));
+	CHECK(ReplacesMesh(
+		{0.864f, 0.775f, 0.0051f, 0.101f, 0.180f, 1.128f}, {0.674f, 0.587f, 0.0138f, 0.259f, 0.4f, 1.065f}
+	));
 	// Not without a coarser mesh, and not where any number is worse than that one's.
 	CHECK_FALSE(ReplacesMesh(beech, {}));
 	for (const ImpostorMatch &worse : {
