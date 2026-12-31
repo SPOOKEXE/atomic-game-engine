@@ -171,11 +171,17 @@ TEST_CASE(
 	board.Collector = plate;
 	board.Spatial = true;
 	board.Bounds = board.Clip = {{0, 0}, {100, 100}};
+	// What lies under in the same plane never comes through what is drawn over it.
+	board.Tint = {1, 0, 0};
+	list.Commands.push_back(board);
+	board.Bounds = {{3, 7}, {97, 95}};
 	board.Tint = {0, 1, 0};
 	list.Commands.push_back(board);
 
 	struct Seen {
 		size_t Pixels = 0;
+		// Of what lies under, which shows in a rim only.
+		size_t Under = 0;
 		glm::vec2 Middle{0.0f};
 	};
 	// What of the picture is green with a plate at `at`, after enough frames for every cube.
@@ -196,6 +202,7 @@ TEST_CASE(
 		Seen seen;
 		for (size_t index = 0; index < picture.Pixels.size(); ++index) {
 			const glm::vec4 &pixel = picture.Pixels[index];
+			seen.Under += pixel.r > 0.05f && pixel.r > 2.0f * pixel.g && pixel.r > 2.0f * pixel.b;
 			if (pixel.g < 0.05f || pixel.g < 2.0f * pixel.r || pixel.g < 2.0f * pixel.b) continue;
 			++seen.Pixels;
 			seen.Middle += glm::vec2(index % picture.Width, index / picture.Width);
@@ -259,6 +266,7 @@ TEST_CASE(
 			"sign round " + std::to_string(step)
 		);
 		CHECK(now.Pixels > 200);
+		CHECK(now.Under < now.Pixels / 3);
 		if (step != 0) {
 			CHECK(glm::length(now.Middle - last.Middle) < 4.0f);
 			CHECK(float(now.Pixels) > float(last.Pixels) * 0.85f);

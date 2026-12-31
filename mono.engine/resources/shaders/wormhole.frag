@@ -869,17 +869,12 @@ void main() {
 	} else {
 		colour = ShadeExit(result, momentum, sceneWeight);
 	}
-	// A sign beyond a ball is drawn from the eye, as far off as the way to it is long
-	// (`SignThroughBall`), and hidden by what the ray meets before it. One without depth is on top.
+	// A sign beyond a ball is drawn from the eye (`SignThroughBall`), and hidden by what the ray meets before it. One without depth is on top.
 	if (pass.RiderCount.y > 1.5 && result.Side * pass.Mode.y < 0.0) {
 		body = textureLod(throughBodies, inUv, 0.0);
 		float stored = textureLod(signDepth, inUv, 0.0).r;
 		if (body.a > 0.0 && !NothingDrawn(stored)) {
-			float forward = CameraDepthAt(pass.InverseViewProjection, pass.CameraDepth, pass.Lens.xy, inUv, stored) -
-				dot(pass.CameraDepth, vec4(eye, 1.0));
-			float beyond = forward / max(dot(pass.CameraDepth.xyz, ray), 1e-6) -
-				length((pass.WorldToMouth * vec4(eye, 1.0)).xyz);
-			if (beyond > exitMet) {
+			if (1.0 / stored - 1.0 > exitMet) {
 				body = vec4(0.0);
 			}
 		}

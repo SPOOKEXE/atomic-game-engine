@@ -968,7 +968,8 @@ namespace engine::render {
 		frameNodes.Set(core::Name("wormholes"), &ViewRecording::RecordNodeWormholes);
 	}
 
-	std::function<bool(const core::Vector3 &middle, float reach)> ViewRecording::SignsBeforeMouths() {
+	std::function<std::optional<size_t>(const core::Vector3 &middle, float reach)>
+	ViewRecording::SignsBeforeMouths() {
 		const auto &lighting = Prepared.CurrentLighting;
 		if (!Prepared.DrawInterface || Input.GameInterfaceHook == nullptr || Input.Source == nullptr ||
 			!Input.GameInterfaceHook->AffectsScene() || !GraphEnabled(core::Name("wormholes")) ||
@@ -988,11 +989,17 @@ namespace engine::render {
 			std::erase_if(signs.Mouths, [&](const MouthInWay &mouth) {
 				return !shown.Intersects(mouth.Centre, mouth.Radius);
 			});
+			// As `RecordNodeWormholes` sorts them.
+			std::ranges::stable_sort(signs.Mouths, std::greater{}, [&](const MouthInWay &mouth) {
+				return (mouth.Centre - eye).Magnitude() / mouth.Radius;
+			});
+			signs.Waiting.assign(signs.Mouths.size() + 1, 0);
 			if (!signs.Mouths.empty()) signs.Riders = RiderParts();
 		}
 		if (Live.SignsAtMouths->Mouths.empty()) return nullptr;
 		return [eye, &signs = *Live.SignsAtMouths](const core::Vector3 &middle, float reach) {
-			return SignOver(signs.Riders, middle) || StandsBeforeMouths(signs.Mouths, eye, middle, reach);
+			return SignOver(signs.Riders, middle) ? std::optional(signs.Mouths.size())
+												  : PlaceAmongMouths(signs.Mouths, eye, middle, reach);
 		};
 	}
 
@@ -1079,7 +1086,8 @@ namespace engine::render {
 		resources.Evict(frame);
 		Live.Activity.Wormholes = live != 0;
 		// Signs that `transparent` left to this pass are drawn with no mouth as well.
-		const auto waiting = SignsBeforeMouths();
+		const auto placeOfSign = SignsBeforeMouths();
+		const bool waiting = placeOfSign && std::ranges::count(Live.SignsAtMouths->Waiting, uint8_t(1)) != 0;
 		Live.MouthsDrawn = true;
 		if (live == 0 && !waiting) return PublishIdentity(context, sourceId, targetId);
 		// Pairs with no mouth on screen whose light may still fall where a drawn
@@ -2543,6 +2551,55 @@ namespace engine::render {
 			SDL_SetGPUViewport(pass, &viewportRect);
 			return true;
 		};
+		// Draws the signs that wait for a mouth and come before the place `end` among the mouths, and
+		// were not drawn yet. Between passes.
+		size_t signsDrawn = 0;
+		const auto signsWait = [&](size_t end) {
+			const std::vector<uint8_t> &places = Live.SignsAtMouths->Waiting;
+			return std::ranges::count(std::span(places).subspan(signsDrawn, end - signsDrawn), uint8_t(1)) !=
+				   0;
+		};
+		const auto drawWaiting = [&](size_t end) {
+			if (end <= signsDrawn || !signsWait(end)) return true;
+			EnterNamedPass(context.Name);
+			colour.load_op = SDL_GPU_LOADOP_LOAD;
+			colour.cycle = false;
+			const Impl::NamedTexture &sceneDepth =
+				Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+			SDL_GPUDepthStencilTargetInfo hidden = Live.DepthTarget;
+			hidden.load_op = SDL_GPU_LOADOP_LOAD;
+			hidden.store_op = SDL_GPU_STOREOP_STORE;
+			hidden.cycle = false;
+			SDL_GPUTextureFormat depthFormat = Live.DepthFormat;
+			// A frame whose mouths are of another size than its scene has no depth that fits, and
+			// no wall hides these signs in it.
+			if (sceneDepth.Width != output.Width || sceneDepth.Height != output.Height) {
+				if (!EnsureLayer(
+						resources, resources.FarWorld, output.Width, output.Height, State->DepthFormat
+					))
+					return false;
+				hidden.texture = resources.FarWorld.Depth;
+				hidden.clear_depth = SceneDepth::EMPTY;
+				hidden.load_op = SDL_GPU_LOADOP_CLEAR;
+				depthFormat = State->DepthFormat;
+			}
+			SDL_GPURenderPass *over = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &hidden);
+			if (!over) return false;
+			SDL_SetGPUViewport(over, &viewportRect);
+			SignPicture sign{
+				Input.VisibilityCameraFrame, whole, whole, {}, [&](const core::Vector3 &middle, float reach) {
+					const std::optional<size_t> place = placeOfSign(middle, reach);
+					return place && *place >= signsDrawn && *place < end;
+				}
+			};
+			const TargetFormats formats = PackTargetFormats(output.Format, depthFormat);
+			for (const bool onTop : {false, true})
+				drawSigns(over, Prepared.Matrices.ViewProjection, sign, formats, onTop);
+			SDL_EndGPURenderPass(over);
+			State->ActivePipeline = {};
+			signsDrawn = end;
+			return true;
+		};
 		uint64_t lensPixels = 0;
 		const auto eyeIn = [](const MouthDraw &draw) { return draw.Plan->Mouths[draw.Mouth].EyeInside; };
 		// The lens spheres (xyz world centre, w radius) of the sphere mouths
@@ -2598,6 +2655,21 @@ namespace engine::render {
 			const MouthDraw &draw = draws[index];
 			const size_t planIndex = size_t(draw.Plan - plans.data());
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
+			if (waiting) {
+				const std::vector<MouthInWay> &order = Live.SignsAtMouths->Mouths;
+				const auto here = std::ranges::find_if(order, [&](const MouthInWay &mouth) {
+					return mouth.Pair == draw.Plan->Pair && mouth.Side == draw.Mouth;
+				});
+				const size_t end = here == order.end() ? 0 : size_t(here - order.begin()) + 1;
+				if (end > signsDrawn && signsWait(end)) {
+					SDL_EndGPURenderPass(pass);
+					if (!drawWaiting(end)) return false;
+					pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+					if (!pass) return false;
+					State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
+					SDL_SetGPUViewport(pass, &viewportRect);
+				}
+			}
 			const bool sideB = draw.Mouth == 1;
 			const WormholeTable *table = tables[planIndex];
 			aimLens(uniforms, planIndex, draw.Mouth, eye);
@@ -2777,39 +2849,7 @@ namespace engine::render {
 			}
 		}
 		SDL_EndGPURenderPass(pass);
-		if (waiting) {
-			EnterNamedPass(context.Name);
-			colour.load_op = SDL_GPU_LOADOP_LOAD;
-			colour.cycle = false;
-			const Impl::NamedTexture &sceneDepth =
-				Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
-			SDL_GPUDepthStencilTargetInfo hidden = Live.DepthTarget;
-			hidden.load_op = SDL_GPU_LOADOP_LOAD;
-			hidden.store_op = SDL_GPU_STOREOP_STORE;
-			hidden.cycle = false;
-			SDL_GPUTextureFormat depthFormat = Live.DepthFormat;
-			// A frame whose mouths are of another size than its scene has no depth that fits, and
-			// no wall hides these signs in it.
-			if (sceneDepth.Width != output.Width || sceneDepth.Height != output.Height) {
-				if (!EnsureLayer(
-						resources, resources.FarWorld, output.Width, output.Height, State->DepthFormat
-					))
-					return false;
-				hidden.texture = resources.FarWorld.Depth;
-				hidden.clear_depth = SceneDepth::EMPTY;
-				hidden.load_op = SDL_GPU_LOADOP_CLEAR;
-				depthFormat = State->DepthFormat;
-			}
-			SDL_GPURenderPass *over = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &hidden);
-			if (!over) return false;
-			SDL_SetGPUViewport(over, &viewportRect);
-			SignPicture sign{Input.VisibilityCameraFrame, whole, whole, {}, waiting};
-			const TargetFormats formats = PackTargetFormats(output.Format, depthFormat);
-			for (const bool onTop : {false, true})
-				drawSigns(over, Prepared.Matrices.ViewProjection, sign, formats, onTop);
-			SDL_EndGPURenderPass(over);
-			State->ActivePipeline = {};
-		}
+		if (!drawWaiting(waiting ? Live.SignsAtMouths->Mouths.size() + 1 : 0)) return false;
 		Result.DrawCalls += 1 + drawCount;
 
 		Count(RenderCounter::WormholeMouths, drawCount);

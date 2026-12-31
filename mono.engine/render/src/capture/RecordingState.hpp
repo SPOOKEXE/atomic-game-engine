@@ -126,7 +126,10 @@ namespace engine::render {
 		//@}
 		// The signs of a view that shows mouths, see `ViewRecording::SignsBeforeMouths`.
 		struct MouthSigns {
+			// Those on screen, in the order they are drawn in.
 			std::vector<MouthInWay> Mouths;
+			// For each of them and once more, whether a sign waits to be drawn before it.
+			std::vector<uint8_t> Waiting;
 			// Where the parts of the bodies in a throat are.
 			std::vector<core::Vector3> Riders;
 		};

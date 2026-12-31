@@ -608,7 +608,9 @@ TEST_CASE("the cubes of a ball are seen from where the view's rays leave it", "[
 	}
 }
 
-TEST_CASE("a sign beyond a ball is drawn where the ray that comes to it points", "[render][wormhole][signs]") {
+TEST_CASE(
+	"a sign beyond a ball is drawn where the ray that comes to it points", "[render][wormhole][signs]"
+) {
 	const wormhole::WormholeShape shape{
 		.Kind = wormhole::ShapeKind::Sphere, .Size = {2.0, 2.0, 2.0}, .Depth = 0.5, .Softness = 0.5
 	};
@@ -639,7 +641,8 @@ TEST_CASE("a sign beyond a ball is drawn where the ray that comes to it points",
 				const float turn = glm::radians(float(step) - 70.0f);
 				CAPTURE(side, away, step);
 				const core::Vector3 sign =
-					(partner * core::CFrame({12.0f * std::sin(turn), 2.5f, -12.0f * std::cos(turn)})).Position;
+					(partner * core::CFrame({12.0f * std::sin(turn), 2.5f, -12.0f * std::cos(turn)}))
+						.Position;
 				const auto image = SignThroughBall(look, sign, 1.0f);
 				if (!image) {
 					last.reset();
@@ -654,8 +657,7 @@ TEST_CASE("a sign beyond a ball is drawn where the ray that comes to it points",
 						.epsilon(1e-4)
 				);
 				const glm::dvec3 from = glm::vec3(toChart * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f));
-				const glm::dvec3 aim =
-					glm::normalize(glm::mat3(toChart) * glm::vec3(way.X, way.Y, way.Z));
+				const glm::dvec3 aim = glm::normalize(glm::mat3(toChart) * glm::vec3(way.X, way.Y, way.Z));
 				const wormhole::MarchExit exit = wormhole::LookupLens(
 					*table,
 					{side == 1 ? wormhole::MouthSide::B : wormhole::MouthSide::A,
@@ -685,15 +687,26 @@ TEST_CASE("a sign beyond a ball is drawn where the ray that comes to it points",
 	}
 }
 
-TEST_CASE("a sign in the sphere of a ball is hidden with the body it is over", "[render][wormhole][signs]") {
+TEST_CASE("a sign is drawn among the mouths by which of them it stands before", "[render][wormhole][signs]") {
 	const std::array ball{MouthInWay{.Centre = {0, 0, 0}, .Axis = {0, 0, 1}, .Radius = 4.0f, .Ball = true}};
 	const core::Vector3 eye{0, 0, 20};
-	CHECK(StandsBeforeMouths(ball, eye, {0, 0, 5.0f}, 0.5f));
-	CHECK_FALSE(StandsBeforeMouths(ball, eye, {0, 0, 3.0f}, 0.5f));
-	CHECK_FALSE(StandsBeforeMouths(ball, eye, {0, 0, -6.0f}, 0.5f));
+	const std::optional<size_t> last = 1, none;
+	CHECK(PlaceAmongMouths(ball, eye, {0, 0, 5.0f}, 0.5f) == last);
+	// One in the sphere is hidden with the body it is over.
+	CHECK(PlaceAmongMouths(ball, eye, {0, 0, 3.0f}, 0.5f) == none);
+	CHECK(PlaceAmongMouths(ball, eye, {0, 0, -6.0f}, 0.5f) == none);
 	// Beside the ball none is before it, and one that only reaches over its edge is by its middle.
-	CHECK_FALSE(StandsBeforeMouths(ball, eye, {15.0f, 0, 5.0f}, 0.5f));
-	CHECK(StandsBeforeMouths(ball, eye, {4.2f, 0, 1.0f}, 1.0f));
+	CHECK(PlaceAmongMouths(ball, eye, {15.0f, 0, 5.0f}, 0.5f) == none);
+	CHECK(PlaceAmongMouths(ball, eye, {4.2f, 0, 1.0f}, 1.0f) == last);
 	// One the eye is in hides every sign.
-	CHECK_FALSE(StandsBeforeMouths(ball, {0, 0, 3.0f}, {0, 0, 2.0f}, 0.5f));
+	CHECK(PlaceAmongMouths(ball, {0, 0, 3.0f}, {0, 0, 2.0f}, 0.5f) == none);
+
+	// Between a far ball and a near one that it reaches over, a sign goes over the one and under the other.
+	const std::array both{
+		MouthInWay{.Centre = {0, 0, -60}, .Axis = {0, 0, 1}, .Radius = 4.0f, .Ball = true},
+		MouthInWay{.Centre = {3.0f, 0, 5}, .Axis = {0, 0, 1}, .Radius = 2.0f, .Ball = true}
+	};
+	CHECK(PlaceAmongMouths(both, eye, {0.5f, 0, -3.0f}, 2.0f) == std::optional<size_t>(1));
+	CHECK(PlaceAmongMouths(both, eye, {0.5f, 0, 12.0f}, 2.0f) == std::optional<size_t>(2));
+	CHECK(PlaceAmongMouths(both, eye, {0.5f, 0, -80.0f}, 9.0f) == none);
 }

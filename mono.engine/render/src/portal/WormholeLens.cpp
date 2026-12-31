@@ -709,22 +709,27 @@ namespace engine::render {
 
 	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs) {
 		std::vector<MouthInWay> mouths;
-		for (const scene::WormholeState &pair : pairs) {
+		for (size_t index = 0; index < pairs.size(); ++index) {
+			const scene::WormholeState &pair = pairs[index];
 			const wormhole::WormholeShape shape = LibraryShape(pair);
 			const float radius = float(EffectiveLensRadius(pair, shape));
-			for (const core::CFrame *const placed : {&pair.FrameA, &pair.FrameB})
+			for (const size_t side : {size_t(0), size_t(1)}) {
+				const core::CFrame &placed = side == 0 ? pair.FrameA : pair.FrameB;
 				mouths.push_back(
-					{placed->Position,
-					 placed->VectorToWorldSpace({0.0f, 0.0f, 1.0f}),
-					 radius,
-					 wormhole::IsThinShape(shape),
-					 pair.Shape == scene::WormholeShape::Sphere}
+					{.Centre = placed.Position,
+					 .Axis = placed.VectorToWorldSpace({0.0f, 0.0f, 1.0f}),
+					 .Radius = radius,
+					 .Thin = wormhole::IsThinShape(shape),
+					 .Ball = pair.Shape == scene::WormholeShape::Sphere,
+					 .Pair = index,
+					 .Side = side}
 				);
+			}
 		}
 		return mouths;
 	}
 
-	bool StandsBeforeMouths(
+	std::optional<size_t> PlaceAmongMouths(
 		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
 	) {
 		const core::Vector3 toSign = middle - eye;
@@ -732,8 +737,9 @@ namespace engine::render {
 		const auto halfAngle = [](float radius, float away) {
 			return std::asin(std::min(radius / std::max(away, 1.0e-6f), 1.0f));
 		};
-		bool covers = false;
-		for (const MouthInWay &mouth : mouths) {
+		bool waits = false;
+		for (size_t index = 0; index < mouths.size(); ++index) {
+			const MouthInWay &mouth = mouths[index];
 			const core::Vector3 toMouth = mouth.Centre - eye;
 			const float away = toMouth.Magnitude();
 			if (away > mouth.Radius && signAway > reach) {
@@ -741,7 +747,6 @@ namespace engine::render {
 					std::acos(std::clamp(toSign.Dot(toMouth) / (signAway * away), -1.0f, 1.0f));
 				if (apart > halfAngle(mouth.Radius, away) + halfAngle(reach, signAway)) continue;
 			}
-			covers = true;
 			const core::Vector3 fromMouth = middle - mouth.Centre;
 			bool before = mouth.Thin ? fromMouth.Dot(mouth.Axis) * toMouth.Dot(mouth.Axis) < 0.0f
 									 : fromMouth.Dot(toMouth) < 0.0f;
@@ -750,9 +755,18 @@ namespace engine::render {
 				inside = along * along - away * away + mouth.Radius * mouth.Radius;
 				mouth.Ball && inside >= 0.0f)
 				before = signAway < along - std::sqrt(inside);
-			if (!before) return false;
+			if (before)
+				waits = true;
+			else if (waits)
+				return index;
 		}
-		return covers;
+		return waits ? std::optional(mouths.size()) : std::nullopt;
+	}
+
+	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle) {
+		return std::ranges::any_of(parts, [&](const core::Vector3 &part) {
+			return (part - middle).MagnitudeSquared() <= SIGN_OVER_BODY * SIGN_OVER_BODY;
+		});
 	}
 
 	BallLook LookIntoBall(
@@ -822,9 +836,8 @@ namespace engine::render {
 				ray.Aim = std::asin(std::min(look.Radius * sine / look.Away, 1.0));
 				start = angle - ray.Aim;
 			}
-			const wormhole::LensSample left = wormhole::SampleLens(
-				*look.Table, look.Length, look.SideB ? std::numbers::pi - angle : angle
-			);
+			const wormhole::LensSample left =
+				wormhole::SampleLens(*look.Table, look.Length, look.SideB ? std::numbers::pi - angle : angle);
 			// The last cell before the widest angle may take the side of the rays that turn back.
 			if (left.Side * (look.SideB ? -1.0 : 1.0) <= 0.0) {
 				ray.Turn = std::numeric_limits<double>::infinity();
@@ -881,13 +894,9 @@ namespace engine::render {
 		const glm::dvec3 way =
 			look.ChartToWorld * (radial * -std::cos(aim) + side * std::sin(aim)) * distance;
 		const glm::dvec3 shown = look.Centre + look.ChartToWorld * look.Eye + way;
-		return BillboardImage{{float(shown.x), float(shown.y), float(shown.z)}, float(scale)};
-	}
-
-	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle) {
-		return std::ranges::any_of(parts, [&](const core::Vector3 &part) {
-			return (part - middle).MagnitudeSquared() <= SIGN_OVER_BODY * SIGN_OVER_BODY;
-		});
+		return BillboardImage{
+			{float(shown.x), float(shown.y), float(shown.z)}, float(scale), float(1.0 / (1.0 + beyond))
+		};
 	}
 
 	size_t KeepTrailingLimbs(

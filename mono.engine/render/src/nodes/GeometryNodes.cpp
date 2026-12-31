@@ -1696,7 +1696,9 @@ namespace engine::render {
 				};
 				if (waits)
 					capture.Takes = [&](const core::Vector3 &middle, float reach) {
-						return !waits(middle, reach);
+						const std::optional<size_t> place = waits(middle, reach);
+						if (place) Live.SignsAtMouths->Waiting[*place] = 1;
+						return !place;
 					};
 				uint32_t draws = 0;
 				const auto status =

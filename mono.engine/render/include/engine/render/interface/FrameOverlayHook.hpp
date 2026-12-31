@@ -80,6 +80,9 @@ namespace engine::render {
 		core::Vector3 Origin;
 		// How large it is, against one that does stand there.
 		float Scale = 1.0f;
+		// What all of it leaves as depth, more for one that is nearer. One number for a sign, for what
+		// is drawn on it lies in one plane and would hide itself where that is rounded.
+		float Depth = 1.0f;
 	};
 
 	// Where and how world-space interface records into an open pass: the main

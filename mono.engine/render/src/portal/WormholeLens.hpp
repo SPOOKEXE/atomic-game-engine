@@ -350,12 +350,18 @@ namespace engine::render {
 		bool Thin = false;
 		// A ball, which hides all that is in its sphere.
 		bool Ball = false;
+		// Which mouth of which pair of the snapshot it is.
+		size_t Pair = 0, Side = 0;
 	};
 	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs);
-	// Whether a sign, a sphere about its middle, covers part of a mouth for `eye` and stands before
-	// every mouth it covers. A lens is drawn over all that has no depth, so such a sign is drawn
-	// after it. One between two mouths that lie behind each other is not: the nearer one hides it.
-	bool StandsBeforeMouths(
+	// Where a sign, a sphere about its middle, comes among mouths that are drawn in the order of
+	// `mouths`, the farthest first. A lens is drawn over all that has no depth, so a sign that covers
+	// part of a mouth for `eye` and stands before it is drawn after it, and before the next mouth that
+	// it covers and is behind.
+	//
+	// @return The mouth it is drawn before, or how many there are for one behind none of them. None for
+	//         one that stands before no mouth, which is drawn with the scene.
+	std::optional<size_t> PlaceAmongMouths(
 		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
 	);
 	// How far from a part of a body the sign over it may be, in metres.
@@ -393,7 +399,8 @@ namespace engine::render {
 	);
 	// Where to draw a sign that stands at `sign` and reaches `reach` from there, as it is seen through
 	// the ball: along the ray that comes to it, as far from the eye as the eye and it are from the two
-	// mouths together. None for one that would not be a pixel large, or that no ray comes to.
+	// mouths together. Its depth is 1 / (1 + metres from the other mouth), as wormhole.frag reads it. None
+	// for one that would not be a pixel large, or that no ray comes to.
 	std::optional<BillboardImage>
 	SignThroughBall(const BallLook &look, const core::Vector3 &sign, float reach);
 

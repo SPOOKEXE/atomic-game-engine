@@ -1908,13 +1908,23 @@ namespace engine::render {
 				const bool inPixels = spatial.BillboardPixels.X > 0.0f || spatial.BillboardPixels.Y > 0.0f;
 				const std::optional<BillboardImage> image = capture.Images(
 					spatial.Origin,
-					inPixels ? std::numeric_limits<float>::infinity() : spatial.BillboardStuds.Magnitude() * 0.5f
+					inPixels ? std::numeric_limits<float>::infinity()
+							 : spatial.BillboardStuds.Magnitude() * 0.5f
 				);
 				if (!image) continue;
 				gui::SpatialCanvas shown = spatial;
 				shown.Origin = image->Origin;
 				quad = QuadOf(shown, from);
 				if (quad) {
+					const SDL_GPUViewport flat{
+						float(whole.x),
+						float(whole.y),
+						float(whole.w),
+						float(whole.h),
+						image->Depth,
+						image->Depth
+					};
+					SDL_SetGPUViewport(pass, &flat);
 					quad->Origin = quad->Origin + (quad->AxisX + quad->AxisY) * (0.5f - 0.5f * image->Scale);
 					quad->AxisX = quad->AxisX * image->Scale;
 					quad->AxisY = quad->AxisY * image->Scale;
@@ -2092,6 +2102,10 @@ namespace engine::render {
 			}
 		}
 
+		if (capture.Images) {
+			const SDL_GPUViewport deep{float(whole.x), float(whole.y), float(whole.w), float(whole.h), 0, 1};
+			SDL_SetGPUViewport(pass, &deep);
+		}
 		return drawn;
 	}
 }
