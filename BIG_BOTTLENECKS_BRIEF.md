@@ -159,3 +159,4 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [_] **J6** Script calls: `BulkMoveTo` 7.3 / 0.74 (stressmirrors), `GetPlantsNear` 6.2 / 0.48 (wildforest), `scene.StepCellSimulation` 3.8 / 0.33 (streamedtown), `SetVertexPosition` 3.1 / 0.2 (clothbench), `__newindex` 6.5 / 0.06 (survivalisles, loading)
 - [_] **J7** Plants: `build authored lod` 2.1 / 0.07 (wildforest), `foliage gather` 1.0 / 0.01 (survivalisles, loading)
 - [_] **J8** SurvivalIsles is still loading after 35 s in this build. The most worker time a frame goes to `terrain.mesh` 390 ms, `vegetation.place` 287, `vegetation.place-far` 278, `water.shore-bake` 237 and `ground.ahead` 82.
+- [_] **J9** Skins: `build skin palettes` 2.1 / 0.2, `scene resolve bones` 0.39 / 0.10 (concert)
