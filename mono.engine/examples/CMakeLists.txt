@@ -108,6 +108,7 @@ set(shared_libraries
 	BlackHoleSimulator/DemoTour
 	BlackHoleSimulator/HoleLight
 	BouncedLight/DemoPanel
+	BouncedLight/DemoSet
 	BouncedLight/DemoViews
 	Fireworks/WildWalk
 	FloatingIslands/DemoViews

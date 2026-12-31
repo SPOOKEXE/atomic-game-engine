@@ -280,8 +280,14 @@ TEST_CASE("a probe leaves the sky to the frame", "[render][gpu][reflection-probe
 		const glm::vec3 wanted = open - none;
 		CAPTURE(hour, wanted.r, wanted.g, wanted.b, none.g, seen.r, seen.g, seen.b);
 		CHECK(wanted.r > 0.02f);
+<<<<<<< /home/declan/.cache/planets/lanes/probes/src/mono.engine/render/tests/ReflectionProbeGpu.cpp
+		// The lit image keeps blue in steps of 3 %.
+		for (int channel = 0; channel < 3; ++channel)
+			CHECK(std::fabs(seen[channel] - wanted[channel]) < 0.03f * wanted[channel] + 0.002f);
+=======
 		for (int channel = 0; channel < 3; ++channel)
 			CHECK(std::fabs(seen[channel] - wanted[channel]) < 0.02f * wanted.r + 0.002f);
+>>>>>>> /home/declan/.cache/planets/lanes/probes/tmp/theirs
 	}
 	CHECK(shown[0].b > shown[0].r);
 	CHECK(shown[1].b < shown[1].r);
