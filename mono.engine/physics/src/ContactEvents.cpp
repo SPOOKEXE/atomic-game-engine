@@ -82,8 +82,15 @@ namespace engine::physics {
 
 		// Wakes the sleepers among `bodies`, each once and in id order.
 		void WakeAll(ecs::Store &store, const PhysicsWorld &world, std::vector<ecs::Entity> &bodies) {
-			for (ecs::Entity &body : bodies)
-				body = PipelineInternals::RestingOwner(world, body);
+			if (bodies.empty()) return;
+			// Nearly all of them are awake in a scene that moves, and need no order.
+			const SleepGroups &sleep = PipelineInternals::Solver(world).Sleep;
+			size_t kept = 0;
+			for (const ecs::Entity body : bodies) {
+				const ecs::Entity owner = PipelineInternals::RestingOwner(world, body);
+				if (sleep.Sleeper(owner) != nullptr) bodies[kept++] = owner;
+			}
+			bodies.resize(kept);
 			std::sort(bodies.begin(), bodies.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
 			bodies.erase(std::unique(bodies.begin(), bodies.end()), bodies.end());
 			for (const ecs::Entity body : bodies)
