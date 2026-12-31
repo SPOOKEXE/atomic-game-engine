@@ -404,7 +404,7 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, pare
 		local points = buffer.create(Beds.Point)
 		local home, zero = bed:HomeAt(place)
 		Beds.Write(points, 0, place - zero, f.Up, school.Turn, Vector3.one, Color3.new(1, 1, 1), school.Number, school.Own)
-		school.Slot = bed:Lay(home, points, 1, away(cell, school, way.Spots[1]) < reach + school.Wide)
+		school.Slot = bed:Lay(home, points, 1, not way.Fresh() and away(cell, school, way.Spots[1]) < reach + school.Wide)
 		schools += 1
 		count += school.Kind.Count
 	end

@@ -435,7 +435,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 		local floor = f :: Where.Floor
 		local latitude, longitude = math.deg(math.asin(floor.WayY)) + head.North / metres, math.deg(math.atan2(floor.WayX, floor.WayZ))
 		local east, north = way.From(way.Spots[1], latitude, longitude)
-		head.Slot = bed:Lay(home, points, index, math.sqrt((east + head.East) ^ 2 + north ^ 2) < REEF)
+		head.Slot = bed:Lay(home, points, index, not way.Fresh() and math.sqrt((east + head.East) ^ 2 + north ^ 2) < REEF)
 	end
 
 	-- Metres that the three heights of kelp are made for.
@@ -771,7 +771,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, way:
 			-- What somebody could see come grows.
 			local east, north = way.From(way.Spots[1], cell.Latitude, cell.Longitude)
 			local high = math.max(over, 0)
-			local seen = math.sqrt(east * east + north * north + high * high) - one.Grid.Metres * 0.7 < needOf(one)
+			local seen = not way.Fresh() and math.sqrt(east * east + north * north + high * high) - one.Grid.Metres * 0.7 < needOf(one)
 			local slot = bed:Lay(home, points, count, seen)
 			held.Slot = slot
 			one.Count += 1

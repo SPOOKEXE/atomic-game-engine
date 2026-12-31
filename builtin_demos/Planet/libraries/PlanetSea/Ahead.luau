@@ -24,6 +24,8 @@ export type Way = {
 	Speed: number,
 	-- Whether it comes down to the water or the ground within that time.
 	Lands: boolean,
+	-- Whether the eye has just been put here. There was no picture before this one, so nothing has to grow into it.
+	Fresh: () -> boolean,
 	-- Goes on by a frame. True if the eye was put somewhere else.
 	Step: (delta: number, latitude: number, longitude: number, over: number, low: number) -> boolean,
 	-- Metres on the ground from a spot to a place, to the east and to the north.
@@ -32,18 +34,24 @@ export type Way = {
 
 -- How far it looks ahead, in seconds, the seconds and the metres between two spots, and the metres of one frame that are a jump.
 local LONGEST, EACH, APART, JUMP = 2.5, 0.5, 8, 200
+-- Seconds that a place is fresh.
+local FRESH = 0.4
 -- Spots over that height, in metres, are of no use to anybody.
 local HIGH = 1500
 
 function Ahead.new(radius: number): Way
 	local metres = math.rad(1) * radius
 	local north, east, climb = 0, 0, 0
+	local came = -math.huge
 	local now: Spot = { Latitude = 0, Longitude = 0, Over = math.huge, Low = math.huge, Later = 0 }
 	local self: Way
 	self = {
 		Spots = { now },
 		Speed = 0,
 		Lands = false,
+		Fresh = function()
+			return time() - came < FRESH
+		end,
 		From = function(spot: Spot, latitude: number, longitude: number): (number, number)
 			return ((longitude - spot.Longitude + 540) % 360 - 180) * metres * math.cos(math.rad(latitude)), (latitude - spot.Latitude) * metres
 		end,
@@ -54,6 +62,7 @@ function Ahead.new(radius: number): Way
 			now = { Latitude = latitude, Longitude = longitude, Over = over, Low = low, Later = 0 }
 			if jumped then
 				north, east, climb = 0, 0, 0
+				came = time()
 			elseif delta > 0 then
 				local share = 1 - math.exp(-delta * 8)
 				east += (x / delta - east) * share
