@@ -154,7 +154,7 @@ version of the mesh: where its surface is, how far it spreads and how much area 
 Texture that is a hole does not count, and a leaf with a front and a back counts once.
 Sun and sky light fade with the way they go through that ball to a point. The mesh works
 that out for each vertex and the impostor for each pixel, by the same formula. Where one
-turns into the other a crown's brightness changes by 14% at most on the plants measured.
+turns into the other a crown's brightness changes by 18% at most on the plants measured.
 
 The haze is even, and a crown has clumps with gaps between them. Channel 0 of a vertex says
 how open its place is, and the sun of the haze is up to 1.6 times as strong at the open ones

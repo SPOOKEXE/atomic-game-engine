@@ -16,10 +16,9 @@ layout(location = 13) flat out vec3 outCrownSun;
 
 // A baked point is the middle of many leaves, and light fades faster to the middle
 // of them than it does to each on average. Measured where a mesh turns into its
-// impostor, on a test tree, a Beech and a Palm with the sun on three sides: of 0.6 to
-// 1.1 this has the least step, 14% at worst. Birch and Meadow Grass say nothing about
-// it, as `AcceptsImpostor` turns theirs down.
-const float CROWN_AVERAGED = 0.8;
+// impostor, on a Beech and a Palm with the sun on three sides: of 0.8 to 1.7 this has
+// the least step, 18% at worst. `[crownreport]` in CrownsGpu.cpp prints the table.
+const float CROWN_AVERAGED = 1.1;
 
 vec4 FoliageCompose(vec4 a, vec4 b) {
 	return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));

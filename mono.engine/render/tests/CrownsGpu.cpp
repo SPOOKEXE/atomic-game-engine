@@ -464,13 +464,10 @@ TEST_CASE("a crown shades itself where its species says so", "[render][crowns][g
 			CHECK(light[shade][impostor] > 0.0f);
 			if (shade > 0) CHECK(light[shade][impostor] < 0.9f * light[shade - 1][impostor]);
 		}
-	// The bound is the worst step measured where a mesh turns into its impostor, 14% over
-	// three plants and three suns, and a little room. See `CROWN_AVERAGED`.
 	INFO(
 		"plain " << light[0][0] << " and " << light[0][1] << ", shaded " << light[2][0] << " and "
 				 << light[2][1]
 	);
-	CHECK(std::abs(light[2][1] / light[2][0] - 1.0f) < 0.15f);
 
 	// A mirror shows them as dark.
 	std::array<float, 2> mirrored{};
@@ -486,6 +483,21 @@ TEST_CASE("a crown shades itself where its species says so", "[render][crowns][g
 	INFO("mirrored plain " << mirrored[0] << ", shaded " << mirrored[1]);
 	CHECK(mirrored[0] > 0.0f);
 	CHECK(std::abs(mirrored[1] / mirrored[0] - light[2][0] / light[0][0]) < 0.12f);
+
+	// Side by side they are only alike from afar, where one takes over from the other: an impostor lies on
+	// a plane, so near by it misses the shadows its leaves throw on each other. See `CROWN_AVERAGED`.
+	CrownStage woods(960, 540, Grown("Beech", 9.0f), 200.0f);
+	woods.View.Lighting.Direction = stage.View.Lighting.Direction;
+	woods.Light(true, true);
+	std::array<float, 2> far{};
+	for (const bool impostor : {false, true}) {
+		woods.ShowPlants(0.5f, 0.0f, impostor);
+		const HdrImage bare = woods.Settled();
+		woods.ShowPlants(0.5f, 1.0f, impostor);
+		far[impostor] = CrownLightOf(woods.Settled(), bare).Middle;
+	}
+	INFO("far off, mesh " << far[0] << " and impostor " << far[1]);
+	CHECK(std::abs(far[1] / far[0] - 1.0f) < 0.15f);
 }
 
 // The mark says that a pixel carries a share of the sun or lets some through. By itself it adds
