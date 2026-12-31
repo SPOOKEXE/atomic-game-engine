@@ -367,7 +367,7 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 |---|---|---|---|
 | six-face heightfield contract of this file | deleted here | this page | done |
 | `builtin_demos/Planet` (a 70 m ball built in Luau) | replace | the new demo has three bodies too, and keeps the crack test `mono.engine/examples/tests/e2e/Planet.cpp` | P12 |
-| the example `QuadsphereFace` of the terrain skill | replace with a `TerrainPlanet` example | `just skills-check` | P1 |
+| the example of a quadsphere face in the terrain skill | replace with a `TerrainPlanet` example | `just skills-check` | P1 |
 | `PlanetRadius`, `Height`, `Samples` that nothing reads | modernise | a picture changes with each | P6 |
 | one gravity vector read in eleven files | replace with `GravityAt` | no other reader is left | P2 |
 | hold of the origin by weather | keep for `WeatherCompute` | its storm is a flat box in one place, and moving that is a slice of its own | none |
