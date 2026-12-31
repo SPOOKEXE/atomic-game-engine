@@ -312,7 +312,7 @@ TEST_CASE(
 	const float dashing = MostDisplaced<scene::SoftTissue>(store);
 	CHECK(dashing > 0.1f);
 
-	// A second and a half: the first press is down in its block.
+	// A second and a half: the last press is down in its cylinder.
 	Tick(store, systems, 36);
 	// Block, sphere, cylinder, wedge, foam, tear ball and vase.
 	CHECK(FiniteBodies<scene::MeshSoftBody>(store) == 7);
