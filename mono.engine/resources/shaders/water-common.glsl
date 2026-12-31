@@ -40,9 +40,6 @@ struct WaterView {
 	// xyz the way sunlight travels, w 1 with the colour clear things give it and 2 where that
 	// fades at the side of its map.
 	vec4 Sun;
-	// xyz that way as the world has it, for the normals of the images of what the scene is made of.
-	// Round water turns all the rest into a frame of its own.
-	vec4 WorldSun;
 	vec4 SunColour;
 	vec4 Ambient;
 	// As the lighting pass has them.
@@ -57,10 +54,15 @@ struct WaterView {
 	vec4 Wind;
 	// Where rivers become paint on the ground, `TerrainDevice::RiverSwitch`.
 	vec4 Paint;
+	// In xyz what X, Y and Z of the water's frame are in the world. Round water has a frame of its own,
+	// and the image of the sky and the normals of the scene are the world's, see `WATER_TO_WORLD`.
+	vec4 World[3];
 	// Lamps that glint on the water: xyz where they are, w 1 while there is one, and rgb their light.
 	vec4 LampPlace[WATER_MAXIMUM_LAMPS];
 	vec4 LampColour[WATER_MAXIMUM_LAMPS];
 };
+// A way of the water's frame as the world has it, by the uniform block `view`.
+#define WATER_TO_WORLD(way) (mat3(view.Row.World[0].xyz, view.Row.World[1].xyz, view.Row.World[2].xyz) * (way))
 
 // Water one end of a river runs into, `render::WaterJoin`. A larger river is a rectangle.
 struct WaterJoin {

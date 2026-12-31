@@ -69,7 +69,6 @@ namespace engine::render {
 		glm::vec4 Screen{};
 		glm::vec4 Images{};
 		glm::vec4 Sun{};
-		glm::vec4 WorldSun{};
 		glm::vec4 SunColour{};
 		glm::vec4 Ambient{};
 		glm::vec4 Shadow{};
@@ -77,6 +76,7 @@ namespace engine::render {
 		glm::vec4 Fog{};
 		glm::vec4 Wind{};
 		glm::vec4 Paint{};
+		std::array<glm::vec4, 3> World{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
 		//@{ The lamps that glint on the water, `MAX_WATER_LAMPS` of them at most.
 		std::array<glm::vec4, MAX_WATER_LAMPS> LampPlace{};
 		std::array<glm::vec4, MAX_WATER_LAMPS> LampColour{};

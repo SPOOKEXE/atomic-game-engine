@@ -382,7 +382,7 @@ namespace engine::render {
 			view.LightViewProjection = uniforms.LightViewProjection;
 			view.Eye = {uniforms.Eye.x, uniforms.Eye.y, uniforms.Eye.z, set.Seconds};
 			view.CameraDepth = uniforms.CameraDepth;
-			view.Sun = view.WorldSun = uniforms.Direction;
+			view.Sun = uniforms.Direction;
 			view.SunColour = uniforms.Direct * place.SunHere();
 			view.Ambient = uniforms.Ambient + uniforms.OutdoorAmbient * place.SkyHere();
 			view.Shadow = uniforms.Shadow;
@@ -1989,7 +1989,7 @@ namespace engine::render {
 		view.Images = {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
-		view.Sun = view.WorldSun = lighting.Direction;
+		view.Sun = lighting.Direction;
 		view.SunColour = lighting.Direct * State->Place.SunHere();
 		view.Ambient = lighting.Ambient + lighting.OutdoorAmbient * State->Place.SkyHere();
 		view.Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f};

@@ -111,6 +111,7 @@ vec3 WaterLeant(vec3 normal, vec3 eye, float lean) {
 
 vec3 SkyAlong(vec3 direction) {
 	if (view.Row.Images.x < 0.5) return view.Row.Ambient.rgb * mix(1.0, 1.6, clamp(direction.y, 0.0, 1.0));
+	direction = WATER_TO_WORLD(direction);
 	// The sky pass's equirect lookup.
 	vec2 uv = vec2(atan(direction.x, direction.z) / 6.2831853 + 0.5,
 		asin(clamp(direction.y, -1.0, 1.0)) / -3.14159265 + 0.5);

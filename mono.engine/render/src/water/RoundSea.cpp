@@ -82,6 +82,8 @@ namespace engine::render {
 			out.CameraDepth.w =
 				float(double(view.CameraDepth.w) + glm::dot(glm::dvec3(view.CameraDepth), zero));
 			out.Sun = turned(view.Sun);
+			for (int axis = 0; axis < 3; ++axis)
+				out.World[size_t(axis)] = glm::vec4(glm::vec3(toWorld[axis]), 0.0f);
 			for (glm::vec4 &lamp : out.LampPlace)
 				lamp = placed(lamp);
 			// `WaterShown` has the eye itself there.

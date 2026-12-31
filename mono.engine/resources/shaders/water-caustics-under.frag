@@ -68,7 +68,7 @@ void main() {
 		matte = (1.0 - SurfaceMetalness(packed_.a, texelFetch(materialImage, texel, 0).g)) *
 				texelFetch(albedoImage, texel, 0).rgb;
 		own = texelFetch(emissiveImage, texel, 0).rgb;
-		lambert = dot(normalize(packed_.xyz * 2.0 - 1.0), -normalize(view.Row.WorldSun.xyz));
+		lambert = dot(normalize(packed_.xyz * 2.0 - 1.0), WATER_TO_WORLD(toSun));
 	}
 	vec3 direct = matte * sunlight * max(lambert, 0.0);
 	vec3 rest = matte * view.Row.Ambient.rgb + own;

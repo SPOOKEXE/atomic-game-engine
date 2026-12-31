@@ -76,6 +76,9 @@ void WaterFrameAt(vec2 rest, float level, RoundPlace place, mat3 turn) {
 	view.Row.CameraDepth =
 		vec4(back * viewThere.Row.CameraDepth.xyz, viewThere.Row.CameraDepth.w + dot(viewThere.Row.CameraDepth.xyz, moved));
 	view.Row.Sun.xyz = back * viewThere.Row.Sun.xyz;
+	mat3 world = mat3(viewThere.Row.World[0].xyz, viewThere.Row.World[1].xyz, viewThere.Row.World[2].xyz) * turn;
+	for (int axis = 0; axis < 3; axis++)
+		view.Row.World[axis].xyz = world[axis];
 	vec3 sunlight = rows.Rows.Direct.rgb * SunThroughAir(there);
 #ifdef WATER_CLOUD_MAP
 	if (rows.Rows.CloudControls.w < 0.0) {
@@ -182,6 +185,11 @@ float WaterRiverShown(float depth, float film) {
 }
 #endif
 
+// How much there is of the net of light on the bed. Far from the eye its tiles show, side by side.
+float WaterNetNear() {
+	return 1.0 - smoothstep(12.0, 35.0, distance(view.Row.Eye.xyz, inWorld));
+}
+
 // @return The depth to write.
 #ifdef WATER_ROUND_RIVER
 float WaterGoRound() {
@@ -192,9 +200,7 @@ float WaterGoRound() {
 	float silt = inCarries.x;
 	body.Row.Colour = vec4(SiltColour(body.Row.Colour.rgb, silt), SiltDensity(body.Row.Colour.a, silt));
 	body.Row.Absorption.rgb += SILT_TAKES * silt;
-	// The net of light on the bed is for clear water near by. Further off it is a texture.
-	body.Row.Drying.w *= (1.0 - smoothstep(0.08, 0.35, silt)) *
-		(1.0 - smoothstep(12.0, 35.0, distance(view.Row.Eye.xyz, inWorld)));
+	body.Row.Drying.w *= (1.0 - smoothstep(0.08, 0.35, silt)) * WaterNetNear();
 	return gl_FragCoord.z;
 }
 #else
@@ -216,6 +222,7 @@ float WaterGoRound() {
 	WaterFrameAt(rest, rows.Rows.Ball.y, place,
 		mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up)));
 	inWorld = transpose(mat3(waterThere)) * (at - waterThere[3].xyz);
+	body.Row.Drying.w *= WaterNetNear();
 	inRest = rest;
 	inFlow.xyz = body.Row.Flow.xyz;
 	inWater = vec3(WaterLakeCalm(share), body.Row.Place.w, rows.Rows.Ball.y);
