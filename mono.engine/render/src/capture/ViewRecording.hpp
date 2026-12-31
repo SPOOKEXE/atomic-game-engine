@@ -50,6 +50,11 @@ namespace engine::render {
 	struct WaterScratch;
 	struct WaterSeen;
 	struct WaterViewRow;
+	// Copies of a picture the size of it, from before its water was drawn.
+	struct PictureBefore {
+		SDL_GPUTexture *Colour = nullptr;
+		SDL_GPUTexture *Depth = nullptr;
+	};
 	struct PartPictureLook;
 	struct TerrainLook;
 
@@ -478,6 +483,7 @@ namespace engine::render {
 		// @param environment The sky to mirror, or an invalid image.
 		// @param height The picture's height in pixels.
 		// @param place  Its place among the looks `PrepareTerrainPictures` was given.
+		// @param before What stands in the picture, for the water to mirror. Null mirrors only the sky.
 		void DrawWaterPicture(
 			SDL_GPURenderPass *pass,
 			const FrameUniforms &frame,
@@ -485,8 +491,13 @@ namespace engine::render {
 			const LightingUniforms &lighting,
 			const Impl::NamedTexture &environment,
 			uint32_t height,
-			size_t place
+			size_t place,
+			const PictureBefore *before = nullptr
 		);
+		// Whether water in such a picture would mirror what stands there, so it is worth a copy.
+		bool MirrorsInWaterPicture(const glm::mat4 &viewProjection, const core::Vector3 &eye);
+		// Whether `PrepareWaterPictures` made water ready for this frame's pictures.
+		bool ShowsWaterPictures() const;
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);

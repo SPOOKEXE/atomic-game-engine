@@ -228,6 +228,37 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 		for (int channel = 0; channel < 3; ++channel)
 			CHECK(std::abs(past[channel] - near[channel]) < 8);
 	}
+	SECTION("water past a doorway mirrors what stands behind it") {
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {3.0f, 1.9f, 0.01f};
+		pair.Depth = pair.Softness = 0.01f;
+		view.Lighting.Wormholes[0] = pair;
+		// A green wall on the far bank, which neither the bed nor the sky can be mistaken for.
+		std::vector<scene::DrawInstance> walled = rows;
+		walled.push_back(bed(3, 200));
+		walled.back().Frame.Position = {200, 4, -44};
+		walled.back().HalfExtent = {30, 5, 0.5f};
+		walled.back().Tint = {0.04f, 0.8f, 0.05f};
+		const Shown through = show(walled, {200, 0, -22}, "mirrored");
+		view.Lighting.WormholeCount = 0;
+		view.CameraFrame.Position.X += 200;
+		const Shown there = show(walled, {200, 0, -22}, "mirrored-there");
+		size_t both = 0, green = 0, same = 0;
+		for (size_t at = 0; at < there.Picture.Mask.size(); ++at) {
+			if (through.Picture.Mask[at] == 0 || there.Picture.Mask[at] == 0) continue;
+			both++;
+			const auto mirrors = [](const glm::dvec3 &colour) { return colour.y > colour.z * 1.15; };
+			if (!mirrors(there.Picture.Colours[at])) continue;
+			green++;
+			same += mirrors(through.Picture.Colours[at]);
+		}
+		INFO(
+			"of " << both << " pixels of water " << green << " mirror the wall once the eye is through, and "
+				  << same << " of them through the doorway"
+		);
+		CHECK(green > both / 5);
+		CHECK(same > green * 9 / 10);
+	}
 	SECTION("a doorway into deep water shows its surface from below") {
 		pair.Shape = scene::WormholeShape::Box;
 		pair.Size = {3.0f, 1.9f, 0.01f};

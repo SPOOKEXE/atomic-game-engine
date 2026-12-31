@@ -193,6 +193,9 @@ namespace engine::render {
 		// A copy of Colour for the mouth light, which writes Colour as it reads
 		// it. Made only for a far world a mouth lights.
 		SDL_GPUTexture *Unlit = nullptr;
+		// A copy of Depth for water, which mirrors what stands there as it writes Depth. Made only
+		// for a far world with water in sight, and `Unlit` with it.
+		SDL_GPUTexture *Stood = nullptr;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 	};
@@ -294,6 +297,7 @@ namespace engine::render {
 			if (layer.Colour) gpu::ReleaseTexture(Device, layer.Colour);
 			if (layer.Depth) gpu::ReleaseTexture(Device, layer.Depth);
 			if (layer.Unlit) gpu::ReleaseTexture(Device, layer.Unlit);
+			if (layer.Stood) gpu::ReleaseTexture(Device, layer.Stood);
 			layer = {};
 		}
 
@@ -754,42 +758,64 @@ namespace engine::render {
 			return true;
 		}
 
-		// Copies the pixels in `rect` of a layer to its `Unlit`, to read while the layer is drawn into.
-		bool KeepUnlit(
+		// Copies the pixels in `rect` of an image of `layer` to `kept`, which is made for it where it is
+		// null, to read while the layer is drawn into.
+		bool KeepPixels(
 			SDL_GPUCommandBuffer *command,
 			const WormholeResources &resources,
-			WormholeLayer &layer,
-			const PixelRect &rect
+			const WormholeLayer &layer,
+			const PixelRect &rect,
+			SDL_GPUTexture *image,
+			SDL_GPUTextureFormat format,
+			SDL_GPUTexture *&kept
 		) {
-			if (!layer.Unlit) {
+			if (!kept) {
 				SDL_GPUTextureCreateInfo info{};
 				info.type = SDL_GPU_TEXTURETYPE_2D;
-				info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+				info.format = format;
 				info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 				info.width = layer.Width;
 				info.height = layer.Height;
 				info.layer_count_or_depth = 1;
 				info.num_levels = 1;
 				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-				layer.Unlit = gpu::CreateTexture(resources.Device, &info);
-				if (!layer.Unlit) {
-					ENGINE_ERROR("wormhole unlit layer {}x{}: {}", info.width, info.height, SDL_GetError());
+				kept = gpu::CreateTexture(resources.Device, &info);
+				if (!kept) {
+					ENGINE_ERROR("wormhole layer copy {}x{}: {}", info.width, info.height, SDL_GetError());
 					return false;
 				}
 			}
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			if (!copy) return false;
 			SDL_GPUTextureLocation from{};
-			from.texture = layer.Colour;
+			from.texture = image;
 			from.x = uint32_t(rect.X);
 			from.y = uint32_t(rect.Y);
 			SDL_GPUTextureLocation to = from;
-			to.texture = layer.Unlit;
+			to.texture = kept;
 			SDL_CopyGPUTextureToTexture(
 				copy, &from, &to, uint32_t(rect.Width), uint32_t(rect.Height), 1, false
 			);
 			SDL_EndGPUCopyPass(copy);
 			return true;
+		}
+
+		// The same of its colour, to its `Unlit`.
+		bool KeepUnlit(
+			SDL_GPUCommandBuffer *command,
+			const WormholeResources &resources,
+			WormholeLayer &layer,
+			const PixelRect &rect
+		) {
+			return KeepPixels(
+				command,
+				resources,
+				layer,
+				rect,
+				layer.Colour,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+				layer.Unlit
+			);
 		}
 
 		// A picture of the world that balls are drawn into: what a flat doorway shows, or one face of a cube.
@@ -2324,22 +2350,28 @@ namespace engine::render {
 					);
 					PrepareTerrainPictures(whose, std::span(&look, 1));
 				}
-				SDL_GPURenderPass *pass = OpenScenePass(
-					layer.Colour,
-					layer.Depth,
-					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
-					false,
-					&whole,
-					Prepared.SceneLights,
-					&clear,
-					WorldColourTarget::Hdr,
-					!over,
-					over
-				);
-				if (!pass) return false;
-				SDL_SetGPUScissor(pass, &opening);
 				const auto camera = FrameUniforms::OfScene(viewProjection, PictureSun());
-				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
+				const auto open = [&](bool keepColour, bool keepDepth) {
+					SDL_GPURenderPass *const opened = OpenScenePass(
+						layer.Colour,
+						layer.Depth,
+						PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
+						false,
+						&whole,
+						Prepared.SceneLights,
+						&clear,
+						WorldColourTarget::Hdr,
+						!over,
+						keepColour,
+						keepDepth
+					);
+					if (!opened) return opened;
+					SDL_SetGPUScissor(opened, &opening);
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
+					return opened;
+				};
+				SDL_GPURenderPass *pass = open(over, false);
+				if (!pass) return false;
 				State->SecondarySlotMask = mask;
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
@@ -2347,7 +2379,35 @@ namespace engine::render {
 					DrawTerrainPicture(pass, 0, lighting, camera, viewProjection);
 					DrawFoliagePicture(pass, 0, lighting, camera, viewProjection);
 					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
-					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height, 0);
+					// Water mirrors what stands before it, as it does once the eye is through.
+					PictureBefore before;
+					const bool mirrors = MirrorsInWaterPicture(viewProjection, beyond);
+					if (mirrors) {
+						SDL_EndGPURenderPass(pass);
+						if (!KeepUnlit(Live.Command, resources, layer, view.Rect) || !KeepPixels(
+																						 Live.Command,
+																						 resources,
+																						 layer,
+																						 view.Rect,
+																						 layer.Depth,
+																						 State->DepthFormat,
+																						 layer.Stood
+																					 ))
+							return false;
+						before = {layer.Unlit, layer.Stood};
+						pass = open(true, true);
+						if (!pass) return false;
+					}
+					DrawWaterPicture(
+						pass,
+						camera,
+						viewProjection,
+						lighting,
+						environment,
+						output.Height,
+						0,
+						mirrors ? &before : nullptr
+					);
 				}
 				const glm::uvec2 size = over ? glm::uvec2(0) : glm::uvec2(output.Width, output.Height);
 				drawBlended(pass, camera, lighting, viewProjection, beyond, size, over ? nullptr : &sign);

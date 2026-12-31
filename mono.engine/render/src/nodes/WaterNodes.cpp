@@ -13,8 +13,9 @@
 // surface: one full-screen draw takes away what the water absorbs, a second adds
 // what it scatters back.
 //
-// Mirrors, doorways and wormhole cubes draw the world themselves, with no copies to
-// read. `DrawWaterPicture` puts a plainer surface on the same waves into their pass.
+// Mirrors, doorways and wormhole cubes draw the world themselves. `DrawWaterPicture` puts a
+// plainer surface on the same waves into their pass. Only a doorway copies its picture first, for
+// flat water to mirror: the eye goes through it and sees the main surface on the same pixels next.
 
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
@@ -868,7 +869,7 @@ namespace engine::render {
 		info.target_info.num_color_targets = 1;
 		chunks.target_info.num_color_targets = 1;
 		const size_t pictured =
-			shader("water-picture.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
+			shader("water-picture.frag", ShaderStage::Fragment, 5 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
 		for (size_t step = 0; step < Made.Picture.size(); ++step) {
 			targets[0].blend_state = step == 0 ? DARKEN : PICTURED_LIGHT;
 			// The first step leaves the depth of the surface, on which the second lies.
@@ -1498,9 +1499,12 @@ namespace engine::render {
 				State->Graphics.Bind(pass, water.Falls, formats);
 				SDL_SetGPUViewport(pass, &viewport);
 				SDL_BindGPUFragmentSamplers(pass, 0, &samplers[2], 2);
-				// Drawn in one step, which reads no net.
-				const SDL_GPUTextureSamplerBinding even{State->FallbackTexture, smooth};
-				SDL_BindGPUFragmentSamplers(pass, 2 + SHORE_IMAGES + MEMORY_IMAGES, &even, 1);
+				// Drawn in one step, which reads no net, and falls mirror nothing.
+				std::array<SDL_GPUTextureSamplerBinding, 3> even;
+				even.fill({State->FallbackTexture, smooth});
+				SDL_BindGPUFragmentSamplers(
+					pass, 2 + SHORE_IMAGES + MEMORY_IMAGES, even.data(), static_cast<uint32_t>(even.size())
+				);
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 				WaterViewRow only = view;
 				only.Wind.y = 1.0f;
@@ -1940,6 +1944,19 @@ namespace engine::render {
 		set.PicturesFrame = State->FrameCounter;
 	}
 
+	bool ViewRecording::ShowsWaterPictures() const {
+		const WaterSet *shown = WaterOf();
+		return shown != nullptr && shown->PicturesFrame == State->FrameCounter && !AwaitsGround() &&
+			   GraphEnabled(core::Name("water-surface"));
+	}
+
+	bool ViewRecording::MirrorsInWaterPicture(const glm::mat4 &viewProjection, const Vector3 &eye) {
+		if (!ShowsWaterPictures() || Prepared.Refuses(scene::RenderFeature::Reflections)) return false;
+		const bool flat = !HasEye(Prepared.Matrices.ViewProjection);
+		return !SeenOf(WorldOf(*State->Water, *Input.Source), WaterSight(viewProjection, eye, flat))
+					.Bodies.empty();
+	}
+
 	void ViewRecording::DrawWaterPicture(
 		SDL_GPURenderPass *pass,
 		const FrameUniforms &frame,
@@ -1947,12 +1964,10 @@ namespace engine::render {
 		const LightingUniforms &lighting,
 		const Impl::NamedTexture &environment,
 		uint32_t height,
-		size_t place
+		size_t place,
+		const PictureBefore *before
 	) {
-		const WaterSet *shown = WaterOf();
-		if (shown == nullptr || shown->PicturesFrame != State->FrameCounter || AwaitsGround() ||
-			!GraphEnabled(core::Name("water-surface")))
-			return;
+		if (!ShowsWaterPictures()) return;
 		const Vector3 eye{lighting.Eye.x, lighting.Eye.y, lighting.Eye.z};
 		const bool flat = !HasEye(Prepared.Matrices.ViewProjection);
 		WaterSet &set = WorldOf(*State->Water, *Input.Source);
@@ -2051,6 +2066,24 @@ namespace engine::render {
 			seen.Bodies,
 			view.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f),
 			[&] { return water.CausticsSeconds == set.Seconds ? water.CausticsTile : nullptr; }
+		);
+		// The step that adds light mirrors what stands in the picture, where there is a copy of it.
+		std::array<SDL_GPUTextureSamplerBinding, 2> stood;
+		stood.fill({State->FallbackTexture, State->SurfaceSampler});
+		if (before != nullptr) {
+			view.InverseViewProjection = PassUnclip::OfScene(viewProjection);
+			view.CameraDepth = {
+				viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]
+			};
+			view.Screen = {0.0f, 0.0f, Prepared.Uniforms.Planes.y, Prepared.Uniforms.Planes.x};
+			stood[0].texture = before->Colour;
+			stood[1] = {before->Depth, State->Textures.PixelSampler()};
+		}
+		SDL_BindGPUFragmentSamplers(
+			pass,
+			static_cast<uint32_t>(samplers.size()) + SHORE_IMAGES + MEMORY_IMAGES + 1,
+			stood.data(),
+			static_cast<uint32_t>(stood.size())
 		);
 		// Both steps of one body before the next, or a river that fades out over a lake would
 		// take the lake's light away.

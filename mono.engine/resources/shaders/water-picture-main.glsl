@@ -5,9 +5,10 @@
 // It also draws the falls of rivers into the copy of the picture that `water-surface.frag`
 // mirrors in all other water.
 //
-// There is no copy of the picture to read, so nothing is bent and only the sky is
-// mirrored. What the water lets through is worked out from its depth at rest, and the
-// blend unit takes that share of what the picture holds behind it.
+// Nothing is bent. What the water lets through is worked out from its depth at rest, and the
+// blend unit takes that share of what the picture holds behind it. Flat water in a doorway's
+// picture has a copy of it and mirrors what stands there, as it does once the eye is through. All
+// other water mirrors only the sky.
 //
 // Flat and painted water is drawn in two steps, `view.Row.Wind.x`. Step 1 multiplies the
 // picture by what the water lets through of each colour, with the net of light on the bed.
@@ -39,6 +40,9 @@ layout(set = 2, binding = 4) uniform sampler2D shoreMemory;
 layout(set = 2, binding = 5) uniform sampler2D shoreDrift;
 #ifndef WATER_ROUND
 layout(set = 2, binding = 6) uniform sampler2D causticsImage;
+// The picture before its water, and its stored depth. Read only where `view.Row.Screen.z` is not 0.
+layout(set = 2, binding = 7) uniform sampler2D sceneImage;
+layout(set = 2, binding = 8) uniform sampler2D sceneDepth;
 #endif
 
 #ifdef WATER_ROUND
@@ -59,13 +63,35 @@ layout(set = 3, binding = 3) uniform Wakes {
 } wakes;
 
 #ifndef WATER_ROUND
-#define CROWN_ROWS_BINDING 7
+#define CROWN_ROWS_BINDING 9
 #endif
 #include "water-lighting.glsl"
 #include "water-shore-memory.glsl"
 #include "water-face.glsl"
 #ifndef WATER_ROUND
 #include "water-caustics.glsl"
+#include "scene-depth.glsl"
+
+bool MirrorsSkyOnly() {
+	return view.Row.Screen.z <= 0.0;
+}
+
+// The near plane may lie aslant, in the plane of the doorway, so the depth is read back with the
+// matrix it was stored with.
+float SceneDepthAt(vec2 uv) {
+	float raw = textureLod(sceneDepth, uv, 0.0).r;
+	if (NothingDrawn(raw)) return view.Row.Screen.z;
+	mat4 back = view.Row.InverseViewProjection;
+	vec4 at = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, raw, 1.0);
+	return 1.0 / dot(vec4(back[0].w, back[1].w, back[2].w, back[3].w), at);
+}
+
+// Nobody counted what is solid in a picture.
+bool OpenBetween(vec2 one, vec2 other) {
+	return false;
+}
+
+#include "water-mirrored.glsl"
 #endif
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
@@ -162,6 +188,8 @@ void main() {
 	float hidden;
 	// Of what is behind: its light, and the share of that without the net.
 	vec3 pictured, clear;
+	// The light of what the water mirrors, and how much of what it mirrors that is.
+	vec4 mirrored = vec4(0.0);
 	if (under) {
 		// The world above through a window overhead, and the deep mirrored round it.
 		vec3 inwards = -normal;
@@ -232,8 +260,14 @@ void main() {
 		if (!tints) {
 			colour += within * scattered * (1.0 - fresnel);
 			vec3 mirror = reflect(-eye, normal);
-			vec3 level = SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight));
-			colour += mix(level, SkyAlong(mirror), painted ? sideways : float(face)) * fresnel;
+			float shade = WaterShade(sunlight);
+			vec3 level = SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, shade);
+			vec3 sky = mix(level, SkyAlong(mirror), painted ? sideways : float(face));
+#ifndef WATER_ROUND
+			if (!MirrorsSkyOnly() && !face && !painted)
+				sky = Reflected(inWorld, mirror, WaterAway(distance_), spread, toSun, shade, mirrored);
+#endif
+			colour += sky * fresnel;
 			colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 		}
 
@@ -243,12 +277,13 @@ void main() {
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);
 		pictured *= 1.0 - foam.a;
-		clear *= 1.0 - foam.a;
+		mirrored *= fresnel * (1.0 - foam.a);
+		clear = clear * (1.0 - foam.a) + mirrored.a;
 	}
 	if (tints) {
 		outColour = vec4(mix(vec3(1.0), pictured, shown), 1.0);
 		return;
 	}
-	colour = mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_));
+	colour = mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_)) + mirrored.rgb;
 	outColour = vec4(colour, hidden) * shown;
 }
