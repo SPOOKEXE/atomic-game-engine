@@ -240,7 +240,7 @@ namespace engine::graph {
 	bool ShadowCasterTest::Spans(const core::CFrame &frame, const core::Vector3 &half) const {
 		const auto width = [&](const Axis &axis) {
 			const core::Vector3 way = frame.VectorToObjectSpace(axis.Way);
-			return std::abs(way.X) * half.X + std::abs(way.Y) * half.Y + std::abs(way.Z) * half.Z;
+			return std::abs(way.X * half.X) + std::abs(way.Y * half.Y) + std::abs(way.Z * half.Z);
 		};
 		return width(Across) >= Least || width(Up) >= Least;
 	}

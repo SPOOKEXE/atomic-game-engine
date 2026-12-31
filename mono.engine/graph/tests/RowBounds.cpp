@@ -223,14 +223,19 @@ TEST_CASE("rows whose boxes are no boxes are walked plainly", "[graph][row-bound
 	std::vector<uint32_t> expected, visible;
 	AABB expectedBounds, bounds;
 	const DrawInstance still = rows[70];
-	rows[70].HalfExtent = {-3.0f, 2.0f, 1.0f};
-	Agree(kept, rows, view);
-	// One such row does not have the boxes of all the others made again.
-	CHECK(Agree(kept, rows, view) == 0);
 	rows[70].Frame.Position.X = std::numeric_limits<float>::infinity();
 	CullAndBound(rows, view, expected, expectedBounds);
 	kept.CullAndBound(rows, view, visible, bounds);
 	CHECK(visible == expected);
+	// One such row does not have the boxes of all the others made again.
+	CHECK(kept.Made() == 1);
+	for (int step = 0; step < 4; ++step) {
+		const Frustum other = world.View();
+		CullAndBound(rows, other, expected, expectedBounds);
+		kept.CullAndBound(rows, other, visible, bounds);
+		CHECK(visible == expected);
+		CHECK(kept.Made() == 0);
+	}
 	rows[70].Frame.Position.X = std::numeric_limits<float>::quiet_NaN();
 	CullAndBound(rows, view, expected, expectedBounds);
 	kept.CullAndBound(rows, view, visible, bounds);
@@ -240,6 +245,36 @@ TEST_CASE("rows whose boxes are no boxes are walked plainly", "[graph][row-bound
 	rows[70] = still;
 	Agree(kept, rows, view);
 	CHECK(Agree(kept, rows, view) == 0);
+}
+
+// An extent below zero turns a mesh inside out along that axis. It stands where it stood.
+TEST_CASE("a mirrored row is seen and casts where the plain one does", "[graph][row-bounds]") {
+	World world(23);
+	const std::vector<DrawInstance> rows = world.Rows(300);
+	std::vector<DrawInstance> mirrored = rows;
+	for (size_t index = 0; index < mirrored.size(); ++index) {
+		Vector3 &half = mirrored[index].HalfExtent;
+		(index % 3 == 0 ? half.X : (index % 3 == 1 ? half.Y : half.Z)) *= -1.0f;
+	}
+	RowBounds kept;
+	std::vector<uint32_t> plain, visible;
+	AABB plainBounds, bounds;
+	for (int step = 0; step < 20; ++step) {
+		const Frustum view = world.View();
+		CullAndBound(rows, view, plain, plainBounds);
+		kept.CullAndBound(mirrored, view, visible, bounds);
+		CHECK(visible == plain);
+		CHECK(bounds == plainBounds);
+
+		engine::scene::Camera sun;
+		sun.Projection = engine::scene::CameraProjection::Orthographic;
+		sun.OrthographicSize = 150.0f;
+		const auto light = engine::scene::ResolveCamera(world.Place(100.0f), sun, 1.0f).ViewProjection;
+		// Of the size of many rows, so that how wide each is decides.
+		const engine::graph::ShadowCasterTest map(light, 64, 2.0f);
+		for (size_t row = 0; row < rows.size(); ++row)
+			REQUIRE(map.Casts(mirrored[row]) == map.Casts(rows[row]));
+	}
 }
 
 TEST_CASE("what looks smaller than asked is left out, and nothing that is larger", "[graph][row-bounds]") {

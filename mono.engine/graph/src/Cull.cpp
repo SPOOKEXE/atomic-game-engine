@@ -14,7 +14,11 @@
 namespace engine::graph {
 
 	core::AABB BoundsOf(const scene::DrawInstance &instance) {
-		return core::OrientedBoxBounds(instance.Frame, instance.HalfExtent);
+		// A mesh is mirrored by an extent below zero, and takes as much room as it did before.
+		const core::Vector3 &half = instance.HalfExtent;
+		return core::OrientedBoxBounds(
+			instance.Frame, {std::abs(half.X), std::abs(half.Y), std::abs(half.Z)}
+		);
 	}
 
 	bool MaySee(const Frustum &frustum, const scene::DrawInstance &instance, const core::AABB &box) {
@@ -39,7 +43,9 @@ namespace engine::graph {
 
 	bool SmallestSeen::LeavesOutAll(const core::AABB &bounds, float widest) const {
 		// The least deep corner. The middle of no box inside lies nearer.
-		const auto nearest = [](float axis, float low, float high) { return axis * (axis > 0.0f ? low : high); };
+		const auto nearest = [](float axis, float low, float high) {
+			return axis * (axis > 0.0f ? low : high);
+		};
 		const float depth = nearest(Depth.x, bounds.Minimum.X, bounds.Maximum.X) +
 							nearest(Depth.y, bounds.Minimum.Y, bounds.Maximum.Y) +
 							nearest(Depth.z, bounds.Minimum.Z, bounds.Maximum.Z) + Depth.w;

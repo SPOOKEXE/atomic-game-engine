@@ -161,6 +161,13 @@ namespace engine::graph {
 		};
 		for (size_t block = firstBlock; block < endBlock; block++) {
 			const Block &shared = Blocks[block];
+			if (shared.Odd) {
+				const size_t end = std::min((block + 1) * BLOCK_ROWS, instances.size());
+				for (size_t index = block * BLOCK_ROWS; index < end; index++)
+					if (Sees(instances, index, frustum, smallest))
+						seen[count++] = static_cast<uint32_t>(index);
+				continue;
+			}
 			// **Neither shortcut can answer otherwise than the rows would.** A row's corner
 			// is nowhere further along a plane's normal than its block's, and rounding
 			// keeps that order through the products and the sums of a distance. So a block
@@ -264,15 +271,7 @@ namespace engine::graph {
 								chunk.Bounds = chunk.Bounds.Union(Blocks[block].Bounds);
 						}
 						if (sameView && !changed) continue;
-						if (!chunk.Odd) {
-							Look(instances, frustum, smallest, first, last, chunk.Visible);
-							continue;
-						}
-						// The tests over a whole block say nothing here, so each row is asked.
-						chunk.Visible.clear();
-						for (size_t row = first * BLOCK_ROWS; row < end; row++)
-							if (Sees(instances, row, frustum, smallest))
-								chunk.Visible.push_back(static_cast<uint32_t>(row));
+						Look(instances, frustum, smallest, first, last, chunk.Visible);
 					}
 				},
 				detail::FILTER_PARALLEL_MINIMUM / detail::FILTER_GRAIN
