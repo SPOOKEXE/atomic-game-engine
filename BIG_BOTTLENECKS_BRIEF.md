@@ -98,17 +98,14 @@ Times are ms a frame on the frame thread of the optimised client, before and aft
 
 ## G. Particles and what is see-through
 
-- [_] **G1** Staging particles for the card.
-  - GPU: `particle-step` 0.17 (stressparticles)
-  - CPU: `prepare particles` 4.93 (stressparticles), `particles.stage` 4.34 (stressparticles)
-- [_] **G2** Batches and draw plans made again for each view and each wormhole face.
-  - CPU: `collect particle batches` 1.12 (stressparticles), `collect effects.resident` 1.12 (stressparticles), `draw particles` 0.75 (stressparticles), `particles.draw plan` 0.72 (stressparticles)
-- [_] **G3** Emitters walked although neither they nor their parents changed.
-  - CPU: `refresh-emitters-after-scripts` 1.22 (stressparticles), `refresh emitters` 1.22 (stressparticles), `emitters.claim` 1.14 (stressparticles)
-- [_] **G4** Layers of see-through particles over the same pixels (Orrery, Concert).
-  - GPU: `transparent` 1.59 (orrery)
-  - CPU: `transparent` 0.98 (stressparticles), `transparent pass` 0.97 (stressparticles)
+StressParticles, ms a tick or a call, optimised. Of its 5,135 emitters 1,125 move in a tick, and all were gone through.
+
+- [x] **G1** `particles.stage` reads again only the emitters that changed: 0.66 to 0.39 (68c7f3b76), then 0.40 to 0.22 at 320x180 (6582c657b, a4fb8edd1).
+- [x] **G2** `collect effects.resident` copies only the rows that changed, 0.55 to 0.15 (fd1297e7d). `particles.draw plan` 0.25 to 0.06 at 320x180; it is made once a frame and not for each face of a wormhole.
+- [x] **G3** Emitters whose part stands are no longer asked in each tick: refresh 0.57 to 0.31 (d4cc56a9d, whose message says 2,000 move where it is 1,125).
+- [x] **G4** Layers of see-through particles. The 1.59 ms of the Orrery was the time of other programs, it takes 0.09 to 0.15. Smoke in two spells lies up to 31 layers deep and 40 % of it is empty: such texels leave before lamps and fog now, 0.32 to 0.29 ms (8c194ca91).
 - [x] `emitters.changed-parents` no longer walks every `Transform` each tick: 0.26 to 0.01 ms in SurvivalIsles (3ee86f958).
+- [_] **G5** An emitter that keeps moving is never culled, so those 1,125 are drawn wherever the camera looks. A box that also holds its old places would mend it. The gain is not measured.
 
 ## H. Scripts, interface and stalls
 
@@ -138,7 +135,7 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 - [_] **J2** Cloth: workers below `soft body solve` 517 / 34, `cloth solve` 12.8 / 0.7, `strand solve` 6.8 / 0.5, `cloth body surface` 4.1 / 0.4, `cloth colliders` 3.7 / 0.55 (clothbench), `sun caster shape` 3.5 / 0.1 (tuft)
 - [x] **J3** Mirrors, before and after C1, with all that is below each bar: `capture surfaces` 46 to 17, `compose capture opaque panes` 12.5 to 5.7, `gather surface slots` 3.8 to 1.7, `world camera scene` 5.5 to 4.1. `aim surface cameras` 4.6, `plan surface captures` 4.4 and `gather surface panes` 2.0 are matrix work and thin accessors, no lever found (stressmirrors).
 - [_] **J4** Rows on their way to the card: `draw slots` 71 / 5.7, `order scene` 9.6 / 2.8, `resident.scene.parallel finish` 4.8 / 2.3, `ensure instance capacity` 3.1 / 0.45 (stressphysics)
-- [_] **J5** Particles: `emitters.claim` 6.4 / 0.64, `particles.draw plan` 4.4 / 1.5, `particles.stage` 4.1 / 1.1 (stressparticles)
+- [x] **J5** Particles, unoptimised and after G1 to G3: `emitters.claim` 2.25 to 1.16, `particles.stage` 2.73 to 1.83, `particles.draw plan` 0.87 to 0.18 a call. Emitters on one part asked it the same things, curves were read again for emitters that had only moved, and the plan tested every emitter alone (a4fb8edd1, 6582c657b). The whole client takes 158 million instructions a frame and not 205 (stressparticles).
 - [x] **J6** Script calls. The column of a component was found by a search in each call: `IsA` 25 % fewer cycles and 8 % in the optimised build, `BulkMoveTo` 22 % and none (afd63c27f). Arguments of a vector made a value with room for two whole sequences: `SetVertexPosition` 11 % fewer instructions (722d92c09). `scene.StepCellSimulation` 21 times fewer for players without a character (4904c01bb). What is left in these calls is thin accessors. The numbers of SurvivalIsles compared loading with play.
 - [_] **J10** `GetPlantsNear` 6.2 / 0.48 (wildforest) is the search for the plants itself. With `Standing` it was not measured, nor was `vegetation.sites-generated` 1.3 / 0.08.
 - [_] **J7** Plants: `build authored lod` 2.1 / 0.07 (wildforest), `foliage gather` 1.0 / 0.01 (survivalisles, loading)
