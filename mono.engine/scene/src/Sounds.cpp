@@ -406,20 +406,24 @@ namespace engine::scene {
 
 		// Writes one field to the row, or to this client's copy of it.
 		template <auto Member>
-		bool WriteField(Store &store, Entity entity, const typename FieldOf<decltype(Member)>::Value &value) {
+		bool
+		WriteSoundField(Store &store, Entity entity, const typename FieldOf<decltype(Member)>::Value &value) {
 			using Row = typename FieldOf<decltype(Member)>::Component;
 			const Row *row = store.Get<Row>(entity);
 			if (row == nullptr) return false;
 			if (OwnsSound(store, entity)) {
+				if (row->*Member == value) return true;
 				Row next = *row;
 				next.*Member = value;
 				store.Set(entity, next);
 			} else if constexpr (std::is_same_v<Row, Sound>) {
 				LocalSound local = LocalOf(store, entity);
+				if (store.Has<LocalSound>(entity) && local.Value.*Member == value) return true;
 				local.Value.*Member = value;
 				store.Set(entity, local);
 			} else {
 				LocalSoundGroup local = LocalGroupOf(store, entity);
+				if (store.Has<LocalSoundGroup>(entity) && local.Value.*Member == value) return true;
 				local.Value.*Member = value;
 				store.Set(entity, local);
 			}
@@ -446,7 +450,7 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](Store &store, Entity entity, const void *value) {
-				return WriteField<Member>(store, entity, *static_cast<const Value *>(value));
+				return WriteSoundField<Member>(store, entity, *static_cast<const Value *>(value));
 			};
 			return property;
 		}
@@ -457,7 +461,7 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity entity, const void *value) {
 				const float wanted = *static_cast<const float *>(value);
 				if (std::isnan(wanted)) return false;
-				return WriteField<Member>(
+				return WriteSoundField<Member>(
 					store, entity, std::clamp(wanted, static_cast<float>(Low), static_cast<float>(High))
 				);
 			};
@@ -527,7 +531,7 @@ namespace engine::scene {
 			const auto clip = *static_cast<const core::Name *>(value);
 			if (!store.Has<Sound>(entity)) return false;
 			if (HeardSound(store, entity).SoundId == clip) return true;
-			const bool written = WriteField<&Sound::SoundId>(store, entity, clip);
+			const bool written = WriteSoundField<&Sound::SoundId>(store, entity, clip);
 			// A position in the old clip means nothing in the new one.
 			SoundPlayback next = FindPlayback(store, entity).Row;
 			next.Playing = SoundPlaying(store, entity);
@@ -546,7 +550,7 @@ namespace engine::scene {
 			const bool playing = SoundPlaying(store, entity);
 			// The anchor may be loops ago, which would be past the end without them.
 			const SoundPlayback now = PlaybackNow(store, entity);
-			const bool written = WriteField<&Sound::Looped>(store, entity, looped);
+			const bool written = WriteSoundField<&Sound::Looped>(store, entity, looped);
 			if (playing) Anchor(store, entity, now, SoundAction::Move, false);
 			return written;
 		}
@@ -866,7 +870,7 @@ namespace engine::scene {
 			const Entity wanted = *static_cast<const Entity *>(value);
 			if (wanted != ecs::NULL_ENTITY && store.Alive(wanted) && !store.Has<SoundGroup>(wanted))
 				return false;
-			return WriteField<&Sound::Group>(store, entity, wanted);
+			return WriteSoundField<&Sound::Group>(store, entity, wanted);
 		};
 		Classes::Computed(sound, member);
 		PropertyDescriptor looped = SoundField<&Sound::Looped>("Looped");
@@ -880,6 +884,7 @@ namespace engine::scene {
 		PropertyDescriptor position = PlaybackControl<double, SoundPosition, SeekSound>("TimePosition");
 		// Where a track was when the world was saved is not part of the world.
 		position.DocumentWritable = false;
+		position.CountsRepeats = true;
 		position.Kind = ecs::PropertyKind::Computed;
 		Classes::Computed(sound, position);
 		// These two change when the clip arrives, which `SoundProgress` records.

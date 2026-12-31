@@ -218,10 +218,9 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *group = store.GetMutable<InstanceGroup>(instance);
-				if (group == nullptr) return false;
-				group->Seed = static_cast<uint32_t>(*static_cast<const int32_t *>(value));
-				return true;
+				return ecs::WriteField<&InstanceGroup::Seed>(
+					store, instance, static_cast<uint32_t>(*static_cast<const int32_t *>(value))
+				);
 			};
 			return property;
 		}
@@ -383,9 +382,8 @@ namespace engine::scene {
 		};
 		ecs::Classes::Document(group, GROUP_DOCS);
 
-		const ecs::ClassId mesh = ecs::Classes::Register(
-			"InstanceMesh", instance, std::array{ecs::Components::Of<InstanceMesh>()}
-		);
+		const ecs::ClassId mesh =
+			ecs::Classes::Register("InstanceMesh", instance, std::array{ecs::Components::Of<InstanceMesh>()});
 		ecs::Classes::Property<&InstanceMesh::Template>(mesh, "Template");
 		ecs::Classes::Property<&InstanceMesh::Index>(mesh, "Index");
 		ecs::Classes::ClampedProperty<&InstanceMesh::Weight, 0.0f, 1000000.0f>(mesh, "Weight");

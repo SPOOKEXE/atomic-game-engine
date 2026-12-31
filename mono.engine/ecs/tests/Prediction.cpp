@@ -15,6 +15,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/SparseSet.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/testing/Suite.hpp>
@@ -99,12 +100,7 @@ namespace prediction_test {
 				return true;
 			};
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				Spot *spot = store.GetMutable<Spot>(instance);
-				if (spot == nullptr) {
-					return false;
-				}
-				spot->X = *static_cast<const float *>(value);
-				return true;
+				return engine::ecs::WriteField<&Spot::X>(store, instance, *static_cast<const float *>(value));
 			};
 			Classes::Computed(registered, property);
 			return registered;

@@ -120,10 +120,10 @@ namespace engine::scene {
 			} else {
 				property.Writes = property.Reads;
 				property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-					Row *row = store.GetMutable<Row>(instance);
-					if (row == nullptr) return false;
-					Write(*row, *static_cast<const Value *>(value));
-					return true;
+					return ecs::EditComponent<Row>(store, instance, [&](Row &row) {
+						Write(row, *static_cast<const Value *>(value));
+						return true;
+					});
 				};
 			}
 			return property;

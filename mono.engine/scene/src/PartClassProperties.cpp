@@ -51,7 +51,7 @@ namespace engine::scene::part_detail {
 			if (!authored.Id.IsValid() && authored.Kind == AuthoredAffordanceKind::None && !authored.Enabled)
 				store.Remove<AuthoredAffordance>(instance);
 			else
-				store.Set(instance, authored);
+				ecs::WriteComponent(store, instance, authored);
 			return true;
 		};
 		return property;
@@ -75,12 +75,10 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Component *component = store.GetMutable<Component>(instance);
-			if (component == nullptr) {
-				return false;
-			}
-			(component->*Policy).*Mask = *static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
-			return true;
+			return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+				(component.*Policy).*Mask = *static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
+				return true;
+			});
 		};
 		return property;
 	}
@@ -108,7 +106,7 @@ namespace engine::scene::part_detail {
 			if (lod.Meshes[Level - 1].IsValid()) {
 				lod.Levels = std::max<uint8_t>(lod.Levels, static_cast<uint8_t>(Level + 1));
 			}
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -136,7 +134,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.Ratios[Level - 1] = std::clamp(*static_cast<const float *>(value), 0.0f, 1.0f);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -161,7 +159,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.TargetQuadArea = std::max(*static_cast<const float *>(value), 0.0f);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -186,7 +184,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.Billboard = *static_cast<const core::Name *>(value);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -213,7 +211,7 @@ namespace engine::scene::part_detail {
 			}
 			const float distance = *static_cast<const float *>(value);
 			settings.MinimumDistances[Level - 1] = std::isfinite(distance) ? std::max(distance, 0.0f) : 0.0f;
-			store.Set(instance, settings);
+			ecs::WriteComponent(store, instance, settings);
 			return true;
 		};
 		return property;
@@ -240,7 +238,7 @@ namespace engine::scene::part_detail {
 			lod.Levels = static_cast<uint8_t>(
 				std::clamp(*static_cast<const int32_t *>(value), 1, static_cast<int32_t>(LOD_LEVELS))
 			);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -270,18 +268,17 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			auto *material = store.GetMutable<MaterialRef>(instance);
 			SurfaceAppearance values;
-			if (material == nullptr ||
-				!ParseMaterialParameters(*static_cast<const std::string *>(value), values))
-				return false;
-			std::copy(
-				std::begin(values.MaterialParameters),
-				std::end(values.MaterialParameters),
-				std::begin(material->Parameters)
-			);
-			material->ParameterMask = values.MaterialParameterMask;
-			return true;
+			if (!ParseMaterialParameters(*static_cast<const std::string *>(value), values)) return false;
+			return ecs::EditComponent<MaterialRef>(store, instance, [&](MaterialRef &material) {
+				std::copy(
+					std::begin(values.MaterialParameters),
+					std::end(values.MaterialParameters),
+					std::begin(material.Parameters)
+				);
+				material.ParameterMask = values.MaterialParameterMask;
+				return true;
+			});
 		};
 		return property;
 	}
@@ -303,9 +300,9 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			return appearance != nullptr &&
-				   ParseMaterialParameters(*static_cast<const std::string *>(value), *appearance);
+			return ecs::EditComponent<SurfaceAppearance>(store, instance, [&](SurfaceAppearance &appearance) {
+				return ParseMaterialParameters(*static_cast<const std::string *>(value), appearance);
+			});
 		};
 		return property;
 	}
@@ -333,10 +330,10 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const int32_t channel = *static_cast<const int32_t *>(value);
 			if (channel < 0 || (channel > 3 && channel != 255)) return false;
-			Held *held = store.GetMutableImmediate<Held>(instance);
-			if (held == nullptr) return false;
-			held->*Channel = static_cast<uint8_t>(channel);
-			return true;
+			return ecs::EditComponent<Held>(store, instance, [&](Held &held) {
+				held.*Channel = static_cast<uint8_t>(channel);
+				return true;
+			});
 		};
 		return property;
 	}
@@ -361,10 +358,10 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float factor = *static_cast<const float *>(value);
 			if (!std::isfinite(factor) || factor < float(Minimum) || factor > float(Maximum)) return false;
-			Held *held = store.GetMutableImmediate<Held>(instance);
-			if (held == nullptr) return false;
-			held->*Factor = factor;
-			return true;
+			return ecs::EditComponent<Held>(store, instance, [&](Held &held) {
+				held.*Factor = factor;
+				return true;
+			});
 		};
 		return property;
 	}
@@ -396,7 +393,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.Strategy = ordinal == 0 ? LodStrategy::Decimated : LodStrategy::Reduced;
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -451,7 +448,7 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float distance = *static_cast<const float *>(value);
 			if (std::isfinite(distance) && distance > 0.0f) {
-				store.Set(instance, LODHider{distance});
+				ecs::WriteComponent(store, instance, LODHider{distance});
 			} else if (store.Get<LODHider>(instance) != nullptr) {
 				store.Remove<LODHider>(instance);
 			}
@@ -479,7 +476,7 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float distance = *static_cast<const float *>(value);
 			if (std::isfinite(distance) && distance != 0.0f) {
-				store.Set(instance, LODImpostor{distance < 0.0f ? -1.0f : distance});
+				ecs::WriteComponent(store, instance, LODImpostor{distance < 0.0f ? -1.0f : distance});
 			} else if (store.Get<LODImpostor>(instance) != nullptr) {
 				store.Remove<LODImpostor>(instance);
 			}
@@ -510,7 +507,7 @@ namespace engine::scene::part_detail {
 			BreakLimits limits = held == nullptr ? BreakLimits{} : *held;
 			limits.*Member = wanted;
 			if (limits != BreakLimits{})
-				store.Set(instance, limits);
+				ecs::WriteComponent(store, instance, limits);
 			else if (held != nullptr)
 				store.Remove<BreakLimits>(instance);
 			return true;
@@ -544,7 +541,7 @@ namespace engine::scene::part_detail {
 			attachment.Stage = Stage;
 			attachment.Enabled = attachment.Node.IsValid();
 			effects.Count = std::max<uint8_t>(effects.Count, static_cast<uint8_t>(Slot + 1));
-			store.Set(instance, effects);
+			ecs::WriteComponent(store, instance, effects);
 			return true;
 		};
 		return property;
@@ -619,7 +616,7 @@ namespace engine::scene::part_detail {
 			}
 			surface.Width = static_cast<uint16_t>(std::min(size.X, 16384.0f));
 			surface.Height = static_cast<uint16_t>(std::min(size.Y, 16384.0f));
-			store.Set(instance, surface);
+			ecs::WriteComponent(store, instance, surface);
 			return true;
 		};
 		return property;
@@ -1118,8 +1115,8 @@ namespace engine::scene::part_detail {
 		// A script that restates the look of a thousand parts writes most of
 		// them as they were. Every reader of `Visual` compares values, so such
 		// a write is none.
-		ecs::Classes::Property<&Visual::Tint, true>(basePart, "Color");
-		ecs::Classes::Property<&Visual::Visible, true>(basePart, "Visible");
+		ecs::Classes::Property<&Visual::Tint>(basePart, "Color");
+		ecs::Classes::Property<&Visual::Visible>(basePart, "Visible");
 		ecs::Classes::Computed(
 			basePart,
 			RenderFeatureMaskProperty<Visual, &Visual::RenderFeatures, &RenderFeaturePolicy::Enable>(
@@ -1267,7 +1264,7 @@ namespace engine::scene::part_detail {
 		// different place from where it is authored. `SurfaceCamera::
 		// ImageTransparency` below is still clamped because it is not
 		// Roblox's property and has no such expectation to honour.
-		ecs::Classes::Property<&Visual::Transparency, true>(basePart, "Transparency");
+		ecs::Classes::Property<&Visual::Transparency>(basePart, "Transparency");
 
 		// **Read-only through the table and never sent**, for
 		// `LocalTransparencyProperty`'s and `scene::LocalTransparency`'s
@@ -1279,7 +1276,7 @@ namespace engine::scene::part_detail {
 		// all, `Transparency` decides which pass it lands in, and this
 		// decides whether it occludes the sun. `Visual::CastShadow` carries
 		// the whole argument for why collapsing any two of them is wrong.
-		ecs::Classes::Property<&Visual::CastShadow, true>(basePart, "CastShadow");
+		ecs::Classes::Property<&Visual::CastShadow>(basePart, "CastShadow");
 
 		// **The one property on a part that only an editor reads.** A
 		// locked part still draws, still collides and is still reachable

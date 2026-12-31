@@ -152,7 +152,7 @@ namespace engine::scene {
 		// would report thirty overlaps a tick that nothing reads. An empty layer
 		// is never a candidate, which is the ECS-native form of the same wish.
 		void MakeIntangible(ecs::Store &store, ecs::Entity part) {
-			Collider *collider = store.GetMutable<Collider>(part);
+			Collider *collider = store.GetMutableImmediate<Collider>(part);
 			if (collider == nullptr) {
 				return;
 			}
@@ -477,10 +477,10 @@ namespace engine::scene {
 			store.DestroyInstance(model);
 			return ecs::NULL_ENTITY;
 		}
-		if (Collider *collider = store.GetMutable<Collider>(root)) {
+		if (Collider *collider = store.GetMutableImmediate<Collider>(root)) {
 			collider->Extent = Vector3{R6_CAPSULE_RADIUS, R6_CAPSULE_HALF_SEGMENT, R6_CAPSULE_RADIUS};
 		}
-		if (RigidBody *body = store.GetMutable<RigidBody>(root)) {
+		if (RigidBody *body = store.GetMutableImmediate<RigidBody>(root)) {
 			body->Kind = BodyKind::Kinematic;
 		}
 		store.Set(root, CharacterRoot{});

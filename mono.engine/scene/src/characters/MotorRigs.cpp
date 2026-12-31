@@ -120,7 +120,7 @@ namespace engine::scene {
 		// Gives a humanoid's root the capsule it stands on.
 		void
 		StandOnCapsule(ecs::Store &store, Entity root, Humanoid &humanoid, const std::vector<Entity> &limbs) {
-			Collider *collider = store.GetMutable<Collider>(root);
+			Collider *collider = store.GetMutableImmediate<Collider>(root);
 			const auto *bounds = store.Get<Bounds>(root);
 			const auto *placed = store.Get<Transform>(root);
 			if (collider == nullptr || bounds == nullptr || placed == nullptr) return;

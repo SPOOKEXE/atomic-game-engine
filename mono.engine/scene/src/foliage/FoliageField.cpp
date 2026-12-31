@@ -328,10 +328,10 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *species = store.GetMutable<FoliageSpecies>(instance);
-				if (species == nullptr) return false;
-				species->Meshes[Level] = *static_cast<const core::Name *>(value);
-				return true;
+				return ecs::EditComponent<FoliageSpecies>(store, instance, [&](FoliageSpecies &species) {
+					species.Meshes[Level] = *static_cast<const core::Name *>(value);
+					return true;
+				});
 			};
 			return property;
 		}
@@ -351,9 +351,11 @@ namespace engine::scene {
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const float metres = *static_cast<const float *>(value);
-				auto *species = store.GetMutable<FoliageSpecies>(instance);
+				const auto *species = store.Get<FoliageSpecies>(instance);
 				if (species == nullptr || !std::isfinite(metres)) return false;
-				species->LodDistances[Level] = std::max(metres, 0.0f);
+				const float reach = std::max(metres, 0.0f);
+				if (species->LodDistances[Level] != reach)
+					store.GetMutableImmediate<FoliageSpecies>(instance)->LodDistances[Level] = reach;
 				return true;
 			};
 			return property;

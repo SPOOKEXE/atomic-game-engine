@@ -207,7 +207,6 @@ namespace engine::scene {
 						store, entity, name == "srgb" ? EditableImageSpace::SRGB : EditableImageSpace::Linear
 					))
 					return false;
-				(void)store.GetMutableImmediate<EditableImage>(entity);
 				return true;
 			};
 			return property;

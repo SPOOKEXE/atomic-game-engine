@@ -89,8 +89,10 @@ namespace engine::scene::part_detail {
 			*static_cast<core::CFrame *>(out) = *pose;
 			return true;
 		};
+		property.CountsRepeats = true;
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Bone *bone = store.GetMutable<Bone>(instance);
+			// Marked even when the pose is the one held: a script asks for it over an animation again.
+			Bone *bone = store.GetMutableImmediate<Bone>(instance);
 			if (bone == nullptr) return false;
 			bone->Transform = *static_cast<const core::CFrame *>(value);
 			if (auto *scripted = store.ResourceMutable<ScriptedPoses>()) {
@@ -153,12 +155,7 @@ namespace engine::scene::part_detail {
 			if (count < 0 || count > static_cast<int32_t>(MAX_JOINTS)) {
 				return false;
 			}
-			Skeleton *skeleton = store.GetMutable<Skeleton>(instance);
-			if (skeleton == nullptr) {
-				return false;
-			}
-			skeleton->JointCount = static_cast<uint16_t>(count);
-			return true;
+			return ecs::WriteField<&Skeleton::JointCount>(store, instance, static_cast<uint16_t>(count));
 		};
 		return property;
 	}
@@ -182,12 +179,7 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const int32_t joint = *static_cast<const int32_t *>(value);
 			if (store.Get<RigKeypoint>(instance) == nullptr) return false;
-			if (joint == -1) {
-				RigKeypoint *keypoint = store.GetMutable<RigKeypoint>(instance);
-				if (keypoint == nullptr) return false;
-				keypoint->Joint = NO_JOINT;
-				return true;
-			}
+			if (joint == -1) return ecs::WriteField<&RigKeypoint::Joint>(store, instance, NO_JOINT);
 			if (joint < 0) return false;
 			const Skeleton *skeleton = nullptr;
 			for (ecs::Entity walk = store.ParentOf(instance); walk != ecs::NULL_ENTITY;
@@ -198,10 +190,7 @@ namespace engine::scene::part_detail {
 			// builds a rig. Bound its slot by the shared palette limit until an
 			// ancestor skeleton exists; once parented, use that rig's tighter size.
 			if (skeleton != nullptr ? joint >= skeleton->JointCount : joint >= MAX_JOINTS) return false;
-			RigKeypoint *keypoint = store.GetMutable<RigKeypoint>(instance);
-			if (keypoint == nullptr) return false;
-			keypoint->Joint = static_cast<uint16_t>(joint);
-			return true;
+			return ecs::WriteField<&RigKeypoint::Joint>(store, instance, static_cast<uint16_t>(joint));
 		};
 		return property;
 	}
@@ -308,20 +297,17 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			AnimationTrack *track = store.GetMutable<AnimationTrack>(instance);
-			if (track == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<AnimationTrack>(store, instance, [&](AnimationTrack &track) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						AnimationPriorityEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
 
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					AnimationPriorityEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				return false;
-			}
-
-			track->Priority = static_cast<AnimationPriority>(ordinal);
-			return true;
+				track.Priority = static_cast<AnimationPriority>(ordinal);
+				return true;
+			});
 		};
 		return property;
 	}
@@ -352,16 +338,15 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			AnimationTrack *track = store.GetMutable<AnimationTrack>(instance);
 			size_t ordinal = 0;
-			if (track == nullptr ||
-				!ecs::EnumTable::OrdinalOf(
+			if (!ecs::EnumTable::OrdinalOf(
 					AnimationBlendModeEnum(), *static_cast<const core::Name *>(value), ordinal
 				)) {
 				return false;
 			}
-			track->BlendMode = static_cast<AnimationBlendMode>(ordinal);
-			return true;
+			return ecs::WriteField<&AnimationTrack::BlendMode>(
+				store, instance, static_cast<AnimationBlendMode>(ordinal)
+			);
 		};
 		return property;
 	}
@@ -454,12 +439,7 @@ namespace engine::scene::part_detail {
 			if (!UsableAsAnchor(store, anchor)) {
 				return false;
 			}
-			Constraint *joint = store.GetMutable<Constraint>(instance);
-			if (joint == nullptr) {
-				return false;
-			}
-			joint->Attachment0 = anchor;
-			return true;
+			return ecs::WriteField<&Constraint::Attachment0>(store, instance, anchor);
 		};
 		return property;
 	}
@@ -494,12 +474,7 @@ namespace engine::scene::part_detail {
 			if (!UsableAsAnchor(store, anchor)) {
 				return false;
 			}
-			Constraint *joint = store.GetMutable<Constraint>(instance);
-			if (joint == nullptr) {
-				return false;
-			}
-			joint->Attachment1 = anchor;
-			return true;
+			return ecs::WriteField<&Constraint::Attachment1>(store, instance, anchor);
 		};
 		return property;
 	}
@@ -537,14 +512,12 @@ namespace engine::scene::part_detail {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Constraint *joint = store.GetMutable<Constraint>(instance);
-				if (joint == nullptr) {
-					return false;
-				}
-				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-					joint->LinearUpper[axis] = *static_cast<const float *>(value);
-				}
-				return true;
+				return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+					for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+						joint.LinearUpper[axis] = *static_cast<const float *>(value);
+					}
+					return true;
+				});
 			};
 		} else {
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
@@ -556,14 +529,12 @@ namespace engine::scene::part_detail {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Constraint *joint = store.GetMutable<Constraint>(instance);
-				if (joint == nullptr) {
-					return false;
-				}
-				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-					joint->LinearLower[axis] = *static_cast<const float *>(value);
-				}
-				return true;
+				return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+					for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+						joint.LinearLower[axis] = *static_cast<const float *>(value);
+					}
+					return true;
+				});
 			};
 		}
 		return property;
@@ -588,15 +559,13 @@ namespace engine::scene::part_detail {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Constraint *joint = store.GetMutable<Constraint>(instance);
-				if (joint == nullptr) {
-					return false;
-				}
-				const float radians = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
-				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-					joint->AngularUpper[axis] = radians;
-				}
-				return true;
+				return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+					const float radians = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
+					for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+						joint.AngularUpper[axis] = radians;
+					}
+					return true;
+				});
 			};
 		} else {
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
@@ -608,15 +577,13 @@ namespace engine::scene::part_detail {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Constraint *joint = store.GetMutable<Constraint>(instance);
-				if (joint == nullptr) {
-					return false;
-				}
-				const float radians = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
-				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-					joint->AngularLower[axis] = radians;
-				}
-				return true;
+				return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+					const float radians = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
+					for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+						joint.AngularLower[axis] = radians;
+					}
+					return true;
+				});
 			};
 		}
 		return property;

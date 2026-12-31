@@ -140,7 +140,7 @@ namespace engine::physics {
 								store.Time().Delta;
 		store.GetMutable<scene::Transform>(root)->Frame = frame;
 		if (body.Kind != scene::BodyKind::Dynamic)
-			store.GetMutable<scene::RigidBody>(root)->Kind = scene::BodyKind::Dynamic;
+			store.GetMutableImmediate<scene::RigidBody>(root)->Kind = scene::BodyKind::Dynamic;
 		if (stepped) store.Remove<scene::CharacterRoot>(root);
 		store.Set(root, scene::Motion{falling, angular});
 
@@ -154,7 +154,7 @@ namespace engine::physics {
 		}
 
 		*store.GetMutable<scene::Transform>(root) = placed;
-		if (body.Kind != scene::BodyKind::Dynamic) *store.GetMutable<scene::RigidBody>(root) = body;
+		if (body.Kind != scene::BodyKind::Dynamic) *store.GetMutableImmediate<scene::RigidBody>(root) = body;
 		if (stepped) store.Set(root, scene::CharacterRoot{});
 		Restore(store, root, moving);
 		return advanced;

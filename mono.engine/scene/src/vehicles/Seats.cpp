@@ -177,14 +177,14 @@ namespace engine::scene {
 		Classes::Property<&Seat::Enabled>(seat, "Enabled");
 		PropertyDescriptor vehicle = SeatReference<&Seat::Vehicle>("Vehicle");
 		vehicle.Set = [](ecs::Store &store, Entity instance, const void *value) {
-			Seat *row = store.GetMutable<Seat>(instance);
-			if (row == nullptr) return false;
-			const Entity next = *static_cast<const Entity *>(value);
-			if (next == row->Vehicle) return true;
-			(void)ReleaseVehicleDriver(store, row->Vehicle, row->Lease);
-			row->Vehicle = next;
-			row->Lease = 0;
-			return true;
+			return ecs::EditComponent<Seat>(store, instance, [&](Seat &row) {
+				const Entity next = *static_cast<const Entity *>(value);
+				if (next == row.Vehicle) return true;
+				(void)ReleaseVehicleDriver(store, row.Vehicle, row.Lease);
+				row.Vehicle = next;
+				row.Lease = 0;
+				return true;
+			});
 		};
 		Classes::Computed(seat, vehicle);
 		PropertyDescriptor occupant = SeatReference<&Seat::Occupant>("Occupant");

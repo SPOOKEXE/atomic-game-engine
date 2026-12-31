@@ -261,6 +261,11 @@ namespace engine::ecs {
 		// refuses what it cannot keep local.
 		bool ReplicaLocalWrite = false;
 
+		// Whether the same value written again means something, such as a seek to the
+		// place a video is at. `AuditProperties` refuses every other setter that marks
+		// a component for a value it holds.
+		bool CountsRepeats = false;
+
 		// False for a property a *script* may not touch, in either direction.
 		//
 		// **A different question from `Writable`, and the difference is who is
@@ -480,10 +485,8 @@ namespace engine::ecs {
 		//
 		//     Classes::Property<&Visual::Visible>(part, "Visible");
 		//
-		// The field is reached through `Store::GetMutable`, so a write is
-		// **marked changed for free** - handing out a mutable pointer already
-		// counts as a write in `StoreState`. A setter that reached the bytes any
-		// other way would be a script write `replication` never sends.
+		// The setter is `WriteField`: a new value marks the component, which is what replication and
+		// every other reader follow, and the value it already has marks nothing.
 		//
 		// **Defined in `Property.hpp`, not here**, because the generated
 		// conversion calls `Store` and this header is below it - `Store.hpp`
@@ -491,15 +494,10 @@ namespace engine::ecs {
 		// `engine/ecs/Property.hpp` to declare a property; include this header
 		// to read one.
 		//
-		// @tparam Member    A pointer-to-member of a registered component type.
-		// @tparam SkipEqual Whether a write of the value already there is no write
-		//                   and marks nothing. For a field scripts set again and
-		//                   again, and only where no reader waits for the write
-		//                   itself rather than for a new value.
-		// @param owner      The class exposing the property.
-		// @param name       The name scripts and files use.
-		template <auto Member, bool SkipEqual = false>
-		static void Property(ClassId owner, std::string_view name);
+		// @tparam Member A pointer-to-member of a registered component type.
+		// @param owner   The class exposing the property.
+		// @param name    The name scripts and files use.
+		template <auto Member> static void Property(ClassId owner, std::string_view name);
 
 		// The same, for a field whose legal values are a closed range.
 		//

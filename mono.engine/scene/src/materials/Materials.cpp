@@ -3,6 +3,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -190,7 +191,7 @@ namespace engine::scene {
 				return true;
 			}
 			if (!store.Has<MaterialRef>(target)) return false;
-			store.Set(instance, MaterialBinding{target});
+			ecs::WriteComponent(store, instance, MaterialBinding{target});
 			return true;
 		};
 		return property;

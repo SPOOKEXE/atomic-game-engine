@@ -57,9 +57,9 @@ namespace engine::scene::part_detail {
 		// A script that holds a part where it already is does not have the part's
 		// bounds, contacts, rows and shadows worked out again.
 		if (std::memcmp(&stands->Frame, &frame, sizeof(frame)) != 0)
-			store.GetMutable<Transform>(instance)->Frame = frame;
+			store.GetMutableImmediate<Transform>(instance)->Frame = frame;
 		if (PlacingForPicture::Open()) {
-			if (auto *previous = store.GetMutable<PreviousTransform>(instance)) previous->Frame = frame;
+			ecs::WriteField<&PreviousTransform::Frame>(store, instance, frame);
 		}
 		return true;
 	}
@@ -223,8 +223,8 @@ namespace engine::scene::part_detail {
 			const Collider *shape = store.Get<Collider>(instance);
 			const bool resized = !(held->HalfExtent == half);
 			if (shape != nullptr && !(shape->Extent == half))
-				store.GetMutable<Collider>(instance)->Extent = half;
-			if (resized) store.GetMutable<Bounds>(instance)->HalfExtent = half;
+				store.GetMutableImmediate<Collider>(instance)->Extent = half;
+			if (resized) store.GetMutableImmediate<Bounds>(instance)->HalfExtent = half;
 			return true;
 		};
 
@@ -258,13 +258,7 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			const Collider *held = store.Get<Collider>(instance);
-			if (held == nullptr) {
-				return false;
-			}
-			const bool trigger = !*static_cast<const bool *>(value);
-			if (held->Trigger != trigger) store.GetMutable<Collider>(instance)->Trigger = trigger;
-			return true;
+			return ecs::WriteField<&Collider::Trigger>(store, instance, !*static_cast<const bool *>(value));
 		};
 
 		return property;
@@ -291,12 +285,9 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
-			collider->TouchDisabled = !*static_cast<const bool *>(value);
-			return true;
+			return ecs::WriteField<&Collider::TouchDisabled>(
+				store, instance, !*static_cast<const bool *>(value)
+			);
 		};
 
 		return property;
@@ -430,7 +421,8 @@ namespace engine::scene::part_detail {
 			if (*static_cast<const bool *>(value)) {
 				store.Remove<Simulated>(instance);
 				store.Remove<Motion>(instance);
-			} else {
+			} else if (!store.Has<Simulated>(instance)) {
+				// Only then: a body that is loose already keeps its speed, and one that sleeps sleeps on.
 				store.Set(instance, Simulated{});
 				store.Set(instance, Motion{});
 			}
@@ -474,19 +466,19 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			RigidBody *body = store.GetMutable<RigidBody>(instance);
+			const RigidBody *body = store.Get<RigidBody>(instance);
 			if (body == nullptr) {
 				return false;
 			}
-			if (*static_cast<const bool *>(value)) {
-				// Changing ownership starts with no velocity. A script can explicitly
-				// set one afterwards when it wants the integrator to advance it.
-				body->Kind = BodyKind::Kinematic;
-				store.Set(instance, Simulated{});
-				store.Set(instance, Motion{});
-			} else if (body->Kind == BodyKind::Kinematic) {
-				body->Kind = BodyKind::Dynamic;
-			}
+			const bool owned = body->Kind == BodyKind::Kinematic;
+			if (!*static_cast<const bool *>(value))
+				return !owned || ecs::WriteField<&RigidBody::Kind>(store, instance, BodyKind::Dynamic);
+			if (owned && store.Has<Simulated>(instance) && store.Has<Motion>(instance)) return true;
+			// Changing ownership starts with no velocity. A script can explicitly
+			// set one afterwards when it wants the integrator to advance it.
+			(void)ecs::WriteField<&RigidBody::Kind>(store, instance, BodyKind::Kinematic);
+			store.Set(instance, Simulated{});
+			store.Set(instance, Motion{});
 			return true;
 		};
 
@@ -521,13 +513,11 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
 			if (!name.IsValid()) {
-				Collider *collider = store.GetMutable<Collider>(instance);
-				if (collider == nullptr) {
-					return false;
-				}
-				collider->Layer = spatial::LayerMask::None();
-				collider->Mask = spatial::LayerMask::None();
-				return true;
+				return ecs::EditComponent<Collider>(store, instance, [](Collider &collider) {
+					collider.Layer = spatial::LayerMask::None();
+					collider.Mask = spatial::LayerMask::None();
+					return true;
+				});
 			}
 
 			const spatial::CollisionGroups &groups = CollisionGroupsOf(store);
@@ -540,12 +530,9 @@ namespace engine::scene::part_detail {
 				return false;
 			}
 
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
-
-			return SetCollisionGroup(groups, *collider, name) == CollisionGroupStatus::Ok;
+			return ecs::EditComponent<Collider>(store, instance, [&](Collider &collider) {
+				return SetCollisionGroup(groups, collider, name) == CollisionGroupStatus::Ok;
+			});
 		};
 
 		// An instance document names the group of each part but carries no
@@ -620,12 +607,7 @@ namespace engine::scene::part_detail {
 			if (root != ecs::NULL_ENTITY && !store.Has<Transform>(root)) {
 				return false;
 			}
-			Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(instance);
-			if (humanoid == nullptr) {
-				return false;
-			}
-			humanoid->RootPart = root;
-			return true;
+			return ecs::WriteField<&Humanoid::RootPart>(store, instance, root);
 		};
 		return property;
 	}
@@ -635,12 +617,7 @@ namespace engine::scene::part_detail {
 		if (target != ecs::NULL_ENTITY && !store.Has<Humanoid>(target) && !store.Has<Transform>(target)) {
 			return false;
 		}
-		CameraSubject *selection = store.GetMutable<CameraSubject>(camera);
-		if (selection == nullptr) {
-			return false;
-		}
-		selection->Target = target;
-		return true;
+		return ecs::WriteField<&CameraSubject::Target>(store, camera, target);
 	}
 
 	// Each camera owns its target, including before it becomes current.
@@ -681,8 +658,7 @@ namespace engine::scene::part_detail {
 			if (!RestoreCameraSubject(store, camera, value)) {
 				return false;
 			}
-			store.GetMutable<CameraSubject>(camera)->Automatic = false;
-			return true;
+			return ecs::WriteField<&CameraSubject::Automatic>(store, camera, false);
 		};
 		return property;
 	}
@@ -706,11 +682,9 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
-			if (!store.Has<CameraSubject>(camera)) return false;
-			const bool automatic = *static_cast<const bool *>(value);
-			if (store.Get<CameraSubject>(camera)->Automatic != automatic)
-				store.GetMutable<CameraSubject>(camera)->Automatic = automatic;
-			return true;
+			return ecs::WriteField<&CameraSubject::Automatic>(
+				store, camera, *static_cast<const bool *>(value)
+			);
 		};
 		return property;
 	}
@@ -744,9 +718,7 @@ namespace engine::scene::part_detail {
 					return false;
 				const auto chosen =
 					static_cast<std::remove_cvref_t<decltype(std::declval<Camera &>().*Member)>>(ordinal);
-				if (store.Get<Camera>(camera)->*Member != chosen)
-					store.GetMutable<Camera>(camera)->*Member = chosen;
-				return true;
+				return ecs::WriteField<Member>(store, camera, chosen);
 			};
 			return property;
 		}
@@ -841,10 +813,10 @@ namespace engine::scene::part_detail {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Camera *camera = store.GetMutable<Camera>(instance);
-				if (camera == nullptr) return false;
-				camera->*Member = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
-				return true;
+				return ecs::EditComponent<Camera>(store, instance, [&](Camera &camera) {
+					camera.*Member = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
+					return true;
+				});
 			};
 			return property;
 		}

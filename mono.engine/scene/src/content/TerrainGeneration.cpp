@@ -443,7 +443,7 @@ namespace engine::scene {
 		store.Set(made, chunk);
 		if (mesh.Geometry.Indices.empty()) {
 			// A hole that reaches through: nothing to meet, and no shape to bake.
-			if (auto *collider = store.GetMutable<Collider>(made)) {
+			if (auto *collider = store.GetMutableImmediate<Collider>(made)) {
 				collider->Trigger = true;
 				collider->CanQuery = false;
 				collider->TouchDisabled = true;
@@ -459,11 +459,11 @@ namespace engine::scene {
 				return false;
 			}
 			const core::Name content = EditableMeshContentName(store, made);
-			if (Visual *visual = store.GetMutable<Visual>(made)) visual->Mesh = content;
-			if (Collider *collider = store.GetMutable<Collider>(made)) collider->Geometry = content;
+			if (Visual *visual = store.GetMutableImmediate<Visual>(made)) visual->Mesh = content;
+			if (Collider *collider = store.GetMutableImmediate<Collider>(made)) collider->Geometry = content;
 		}
 		if (!drawn)
-			if (Visual *visual = store.GetMutable<Visual>(made)) visual->Visible = false;
+			if (Visual *visual = store.GetMutableImmediate<Visual>(made)) visual->Visible = false;
 		store.SetParent(made, terrain);
 		return true;
 	}

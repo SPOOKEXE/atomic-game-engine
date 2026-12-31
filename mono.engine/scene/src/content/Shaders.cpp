@@ -129,7 +129,7 @@ namespace engine::scene {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const core::Name asset = *static_cast<const core::Name *>(value);
 				if (asset.IsValid() && !asset.Text().empty())
-					store.Set(instance, BakedShader{asset});
+					ecs::WriteComponent(store, instance, BakedShader{asset});
 				else if (store.Has<BakedShader>(instance))
 					store.Remove<BakedShader>(instance);
 				return true;

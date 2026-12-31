@@ -360,6 +360,8 @@ namespace engine::gui {
 		double Number = 0.0;
 		// UTC timestamp payload when Type is Date.
 		int64_t UnixSeconds = 0;
+
+		bool operator==(const LabelLocalizationArgument &) const = default;
 	};
 
 	// Optional authored arguments for LabelPresentation::LocalizationKey.
@@ -376,6 +378,8 @@ namespace engine::gui {
 		std::array<LabelLocalizationArgument, MAXIMUM_ARGUMENTS> Values{};
 		// Number of active entries in Values.
 		uint8_t Count = 0;
+
+		bool operator==(const LabelLocalizationArguments &) const = default;
 	};
 
 	// The image an element shows.

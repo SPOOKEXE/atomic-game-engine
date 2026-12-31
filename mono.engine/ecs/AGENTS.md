@@ -17,6 +17,12 @@ The headers are layered, and nothing checks it:
   `PropertyDescriptor`, so a consumer that walks a column does not compile the
   class tree. Include `Classes.hpp` to read a property and `Property.hpp` to
   declare one.
+- **A property setter writes with `WriteField` or `EditComponent`**, never with
+  `GetMutable`, whose pointer makes replication compare every row of the component
+  from then on. The value it holds marks nothing. `AuditProperties` fails otherwise.
+- **What a property wakes is a table per module**: `PropertyWakes.cpp` (physics),
+  `PropertyDamage.cpp` (render) and `Changes.cpp` (script). A new property that
+  reaches further than its table says fails there.
 - **A header that names a `core/types` value declares it. One that stores it
   includes it.** `Classes.hpp` only names them. `Attributes.hpp` stores them.
 - `Store.hpp` is in hundreds of translation units. Weigh any include you add to

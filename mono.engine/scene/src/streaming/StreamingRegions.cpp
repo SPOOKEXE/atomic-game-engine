@@ -239,7 +239,7 @@ namespace engine::scene {
 				const auto *row = store.Get<StreamingRegion>(instance);
 				StreamingRegion updated = row == nullptr ? StreamingRegion{} : *row;
 				if (!Write(updated, *static_cast<const Value *>(value))) return false;
-				store.Set(instance, updated);
+				ecs::WriteComponent(store, instance, updated);
 				return true;
 			};
 			return property;
@@ -279,7 +279,7 @@ namespace engine::scene {
 			property.Set = [](ecs::Store &store, Entity instance, const void *value) {
 				const core::Vector3 half = *static_cast<const core::Vector3 *>(value) * 0.5f;
 				if (!world::CellVolume{{}, half}.IsValid()) return false;
-				store.Set(instance, Bounds{half});
+				ecs::WriteComponent(store, instance, Bounds{half});
 				return true;
 			};
 			return property;

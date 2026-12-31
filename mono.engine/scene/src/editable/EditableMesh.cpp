@@ -1380,7 +1380,7 @@ namespace engine::scene {
 	}
 
 	bool SetEditableMeshPacking(ecs::Store &store, ecs::Entity instance, const EditablePacking &packing) {
-		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
+		EditableMesh *mesh = store.GetMutableImmediate<EditableMesh>(instance);
 		constexpr uint8_t attributes = static_cast<uint8_t>(EditablePackingAttribute::Position) |
 									   static_cast<uint8_t>(EditablePackingAttribute::Normal) |
 									   static_cast<uint8_t>(EditablePackingAttribute::UV) |

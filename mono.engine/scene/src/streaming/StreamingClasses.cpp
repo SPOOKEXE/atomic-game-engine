@@ -146,7 +146,7 @@ namespace engine::scene {
 				const Component *row = store.Get<Component>(instance);
 				Component updated = row == nullptr ? Component{} : *row;
 				if (!Write(updated, *static_cast<const Value *>(value))) return false;
-				store.Set(instance, updated);
+				ecs::WriteComponent(store, instance, updated);
 				return true;
 			};
 			return property;
@@ -273,7 +273,7 @@ namespace engine::scene {
 				if (!ParseMember(STREAMING_MODES, *static_cast<const core::Name *>(value), row.Mode))
 					return false;
 				if (row.Mode != StreamingMode::Automatic)
-					store.Set(instance, row);
+					ecs::WriteComponent(store, instance, row);
 				else if (store.Has<StreamingOverride>(instance))
 					store.Remove<StreamingOverride>(instance);
 				return true;

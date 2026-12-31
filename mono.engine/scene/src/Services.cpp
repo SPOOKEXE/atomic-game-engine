@@ -110,12 +110,13 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				LightingServiceComponent *lighting = store.GetMutable<LightingServiceComponent>(instance);
-				if (lighting == nullptr) {
-					return false;
-				}
-				lighting->RenderFeatures.*Mask = *static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
-				return true;
+				return ecs::EditComponent<LightingServiceComponent>(
+					store, instance, [&](LightingServiceComponent &lighting) {
+						lighting.RenderFeatures.*Mask =
+							*static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -353,7 +354,9 @@ namespace engine::scene {
 			};
 
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				store.Set(instance, CharacterOutfit{*static_cast<const core::Name *>(value)});
+				ecs::WriteComponent(
+					store, instance, CharacterOutfit{*static_cast<const core::Name *>(value)}
+				);
 				return true;
 			};
 			return property;
@@ -423,12 +426,9 @@ namespace engine::scene {
 			};
 
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				ServiceComponent *service = store.GetMutable<ServiceComponent>(instance);
-				if (service == nullptr) {
-					return false;
-				}
-				service->Scope = ScopeOf(*static_cast<const core::Name *>(value));
-				return true;
+				return ecs::WriteField<&ServiceComponent::Scope>(
+					store, instance, ScopeOf(*static_cast<const core::Name *>(value))
+				);
 			};
 			return property;
 		}
@@ -881,14 +881,14 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const float authored = *static_cast<const float *>(value);
 				if (!(authored >= 0.0f)) return false;
-				Terrain *terrain = store.GetMutableImmediate<Terrain>(instance);
-				if (terrain == nullptr) return false;
-				if constexpr (Member == &Terrain::ChunkExtent) {
-					terrain->*Member = std::min(authored, MAX_CHUNK_EXTENT);
-				} else {
-					terrain->*Member = authored;
-				}
-				return true;
+				return ecs::EditComponent<Terrain>(store, instance, [&](Terrain &terrain) {
+					if constexpr (Member == &Terrain::ChunkExtent) {
+						terrain.*Member = std::min(authored, MAX_CHUNK_EXTENT);
+					} else {
+						terrain.*Member = authored;
+					}
+					return true;
+				});
 			};
 			return property;
 		}
@@ -911,11 +911,11 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const int32_t authored = *static_cast<const int32_t *>(value);
 				if (authored < 0) return false;
-				Terrain *terrain = store.GetMutableImmediate<Terrain>(instance);
-				if (terrain == nullptr) return false;
-				terrain->ChunkResolution =
-					static_cast<uint16_t>(std::min<int32_t>(authored, MAX_CHUNK_RESOLUTION));
-				return true;
+				return ecs::EditComponent<Terrain>(store, instance, [&](Terrain &terrain) {
+					terrain.ChunkResolution =
+						static_cast<uint16_t>(std::min<int32_t>(authored, MAX_CHUNK_RESOLUTION));
+					return true;
+				});
 			};
 			return property;
 		}
@@ -947,9 +947,9 @@ namespace engine::scene {
 						core::Name("CameraMode"), *static_cast<const core::Name *>(value), ordinal
 					))
 					return false;
-				store.GetMutable<PlayerCameraSettings>(instance)->CameraMode =
-					static_cast<PlayerCameraMode>(ordinal);
-				return true;
+				return ecs::WriteField<&PlayerCameraSettings::CameraMode>(
+					store, instance, static_cast<PlayerCameraMode>(ordinal)
+				);
 			};
 			return property;
 		}
@@ -985,8 +985,7 @@ namespace engine::scene {
 						core::Name(Spelling), *static_cast<const core::Name *>(value), ordinal
 					))
 					return false;
-				store.GetMutable<PlayerCameraSettings>(instance)->*Field = static_cast<Mode>(ordinal);
-				return true;
+				return ecs::WriteField<Field>(store, instance, static_cast<Mode>(ordinal));
 			};
 			return property;
 		}
@@ -1017,11 +1016,7 @@ namespace engine::scene {
 				for (size_t index = 0; index < AMBIENT_OCCLUSION_QUALITIES.size(); index++) {
 					if (named != core::Name(AMBIENT_OCCLUSION_QUALITIES[index])) continue;
 					const auto quality = static_cast<AmbientOcclusionQuality>(index);
-					if (auto *settings = store.GetMutable<AmbientOcclusionSettings>(instance)) {
-						settings->Quality = quality;
-					} else {
-						store.Set(instance, AmbientOcclusionSettings{quality});
-					}
+					ecs::WriteComponent(store, instance, AmbientOcclusionSettings{quality});
 					return true;
 				}
 				return false;
@@ -1056,11 +1051,7 @@ namespace engine::scene {
 				for (size_t index = 0; index < SCREEN_SPACE_REFLECTION_QUALITIES.size(); index++) {
 					if (named != core::Name(SCREEN_SPACE_REFLECTION_QUALITIES[index])) continue;
 					const auto quality = static_cast<ScreenSpaceReflectionsQuality>(index);
-					if (auto *settings = store.GetMutable<ScreenSpaceReflectionSettings>(instance)) {
-						settings->Quality = quality;
-					} else {
-						store.Set(instance, ScreenSpaceReflectionSettings{quality});
-					}
+					ecs::WriteComponent(store, instance, ScreenSpaceReflectionSettings{quality});
 					return true;
 				}
 				return false;
@@ -1130,8 +1121,7 @@ namespace engine::scene {
 					store.SetResource(local);
 					return true;
 				}
-				store.GetMutable<LightingServiceComponent>(instance)->*Member = wanted;
-				return true;
+				return ecs::WriteField<Member>(store, instance, wanted);
 			};
 			return property;
 		}
@@ -1161,10 +1151,7 @@ namespace engine::scene {
 					store.SetResource(LocalRenderingProfile{chosen.Profile});
 					return true;
 				}
-				if (auto *settings = store.GetMutable<RenderingProfileSettings>(instance))
-					*settings = chosen;
-				else
-					store.Set(instance, chosen);
+				ecs::WriteComponent(store, instance, chosen);
 				return true;
 			};
 			return property;

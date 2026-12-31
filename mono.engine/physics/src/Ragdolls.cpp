@@ -203,12 +203,12 @@ namespace engine::physics {
 					body,
 					scene::RagdollBody{controller, limbs[at].Bone, limb.Offset, static_cast<uint32_t>(at)}
 				);
-				store.GetMutable<scene::Visual>(body)->Transparency = 1.0f;
-				scene::RigidBody *weight = store.GetMutable<scene::RigidBody>(body);
+				store.GetMutableImmediate<scene::Visual>(body)->Transparency = 1.0f;
+				scene::RigidBody *weight = store.GetMutableImmediate<scene::RigidBody>(body);
 				weight->Mass = std::max(mass, 0.1f) * limb.MassShare / shares;
 				weight->LinearDamping = LIMB_LINEAR_DAMPING;
 				weight->AngularDamping = LIMB_ANGULAR_DAMPING;
-				scene::Collider *collider = store.GetMutable<scene::Collider>(body);
+				scene::Collider *collider = store.GetMutableImmediate<scene::Collider>(body);
 				collider->Layer = hold.Layer;
 				collider->Mask = hold.Mask;
 				store.Set(

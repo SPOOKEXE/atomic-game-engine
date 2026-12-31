@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -333,7 +334,7 @@ TEST_CASE("a clean idempotent setter preserves dirty tracking for actual changes
 		if (dial == nullptr) return false;
 		const float requested = *static_cast<const float *>(value);
 		if (dial->Value == requested) return true;
-		store.GetMutable<Dial>(instance)->Value = requested;
+		store.GetMutableImmediate<Dial>(instance)->Value = requested;
 		return true;
 	};
 	Classes::Computed(Widget(), property);
@@ -350,6 +351,49 @@ TEST_CASE("a clean idempotent setter preserves dirty tracking for actual changes
 	store.ClearChanges();
 	REQUIRE(property.Set(store, instance, &changed));
 	CHECK_FALSE(store.Changed<Dial>(instance));
+}
+
+TEST_CASE("a setter that marks a value it holds is named", "[ecs][invariants]") {
+	PropertyDescriptor property = DialProperty("Repeats");
+	property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+		Dial *dial = store.GetMutableImmediate<Dial>(instance);
+		if (dial == nullptr) return false;
+		dial->Value = *static_cast<const float *>(value);
+		return true;
+	};
+	Classes::Computed(Widget(), property);
+	CHECK(Mentions(PropertyRulesFor("Repeats"), "when it is given the value it holds"));
+
+	// A seek to the place a video is at is a seek.
+	property.Name = engine::core::Name("Seeks");
+	property.Spelling = property.Name.Text();
+	property.CountsRepeats = true;
+	Classes::Computed(Widget(), property);
+	CHECK(PropertyRulesFor("Seeks").empty());
+}
+
+TEST_CASE("a setter that lets its pointer escape is named", "[ecs][invariants]") {
+	// A component of its own: one escape marks it for the life of a store.
+	struct Knob {
+		float Value = 0.0f;
+	};
+	PropertyDescriptor property = DialProperty("Escapes");
+	property.Reads = &engine::ecs::ComponentSet::Intern({Components::Register<Knob>("test.Knob")});
+	property.Writes = property.Reads;
+	property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+		const Knob *knob = store.Get<Knob>(instance);
+		if (knob == nullptr) return false;
+		*static_cast<float *>(out) = knob->Value;
+		return true;
+	};
+	property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+		const float wanted = *static_cast<const float *>(value);
+		if (store.Get<Knob>(instance)->Value != wanted) store.GetMutable<Knob>(instance)->Value = wanted;
+		return true;
+	};
+	const std::array held{Components::Of<Knob>()};
+	Classes::Computed(Classes::Register("TestWidgetKnob", held), property);
+	CHECK(Mentions(PropertyRulesFor("Escapes"), "escape"));
 }
 
 TEST_CASE("a setter that changes bytes behind the store's back is named", "[ecs][invariants]") {

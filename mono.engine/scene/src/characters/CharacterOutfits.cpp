@@ -179,7 +179,7 @@ namespace engine::scene {
 			store.SetParent(handle, accessory);
 			Tint(store, handle, preset.AccessoryColour);
 			// Out of the broad phase, for the reason the rig's limbs are.
-			if (Collider *collider = store.GetMutable<Collider>(handle)) {
+			if (Collider *collider = store.GetMutableImmediate<Collider>(handle)) {
 				collider->Layer = spatial::LayerMask::None();
 				collider->Mask = spatial::LayerMask::None();
 			}

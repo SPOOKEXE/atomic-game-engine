@@ -40,7 +40,7 @@ namespace engine::scene::part_detail {
 				if (*static_cast<const int32_t *>(value) < 0) return false;
 			}
 			shadows.*Member = next;
-			store.Set(instance, Clamped(shadows));
+			ecs::WriteComponent(store, instance, Clamped(shadows));
 			return true;
 		};
 		return property;
@@ -127,10 +127,10 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Constraint *joint = store.GetMutable<Constraint>(instance);
-			if (joint == nullptr) return false;
-			SetJointEnabled(*joint, *static_cast<const bool *>(value));
-			return true;
+			return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+				SetJointEnabled(joint, *static_cast<const bool *>(value));
+				return true;
+			});
 		};
 		return property;
 	}
@@ -157,19 +157,19 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Constraint *joint = store.GetMutable<Constraint>(instance);
-			if (joint == nullptr) return false;
-			const ConstraintMotion motion =
-				*static_cast<const bool *>(value) ? ConstraintMotion::Limited : ConstraintMotion::Free;
-			const bool rope = joint->Linear[0] != ConstraintMotion::Locked &&
-							  joint->Linear[1] != ConstraintMotion::Locked &&
-							  joint->Linear[2] != ConstraintMotion::Locked;
-			if (rope) return true;
-			for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-				if (joint->Linear[axis] != ConstraintMotion::Locked) joint->Linear[axis] = motion;
-				if (joint->Angular[axis] != ConstraintMotion::Locked) joint->Angular[axis] = motion;
-			}
-			return true;
+			return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+				const ConstraintMotion motion =
+					*static_cast<const bool *>(value) ? ConstraintMotion::Limited : ConstraintMotion::Free;
+				const bool rope = joint.Linear[0] != ConstraintMotion::Locked &&
+								  joint.Linear[1] != ConstraintMotion::Locked &&
+								  joint.Linear[2] != ConstraintMotion::Locked;
+				if (rope) return true;
+				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+					if (joint.Linear[axis] != ConstraintMotion::Locked) joint.Linear[axis] = motion;
+					if (joint.Angular[axis] != ConstraintMotion::Locked) joint.Angular[axis] = motion;
+				}
+				return true;
+			});
 		};
 		return property;
 	}

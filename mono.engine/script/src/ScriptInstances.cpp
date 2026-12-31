@@ -73,12 +73,11 @@ namespace engine::script {
 			};
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Container held;
-				if (const Container *current = store.Get<Container>(instance); current != nullptr) {
-					held = *current;
-				}
-				held.Path = *static_cast<const core::Name *>(value);
-				store.Set(instance, held);
+				const core::Name path = *static_cast<const core::Name *>(value);
+				if (ecs::WriteField<&Container::Path>(store, instance, path)) return true;
+				Container added;
+				added.Path = path;
+				store.Set(instance, added);
 				return true;
 			};
 			return property;

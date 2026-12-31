@@ -27,11 +27,15 @@
 
 #include <engine/core/Name.hpp>
 
+#include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine::ecs {
+
+	struct PropertyDescriptor;
 
 	// One registered type failing one rule.
 	//
@@ -111,14 +115,24 @@ namespace engine::ecs {
 		std::string Rule;
 	};
 
+	// Another value of the property's type, near enough to the one held that a clamp or a set of names may
+	// let it through, for a check that has to write every property and know what followed.
+	//
+	// @param property The property.
+	// @param value    What its getter answered, in the property's own type. Changed in place.
+	// @return False when there is none to offer: text, a sequence, an instance.
+	// @since v0.28
+	bool AnotherValue(const PropertyDescriptor &property, std::span<std::byte> value);
+
 	// Every declared property against every rule this can check.
 	//
 	// **The class table's half of `AuditComponents`, and it is here for the
 	// same reason.** `PropertyDescriptor` documents which of its fields have to
 	// agree with which - a read-only property needs no setter, an `Enum` names a
 	// set and nothing else does, a write has to reach the bytes through
-	// `GetMutable` or `replication` never sends what a script wrote - and until
-	// this ran, every one of those was a sentence in a header.
+	// `WriteField` or `replication` never sends what a script wrote - and until
+	// this ran, every one of those was a sentence in a header. It also refuses a
+	// setter that marks a value it holds, or that lets its pointer escape.
 	//
 	// The round-trip half needs somewhere to put an instance, so a scratch world
 	// is built and thrown away.

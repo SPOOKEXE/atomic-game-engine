@@ -156,23 +156,23 @@ namespace engine::effects {
 			};
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				if (component == nullptr) {
-					return false;
-				}
-				size_t ordinal = 0;
-				if (!ecs::EnumTable::OrdinalOf(EnumOf(), *static_cast<const core::Name *>(value), ordinal)) {
-					// Refused where it was written, rather than landing in the
-					// component as a value nobody chose. The script sees a
-					// failed assignment and nothing says which name was wrong.
-					ENGINE_DEBUG(
-						"'{}' is not a member of this enum; the property is unchanged",
-						static_cast<const core::Name *>(value)->Text()
-					);
-					return false;
-				}
-				component->*Member = static_cast<Enum>(ordinal);
-				return true;
+				return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+					size_t ordinal = 0;
+					if (!ecs::EnumTable::OrdinalOf(
+							EnumOf(), *static_cast<const core::Name *>(value), ordinal
+						)) {
+						// Refused where it was written, rather than landing in the
+						// component as a value nobody chose. The script sees a
+						// failed assignment and nothing says which name was wrong.
+						ENGINE_DEBUG(
+							"'{}' is not a member of this enum; the property is unchanged",
+							static_cast<const core::Name *>(value)->Text()
+						);
+						return false;
+					}
+					component.*Member = static_cast<Enum>(ordinal);
+					return true;
+				});
 			};
 
 			return property;
@@ -200,12 +200,10 @@ namespace engine::effects {
 			};
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				if (component == nullptr) {
-					return false;
-				}
-				component->*Member = std::clamp(*static_cast<const int32_t *>(value), Low, High);
-				return true;
+				return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+					component.*Member = std::clamp(*static_cast<const int32_t *>(value), Low, High);
+					return true;
+				});
 			};
 			return property;
 		}
@@ -241,7 +239,7 @@ namespace engine::effects {
 					next = std::clamp(next, 0.0f, share ? 1.0f : 100000.0f);
 				}
 				mesh.*Member = next;
-				store.Set(instance, mesh);
+				ecs::WriteComponent(store, instance, mesh);
 				return true;
 			};
 			return property;
@@ -283,16 +281,13 @@ namespace engine::effects {
 			};
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				ParticleEmitter *emitter = store.GetMutable<ParticleEmitter>(instance);
-				if (emitter == nullptr) {
-					return false;
-				}
-
-				// Zero is "the whole grid" and is the default, so the low bound is
-				// zero rather than one. Four thousand and ninety-six is the widest grid drawn.
-				const int32_t wanted = *static_cast<const int32_t *>(value);
-				emitter->FlipbookFrames = static_cast<uint16_t>(std::clamp(wanted, 0, 4096));
-				return true;
+				return ecs::EditComponent<ParticleEmitter>(store, instance, [&](ParticleEmitter &emitter) {
+					// Zero is "the whole grid" and is the default, so the low bound is
+					// zero rather than one. Four thousand and ninety-six is the widest grid drawn.
+					const int32_t wanted = *static_cast<const int32_t *>(value);
+					emitter.FlipbookFrames = static_cast<uint16_t>(std::clamp(wanted, 0, 4096));
+					return true;
+				});
 			};
 
 			return property;

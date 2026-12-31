@@ -53,12 +53,12 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				if (component == nullptr) return false;
-				const auto parsed = ParseAttributeRef(static_cast<const core::Name *>(value)->Text());
-				if (!parsed) return false;
-				component->*Member = *parsed;
-				return true;
+				return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+					const auto parsed = ParseAttributeRef(static_cast<const core::Name *>(value)->Text());
+					if (!parsed) return false;
+					component.*Member = *parsed;
+					return true;
+				});
 			};
 			return property;
 		}
@@ -166,7 +166,7 @@ namespace engine::scene {
 					store.Remove<ContactField>(instance);
 					store.Remove<ContactFieldBrick>(instance);
 				} else
-					store.Set(instance, ContactField{std::clamp(resolution, 12, 64)});
+					ecs::WriteComponent(store, instance, ContactField{std::clamp(resolution, 12, 64)});
 				return true;
 			};
 			return property;

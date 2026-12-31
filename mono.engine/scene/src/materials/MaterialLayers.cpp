@@ -285,12 +285,12 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *layer = store.GetMutable<MaterialLayer>(instance);
 				const core::Name named = *static_cast<const core::Name *>(value);
-				for (size_t index = 0; layer != nullptr && index < BLENDS.size(); ++index) {
+				for (size_t index = 0; index < BLENDS.size(); ++index) {
 					if (named != core::Name(BLENDS[index])) continue;
-					layer->Blend = static_cast<LayerBlend>(index);
-					return true;
+					return ecs::WriteField<&MaterialLayer::Blend>(
+						store, instance, static_cast<LayerBlend>(index)
+					);
 				}
 				return false;
 			};
@@ -322,27 +322,28 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *layer = store.GetMutable<MaterialLayer>(instance);
-				if (layer == nullptr) return false;
-				std::string_view text = *static_cast<const std::string *>(value);
-				uint8_t channels = 0;
-				while (!text.empty()) {
-					const size_t end = std::min(text.find(','), text.size());
-					std::string_view word = text.substr(0, end);
-					while (!word.empty() && word.front() == ' ')
-						word.remove_prefix(1);
-					while (!word.empty() && word.back() == ' ')
-						word.remove_suffix(1);
-					text = end < text.size() ? text.substr(end + 1) : std::string_view{};
-					if (word.empty()) continue;
-					const auto found = std::find_if(CHANNELS.begin(), CHANNELS.end(), [&](const auto &entry) {
-						return entry.first == word;
-					});
-					if (found == CHANNELS.end()) return false;
-					channels = static_cast<uint8_t>(channels | found->second);
-				}
-				layer->Channels = channels == 0 ? LAYER_ALL : channels;
-				return true;
+				return ecs::EditComponent<MaterialLayer>(store, instance, [&](MaterialLayer &layer) {
+					std::string_view text = *static_cast<const std::string *>(value);
+					uint8_t channels = 0;
+					while (!text.empty()) {
+						const size_t end = std::min(text.find(','), text.size());
+						std::string_view word = text.substr(0, end);
+						while (!word.empty() && word.front() == ' ')
+							word.remove_prefix(1);
+						while (!word.empty() && word.back() == ' ')
+							word.remove_suffix(1);
+						text = end < text.size() ? text.substr(end + 1) : std::string_view{};
+						if (word.empty()) continue;
+						const auto found =
+							std::find_if(CHANNELS.begin(), CHANNELS.end(), [&](const auto &entry) {
+								return entry.first == word;
+							});
+						if (found == CHANNELS.end()) return false;
+						channels = static_cast<uint8_t>(channels | found->second);
+					}
+					layer.Channels = channels == 0 ? LAYER_ALL : channels;
+					return true;
+				});
 			};
 			return property;
 		}

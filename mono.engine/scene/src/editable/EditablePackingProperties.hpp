@@ -64,6 +64,10 @@ namespace engine::scene::detail {
 				packing.Minimum = *static_cast<const float *>(value);
 			else
 				packing.Maximum = *static_cast<const float *>(value);
+			const EditablePacking &held = component->Packing;
+			if (packing.Format == held.Format && packing.Attributes == held.Attributes &&
+				packing.Minimum == held.Minimum && packing.Maximum == held.Maximum)
+				return true;
 			return SetPacking(store, instance, packing);
 		};
 		return property;

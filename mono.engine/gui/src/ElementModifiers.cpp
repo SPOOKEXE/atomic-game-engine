@@ -2,6 +2,7 @@
 
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 
 #include <array>
@@ -129,7 +130,7 @@ namespace engine::gui::detail {
 					if (held == nullptr && Of(next) == value) return true;
 					Of(next) = value;
 					Settle(next);
-					store.Set(instance, next);
+					ecs::WriteComponent(store, instance, next);
 					return true;
 				}>(name);
 		}
@@ -154,11 +155,8 @@ namespace engine::gui::detail {
 					return true;
 				},
 				[](Store &store, Entity instance, TextFitMode mode) {
-					Label *label = store.GetMutableImmediate<Label>(instance);
-					if (label == nullptr) return false;
-					label->Scaled = mode == TextFitMode::Scale;
-					label->Wrapped = mode != TextFitMode::Overflow;
-					return true;
+					return ecs::WriteField<&Label::Scaled>(store, instance, mode == TextFitMode::Scale) &&
+						   ecs::WriteField<&Label::Wrapped>(store, instance, mode != TextFitMode::Overflow);
 				}>("TextFitMode");
 			// A document keeps the two properties it stands for.
 			property.DocumentWritable = false;

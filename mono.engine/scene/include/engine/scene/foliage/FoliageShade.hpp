@@ -42,10 +42,9 @@ namespace engine::scene {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Component *held = store.GetMutableImmediate<Component>(instance);
-			if (held == nullptr) return false;
-			held->*Member = FoliageShadeOf(*static_cast<const float *>(value));
-			return true;
+			return ecs::WriteField<Member>(
+				store, instance, FoliageShadeOf(*static_cast<const float *>(value))
+			);
 		};
 		return property;
 	}

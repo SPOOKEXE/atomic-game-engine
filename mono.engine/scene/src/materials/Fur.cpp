@@ -194,7 +194,7 @@ namespace engine::scene {
 				const float fitted = std::clamp(given, NUMBERS[Index].Least, NUMBERS[Index].Most);
 				const auto mask = static_cast<uint16_t>(held->ParameterMask | 1u << number->Offset);
 				if (held->ParameterMask == mask && held->Parameters[number->Offset] == fitted) return true;
-				MaterialRef *const coat = store.GetMutable<MaterialRef>(instance);
+				MaterialRef *const coat = store.GetMutableImmediate<MaterialRef>(instance);
 				coat->Parameters[number->Offset] = fitted;
 				coat->ParameterMask = mask;
 				return true;
@@ -217,7 +217,7 @@ namespace engine::scene {
 				if (coat == nullptr) return false;
 				const core::Name map = *static_cast<const core::Name *>(value);
 				if (coat->MaterialTexture0 != map)
-					store.GetMutable<MaterialRef>(instance)->MaterialTexture0 = map;
+					store.GetMutableImmediate<MaterialRef>(instance)->MaterialTexture0 = map;
 				return true;
 			};
 			return property;

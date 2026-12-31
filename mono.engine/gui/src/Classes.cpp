@@ -241,10 +241,9 @@ namespace engine::gui {
 				const int32_t count = *static_cast<const int32_t *>(value);
 				if (count < 0 || count > static_cast<int32_t>(LabelLocalizationArguments::MAXIMUM_ARGUMENTS))
 					return false;
-				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Count = static_cast<uint8_t>(count);
-				return true;
+				return ecs::WriteField<&LabelLocalizationArguments::Count>(
+					store, instance, static_cast<uint8_t>(count)
+				);
 			};
 			return property;
 		}
@@ -264,10 +263,12 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].Name = *static_cast<const core::Name *>(value);
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].Name = *static_cast<const core::Name *>(value);
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -289,10 +290,12 @@ namespace engine::gui {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 				const auto &string = *static_cast<const std::string *>(value);
 				if (string.size() > LabelLocalizationArguments::MAXIMUM_STRING_BYTES) return false;
-				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].String = string;
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].String = string;
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -314,10 +317,12 @@ namespace engine::gui {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 				const double number = *static_cast<const double *>(value);
 				if (!std::isfinite(number)) return false;
-				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].Number = number;
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].Number = number;
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -337,10 +342,12 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].UnixSeconds = *static_cast<const int64_t *>(value);
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].UnixSeconds = *static_cast<const int64_t *>(value);
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -369,10 +376,12 @@ namespace engine::gui {
 					) ||
 					ordinal >= 3)
 					return false;
-				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].Type = static_cast<LocalizedArgumentType>(ordinal);
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].Type = static_cast<LocalizedArgumentType>(ordinal);
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -725,6 +734,7 @@ namespace engine::gui {
 			PropertyDescriptor property = DerivedField<&VideoPlayback::TimePosition>("TimePosition");
 			property.Writable = true;
 			property.Writes = property.Reads;
+			property.CountsRepeats = true;
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const double seconds = *static_cast<const double *>(value);
@@ -762,7 +772,7 @@ namespace engine::gui {
 				const LocalizationScope *held = store.Get<LocalizationScope>(instance);
 				LocalizationScope scope = held != nullptr ? *held : LocalizationScope{};
 				scope.*Member = *static_cast<const Value *>(value);
-				store.Set(instance, scope);
+				ecs::WriteComponent(store, instance, scope);
 				return true;
 			};
 			if constexpr (std::is_same_v<Value, ecs::Entity>) {
@@ -1888,17 +1898,17 @@ namespace engine::gui {
 			);
 
 			// The authored geometry.
-			Classes::Property<&Element::Position, true>(guiObject, "Position");
-			Classes::Property<&Element::Size, true>(guiObject, "Size");
-			Classes::Property<&Element::AnchorPoint, true>(guiObject, "AnchorPoint");
-			Classes::Property<&Element::Rotation, true>(guiObject, "Rotation");
-			Classes::Property<&Element::ZIndex, true>(guiObject, "ZIndex");
-			Classes::Property<&Element::LayoutOrder, true>(guiObject, "LayoutOrder");
-			Classes::Property<&Element::Visible, true>(guiObject, "Visible");
-			Classes::Property<&Element::ClipsDescendants, true>(guiObject, "ClipsDescendants");
-			Classes::Property<&Element::Active, true>(guiObject, "Active");
-			Classes::Property<&Element::Selectable, true>(guiObject, "Selectable");
-			Classes::Property<&Element::Interactable, true>(guiObject, "Interactable");
+			Classes::Property<&Element::Position>(guiObject, "Position");
+			Classes::Property<&Element::Size>(guiObject, "Size");
+			Classes::Property<&Element::AnchorPoint>(guiObject, "AnchorPoint");
+			Classes::Property<&Element::Rotation>(guiObject, "Rotation");
+			Classes::Property<&Element::ZIndex>(guiObject, "ZIndex");
+			Classes::Property<&Element::LayoutOrder>(guiObject, "LayoutOrder");
+			Classes::Property<&Element::Visible>(guiObject, "Visible");
+			Classes::Property<&Element::ClipsDescendants>(guiObject, "ClipsDescendants");
+			Classes::Property<&Element::Active>(guiObject, "Active");
+			Classes::Property<&Element::Selectable>(guiObject, "Selectable");
+			Classes::Property<&Element::Interactable>(guiObject, "Interactable");
 			Classes::Computed(guiObject, GuiStateField());
 			Classes::Property<&ThemeBinding::Theme>(layerCollector, "Theme");
 
@@ -1928,8 +1938,8 @@ namespace engine::gui {
 					"BackgroundTransparency"
 				)
 			);
-			Classes::Property<&Background::BorderColor, true>(guiObject, "BorderColor3");
-			Classes::Property<&Background::BorderSizePixel, true>(guiObject, "BorderSizePixel");
+			Classes::Property<&Background::BorderColor>(guiObject, "BorderColor3");
+			Classes::Property<&Background::BorderSizePixel>(guiObject, "BorderSizePixel");
 			Classes::Computed(guiObject, EnumField<&Background::Border>("BorderMode"));
 
 			// Text, declared on all three classes that carry a `Label`.
@@ -1942,8 +1952,8 @@ namespace engine::gui {
 			// appearing in `:IsA` and in the manifest, which is a worse trade
 			// than a loop over three ids.
 			for (const ClassId owner : {textButton, textLabel, textBox}) {
-				Classes::Property<&Label::Text, true>(owner, "Text");
-				Classes::Property<&LabelPresentation::LocalizationKey, true>(owner, "LocalizationKey");
+				Classes::Property<&Label::Text>(owner, "Text");
+				Classes::Property<&LabelPresentation::LocalizationKey>(owner, "LocalizationKey");
 				Classes::Computed(owner, LocalizedArgumentCountField<0>("LocalizationArgumentCount"));
 				Classes::Computed(
 					owner, StyledField<&Label::Color, StyleDirectProperty::TextColor>("TextColor3")
@@ -1954,14 +1964,14 @@ namespace engine::gui {
 						"TextTransparency"
 					)
 				);
-				Classes::Property<&Label::Size, true>(owner, "TextSize");
-				Classes::Property<&Label::Wrapped, true>(owner, "TextWrapped");
-				Classes::Property<&Label::Scaled, true>(owner, "TextScaled");
-				Classes::Property<&Label::StrokeColor, true>(owner, "TextStrokeColor3");
-				Classes::Property<&Label::StrokeTransparency, true>(owner, "TextStrokeTransparency");
-				Classes::Property<&Label::LineHeight, true>(owner, "LineHeight");
-				Classes::Property<&Label::MaxVisible, true>(owner, "MaxVisibleGraphemes");
-				Classes::Property<&Label::Rich, true>(owner, "RichText");
+				Classes::Property<&Label::Size>(owner, "TextSize");
+				Classes::Property<&Label::Wrapped>(owner, "TextWrapped");
+				Classes::Property<&Label::Scaled>(owner, "TextScaled");
+				Classes::Property<&Label::StrokeColor>(owner, "TextStrokeColor3");
+				Classes::Property<&Label::StrokeTransparency>(owner, "TextStrokeTransparency");
+				Classes::Property<&Label::LineHeight>(owner, "LineHeight");
+				Classes::Property<&Label::MaxVisible>(owner, "MaxVisibleGraphemes");
+				Classes::Property<&Label::Rich>(owner, "RichText");
 				Classes::Computed(owner, ContentTextField());
 
 				// What the layout measured, read-only for `AbsoluteSize`'s
@@ -1974,14 +1984,14 @@ namespace engine::gui {
 				Classes::Computed(owner, EnumField<&Label::YAlignment>("TextYAlignment"));
 				Classes::Computed(owner, EnumField<&Label::Truncate>("TextTruncate"));
 				Classes::Computed(owner, EnumField<&LabelShaping::Direction>("TextDirection"));
-				Classes::Property<&LabelShaping::OpenTypeFeatures, true>(owner, "OpenTypeFeatures");
+				Classes::Property<&LabelShaping::OpenTypeFeatures>(owner, "OpenTypeFeatures");
 				Classes::Computed(owner, OpenTypeFeaturesErrorField());
 			}
 
 			// Images, on both classes that carry a `Picture`, for the same
 			// reason.
 			for (const ClassId owner : {imageButton, imageLabel}) {
-				Classes::Property<&Picture::Image, true>(owner, "Image");
+				Classes::Property<&Picture::Image>(owner, "Image");
 				Classes::Computed(
 					owner, StyledField<&Picture::Color, StyleDirectProperty::ImageColor>("ImageColor3")
 				);
@@ -1991,11 +2001,11 @@ namespace engine::gui {
 						"ImageTransparency"
 					)
 				);
-				Classes::Property<&Picture::SliceCenter, true>(owner, "SliceCenter");
-				Classes::Property<&Picture::SliceScale, true>(owner, "SliceScale");
-				Classes::Property<&Picture::TileSize, true>(owner, "TileSize");
-				Classes::Property<&Picture::RectOffset, true>(owner, "ImageRectOffset");
-				Classes::Property<&Picture::RectSize, true>(owner, "ImageRectSize");
+				Classes::Property<&Picture::SliceCenter>(owner, "SliceCenter");
+				Classes::Property<&Picture::SliceScale>(owner, "SliceScale");
+				Classes::Property<&Picture::TileSize>(owner, "TileSize");
+				Classes::Property<&Picture::RectOffset>(owner, "ImageRectOffset");
+				Classes::Property<&Picture::RectSize>(owner, "ImageRectSize");
 				Classes::Computed(owner, EnumField<&Picture::Scale>("ScaleType"));
 				Classes::Computed(owner, EnumField<&Picture::Resample>("ResampleMode"));
 
@@ -2003,7 +2013,7 @@ namespace engine::gui {
 				// indirection flatter** - see `Picture::Shader`'s own header
 				// for why an `ImageLabel` names it directly rather than
 				// through a child instance.
-				Classes::Property<&Picture::Shader, true>(owner, "Shader");
+				Classes::Property<&Picture::Shader>(owner, "Shader");
 				Classes::Computed(owner, ImageLoadedField());
 			}
 
@@ -2019,8 +2029,8 @@ namespace engine::gui {
 			// **On `ImageButton` alone**, because an image swapped under the
 			// pointer is what a button does with one and an `ImageLabel` has no
 			// pointer state to swap on.
-			Classes::Property<&Picture::HoverImage, true>(imageButton, "HoverImage");
-			Classes::Property<&Picture::PressedImage, true>(imageButton, "PressedImage");
+			Classes::Property<&Picture::HoverImage>(imageButton, "HoverImage");
+			Classes::Property<&Picture::PressedImage>(imageButton, "PressedImage");
 
 			Classes::Property<&Button::AutoButtonColor>(guiButton, "AutoButtonColor");
 			Classes::Property<&Button::Modal>(guiButton, "Modal");
@@ -2074,8 +2084,8 @@ namespace engine::gui {
 			Classes::Property<&NodeCanvasNode::Resizable>(nodeCanvasNode, "Resizable");
 			Classes::Computed(nodeCanvasNode, EnumField<&NodeCanvasNode::InputLayout>("InputPortLayout"));
 			Classes::Computed(nodeCanvasNode, EnumField<&NodeCanvasNodeStatus::State>("State"));
-			Classes::Property<&NodeCanvasNodeStatus::Progress, true>(nodeCanvasNode, "Progress");
-			Classes::Property<&NodeCanvasNodeStatus::Text, true>(nodeCanvasNode, "StatusText");
+			Classes::Property<&NodeCanvasNodeStatus::Progress>(nodeCanvasNode, "Progress");
+			Classes::Property<&NodeCanvasNodeStatus::Text>(nodeCanvasNode, "StatusText");
 			Classes::Property<&NodeCanvasNodeStyle::Accent>(nodeCanvasNode, "AccentColor3");
 			Classes::Property<&NodeCanvasNodeStyle::TitleColor>(nodeCanvasNode, "TitleColor3");
 			Classes::Property<&NodeCanvasNodeStyle::Icon>(nodeCanvasNode, "Icon");
@@ -2131,8 +2141,8 @@ namespace engine::gui {
 			Classes::Property<&NodeCanvasWidget::Text>(nodeCanvasWidget, "Text");
 			Classes::Property<&NodeCanvasWidget::Color>(nodeCanvasWidget, "Color");
 			Classes::Property<&NodeCanvasWidget::Options>(nodeCanvasWidget, "Options");
-			Classes::Property<&Label::Color, true>(nodeCanvasWidget, "TextColor3");
-			Classes::Property<&Label::Size, true>(nodeCanvasWidget, "TextSize");
+			Classes::Property<&Label::Color>(nodeCanvasWidget, "TextColor3");
+			Classes::Property<&Label::Size>(nodeCanvasWidget, "TextSize");
 
 			Classes::Property<&Entry::PlaceholderText>(textBox, "PlaceholderText");
 			Classes::Property<&Entry::PlaceholderColor>(textBox, "PlaceholderColor3");
@@ -2143,8 +2153,8 @@ namespace engine::gui {
 			Classes::Property<&Entry::CursorPosition>(textBox, "CursorPosition");
 			Classes::Property<&Entry::SelectionStart>(textBox, "SelectionStart");
 
-			Classes::Property<&Group::Color, true>(canvasGroup, "GroupColor3");
-			Classes::Property<&Group::Transparency, true>(canvasGroup, "GroupTransparency");
+			Classes::Property<&Group::Color>(canvasGroup, "GroupColor3");
+			Classes::Property<&Group::Transparency>(canvasGroup, "GroupTransparency");
 			Classes::Property<&Mask::Radius>(uiMask, "CornerRadius");
 			Classes::Property<&Mask::Enabled>(uiMask, "Enabled");
 
@@ -2184,18 +2194,18 @@ namespace engine::gui {
 			};
 			Classes::Computed(viewportFrame, physicsEnabled);
 
-			Classes::Property<&Layer::Enabled, true>(layerCollector, "Enabled");
-			Classes::Property<&Layer::DisplayOrder, true>(layerCollector, "DisplayOrder");
-			Classes::Property<&Layer::ResetOnSpawn, true>(layerCollector, "ResetOnSpawn");
+			Classes::Property<&Layer::Enabled>(layerCollector, "Enabled");
+			Classes::Property<&Layer::DisplayOrder>(layerCollector, "DisplayOrder");
+			Classes::Property<&Layer::ResetOnSpawn>(layerCollector, "ResetOnSpawn");
 			Classes::Computed(layerCollector, EnumField<&Layer::Behavior>("ZIndexBehavior"));
-			Classes::Property<&Layer::ReferenceResolution, true>(layerCollector, "ReferenceResolution");
+			Classes::Property<&Layer::ReferenceResolution>(layerCollector, "ReferenceResolution");
 			Classes::Computed(layerCollector, EnumField<&Layer::ScaleMode>("ScaleMode"));
 
 			// On `ScreenGui` alone, because the inset is the *screen*'s top bar
 			// and a surface gui projected onto a wall has no such thing.
 			Classes::Computed(screenGui, EnumField<&Layer::SafeInsets>("ScreenInsets"));
 			Classes::Computed(screenGui, EnumField<&Layer::Compatibility>("SafeAreaCompatibility"));
-			Classes::Property<&Layer::ClipToDeviceSafeArea, true>(screenGui, "ClipToDeviceSafeArea");
+			Classes::Property<&Layer::ClipToDeviceSafeArea>(screenGui, "ClipToDeviceSafeArea");
 
 			// Roblox's older spelling of `ScreenInsets`. Files keep only the newer one.
 			PropertyDescriptor ignoreInset = EnumField<&Layer::SafeInsets>("IgnoreGuiInset");
@@ -2211,50 +2221,46 @@ namespace engine::gui {
 				return true;
 			};
 			ignoreInset.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
-				auto *layer = store.GetMutableImmediate<Layer>(subject);
-				if (layer == nullptr) return false;
-				const bool ignore = *static_cast<const bool *>(value);
-				if (!ignore)
-					layer->SafeInsets = ScreenInsets::CoreUISafeInsets;
-				else if (layer->SafeInsets == ScreenInsets::CoreUISafeInsets)
-					layer->SafeInsets = ScreenInsets::DeviceSafeInsets;
-				return true;
+				return ecs::EditComponent<Layer>(store, subject, [&](Layer &layer) {
+					const bool ignore = *static_cast<const bool *>(value);
+					if (!ignore)
+						layer.SafeInsets = ScreenInsets::CoreUISafeInsets;
+					else if (layer.SafeInsets == ScreenInsets::CoreUISafeInsets)
+						layer.SafeInsets = ScreenInsets::DeviceSafeInsets;
+					return true;
+				});
 			};
 			Classes::Computed(screenGui, ignoreInset);
 
-			Classes::Property<&Surface::Adornee, true>(surfaceGui, "Adornee");
-			Classes::Property<&Surface::PixelsPerStud, true>(surfaceGui, "PixelsPerStud");
-			Classes::Property<&Surface::CanvasSize, true>(surfaceGui, "CanvasSize");
-			Classes::Property<&Surface::AlwaysOnTop, true>(surfaceGui, "AlwaysOnTop");
-			Classes::Property<&Surface::LightInfluence, true>(surfaceGui, "LightInfluence");
-			Classes::Property<&Surface::Brightness, true>(surfaceGui, "Brightness");
-			Classes::Property<&Surface::ZOffset, true>(surfaceGui, "ZOffset");
-			Classes::Property<&Surface::MaxDistance, true>(surfaceGui, "MaxDistance");
-			Classes::Property<&Surface::ClipsDescendants, true>(surfaceGui, "ClipsDescendants");
-			Classes::Property<&Surface::Active, true>(surfaceGui, "Active");
-			Classes::Property<&Surface::ToolPunchThroughDistance, true>(
-				surfaceGui, "ToolPunchThroughDistance"
-			);
+			Classes::Property<&Surface::Adornee>(surfaceGui, "Adornee");
+			Classes::Property<&Surface::PixelsPerStud>(surfaceGui, "PixelsPerStud");
+			Classes::Property<&Surface::CanvasSize>(surfaceGui, "CanvasSize");
+			Classes::Property<&Surface::AlwaysOnTop>(surfaceGui, "AlwaysOnTop");
+			Classes::Property<&Surface::LightInfluence>(surfaceGui, "LightInfluence");
+			Classes::Property<&Surface::Brightness>(surfaceGui, "Brightness");
+			Classes::Property<&Surface::ZOffset>(surfaceGui, "ZOffset");
+			Classes::Property<&Surface::MaxDistance>(surfaceGui, "MaxDistance");
+			Classes::Property<&Surface::ClipsDescendants>(surfaceGui, "ClipsDescendants");
+			Classes::Property<&Surface::Active>(surfaceGui, "Active");
+			Classes::Property<&Surface::ToolPunchThroughDistance>(surfaceGui, "ToolPunchThroughDistance");
 			Classes::Computed(surfaceGui, EnumField<&Surface::On>("Face"));
 			Classes::Computed(surfaceGui, EnumField<&Surface::Sizing>("SizingMode"));
 
-			Classes::Property<&Billboard::Adornee, true>(billboardGui, "Adornee");
-			Classes::Property<&Billboard::PlayerToHideFrom, true>(billboardGui, "PlayerToHideFrom");
-			Classes::Property<&Billboard::Size, true>(billboardGui, "Size");
-			Classes::Property<&Billboard::StudsOffset, true>(billboardGui, "StudsOffset");
-			Classes::Property<&Billboard::StudsOffsetWorldSpace, true>(billboardGui, "StudsOffsetWorldSpace");
-			Classes::Property<&Billboard::ExtentsOffset, true>(billboardGui, "ExtentsOffset");
-			Classes::Property<&Billboard::ExtentsOffsetWorldSpace, true>(
-				billboardGui, "ExtentsOffsetWorldSpace"
-			);
-			Classes::Property<&Billboard::SizeOffset, true>(billboardGui, "SizeOffset");
-			Classes::Property<&Billboard::AlwaysOnTop, true>(billboardGui, "AlwaysOnTop");
-			Classes::Property<&Billboard::LightInfluence, true>(billboardGui, "LightInfluence");
-			Classes::Property<&Billboard::Brightness, true>(billboardGui, "Brightness");
-			Classes::Property<&Billboard::MaxDistance, true>(billboardGui, "MaxDistance");
-			Classes::Property<&Billboard::DistanceStep, true>(billboardGui, "DistanceStep");
-			Classes::Property<&Billboard::ClipsDescendants, true>(billboardGui, "ClipsDescendants");
-			Classes::Property<&Billboard::Active, true>(billboardGui, "Active");
+			Classes::Property<&Billboard::Adornee>(billboardGui, "Adornee");
+			Classes::Property<&Billboard::PlayerToHideFrom>(billboardGui, "PlayerToHideFrom");
+			Classes::Property<&Billboard::Size>(billboardGui, "Size");
+			Classes::Property<&Billboard::StudsOffset>(billboardGui, "StudsOffset");
+			Classes::Property<&Billboard::StudsOffsetWorldSpace>(billboardGui, "StudsOffsetWorldSpace");
+			Classes::Property<&Billboard::ExtentsOffset>(billboardGui, "ExtentsOffset");
+			Classes::Property<&Billboard::ExtentsOffsetWorldSpace>(billboardGui, "ExtentsOffsetWorldSpace");
+			Classes::Property<&Billboard::SizeOffset>(billboardGui, "SizeOffset");
+			Classes::Property<&Billboard::AlwaysOnTop>(billboardGui, "AlwaysOnTop");
+			Classes::Property<&Billboard::LightInfluence>(billboardGui, "LightInfluence");
+			Classes::Property<&Billboard::Brightness>(billboardGui, "Brightness");
+			Classes::Property<&Billboard::MaxDistance>(billboardGui, "MaxDistance");
+			Classes::Property<&Billboard::DistanceStep>(billboardGui, "DistanceStep");
+			Classes::Property<&Billboard::ClipsDescendants>(billboardGui, "ClipsDescendants");
+			Classes::Property<&Billboard::Active>(billboardGui, "Active");
 
 			// Read-only, and from the *derived* component rather than the
 			// authored one - which is what makes it worth having at all. A script
@@ -2264,10 +2270,10 @@ namespace engine::gui {
 			// zero, which is the honest reading of "no camera has measured this".
 			Classes::Computed(billboardGui, DerivedField<&SpatialCanvas::CurrentDistance>("CurrentDistance"));
 
-			Classes::Property<&Padding::Top, true>(uiPadding, "PaddingTop");
-			Classes::Property<&Padding::Bottom, true>(uiPadding, "PaddingBottom");
-			Classes::Property<&Padding::Left, true>(uiPadding, "PaddingLeft");
-			Classes::Property<&Padding::Right, true>(uiPadding, "PaddingRight");
+			Classes::Property<&Padding::Top>(uiPadding, "PaddingTop");
+			Classes::Property<&Padding::Bottom>(uiPadding, "PaddingBottom");
+			Classes::Property<&Padding::Left>(uiPadding, "PaddingLeft");
+			Classes::Property<&Padding::Right>(uiPadding, "PaddingRight");
 
 			Classes::Property<&ListLayout::Padding>(uiListLayout, "Padding");
 			Classes::Property<&ListLayout::Wraps>(uiListLayout, "Wraps");
@@ -2316,24 +2322,24 @@ namespace engine::gui {
 			Classes::Property<&TextSizeLimits::Min>(uiTextSize, "MinTextSize");
 			Classes::Property<&TextSizeLimits::Max>(uiTextSize, "MaxTextSize");
 
-			Classes::Property<&Corner::Radius, true>(uiCorner, "CornerRadius");
+			Classes::Property<&Corner::Radius>(uiCorner, "CornerRadius");
 
-			Classes::Property<&Stroke::Color, true>(uiStroke, "Color");
-			Classes::Property<&Stroke::Thickness, true>(uiStroke, "Thickness");
-			Classes::Property<&Stroke::Transparency, true>(uiStroke, "Transparency");
-			Classes::Property<&Stroke::Enabled, true>(uiStroke, "Enabled");
+			Classes::Property<&Stroke::Color>(uiStroke, "Color");
+			Classes::Property<&Stroke::Thickness>(uiStroke, "Thickness");
+			Classes::Property<&Stroke::Transparency>(uiStroke, "Transparency");
+			Classes::Property<&Stroke::Enabled>(uiStroke, "Enabled");
 			Classes::Computed(uiStroke, EnumField<&Stroke::Apply>("ApplyStrokeMode"));
 			Classes::Computed(uiStroke, EnumField<&Stroke::Join>("LineJoinMode"));
 			Classes::Computed(uiStroke, EnumField<&Stroke::Sizing>("StrokeSizingMode"));
-			Classes::Property<&Stroke::ZIndex, true>(uiStroke, "ZIndex");
+			Classes::Property<&Stroke::ZIndex>(uiStroke, "ZIndex");
 
-			Classes::Property<&Scale::Factor, true>(uiScale, "Scale");
+			Classes::Property<&Scale::Factor>(uiScale, "Scale");
 
-			Classes::Property<&Gradient::Color, true>(uiGradient, "Color");
-			Classes::Property<&Gradient::Transparency, true>(uiGradient, "Transparency");
-			Classes::Property<&Gradient::Offset, true>(uiGradient, "Offset");
-			Classes::Property<&Gradient::Rotation, true>(uiGradient, "Rotation");
-			Classes::Property<&Gradient::Enabled, true>(uiGradient, "Enabled");
+			Classes::Property<&Gradient::Color>(uiGradient, "Color");
+			Classes::Property<&Gradient::Transparency>(uiGradient, "Transparency");
+			Classes::Property<&Gradient::Offset>(uiGradient, "Offset");
+			Classes::Property<&Gradient::Rotation>(uiGradient, "Rotation");
+			Classes::Property<&Gradient::Enabled>(uiGradient, "Enabled");
 
 			Classes::Property<&DragDetector::BoundingUI>(uiDragDetector, "BoundingUI");
 			Classes::Property<&DragDetector::Axis>(uiDragDetector, "DragAxis");
@@ -2362,16 +2368,16 @@ namespace engine::gui {
 			Classes::Computed(uiFlexItem, EnumField<&FlexItem::Mode>("FlexMode"));
 			Classes::Computed(uiFlexItem, EnumField<&FlexItem::ItemLine>("ItemLineAlignment"));
 
-			Classes::Property<&Adornment::Adornee, true>(pvAdornment, "Adornee");
-			Classes::Property<&Adornment::Color, true>(pvAdornment, "Color3");
-			Classes::Property<&Adornment::Transparency, true>(pvAdornment, "Transparency");
-			Classes::Property<&Adornment::Visible, true>(pvAdornment, "Visible");
-			Classes::Property<&Adornment::AlwaysOnTop, true>(pvAdornment, "AlwaysOnTop");
-			Classes::Property<&Adornment::ZIndex, true>(pvAdornment, "ZIndex");
+			Classes::Property<&Adornment::Adornee>(pvAdornment, "Adornee");
+			Classes::Property<&Adornment::Color>(pvAdornment, "Color3");
+			Classes::Property<&Adornment::Transparency>(pvAdornment, "Transparency");
+			Classes::Property<&Adornment::Visible>(pvAdornment, "Visible");
+			Classes::Property<&Adornment::AlwaysOnTop>(pvAdornment, "AlwaysOnTop");
+			Classes::Property<&Adornment::ZIndex>(pvAdornment, "ZIndex");
 			Classes::Property<&AdornmentInteraction::Enabled>(pvAdornment, "InteractionEnabled");
 
 			Classes::Property<&HandleShape::Offset>(handleAdornment, "CFrame");
-			Classes::Property<&HandleShape::SizeRelativeOffset, true>(handleAdornment, "SizeRelativeOffset");
+			Classes::Property<&HandleShape::SizeRelativeOffset>(handleAdornment, "SizeRelativeOffset");
 			Classes::Property<&BoxHandleShape::Size>(boxHandle, "Size");
 			Classes::Property<&SphereHandleShape::Radius>(sphereHandle, "Radius");
 			Classes::Property<&CylinderHandleShape::Radius>(cylinderHandle, "Radius");
@@ -2386,12 +2392,12 @@ namespace engine::gui {
 			Classes::Property<&HandlesShape::Faces>(handles, "Faces");
 			Classes::Property<&ArcHandlesShape::Axes>(arcHandles, "Axes");
 
-			Classes::Property<&Highlight::Adornee, true>(highlight, "Adornee");
-			Classes::Property<&Highlight::Enabled, true>(highlight, "Enabled");
-			Classes::Property<&Highlight::FillColor, true>(highlight, "FillColor");
-			Classes::Property<&Highlight::FillTransparency, true>(highlight, "FillTransparency");
-			Classes::Property<&Highlight::OutlineColor, true>(highlight, "OutlineColor");
-			Classes::Property<&Highlight::OutlineTransparency, true>(highlight, "OutlineTransparency");
+			Classes::Property<&Highlight::Adornee>(highlight, "Adornee");
+			Classes::Property<&Highlight::Enabled>(highlight, "Enabled");
+			Classes::Property<&Highlight::FillColor>(highlight, "FillColor");
+			Classes::Property<&Highlight::FillTransparency>(highlight, "FillTransparency");
+			Classes::Property<&Highlight::OutlineColor>(highlight, "OutlineColor");
+			Classes::Property<&Highlight::OutlineTransparency>(highlight, "OutlineTransparency");
 			Classes::Computed(highlight, EnumField<&Highlight::DepthMode>("DepthMode"));
 
 			Classes::Property<&GuiServiceState::SelectedObject>(guiService, "SelectedObject");

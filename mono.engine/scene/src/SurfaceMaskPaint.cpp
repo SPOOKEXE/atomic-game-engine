@@ -704,7 +704,8 @@ namespace engine::scene {
 		if (held == nullptr || held->Layers.empty()) {
 			SurfaceMasks masks = Unpainted(store, holder);
 			masks.CellSize = cellSize;
-			if (held != nullptr || cellSize != DEFAULT_MASK_CELL_SIZE)
+			if (held != nullptr ? held->CellSize != cellSize || held->PaintedSize != masks.PaintedSize
+								: cellSize != DEFAULT_MASK_CELL_SIZE)
 				detail::StoreMasks(store, holder, std::move(masks));
 			return true;
 		}

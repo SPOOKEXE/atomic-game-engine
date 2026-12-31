@@ -419,7 +419,7 @@ namespace engine::physics {
 			(force != core::Vector3::Zero && !Wake(store, body))) {
 			return false;
 		}
-		store.GetMutable<scene::RigidBody>(body)->AppliedForce = force;
+		store.GetMutableImmediate<scene::RigidBody>(body)->AppliedForce = force;
 		return true;
 	}
 
@@ -428,7 +428,7 @@ namespace engine::physics {
 			(torque != core::Vector3::Zero && !Wake(store, body))) {
 			return false;
 		}
-		store.GetMutable<scene::RigidBody>(body)->AppliedTorque = torque;
+		store.GetMutableImmediate<scene::RigidBody>(body)->AppliedTorque = torque;
 		return true;
 	}
 

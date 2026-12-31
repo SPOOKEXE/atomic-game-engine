@@ -53,7 +53,7 @@ namespace engine::scene {
 						if (store.AdoptOnly())
 							store.SetResource(LocalBouncedLight{AuthoredOn(store, instance), quality});
 						else
-							store.Set(instance, BouncedLightSettings{quality});
+							ecs::WriteComponent(store, instance, BouncedLightSettings{quality});
 						return true;
 					}
 				return false;
@@ -254,8 +254,7 @@ namespace engine::scene {
 			LightProbes next = *probes;
 			next.Size = *static_cast<const core::Vector3 *>(value);
 			if (!Settle(next)) return false;
-			store.GetMutable<LightProbes>(instance)->Size = next.Size;
-			return true;
+			return ecs::WriteField<&LightProbes::Size>(store, instance, next.Size);
 		};
 		ecs::Classes::Computed(klass, size);
 		ecs::Classes::ClampedProperty<&LightProbes::Spacing, MINIMUM_PROBE_SPACING, MAXIMUM_PROBE_SPACING>(

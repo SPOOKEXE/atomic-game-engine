@@ -265,10 +265,7 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity entity, const void *value) {
-				if (!Set(store, entity, *static_cast<const core::Name *>(value))) return false;
-				// Reflected assignments mark declared writes; native no-op setters stay quiet.
-				(void)store.GetMutableImmediate<ImageGraph>(entity);
-				return true;
+				return Set(store, entity, *static_cast<const core::Name *>(value));
 			};
 			return property;
 		}
@@ -425,11 +422,8 @@ namespace engine::scene {
 			};
 			inputs.Set = [](ecs::Store &store, ecs::Entity entity, const void *value) {
 				std::vector<ImageGraphInput> decoded;
-				if (!ParseInputs(*static_cast<const std::string *>(value), decoded) ||
-					!SetImageGraphInputs(store, entity, decoded))
-					return false;
-				(void)store.GetMutableImmediate<ImageGraph>(entity);
-				return true;
+				return ParseInputs(*static_cast<const std::string *>(value), decoded) &&
+					   SetImageGraphInputs(store, entity, decoded);
 			};
 			ecs::Classes::Computed(type, inputs);
 			// Saved and replicated with the instance; scripts use SetGraphDocument, which validates.
@@ -447,10 +441,7 @@ namespace engine::scene {
 				return true;
 			};
 			document.Set = [](ecs::Store &store, ecs::Entity entity, const void *value) {
-				if (!SetImageGraphDocument(store, entity, *static_cast<const std::string *>(value)))
-					return false;
-				(void)store.GetMutableImmediate<ImageGraph>(entity);
-				return true;
+				return SetImageGraphDocument(store, entity, *static_cast<const std::string *>(value));
 			};
 			ecs::Classes::Computed(type, document);
 			for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(type).Properties)

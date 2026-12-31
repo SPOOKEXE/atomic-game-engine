@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Invariants.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/ecs/TypeDescriptor.hpp>
@@ -442,6 +443,49 @@ namespace engine::ecs {
 		}
 	}
 
+	bool AnotherValue(const PropertyDescriptor &property, std::span<std::byte> value) {
+		const auto change = [&]<class T>(T, auto with) {
+			T held;
+			std::memcpy(&held, value.data(), sizeof(T));
+			held = with(held);
+			std::memcpy(value.data(), &held, sizeof(T));
+			return true;
+		};
+		switch (property.Type) {
+		case PropertyType::Bool:
+			return change(bool{}, [](bool held) { return !held; });
+		case PropertyType::Int32:
+			return change(int32_t{}, [](int32_t held) { return held ^ 1; });
+		case PropertyType::Double:
+			return change(double{}, [](double held) { return held + 1.0; });
+		case PropertyType::Float:
+		case PropertyType::Vector3:
+		case PropertyType::Color3:
+		case PropertyType::CFrame:
+		case PropertyType::Vector2:
+		case PropertyType::UDim:
+		case PropertyType::UDim2:
+			return change(float{}, [](float held) { return held >= 1.0f ? held - 0.25f : held + 0.25f; });
+		case PropertyType::Name: {
+			static const core::Name probe("ecs.invariants.other-probe");
+			return change(core::Name{}, [](core::Name) { return probe; });
+		}
+		case PropertyType::Enum: {
+			core::Name held;
+			std::memcpy(&held, value.data(), sizeof(held));
+			for (size_t ordinal = 0; ordinal < 2; ordinal++) {
+				const core::Name member = EnumTable::MemberAt(property.EnumName, ordinal);
+				if (!member.IsValid() || member == held) continue;
+				std::memcpy(value.data(), &member, sizeof(member));
+				return true;
+			}
+			return false;
+		}
+		default:
+			return false;
+		}
+	}
+
 	std::vector<PropertyComplaint> AuditProperties() {
 		// How many write-backs a value gets to settle in. A conversion that
 		// rounds needs one or two; anything still moving after four is moving
@@ -644,6 +688,26 @@ namespace engine::ecs {
 						   beforeComponents != PropertyWriteBytes(scratch, instance, *property.Writes);
 				};
 
+				// Asked twice, as the first write may add the row, or note that a value was given.
+				bool repeated = false;
+				const auto repeats = [&](Entity subject, const std::vector<std::byte> &value) {
+					if (repeated || property.CountsRepeats || !property.Set(scratch, subject, value.data()))
+						return;
+					scratch.ClearChanges();
+					if (!property.Set(scratch, subject, value.data())) return;
+					for (const ComponentId component : property.Writes->Ids()) {
+						if (!scratch.ChangedComponent(subject, component)) continue;
+						repeated = true;
+						fault(
+							"marks '" + std::string(Components::Describe(component).Name.Text()) +
+							"' changed when it is given the value it holds, so a script that keeps a value "
+							"wakes every reader of the component in each tick. Write through "
+							"`ecs::WriteField`, `EditComponent` or `WriteComponent`, or set `CountsRepeats` "
+							"if the same value again means something"
+						);
+					}
+				};
+
 				if (!property.Set(scratch, instance, first.data())) {
 					fault("refuses the value its own getter just produced");
 					continue;
@@ -682,7 +746,9 @@ namespace engine::ecs {
 						settled = std::move(next);
 					}
 
-					if (!converged) {
+					if (converged) {
+						repeats(instance, settled);
+					} else {
 						fault(
 							"never settles - writing back the value its own getter produced changes it "
 							"again, every time. A conversion may round once; one that moves on every "
@@ -703,15 +769,41 @@ namespace engine::ecs {
 					continue;
 				}
 
+				// **On an instance of its own**, as a new value may take the row away.
+				std::vector<std::byte> other = second;
+				if (AnotherValue(property, other)) {
+					const Entity changed = scratch.CreateInstance(owner, "change-probe");
+					std::vector<bool> escaped;
+					for (const ComponentId component : property.Writes->Ids())
+						escaped.push_back(scratch.ComponentMutationEscaped(component));
+					if (changed != NULL_ENTITY && property.Set(scratch, changed, other.data())) {
+						std::vector<std::byte> taken(property.Size);
+						if (ComparableAsBytes(property.Type) && property.Get(scratch, changed, taken.data()))
+							repeats(changed, taken);
+						size_t place = 0;
+						for (const ComponentId component : property.Writes->Ids()) {
+							if (escaped[place++] || !scratch.ComponentMutationEscaped(component)) continue;
+							fault(
+								"lets a pointer to '" +
+								std::string(Components::Describe(component).Name.Text()) +
+								"' escape, after which replication compares every row of it on every pass "
+								"for good. Write through `ecs::WriteField`, or take the pointer with "
+								"`Store::GetMutableImmediate`"
+							);
+						}
+					}
+					if (changed != NULL_ENTITY) scratch.DestroyInstance(changed);
+				}
+
 				// Accepted write-backs may be clean when neither the property nor its backing storage
 				// changes.
 				if (unmarkedChange) {
 					fault(
 						"marks none of the components it says it writes, so a script's assignment "
-						"never reaches a delta. Reach the bytes through `Store::GetMutable` rather "
-						"than any other way - handing out a mutable pointer is already counted as a "
-						"write, which is what `Classes::Property` generates and what a hand-written "
-						"`Computed` setter has to do too."
+						"never reaches a delta. Reach the bytes through `ecs::WriteField` or "
+						"`Store::GetMutableImmediate` rather than any other way - handing out a mutable "
+						"pointer is already counted as a write, which is what `Classes::Property` "
+						"generates and what a hand-written `Computed` setter has to do too."
 					);
 				}
 			}

@@ -88,7 +88,7 @@ TEST_CASE("drawing into encoded image bytes blends in linear light", "[scene][ed
 }
 
 TEST_CASE(
-	"image space reflection marks writes while native no-op stays quiet", "[scene][editableimage][import]"
+	"an image space that is written marks it and the one it has stays quiet", "[scene][editableimage][import]"
 ) {
 	using namespace engine::scene;
 	EditableImageClass();
@@ -103,12 +103,13 @@ TEST_CASE(
 	REQUIRE(SetEditableImageSpace(store, image, EditableImageSpace::Linear));
 	CHECK_FALSE(store.Changed<EditableImage>(image));
 	REQUIRE(store.SetProperty(image, engine::core::Name("ColorSpace"), &linear, sizeof(linear)));
-	CHECK(store.Changed<EditableImage>(image));
+	CHECK_FALSE(store.Changed<EditableImage>(image));
 	CHECK(store.Get<EditableImage>(image)->Revision == 0);
 	store.ClearChanges();
 	CHECK_FALSE(store.SetProperty(image, engine::core::Name("ColorSpace"), &bad, sizeof(bad)));
 	CHECK_FALSE(store.Changed<EditableImage>(image));
 	REQUIRE(store.SetProperty(image, engine::core::Name("ColorSpace"), &srgb, sizeof(srgb)));
+	CHECK(store.Changed<EditableImage>(image));
 	CHECK(store.Get<EditableImage>(image)->Space == EditableImageSpace::SRGB);
 	CHECK(store.Get<EditableImage>(image)->Revision == 1);
 	store.SetAdoptOnly(true);

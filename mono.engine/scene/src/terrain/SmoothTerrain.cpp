@@ -273,12 +273,15 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *layer = store.GetMutable<TerrainLayer>(instance);
-				if (layer == nullptr) return false;
-				layer->Index = uint8_t(
-					std::clamp(*static_cast<const int32_t *>(value), 0, int32_t(MAXIMUM_TERRAIN_LAYERS) - 1)
+				return ecs::WriteField<&TerrainLayer::Index>(
+					store,
+					instance,
+					uint8_t(
+						std::clamp(
+							*static_cast<const int32_t *>(value), 0, int32_t(MAXIMUM_TERRAIN_LAYERS) - 1
+						)
+					)
 				);
-				return true;
 			};
 			return property;
 		}

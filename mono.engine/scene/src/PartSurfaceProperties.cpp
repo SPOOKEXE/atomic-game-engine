@@ -30,10 +30,7 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const int32_t layers = *static_cast<const int32_t *>(value);
 			if (layers < 0 || (layers & ~static_cast<int32_t>(GPU_PARTICLE_ALL_LAYERS)) != 0) return false;
-			GpuParticleField *field = store.GetMutable<GpuParticleField>(instance);
-			if (field == nullptr) return false;
-			field->Layers = static_cast<uint8_t>(layers);
-			return true;
+			return ecs::WriteField<&GpuParticleField::Layers>(store, instance, static_cast<uint8_t>(layers));
 		};
 		return property;
 	}
@@ -66,20 +63,17 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			SurfaceCamera *surface = store.GetMutable<SurfaceCamera>(instance);
-			if (surface == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<SurfaceCamera>(store, instance, [&](SurfaceCamera &surface) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						SurfaceEffectEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
 
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					SurfaceEffectEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				return false;
-			}
-
-			surface->Effect = static_cast<SurfaceEffect>(ordinal);
-			return true;
+				surface.Effect = static_cast<SurfaceEffect>(ordinal);
+				return true;
+			});
 		};
 
 		return property;
@@ -113,20 +107,17 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			SurfaceCamera *surface = store.GetMutable<SurfaceCamera>(instance);
-			if (surface == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<SurfaceCamera>(store, instance, [&](SurfaceCamera &surface) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						NormalIdEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
 
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					NormalIdEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				return false;
-			}
-
-			surface->Face = static_cast<NormalId>(ordinal);
-			return true;
+				surface.Face = static_cast<NormalId>(ordinal);
+				return true;
+			});
 		};
 
 		return property;
@@ -153,22 +144,19 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			if (appearance == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<SurfaceAppearance>(store, instance, [&](SurfaceAppearance &appearance) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						AlphaModeEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					// Refused where it was written rather than landing in the
+					// component as a mode nobody chose.
+					return false;
+				}
 
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					AlphaModeEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				// Refused where it was written rather than landing in the
-				// component as a mode nobody chose.
-				return false;
-			}
-
-			appearance->Mode = static_cast<AlphaMode>(ordinal);
-			return true;
+				appearance.Mode = static_cast<AlphaMode>(ordinal);
+				return true;
+			});
 		};
 
 		return property;
@@ -193,18 +181,16 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-			auto *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			if (appearance == nullptr) {
-				return false;
-			}
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					ResamplerModeEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				return false;
-			}
-			appearance->Resample = static_cast<SurfaceResampleMode>(ordinal);
-			return true;
+			return ecs::EditComponent<SurfaceAppearance>(store, instance, [&](SurfaceAppearance &appearance) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						ResamplerModeEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
+				appearance.Resample = static_cast<SurfaceResampleMode>(ordinal);
+				return true;
+			});
 		};
 		return property;
 	}
@@ -275,58 +261,55 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Component *camera = store.GetMutable<Component>(instance);
-			if (camera == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<Component>(store, instance, [&](Component &camera) {
+				const core::Name &name = *static_cast<const core::Name *>(value);
+				if (!name.IsValid()) {
+					// An empty filter is a camera that draws the world, which is
+					// what every mirror is and what clearing the property has to
+					// mean.
+					camera.*Member = 0;
+					return true;
+				}
 
-			const core::Name &name = *static_cast<const core::Name *>(value);
-			if (!name.IsValid()) {
-				// An empty filter is a camera that draws the world, which is
-				// what every mirror is and what clearing the property has to
-				// mean.
-				camera->*Member = 0;
+				// **Assembled into a local and assigned once.** A loop writing
+				// straight into the component would leave a half-built filter
+				// behind when the table filled part way through - a redirected
+				// pass drawing some of its group, which is harder to notice than
+				// one drawing none of it.
+				TagBits mask = 0;
+				const std::string_view text = name.Text();
+
+				for (size_t start = 0; start <= text.size();) {
+					const size_t comma = std::min(text.find(',', start), text.size());
+					std::string_view entry = text.substr(start, comma - start);
+					start = comma + 1;
+
+					while (!entry.empty() && entry.front() == ' ') {
+						entry.remove_prefix(1);
+					}
+					while (!entry.empty() && entry.back() == ' ') {
+						entry.remove_suffix(1);
+					}
+					if (entry.empty()) {
+						continue;
+					}
+
+					const TagBits bit = RegisterTag(store, core::Name(entry), mask);
+					if (bit == 0) {
+						// The table is full. Refused rather than left partly
+						// applied: a filter that silently became "everything" is
+						// a redirected pass quietly drawing the whole world.
+						ENGINE_WARN(
+							"tag '{}' does not fit the world's tag table; the filter is unchanged", entry
+						);
+						return false;
+					}
+					mask |= bit;
+				}
+
+				camera.*Member = mask;
 				return true;
-			}
-
-			// **Assembled into a local and assigned once.** A loop writing
-			// straight into the component would leave a half-built filter
-			// behind when the table filled part way through - a redirected
-			// pass drawing some of its group, which is harder to notice than
-			// one drawing none of it.
-			TagBits mask = 0;
-			const std::string_view text = name.Text();
-
-			for (size_t start = 0; start <= text.size();) {
-				const size_t comma = std::min(text.find(',', start), text.size());
-				std::string_view entry = text.substr(start, comma - start);
-				start = comma + 1;
-
-				while (!entry.empty() && entry.front() == ' ') {
-					entry.remove_prefix(1);
-				}
-				while (!entry.empty() && entry.back() == ' ') {
-					entry.remove_suffix(1);
-				}
-				if (entry.empty()) {
-					continue;
-				}
-
-				const TagBits bit = RegisterTag(store, core::Name(entry), mask);
-				if (bit == 0) {
-					// The table is full. Refused rather than left partly
-					// applied: a filter that silently became "everything" is
-					// a redirected pass quietly drawing the whole world.
-					ENGINE_WARN(
-						"tag '{}' does not fit the world's tag table; the filter is unchanged", entry
-					);
-					return false;
-				}
-				mask |= bit;
-			}
-
-			camera->*Member = mask;
-			return true;
+			});
 		};
 
 		return property;
@@ -392,12 +375,10 @@ namespace engine::scene::part_detail {
 		// that wrote twelve bytes over the front of a `CFrame` would leave a
 		// quaternion that no longer matches.
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Attachment *point = store.GetMutable<Attachment>(instance);
-			if (point == nullptr) {
-				return false;
-			}
-			point->Frame.Position = *static_cast<const core::Vector3 *>(value);
-			return true;
+			return ecs::EditComponent<Attachment>(store, instance, [&](Attachment &point) {
+				point.Frame.Position = *static_cast<const core::Vector3 *>(value);
+				return true;
+			});
 		};
 
 		return property;
@@ -501,20 +482,17 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<Collider>(store, instance, [&](Collider &collider) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						ShapeKindEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
 
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					ShapeKindEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				return false;
-			}
-
-			collider->Shape = static_cast<ShapeKind>(ordinal);
-			return true;
+				collider.Shape = static_cast<ShapeKind>(ordinal);
+				return true;
+			});
 		};
 
 		return property;
@@ -567,12 +545,10 @@ namespace engine::scene::part_detail {
 			const core::Name wanted = *static_cast<const core::Name *>(value);
 			for (const PartTypeRow &row : PART_TYPE_ROWS) {
 				if (wanted != core::Name(row.Name)) continue;
-				Visual *visual = store.GetMutableImmediate<Visual>(instance);
-				if (visual == nullptr) return false;
-				visual->Mesh = row.Mesh.empty() ? core::Name{} : core::Name(row.Mesh);
-				visual->Fitted = visual->Mesh;
-				if (Collider *collider = store.GetMutableImmediate<Collider>(instance))
-					collider->Shape = row.Collider;
+				const core::Name mesh = row.Mesh.empty() ? core::Name{} : core::Name(row.Mesh);
+				if (!ecs::WriteField<&Visual::Mesh>(store, instance, mesh)) return false;
+				(void)ecs::WriteField<&Visual::Fitted>(store, instance, mesh);
+				(void)ecs::WriteField<&Collider::Shape>(store, instance, row.Collider);
 				return true;
 			}
 			return false;
@@ -608,10 +584,7 @@ namespace engine::scene::part_detail {
 			const core::Name wanted = *static_cast<const core::Name *>(value);
 			size_t ordinal = 0;
 			if (!ecs::EnumTable::OrdinalOf(MaterialEnum(), wanted, ordinal)) return false;
-			Surface *surface = store.GetMutable<Surface>(instance);
-			if (surface == nullptr) return false;
-			surface->Material = wanted;
-			return true;
+			return ecs::WriteField<&Surface::Material>(store, instance, wanted);
 		};
 
 		return property;
@@ -643,16 +616,16 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const core::Name wanted = *static_cast<const core::Name *>(value);
 			if (wanted.IsValid() && wanted.Text().size() > MAXIMUM_COLLISION_GROUP_NAME) return false;
-			Surface *surface = store.GetMutable<Surface>(instance);
-			if (surface == nullptr) return false;
-			size_t ordinal = 0;
-			// Emptied, it leaves what `Material` wrote alone.
-			const bool named = wanted.IsValid() && !wanted.Text().empty();
-			if (!named && surface->Material.IsValid() &&
-				ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal))
+			return ecs::EditComponent<Surface>(store, instance, [&](Surface &surface) {
+				size_t ordinal = 0;
+				// Emptied, it leaves what `Material` wrote alone.
+				const bool named = wanted.IsValid() && !wanted.Text().empty();
+				if (!named && surface.Material.IsValid() &&
+					ecs::EnumTable::OrdinalOf(MaterialEnum(), surface.Material, ordinal))
+					return true;
+				surface.Material = named ? wanted : core::Name{};
 				return true;
-			surface->Material = named ? wanted : core::Name{};
-			return true;
+			});
 		};
 
 		return property;
@@ -691,18 +664,15 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
-
-			// **Any name is accepted, including one nothing has baked.** A
-			// scene is authored before its content finishes streaming and a
-			// setter that refused an unresolved name would make the order
-			// the two arrive in load-bearing. The part collides as its bound
-			// until the shape appears.
-			collider->Geometry = *static_cast<const core::Name *>(value);
-			return true;
+			return ecs::EditComponent<Collider>(store, instance, [&](Collider &collider) {
+				// **Any name is accepted, including one nothing has baked.** A
+				// scene is authored before its content finishes streaming and a
+				// setter that refused an unresolved name would make the order
+				// the two arrive in load-bearing. The part collides as its bound
+				// until the shape appears.
+				collider.Geometry = *static_cast<const core::Name *>(value);
+				return true;
+			});
 		};
 
 		return property;
@@ -729,20 +699,17 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Light *bulb = store.GetMutable<Light>(instance);
-			if (bulb == nullptr) {
-				return false;
-			}
+			return ecs::EditComponent<Light>(store, instance, [&](Light &bulb) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						NormalIdEnum(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
 
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(
-					NormalIdEnum(), *static_cast<const core::Name *>(value), ordinal
-				)) {
-				return false;
-			}
-
-			bulb->Face = static_cast<NormalId>(ordinal);
-			return true;
+				bulb.Face = static_cast<NormalId>(ordinal);
+				return true;
+			});
 		};
 
 		return property;
@@ -859,8 +826,7 @@ namespace engine::scene::part_detail {
 			const float height = std::clamp(asked, 0.0f, MAXIMUM_HIP_HEIGHT);
 			if (store.AdoptOnly() && !ecs::Store::IsPredicted(instance))
 				return SetLocalHipHeight(store, instance, height);
-			store.GetMutableImmediate<Humanoid>(instance)->HipHeight = height;
-			return true;
+			return ecs::WriteField<&Humanoid::HipHeight>(store, instance, height);
 		};
 		return property;
 	}
@@ -941,14 +907,11 @@ namespace engine::scene::part_detail {
 			if (lease == 0) {
 				return true;
 			}
-			CharacterIntent *intent = store.GetMutable<CharacterIntent>(instance);
 			if (jump) {
-				return WriteIntent(
-					store, instance, lease, intent->MoveDirection, true, intent->FacingDirection
-				);
+				const CharacterIntent held = *store.Get<CharacterIntent>(instance);
+				return WriteIntent(store, instance, lease, held.MoveDirection, true, held.FacingDirection);
 			}
-			intent->Jump = false;
-			return true;
+			return ecs::WriteField<&CharacterIntent::Jump>(store, instance, false);
 		};
 		return property;
 	}
@@ -1007,18 +970,15 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(instance);
-			if (humanoid == nullptr) {
-				return false;
-			}
-
-			// Clamped rather than refused, which is `ClampedProperty`'s own
-			// argument: a health bar driven off a falling number overshoots
-			// at the bottom, and refusing the write would leave a character
-			// alive on the frame the game meant to kill them.
-			humanoid->Health = *static_cast<const float *>(value);
-			ClampHealth(*humanoid);
-			return true;
+			return ecs::EditComponent<Humanoid>(store, instance, [&](Humanoid &humanoid) {
+				// Clamped rather than refused, which is `ClampedProperty`'s own
+				// argument: a health bar driven off a falling number overshoots
+				// at the bottom, and refusing the write would leave a character
+				// alive on the frame the game meant to kill them.
+				humanoid.Health = *static_cast<const float *>(value);
+				ClampHealth(humanoid);
+				return true;
+			});
 		};
 
 		return property;
@@ -1053,18 +1013,15 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(instance);
-			if (humanoid == nullptr) {
-				return false;
-			}
-
-			// **A zero ceiling is a dead character rather than a refusal**,
-			// which follows from the clamp below rather than being a second
-			// rule: `MaxHealth = 0` is how Roblox spells "cannot be alive",
-			// and `IsDead` reads the health it produces.
-			humanoid->MaxHealth = *static_cast<const float *>(value);
-			ClampHealth(*humanoid);
-			return true;
+			return ecs::EditComponent<Humanoid>(store, instance, [&](Humanoid &humanoid) {
+				// **A zero ceiling is a dead character rather than a refusal**,
+				// which follows from the clamp below rather than being a second
+				// rule: `MaxHealth = 0` is how Roblox spells "cannot be alive",
+				// and `IsDead` reads the health it produces.
+				humanoid.MaxHealth = *static_cast<const float *>(value);
+				ClampHealth(humanoid);
+				return true;
+			});
 		};
 
 		return property;

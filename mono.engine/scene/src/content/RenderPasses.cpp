@@ -37,18 +37,17 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *pass = store.GetMutable<RenderPass>(instance);
 				SurfaceAppearance values;
-				if (pass == nullptr ||
-					!ParseMaterialParameters(*static_cast<const std::string *>(value), values))
-					return false;
-				std::copy(
-					std::begin(values.MaterialParameters),
-					std::end(values.MaterialParameters),
-					std::begin(pass->Parameters)
-				);
-				pass->ParameterMask = values.MaterialParameterMask;
-				return true;
+				if (!ParseMaterialParameters(*static_cast<const std::string *>(value), values)) return false;
+				return ecs::EditComponent<RenderPass>(store, instance, [&](RenderPass &pass) {
+					std::copy(
+						std::begin(values.MaterialParameters),
+						std::end(values.MaterialParameters),
+						std::begin(pass.Parameters)
+					);
+					pass.ParameterMask = values.MaterialParameterMask;
+					return true;
+				});
 			};
 			return property;
 		}
@@ -72,12 +71,12 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *pass = store.GetMutable<RenderPass>(instance);
 				const core::Name named = *static_cast<const core::Name *>(value);
-				for (size_t index = 0; pass != nullptr && index < STAGES.size(); ++index) {
+				for (size_t index = 0; index < STAGES.size(); ++index) {
 					if (named != core::Name(STAGES[index])) continue;
-					pass->Stage = static_cast<PassStage>(index);
-					return true;
+					return ecs::WriteField<&RenderPass::Stage>(
+						store, instance, static_cast<PassStage>(index)
+					);
 				}
 				return false;
 			};

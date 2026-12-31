@@ -205,6 +205,23 @@ TEST_CASE(
 	CHECK(facing.Pose(world).Position.X > 5.0f);
 }
 
+// A pointer that escaped makes replication compare every row of the component on every tick, so one
+// character would cost each still part of the world a comparison for each of them. The bodies' own
+// queries hand out `Transform`, which is why it is not among them.
+TEST_CASE("a character that walks keeps no pointer to the rows parts have", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	World world;
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(2);
+	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f}, true);
+	world.Tick(30);
+	CHECK(walker.Pose(world).Position.X > 5.0f);
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Collider>()));
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::RigidBody>()));
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Visual>()));
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Bounds>()));
+}
+
 TEST_CASE("a dead character does not walk and Died fires once", "[game][charactercontroller]") {
 	using namespace game_character_controller_test;
 	World world;
