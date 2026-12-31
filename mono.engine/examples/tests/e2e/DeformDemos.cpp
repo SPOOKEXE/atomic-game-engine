@@ -137,6 +137,15 @@ namespace {
 		return worst;
 	}
 
+	// The same between column neighbours, for a lattice whose rest spacing is
+	// `rest` both ways.
+	float WorstColumnStretch(const deform::LatticeParticles &particles, float rest) {
+		float worst = 0.0f;
+		for (size_t i = 0; i + particles.Columns < particles.Positions.size(); ++i)
+			worst = std::max(worst, Distance(particles.Positions[i], particles.Positions[i + particles.Columns]) / rest);
+		return worst;
+	}
+
 	// The vertices of the MeshCloth under part `name` that sit inside one of
 	// its pins, and where they are now.
 	std::pair<ecs::Entity, std::vector<std::pair<size_t, core::Vector3>>>
@@ -199,7 +208,8 @@ TEST_CASE(
 	// (tension a tenth wider, shear's diagonal a sixth longer) put all of that
 	// spread into the links where two corners' tethers meet, about 3.2 and 4.8
 	// rest cells, and only the banners whose corners keep or close their
-	// spacing are held to a link stretch.
+	// spacing are held to a link stretch. Bending and torsion draw their
+	// corners in along paths the sheet's own sides can follow.
 	const ecs::Entity bench = Named(store, "StressBanners");
 	REQUIRE(bench != ecs::NULL_ENTITY);
 	const ecs::Entity tension = store.FindFirstChild(bench, "tension");
@@ -212,7 +222,8 @@ TEST_CASE(
 		++banners;
 		const auto particles = deform::ParticlesOf(store, e);
 		REQUIRE(particles);
-		const float stretch = WorstRowStretch(*particles, 4.0f / 23.0f);
+		const float stretch =
+			std::max(WorstRowStretch(*particles, 4.0f / 23.0f), WorstColumnStretch(*particles, 4.0f / 23.0f));
 		if (e != tension && e != shear) CHECK(stretch < 2.5f);
 		const uint32_t last = particles->Columns * particles->Rows - 1;
 		const core::Vector3 centre =

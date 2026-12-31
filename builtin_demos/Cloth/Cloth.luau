@@ -419,14 +419,17 @@ local STRESSES: { [string]: (number, number) -> Vector3 } = {
 		local y = if c <= 2 then -HALF else HALF
 		return Vector3.new(x * (1 + f / 10), y, 0)
 	end,
-	-- The top edge swung forward and down a quarter turn.
+	-- The top edge brought forward and over, along the round a sheet that
+	-- curls by `a` from edge to edge ends on: it has to bow, not to swing
+	-- over flat.
 	bending = function(c, f)
 		local x = if c % 2 == 1 then -HALF else HALF
-		if c <= 2 then
-			return Vector3.new(x, -HALF, 0)
+		if c <= 2 or f <= 0 then
+			return Vector3.new(x, if c <= 2 then -HALF else HALF, 0)
 		end
-		local a = f * math.pi / 2
-		return Vector3.new(x, -HALF + SIZE * math.cos(a), SIZE * math.sin(a))
+		local a = f * math.pi * 0.8
+		local round = SIZE / a
+		return Vector3.new(x, -HALF + round * math.sin(a), round * (1 - math.cos(a)))
 	end,
 	-- The top edge slid sideways by a third.
 	shear = function(c, f)
@@ -434,14 +437,16 @@ local STRESSES: { [string]: (number, number) -> Vector3 } = {
 		local y = if c <= 2 then -HALF else HALF
 		return Vector3.new(x + (if c > 2 then SIZE * f / 3 else 0), y, 0)
 	end,
-	-- The top edge turned half round, drawn in a little.
+	-- The top edge turned a third of the way round, and drawn in by what the
+	-- slant of the sides takes: they keep their length, so it winds up and
+	-- does not have to stretch.
 	torsion = function(c, f)
 		local x = if c % 2 == 1 then -HALF else HALF
 		if c <= 2 then
 			return Vector3.new(x, -HALF, 0)
 		end
-		local a = f * math.pi
-		return Vector3.new(x * math.cos(a), HALF * (1 - 0.15 * f), x * math.sin(a))
+		local a = f * math.pi * 2 / 3
+		return Vector3.new(x * math.cos(a), -HALF + SIZE * math.cos(a / 2), x * math.sin(a))
 	end,
 }
 local BENCH_ORDER = { "compression", "tension", "bending", "shear", "torsion" }
