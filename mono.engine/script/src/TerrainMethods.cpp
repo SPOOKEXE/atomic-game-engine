@@ -2,6 +2,8 @@
 
 #include "TerrainMethods.hpp"
 
+#include "ArgumentScratch.hpp"
+
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -39,7 +41,7 @@ namespace engine::script {
 		}
 
 		core::Vector3 VectorArgument(ScriptCall &call, size_t index, const char *what) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			const core::Vector3 vector =
 				value.Type == ecs::PropertyType::Vector3 ? value.Vector3 : core::Vector3{NAN, NAN, NAN};

@@ -2,6 +2,8 @@
 
 #include "CharacterMethods.hpp"
 
+#include "ArgumentScratch.hpp"
+
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -46,7 +48,7 @@ namespace engine::script {
 		}
 
 		core::Vector3 ReadVector3(ScriptCall &call, size_t index, const char *method) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			if (value.Type != ecs::PropertyType::Vector3 || !std::isfinite(value.Vector3.X) ||
 				!std::isfinite(value.Vector3.Y) || !std::isfinite(value.Vector3.Z)) {

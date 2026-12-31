@@ -44,6 +44,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -73,6 +74,55 @@ using engine::script::InstanceMethod;
 using engine::script::Language;
 using engine::script::MakeRuntime;
 using engine::script::NeutralInstanceMethods;
+
+TEST_CASE(
+	"an argument of a wrong type never takes the value of the call before it", "[scripting][scriptcall]"
+) {
+	for (const auto language : {Language::Luau, Language::JavaScript}) {
+		engine::scene::RegisterSceneClasses();
+		(void)engine::scene::EditableMeshClass();
+		Store store("scriptcall.stale-argument");
+		const auto runtime = MakeRuntime(store, language);
+		const char *source = language == Language::Luau ? R"(
+local mesh = Instance.new('EditableMesh')
+mesh.Name = 'Asked'
+mesh.Parent = workspace
+local corner = mesh:AddVertex(Vector3.new(1, 2, 3), Vector3.new(0, 0, 1), Vector2.new(.25, .75))
+assert(mesh:SetVertexPosition(corner, Vector3.new(4, 5, 6)))
+assert(mesh:SetVertexColor(corner, Color3.new(1, 0, 0)))
+for _, wrong in {5, 'text', true, Vector2.new(7, 8), Color3.new(0, 1, 0)} do
+	mesh:SetAttribute('Kept', Vector3.new(9, 9, 9))
+	assert(not pcall(function() mesh:SetVertexPosition(corner, wrong) end))
+	assert(mesh:GetAttribute('Kept') == Vector3.new(9, 9, 9))
+end
+assert(not pcall(function() mesh:SetVertexPosition(corner) end))
+)"
+														: R"(
+const mesh = Instance.new('EditableMesh');
+mesh.Name = 'Asked';
+mesh.Parent = workspace;
+const corner = mesh.AddVertex(Vector3.new(1, 2, 3), Vector3.new(0, 0, 1), Vector2.new(.25, .75));
+if (!mesh.SetVertexPosition(corner, Vector3.new(4, 5, 6))) throw new Error('vertex refused');
+if (!mesh.SetVertexColor(corner, Color3.new(1, 0, 0))) throw new Error('colour refused');
+const refused = work => { try { work(); } catch (_) { return true; } return false; };
+for (const wrong of [5, 'text', true, Vector2.new(7, 8), Color3.new(0, 1, 0)]) {
+	mesh.SetAttribute('Kept', Vector3.new(9, 9, 9));
+	if (!refused(() => mesh.SetVertexPosition(corner, wrong))) throw new Error('wrong type taken');
+	if (mesh.GetAttribute('Kept').X !== 9) throw new Error('attribute lost');
+}
+if (!refused(() => mesh.SetVertexPosition(corner))) throw new Error('missing argument taken');
+)";
+		const bool ran = runtime->Run(source, "stale-argument");
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		const auto entity = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Asked");
+		const auto *mesh = store.Get<engine::scene::EditableMesh>(entity);
+		REQUIRE(mesh != nullptr);
+		REQUIRE(mesh->Positions.size() == 1);
+		CHECK(mesh->Positions[0] == engine::core::Vector3{4.0f, 5.0f, 6.0f});
+		CHECK(mesh->UVs[0] == engine::core::Vector2{0.25f, 0.75f});
+	}
+}
 
 TEST_CASE("generic GPU field authoring is transactional in both VMs", "[script][particles]") {
 	for (const auto language : {Language::Luau, Language::JavaScript}) {

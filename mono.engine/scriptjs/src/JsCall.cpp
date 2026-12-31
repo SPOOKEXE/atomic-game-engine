@@ -782,7 +782,7 @@ namespace engine::script {
 			}
 
 			void ReadAttribute(size_t index, AttributeValue &out) override {
-				out = AttributeValue{};
+				out.Type = ecs::PropertyType::Opaque;
 				if (index >= Argc) {
 					return;
 				}

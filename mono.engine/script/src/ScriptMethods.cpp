@@ -51,6 +51,7 @@
 // @tier L9 · shared
 
 #include "AnimationMethods.hpp"
+#include "ArgumentScratch.hpp"
 #include "BodyFieldMethods.hpp"
 #include "BoneControllerMethods.hpp"
 #include "CharacterMethods.hpp"
@@ -873,7 +874,7 @@ namespace engine::script {
 			ScriptCall &call, const scene::MaterialParameter &parameter, std::array<float, 4> &values
 		) {
 			if (call.IsNil(1)) return 0;
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(1, value);
 			const size_t count = MaterialValueOf(value, values);
 			if (count != parameter.Components)
@@ -1024,20 +1025,11 @@ namespace engine::script {
 		// why `ScriptCall` carries an `AttributeValue` rather than a byte buffer
 		// and a `PropertyType`.
 
-		// Scratch for one attribute call. An `AttributeValue` carries every
-		// field, the two sequences among them, so building one per call cost
-		// more than the read it carried; neither method below re-enters a VM
-		// while it holds this, and each sets or checks `Type` before use.
-		AttributeValue &AttributeScratch() {
-			thread_local AttributeValue scratch;
-			return scratch;
-		}
-
 		// `instance:GetAttribute(name)`
 		void GetAttribute(ScriptCall &call) {
 			const Name name = call.AsKnownName(0);
 
-			AttributeValue &value = AttributeScratch();
+			AttributeValue &value = ArgumentScratch();
 			if (!ReadScriptAttribute(call.World(), ScriptReadSubject(call), name, value)) {
 				// **Nil for an attribute nobody set**, which is Roblox's answer
 				// and the only one a script can act on: an error would make
@@ -1065,7 +1057,7 @@ namespace engine::script {
 
 			// An `Opaque` value is what `ecs::SetAttribute` reads as remove, and
 			// leaving it in place is how a missing argument says it.
-			AttributeValue &value = AttributeScratch();
+			AttributeValue &value = ArgumentScratch();
 			value.Type = ecs::PropertyType::Opaque;
 			if (!call.IsNil(1)) {
 				call.ReadAttribute(1, value);
@@ -1621,7 +1613,7 @@ namespace engine::script {
 		// `ScriptCall::AsCFrame` and its siblings do not, and this is the
 		// door onto it for the one that `AddVertex` and its neighbours need.
 		core::Vector3 AsVector3(ScriptCall &call, size_t index, const char *method) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			if (value.Type != ecs::PropertyType::Vector3) {
 				call.Raise((std::string(method) + " needs a Vector3").c_str());
@@ -1631,7 +1623,7 @@ namespace engine::script {
 
 		// The same, for `Vector2`.
 		core::Vector2 AsVector2(ScriptCall &call, size_t index, const char *method) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			if (value.Type != ecs::PropertyType::Vector2) {
 				call.Raise((std::string(method) + " needs a Vector2").c_str());
@@ -1641,7 +1633,7 @@ namespace engine::script {
 
 		// The same, for `Color3`.
 		core::Color3 AsColor3(ScriptCall &call, size_t index, const char *method) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			if (value.Type != ecs::PropertyType::Color3) {
 				call.Raise((std::string(method) + " needs a Color3").c_str());
