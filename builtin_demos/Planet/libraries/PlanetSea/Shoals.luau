@@ -3,7 +3,8 @@
 --!optimize 2
 -- Schools of small fish near the eye. A school is one point of an `InstanceGroup` with all its fish in its mesh, and the
 -- shader swims them, so a school costs a script nothing once it is there. A part for each would be drawn cluster by cluster,
--- in hundreds of draws. Who swims in a cell follows from the water there.
+-- in hundreds of draws. Who swims in a cell follows from the water there, and all that swim within reach are there, so whoever
+-- comes back finds the same ones. A school comes and goes where its fish have shrunk to nothing for the eye.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -12,6 +13,7 @@ local ReefForms = script.Parent.Parent.ReefForms
 local Mesh = require(Kit.Mesh)
 local Schools = require(ReefForms.Schools)
 local Swim = require(ReefForms.Swim)
+local Ahead = require(script.Parent.Ahead)
 local Beds = require(script.Parent.Beds)
 local Fish = require(script.Parent.Fish)
 local Grid = require(script.Parent.Grid)
@@ -21,10 +23,14 @@ local Shoals = {}
 
 local Hash, Smooth = Grid.Hash, Where.Smooth
 local TAU = math.pi * 2
--- Metres of a cell, how far from the eye a fish is still there, and how many schools there are at most.
-local CELL, REACH, MOST = 28, 50, 44
+-- Metres of a cell, and how far from the eye a fish is still there.
+local CELL, REACH = 28, 50
 -- Nobody sees that far in a lake or a river, so there are more of them near by.
 local FRESH_REACH = 34
+-- Metres that the eye may go before a school is looked for again, and how much further off than it comes a school goes.
+local STEP, SLACK = 2, 6
+-- As in `Rooted`: a place where the eye is in a second counts as so many metres further off.
+local HURRY = 40
 
 -- What a place offers.
 type Place = { Floor: Where.Floor, Depth: number, Reef: number, Kelp: number, Grass: number, Warm: number, Slow: number }
@@ -161,46 +167,63 @@ end
 
 -- --- all of them -----------------------------------------------------------------
 
-type School = { Bed: Beds.Bed, Slot: Beds.Slot, Kind: Kind }
-type Held = { Stamp: number, Schools: { School } }
+type School = {
+	Kind: Kind,
+	Number: number,
+	Bed: Beds.Bed,
+	-- Where it is from the middle of its cell, and how far under the level of the water there.
+	East: number,
+	North: number,
+	Down: number,
+	Turn: number,
+	Own: number,
+	-- How far from its middle a fish may be.
+	Wide: number,
+	Slot: Beds.Slot?,
+	-- Metres from the eye, and with the way there, see `HURRY`.
+	Off: number,
+	Far: number,
+}
+type Held = { Stamp: number, Cell: Grid.Cell, Floor: Where.Floor?, Schools: { School } }
 
 export type Shoals = {
-	-- `eye` and where that is on the ball in degrees, metres of water over it, and metres to what is below.
-	Step: (eye: Vector3, latitude: number, longitude: number, depth: number, low: number) -> (),
+	-- `eye` in the world, the seconds since the last time, metres of water over it, and `jumped` if it was put somewhere else.
+	Step: (eye: Vector3, delta: number, depth: number, jumped: boolean) -> (),
 	Count: () -> (number, number),
 	Destroy: () -> (),
 }
 
 -- `strange` is how far the kinds that the planet makes up are from Earth's, and `invented` how many of the schools are of them.
-function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, invented: number, strange: number): Shoals
-	local asker: Where.Asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
+-- `idle` says whether nobody else makes meshes ahead of time.
+function Shoals.new(ground: Terrain, planet: TerrainPlanet, way: Ahead.Way, parent: Instance, invented: number, strange: number, idle: () -> boolean): Shoals
 	local grid = Grid.new(planet.Radius, CELL)
 	local held: { [number]: Held } = {}
+	local waters = { SALT, FRESH, DARK }
 	-- One bed for each water. The number of a kind in its list is that of its mesh.
 	local beds: { [{ Kind }]: Beds.Bed } = {}
-	for _, list in { SALT, FRESH, DARK } do
+	for _, list in waters do
 		beds[list] = Beds.new("Fish", {}, 1, REACH + 30, parent)
 	end
-	local points = buffer.create(Beds.Point)
 	local look: Material? = nil
-	local eye, latitude, longitude, wanted = Vector3.zero, 0, 0, false
-	local atLatitude, atLongitude, stamp, count, alive = 1e9, 1e9, 0, 0, true
-	local all: { School } = {}
-	local reach = REACH
-	-- The reach at the last look round.
-	local looked = 0
+	local wanted, haste, alive = false, false, true
+	local stamp, schools, count = 0, 0, 0
+	-- Metres that fish are seen from here, and where that is going.
+	local reach, goal = REACH, REACH
+	-- Cells and schools that are missing, the nearest last, and where the eye was when they were looked for.
+	type Want = { Row: number, Column: number, Key: number, Far: number }
+	local cells: { Want } = {}
+	local missing: { School } = {}
+	local homes: { [School]: Held } = {}
+	local looked: Ahead.Spot = { Latitude = 1e9, Longitude = 1e9, Over = 1e9, Low = 1e9, Later = 0 }
+	local asker: Where.Asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
 
-	local function drop(key: number, cell: Held)
-		for _, school in cell.Schools do
-			local index = table.find(all, school)
-			if index ~= nil then
-				all[index] = all[#all]
-				all[#all] = nil
-			end
-			count -= school.Kind.Count
+	local function take(school: School)
+		if school.Slot ~= nil then
 			school.Bed:Take(school.Slot)
+			school.Slot = nil
+			schools -= 1
+			count -= school.Kind.Count
 		end
-		held[key] = nil
 	end
 
 	local worths: { number } = {}
@@ -224,19 +247,19 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 		return nil, 0
 	end
 
-	local function lay(row: number, column: number, key: number): boolean
-		local f, later = Where.At(asker, grid:At(row, column), 3)
+	-- Who lives in a cell. False if the planet can not tell yet.
+	local function settle(want: Want): boolean
+		local place = grid:At(want.Row, want.Column)
+		local f, later = Where.At(asker, place, 3)
 		if later then
 			return false
 		end
-		local cell: Held = { Stamp = stamp, Schools = {} }
-		held[key] = cell
+		local cell: Held = { Stamp = stamp, Cell = place, Floor = f, Schools = {} }
+		held[want.Key] = cell
 		if f == nil then
 			return true
 		end
-		if math.max(math.abs(f.Middle.X - eye.X), math.abs(f.Middle.Y - eye.Y), math.abs(f.Middle.Z - eye.Z)) < CELL then
-			reach = if f.Salt then REACH else FRESH_REACH
-		end
+		local key = want.Key
 		for try = 1, if f.Salt then 5 else 7 do
 			local east, north = (Hash(key, try, 1) * 2 - 1) * f.HalfEast, (Hash(key, try, 2) * 2 - 1) * f.HalfNorth
 			local depth, dx, dn = Where.Depth(f, east, north)
@@ -265,67 +288,111 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 			if over < math.max(tall, steep) or depth - over < 0.15 + tall then
 				continue
 			end
-			if look == nil then
-				look = Fish.Dress(strange)
-			end
-			local bed = beds[list]
-			if bed.Templates[number] == nil then
-				bed:Dress(number, Make(kind, look :: Material, function()
-					task.wait()
-				end))
-				-- That took some frames, in which the world's zero may have moved.
-				held[key] = nil
-				drop(key, cell)
-				return false
-			end
-			local place = f.Middle + f.East * east + f.North * north
-			place -= f.Up * ((ground:GetDistance(place) or 0) - over)
-			local home, zero = bed:HomeAt(place)
-			Beds.Write(points, 0, place - zero, f.Up, luck * TAU, Vector3.one, Color3.new(1, 1, 1), number, Hash(key, try, 5))
-			local school: School = { Bed = bed, Slot = bed:Lay(home, points, 1), Kind = kind }
-			table.insert(cell.Schools, school)
-			table.insert(all, school)
-			count += kind.Count
+			local down = (ground:GetDistance(f.Middle + f.East * east + f.North * north) or 0) - over
+			table.insert(cell.Schools, {
+				Kind = kind, Number = number, Bed = beds[list], East = east, North = north, Down = down, Turn = luck * TAU, Own = Hash(key, try, 5),
+				Wide = kind.Wide * 1.35 + 1, Off = math.huge, Far = math.huge,
+			})
 		end
 		return true
 	end
 
-	type Want = { Row: number, Column: number, Key: number, Far: number }
-	local missing: { Want } = {}
-	local metres = math.rad(1) * planet.Radius
-	local function look_(): ()
+	-- Metres from a spot of the eye's way to a school.
+	local function away(cell: Held, school: School, spot: Ahead.Spot): number
+		local f = cell.Floor :: Where.Floor
+		local east, north = way.From(spot, cell.Cell.Latitude, cell.Cell.Longitude)
+		local x, z, y = east + school.East, north + school.North, f.Level - school.Down - spot.Over
+		return math.sqrt(x * x + y * y + z * z)
+	end
+
+	-- Looks which schools come and which go, and what cells nobody has looked into.
+	local function review()
 		stamp += 1
-		table.clear(missing)
-		if wanted then
-			grid:Near(latitude, longitude, reach + CELL, function(key, row, column, far)
+		table.clear(homes)
+		local wants: { [number]: Want } = {}
+		local cellsNow: { Want }, missingNow: { School } = {}, {}
+		local widest = reach + CELL * 0.5 + 14
+		for _, spot in way.Spots do
+			if not wanted and spot.Low > REACH then
+				continue
+			end
+			grid:Near(spot.Latitude, spot.Longitude, widest + CELL, function(key, row, column, off)
 				local cell = held[key]
 				if cell ~= nil then
 					cell.Stamp = stamp
-				elseif far < reach + CELL * 0.5 then
-					table.insert(missing, { Row = row, Column = column, Key = key, Far = far })
+				elseif off < widest then
+					local far = off + spot.Later * HURRY
+					local want = wants[key]
+					if want == nil then
+						want = { Row = row, Column = column, Key = key, Far = far }
+						wants[key] = want
+						table.insert(cellsNow, want)
+					elseif far < want.Far then
+						want.Far = far
+					end
 				end
 			end)
-			table.sort(missing, function(a: Want, b: Want)
-				return a.Far > b.Far
-			end)
 		end
+		table.sort(cellsNow, function(a: Want, b: Want)
+			return a.Far > b.Far
+		end)
 		for key, cell in held do
+			for _, school in cell.Schools do
+				school.Off, school.Far = math.huge, math.huge
+				if cell.Stamp == stamp then
+					for _, spot in way.Spots do
+						local off = away(cell, school, spot)
+						school.Off = math.min(school.Off, off)
+						school.Far = math.min(school.Far, off + spot.Later * HURRY)
+					end
+				end
+				local room = reach + school.Wide + STEP
+				if school.Off > room + SLACK then
+					take(school)
+				elseif school.Slot == nil and school.Off < room then
+					homes[school] = cell
+					table.insert(missingNow, school)
+				end
+			end
 			if cell.Stamp ~= stamp then
-				drop(key, cell)
+				held[key] = nil
 			end
 		end
-		atLatitude, atLongitude, looked = latitude, longitude, reach
-		if not wanted then
-			atLatitude = 1e9
-		end
+		table.sort(missingNow, function(a: School, b: School)
+			return a.Far > b.Far
+		end)
+		cells, missing, looked = cellsNow, missingNow, way.Spots[1]
 	end
+
+	-- Makes the mesh of a kind, over some frames.
+	local function dress(list: { Kind }, number: number)
+		local made = look or Fish.Dress(strange)
+		look = made
+		beds[list]:Dress(number, Make(list[number], made, function()
+			task.wait()
+		end))
+	end
+
+	local function lay(school: School)
+		local cell = homes[school]
+		local f, bed = cell.Floor :: Where.Floor, school.Bed
+		local middle = planet:PointAt(cell.Cell.Latitude, cell.Cell.Longitude, f.Level)
+		local place = middle + f.East * school.East + f.North * school.North - f.Up * school.Down
+		local points = buffer.create(Beds.Point)
+		local home, zero = bed:HomeAt(place)
+		Beds.Write(points, 0, place - zero, f.Up, school.Turn, Vector3.one, Color3.new(1, 1, 1), school.Number, school.Own)
+		school.Slot = bed:Lay(home, points, 1, away(cell, school, way.Spots[1]) < reach + school.Wide)
+		schools += 1
+		count += school.Kind.Count
+	end
+
 	task.spawn(function()
-		-- The mesh of a large school takes some milliseconds, so it is made over some frames.
-		local mine, breaths, others = coroutine.running(), 0, Mesh.Breathe
+		-- The mesh of a large school takes some milliseconds, so it is made over some frames, and over more if nobody needs it yet.
+		local mine, breaths, each, others = coroutine.running(), 0, 4, Mesh.Breathe
 		Mesh.Breathe = function()
 			if coroutine.running() == mine then
 				breaths += 1
-				if breaths % 4 == 0 then
+				if breaths % (if haste then 16 else each) == 0 then
 					task.wait()
 				end
 			elseif others ~= nil then
@@ -333,25 +400,65 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 			end
 		end
 		while alive do
-			local moved = math.max(math.abs(latitude - atLatitude), math.abs(longitude - atLongitude) * math.cos(math.rad(latitude))) * metres
-			if wanted and (moved > 8 or reach ~= looked) or not wanted and next(held) ~= nil then
-				look_()
+			local spot = way.Spots[1]
+			local east, north = way.From(spot, looked.Latitude, looked.Longitude)
+			local moved = math.max(math.abs(east), math.abs(north), math.abs(spot.Over - looked.Over))
+			local near = wanted
+			for _, next_ in way.Spots do
+				near = near or next_.Low < REACH
 			end
-			if wanted and #missing > 0 then
-				-- Many are missing at a new place alone.
-				for _ = 1, if #missing > 12 then 3 else 1 do
-					local want = missing[#missing]
-					if want == nil or #all >= MOST then
-						break
-					end
-					if lay(want.Row, want.Column, want.Key) then
-						missing[#missing] = nil
-					else
-						break
+			local busy = false
+			if (near or next(held) ~= nil) and not (moved < math.max(STEP, way.Speed * 0.08)) then
+				review()
+			end
+			each = 4
+			-- Many are missing at a new place alone.
+			for _ = 1, if haste then 12 elseif #cells > 12 then 3 else 1 do
+				local want = cells[#cells]
+				if want == nil then
+					break
+				end
+				busy = true
+				if not settle(want) then
+					break
+				end
+				cells[#cells] = nil
+				if #cells % 4 == 0 then
+					review()
+				end
+			end
+			for _ = 1, if haste then 60 else 6 do
+				local school = missing[#missing]
+				if school == nil then
+					break
+				end
+				busy = true
+				missing[#missing] = nil
+				if school.Bed.Templates[school.Number] ~= nil then
+					lay(school)
+					continue
+				end
+				for _, list in waters do
+					if beds[list] == school.Bed then
+						dress(list, school.Number)
 					end
 				end
-				if #all >= MOST then
-					table.clear(missing)
+				-- The eye has moved meanwhile.
+				review()
+				break
+			end
+			if not busy then
+				haste = false
+				each = 1
+				if idle() then
+					for _, list in waters do
+						for number in list do
+							if not busy and beds[list].Templates[number] == nil then
+								busy = true
+								dress(list, number)
+							end
+						end
+					end
 				end
 			end
 			task.wait()
@@ -360,17 +467,24 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 
 	local toldAt, toldReach = Vector3.zero, 0
 	return {
-		Step = function(at: Vector3, lat: number, lon: number, depth: number, low: number)
-			eye, latitude, longitude = at, lat, lon
+		Step = function(at: Vector3, delta: number, depth: number, jumped: boolean)
+			haste = haste or jumped
 			-- From above, fish are seen in shallow water alone, and from near by.
-			wanted = depth > 0 or low < 25
+			local spot = way.Spots[1]
+			wanted = depth > 0 or spot.Low < REACH
+			-- A lake begins where a sea ends, and the fish that are too far off for it shrink meanwhile.
+			local cell = held[grid:Key(spot.Latitude, spot.Longitude)]
+			if cell ~= nil and cell.Floor ~= nil then
+				goal = if cell.Floor.Salt then REACH else FRESH_REACH
+			end
+			reach = if jumped then goal else reach + math.clamp(goal - reach, -8 * delta, 8 * delta)
 			if look ~= nil and (at ~= toldAt or reach ~= toldReach) then
 				toldAt, toldReach = at, reach
 				look:SetMaterialParameter("eye", Rect.new(at.X, at.Y, at.Z, reach))
 			end
 		end,
 		Count = function()
-			return #all, count
+			return schools, count
 		end,
 		Destroy = function()
 			alive = false

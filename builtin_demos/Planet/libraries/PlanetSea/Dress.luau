@@ -103,8 +103,9 @@ local RAFT = [[
 #include "engine/look"
 #pragma parameter vec4 eye = 0, 0, 0, 1000000
 void Vertex(inout VertexInput v) {
+]] .. Look.Grown .. [[
 	float off = distance(v.Origin, eye.xyz);
-	float here = smoothstep(62.0, 96.0, off) * (1.0 - smoothstep(0.75, 1.0, off / eye.w * (0.86 + 0.14 * v.Random)));
+	float here = grown * smoothstep(62.0, 96.0, off) * (1.0 - smoothstep(0.75, 1.0, off / eye.w * (0.86 + 0.14 * v.Random)));
 	here *= smoothstep(0.015, 0.16, dot(eye.xyz - v.Origin, TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0))) / max(off, 1.0));
 	v.Position = mix(v.Origin, v.Position + TurnToWorld(v.Rotation, vec3(0.0, 0.05 * sin(v.Time * 0.9 + v.Random * 30.0), 0.0)), here);
 }
@@ -122,9 +123,10 @@ local MAT = [[
 #include "engine/look"
 #pragma parameter vec4 eye = 0, 0, 0, 1000000
 void Vertex(inout VertexInput v) {
+]] .. Look.Grown .. [[
 	vec3 to = eye.xyz - v.Origin;
 	float off = length(to);
-	float here = smoothstep(20.0, 34.0, off) * (1.0 - smoothstep(0.75, 1.0, off / eye.w * (0.86 + 0.14 * v.Random)));
+	float here = grown * smoothstep(20.0, 34.0, off) * (1.0 - smoothstep(0.75, 1.0, off / eye.w * (0.86 + 0.14 * v.Random)));
 	v.Attribute[3] = vec4(TurnToWorld(v.Rotation, v.Local), v.Random);
 	v.Position = mix(v.Origin, v.Position, here) + to / off * min(0.002 * off, 1.5);
 }

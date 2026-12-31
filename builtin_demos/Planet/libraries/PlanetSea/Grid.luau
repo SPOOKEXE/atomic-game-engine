@@ -74,6 +74,13 @@ function Grid.Near(self: Grid, latitude: number, longitude: number, reach: numbe
 	end
 end
 
+-- The number of the cell that a place on the ball is in.
+function Grid.Key(self: Grid, latitude: number, longitude: number): number
+	local row = math.clamp((latitude + 90) / 180 * self.Rows // 1, 0, self.Rows - 1)
+	local columns = Columns(self, row)
+	return row * WIDE + (longitude + 180) / 360 * columns // 1 % columns
+end
+
 -- Another one for each planet.
 local seed = 0
 function Grid.Sow(planet: number)

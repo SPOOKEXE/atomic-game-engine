@@ -83,15 +83,16 @@ void Vertex(inout VertexInput v) {
 ]]
 
 -- The same on a ball, where up is a plant's own +Y, after the world's clock. `eye` is where somebody looks from, and as
--- its fourth number the metres at which a plant has shrunk into the ground, so that none comes or goes at once.
+-- its fourth number the metres at which a plant has shrunk into the ground, so that none comes or goes at once. One
+-- that comes nearer than that grows by `Look.Grown`.
 -- `SMALL` does that much alone.
-local SMALL = [[
+local SMALL = Look.Grown .. [[
 	vec3 up = TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0));
 	v.Attribute[2] = vec4(up, 0.0);
 	// Seen from its own foot, since a world that is a ball moves its zero with the eye.
 	v.Attribute[3] = vec4(TurnToWorld(v.Rotation, v.Local), v.Random);
 	float off = distance(v.Origin, eye.xyz) / max(eye.w, 1.0) * (0.86 + 0.14 * v.Random);
-	v.Position = mix(v.Origin, v.Position, 1.0 - smoothstep(0.7, 1.0, off));
+	v.Position = mix(v.Origin, v.Position, (1.0 - smoothstep(0.7, 1.0, off)) * grown);
 }
 ]]
 local ROUND_EYE = "#pragma parameter vec4 eye = 0, 0, 0, 1000000\nvoid Vertex(inout VertexInput v) {\n"

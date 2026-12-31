@@ -18,6 +18,7 @@ local LOOK = [[
 #include "engine/look"
 #pragma parameter vec4 eye = 0, 0, 0, 1000000
 void Vertex(inout VertexInput v) {
+]] .. Look.Grown .. [[
 	float when = fract(v.Time * (0.10 + 0.08 * v.Random) + v.Random * 40.0);
 	float at = smoothstep(0.0, 0.22, when) - smoothstep(0.5, 0.68, when);
 	float off = distance(v.Origin, eye.xyz);
@@ -29,7 +30,7 @@ void Vertex(inout VertexInput v) {
 	float hides = smoothstep(2.6, 1.3, off);
 	p -= TurnToWorld(v.Rotation, vec3(0.0, 0.17 * hides, 0.0));
 	v.Attribute[3] = vec4(v.Local, v.Random);
-	v.Position = mix(v.Origin, p, 1.0 - smoothstep(0.55, 0.8, off / eye.w * (0.86 + 0.14 * v.Random)));
+	v.Position = mix(v.Origin, p, (1.0 - smoothstep(0.55, 0.8, off / eye.w * (0.86 + 0.14 * v.Random))) * grown);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 p = i.Attributes[3].xyz + i.Attributes[3].w * 7.0;

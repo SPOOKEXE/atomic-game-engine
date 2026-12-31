@@ -15,8 +15,13 @@ local NOBODY = 0xFFFFFFFF
 -- Metres from a group's own place from which on new cells go to another one.
 local FAR = 3000
 
+-- Steps a second of the clock in a point's `Value`, how many there are before it goes round, and seconds until all is grown.
+local STEPS, ROUND, AGE = 20, 1023, 1
+-- What a whole `Value` counts to.
+local WHOLE = 32767
+
 type Home = { Group: InstanceGroup, Free: { number }, Count: number, Used: number }
-export type Slot = { Home: Home, First: number }
+export type Slot = { Home: Home, First: number, Gone: boolean? }
 type Fields = {
 	Name: string,
 	-- Parts whose mesh, look and shadow the points have, by the number that a point calls them.
@@ -79,8 +84,25 @@ function Beds.HomeAt(self: Bed, at: Vector3): (Home, Vector3)
 	return Add(self, at), at
 end
 
--- Lays the points of a cell: `count` of them from the start of a buffer that has room for `Room`.
-function Beds.Lay(self: Bed, home: Home, points: buffer, count: number): Slot
+-- Slots whose points still grow, with those points and the second at which they have.
+local young: { { Bed: Bed, Slot: Slot, Points: buffer, Count: number, Until: number } } = {}
+-- And points that grow by being written anew, since a shader that moved them would have the sun's wide maps drawn in every frame.
+local rising: { { Slot: Slot, First: number, Points: buffer, Sizes: { number }, Since: number } } = {}
+
+-- Writes the step of the clock at which the points came next to the number that each has of its own, 0 for those that are grown.
+local function Date(points: buffer, count: number, step: number)
+	for offset = 44, count * POINT - 1, POINT do
+		local own = math.round(buffer.readf32(points, offset) * WHOLE) // 1024
+		buffer.writef32(points, offset, (own * 1024 + step) / WHOLE)
+	end
+end
+
+-- Lays the points of a cell: `count` of them from the start of a buffer that has room for `Room`. `grows` is for what may be
+-- seen from the first moment on: its shader lets it come up in the next second. The buffer is then the bed's to keep.
+function Beds.Lay(self: Bed, home: Home, points: buffer, count: number, grows: boolean?): Slot
+	if grows then
+		Date(points, count, math.floor(time() * STEPS) % ROUND + 1)
+	end
 	for index = count, self.Room - 1 do
 		buffer.writeu32(points, index * POINT + 40, NOBODY)
 	end
@@ -93,11 +115,64 @@ function Beds.Lay(self: Bed, home: Home, points: buffer, count: number): Slot
 	if not home.Group:WritePoints(slot * self.Room, points) then
 		warn(`PlanetSea: the points of {self.Name} were refused`)
 	end
-	return { Home = home, First = slot }
+	local laid: Slot = { Home = home, First = slot }
+	if grows then
+		table.insert(young, { Bed = self, Slot = laid, Points = points, Count = count, Until = time() + AGE })
+	end
+	return laid
+end
+
+-- Lets the first `count` points of a slot that was just laid come up in the next second. `points` is what it was laid from.
+function Beds.Rise(self: Bed, slot: Slot, points: buffer, count: number)
+	local own, sizes = buffer.create(count * POINT), table.create(count, 0)
+	buffer.copy(own, 0, points, 0, count * POINT)
+	for index = 1, count do
+		sizes[index] = buffer.readf32(own, index * POINT - 24)
+	end
+	table.insert(rising, { Slot = slot, First = slot.First * self.Room, Points = own, Sizes = sizes, Since = time() })
+end
+
+local function Swell(now: number)
+	for index = #rising, 1, -1 do
+		local one = rising[index]
+		local part = math.clamp((now - one.Since) / AGE, 0, 1)
+		local share = math.max(part * part * (3 - 2 * part), 0.01)
+		if not one.Slot.Gone then
+			for number, size in one.Sizes do
+				local offset = number * POINT - 24
+				buffer.writef32(one.Points, offset, size * share)
+				buffer.writef32(one.Points, offset + 4, size * share)
+				buffer.writef32(one.Points, offset + 8, size * share)
+			end
+			one.Slot.Home.Group:WritePoints(one.First, one.Points)
+		end
+		if one.Slot.Gone or part >= 1 then
+			rising[index] = rising[#rising]
+			rising[#rising] = nil
+		end
+	end
+end
+
+-- Once a frame: what has grown is told so, before the clock of `Look.Grown` has gone round.
+function Beds.Grow()
+	local now = time()
+	Swell(now)
+	for index = #young, 1, -1 do
+		local one = young[index]
+		if one.Slot.Gone or now >= one.Until then
+			young[index] = young[#young]
+			young[#young] = nil
+			if not one.Slot.Gone then
+				Date(one.Points, one.Count, 0)
+				one.Slot.Home.Group:WritePoints(one.Slot.First * one.Bed.Room, one.Points)
+			end
+		end
+	end
 end
 
 function Beds.Take(self: Bed, slot: Slot)
 	local home = slot.Home
+	slot.Gone = true
 	home.Used -= 1
 	if home.Used == 0 then
 		local index = table.find(self.Homes, home)
@@ -121,7 +196,8 @@ function Beds.Tidy(self: Bed)
 	end
 end
 
--- Writes one point. `up` is the way it stands and `turn` how far it is turned about that, in radians.
+-- Writes one point. `up` is the way it stands and `turn` how far it is turned about that, in radians. `value` is a chance of its
+-- own, 0 to 1, of which `Look.Grown` keeps 32 steps.
 function Beds.Write(to: buffer, index: number, at: Vector3, up: Vector3, turn: number, size: Vector3, colour: Color3, mesh: number, value: number)
 	local offset = index * POINT
 	buffer.writef32(to, offset, at.X)
@@ -147,7 +223,7 @@ function Beds.Write(to: buffer, index: number, at: Vector3, up: Vector3, turn: n
 	buffer.writeu8(to, offset + 38, math.clamp(colour.B * 255 // 1, 1, 255))
 	buffer.writeu8(to, offset + 39, 255)
 	buffer.writeu32(to, offset + 40, mesh)
-	buffer.writef32(to, offset + 44, value)
+	buffer.writef32(to, offset + 44, math.min(value * 32 // 1, 31) * 1024 / WHOLE)
 end
 
 return Beds

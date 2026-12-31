@@ -181,33 +181,46 @@ end
 
 -- --- who likes it ------------------------------------------------------------
 
--- Each gives 0 to 1. `depth` is in metres.
+-- Each gives 0 to 1. `depth` is in metres. `least` is what the caller has use for: where it can not be more than that, the answer
+-- may be 0 at once, without the noise that takes all the time.
 
 -- Coral, in warm clear water that the sun gets down to.
-function Where.Reef(f: Floor, east: number, north: number, depth: number): number
+function Where.Reef(f: Floor, east: number, north: number, depth: number, least: number?): number
 	if not f.Salt or f.Warm < 17 or depth < 1 or depth > 42 then
 		return 0
 	end
+	local most = Smooth(17, 22, f.Warm) * Smooth(1, 3, depth) * Smooth(42, 24, depth)
+	if most <= (least or 0) then
+		return 0
+	end
 	local wide = Where.Patch(f, east, north, 620, 1) * 0.6 + Where.Patch(f, east, north, 150, 2) * 0.4
-	return Smooth(17, 22, f.Warm) * Smooth(1, 3, depth) * Smooth(42, 24, depth) * Smooth(0.36, 0.54, wide + 0.25 * (f.Rock - 0.45))
+	return most * Smooth(0.36, 0.54, wide + 0.25 * (f.Rock - 0.45))
 end
 
 -- Kelp, which wants rock to hold on to and cold water.
-function Where.Kelp(f: Floor, east: number, north: number, depth: number): number
+function Where.Kelp(f: Floor, east: number, north: number, depth: number, least: number?): number
 	if not f.Salt or f.Warm > 18 or f.Warm < -3 or depth < 4 or depth > 34 then
 		return 0
 	end
+	local most = Smooth(18, 14.5, f.Warm) * Smooth(-3, 2, f.Warm) * Smooth(4, 7, depth) * Smooth(34, 22, depth)
+	if most <= (least or 0) then
+		return 0
+	end
 	local wide = Where.Patch(f, east, north, 420, 3) * 0.55 + Where.Patch(f, east, north, 70, 4) * 0.45
-	return Smooth(18, 14.5, f.Warm) * Smooth(-3, 2, f.Warm) * Smooth(4, 7, depth) * Smooth(34, 22, depth) * Smooth(0.38, 0.58, wide + 0.5 * (f.Rock - 0.5))
+	return most * Smooth(0.38, 0.58, wide + 0.5 * (f.Rock - 0.5))
 end
 
 -- Meadows on sand, `steep` being how far the bed rises for a metre.
-function Where.Grass(f: Floor, east: number, north: number, depth: number, steep: number): number
+function Where.Grass(f: Floor, east: number, north: number, depth: number, steep: number, least: number?): number
 	if not f.Salt or f.Warm < 8 or depth < 0.7 or depth > 15 then
 		return 0
 	end
+	local most = Smooth(8, 13, f.Warm) * Smooth(0.7, 1.6, depth) * Smooth(15, 8, depth) * Smooth(0.35, 0.12, steep)
+	if most <= (least or 0) then
+		return 0
+	end
 	local wide = Where.Patch(f, east, north, 260, 5) * 0.55 + Where.Patch(f, east, north, 34, 6) * 0.45
-	return Smooth(8, 13, f.Warm) * Smooth(0.7, 1.6, depth) * Smooth(15, 8, depth) * Smooth(0.35, 0.12, steep) * Smooth(0.44, 0.56, wide + 0.3 * (0.45 - f.Rock))
+	return most * Smooth(0.44, 0.56, wide + 0.3 * (0.45 - f.Rock))
 end
 
 -- What clings to stones about the line of the water, and a little under it.

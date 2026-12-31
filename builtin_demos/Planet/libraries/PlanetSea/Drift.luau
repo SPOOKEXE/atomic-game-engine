@@ -18,6 +18,7 @@ local LOOK = [[
 #include "engine/look"
 #pragma parameter vec4 eye = 0, 0, 0, 1000000
 void Vertex(inout VertexInput v) {
+]] .. Look.Grown .. [[
 	float what = v.Attribute[0].x, along = v.Attribute[0].y, own = v.Attribute[0].z, down = v.Attribute[1].x;
 	float beat = v.Time * (1.5 + v.Random) + v.Random * 40.0;
 	// A quick pull and a slow opening.
@@ -35,7 +36,7 @@ void Vertex(inout VertexInput v) {
 	rest += TurnToWorld(v.Rotation, p + vec3(1.4 * sin(slow), 0.5 * sin(slow * 1.7), 1.4 * cos(slow * 0.8)));
 	v.Attribute[2] = vec4(TurnToWorld(v.Rotation, v.Local), v.Random);
 	float off = distance(v.Origin, eye.xyz) / max(eye.w, 1.0) * (0.86 + 0.14 * v.Random);
-	v.Position = mix(v.Origin, rest, 1.0 - smoothstep(0.65, 1.0, off));
+	v.Position = mix(v.Origin, rest, (1.0 - smoothstep(0.65, 1.0, off)) * grown);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float what = i.Attributes[0].x, along = i.Attributes[0].y, own = i.Attributes[0].z, shine = i.Attributes[0].w;

@@ -6,9 +6,11 @@
 --
 -- `Where` says what a place under water is like and whom it suits, `Rooted` lays what grows there, `Shoals` are
 -- the schools of small fish, `Water` has its colour and light, and `Dives` are good places to look at, with `Watch` for
--- those that go along with an animal. What is large is in `Animals`, for the kit of `PlanetLife`, which has all animals that
--- go one by one.
+-- those that go along with an animal. `Ahead` knows where the eye is about to be. What is large is in `Animals`, for the kit of
+-- `PlanetLife`, which has all animals that go one by one.
 
+local Ahead = require(script.Ahead)
+local Beds = require(script.Beds)
 local Rooted = require(script.Rooted)
 local Shoals = require(script.Shoals)
 local Water = require(script.Water)
@@ -36,9 +38,10 @@ function PlanetSea.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, o
 	local folder = Instance.new("Folder")
 	folder.Name = "PlanetSea"
 	folder.Parent = workspace
-	local rooted = Rooted.new(ground, planet, camera, folder)
+	local way = Ahead.new(planet.Radius)
+	local rooted = Rooted.new(ground, planet, camera, way, folder)
 	local water = Water.new(planet, camera)
-	local shoals = Shoals.new(ground, planet, folder, set.Invented or 0.5, set.Strangeness or 0.1)
+	local shoals = Shoals.new(ground, planet, way, folder, set.Invented or 0.5, set.Strangeness or 0.1, rooted.Ready)
 	-- Metres to the ground, which are asked now and then alone from high up.
 	local above, age = 0, 0
 	return {
@@ -53,13 +56,12 @@ function PlanetSea.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, o
 			elseif above < 3000 or age > 0.2 then
 				above, age = ground:GetDistance(eye) or math.huge, 0
 			end
-			rooted.Step(above)
+			local up = workspace:GetUpAt(eye)
 			-- Lakes and rivers lie high.
-			local low = math.min(over, above)
-			if low < 3000 then
-				local way = workspace:GetUpAt(eye)
-				shoals.Step(eye, math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z)), water.Depth, low)
-			end
+			local jumped = way.Step(delta, math.deg(math.asin(math.clamp(up.Y, -1, 1))), math.deg(math.atan2(up.X, up.Z)), over, math.min(over, above))
+			Beds.Grow()
+			rooted.Step(jumped)
+			shoals.Step(eye, delta, water.Depth, jumped)
 			debug.profileend()
 		end,
 		Count = rooted.Count,

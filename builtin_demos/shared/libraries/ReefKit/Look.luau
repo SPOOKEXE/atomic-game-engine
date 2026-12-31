@@ -24,6 +24,14 @@ vec3 Bumped(vec3 n, vec3 bump, float strength) { return normalize(n + (bump - n 
 	+ ReliefHeld(texture(map, (p).xy + 0.71), ReliefShares(n).z, vec3(1, 0, 0), vec3(0, 1, 0), bump))
 ]]
 
+-- Put at the start of the `Vertex` of what may come while somebody looks: `grown` goes from 0 to 1 in the first 0.8 seconds.
+-- The `Value` of a point is a number of its own from 0 to 31 times 1024, and the twentieth of a second in which it came, 1 to
+-- 1023 and then round again, or 0 for what has long been there.
+Look.Grown = [[
+	float word_ = floor(v.Value * 32767.0 + 0.5), born_ = mod(word_, 1024.0);
+	float grown = born_ < 0.5 ? 1.0 : smoothstep(0.0, 16.0, mod(v.Time * 20.0 - born_ + 23.0, 1023.0) - 23.0);
+]]
+
 -- Makes a shader that materials name. An error in it is printed.
 function Look.Shader(name: string, source: string): string
 	local shader = Instance.new("ShaderScript")
