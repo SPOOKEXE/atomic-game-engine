@@ -255,7 +255,9 @@ plant from every side. That starts where the last mesh would have more triangles
 than its size on the screen is worth, or at the species' `ImpostorDistance`, and
 minus one never does it. A species whose impostor would not look like it, such as a
 bare tree, keeps its last mesh. In the sun's middle and far maps it may still cast
-the shade of its impostor. See [Impostors](IMPOSTORS.md#shade-alone).
+the shade of its impostor. See [Impostors](IMPOSTORS.md#shade-alone). An impostor is as far away as
+the middle of its plant, and its shaders must not write a depth of their own:
+[The depth of a plant](IMPOSTORS.md#the-depth-of-a-plant) says why.
 
 Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
 mouth show plants too, culled and levelled for their own eye, down to the impostor, and

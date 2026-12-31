@@ -65,7 +65,7 @@ namespace engine::render {
 			PassClip ViewProjection;
 			glm::vec4 Surface{0.0f};
 		};
-		// `Material` of `impostor-velocity.frag`.
+		// `Material` of `impostor-velocity-main.glsl`.
 		struct FoliageImpostorMotionUniforms {
 			PassClip Drawn;
 			glm::mat4 Current{1.0f}, Previous{1.0f};
@@ -392,7 +392,7 @@ namespace engine::render {
 		SDL_GPUShader *const fragment =
 			state.LoadShader("foliage-impostor.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *const shadowFragment =
-			state.LoadShader("impostor-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+			state.LoadShader("foliage-impostor-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		if (vertex != nullptr && fragment != nullptr && shadowFragment != nullptr) {
 			for (SDL_GPUGraphicsPipelineCreateInfo *const each : {&surface, &shadow}) {
 				each->vertex_input_state = {};
@@ -2679,12 +2679,13 @@ namespace engine::render {
 			SDL_GPUShader *const farVertex =
 				state.LoadShader("foliage-impostor-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 5);
 			SDL_GPUShader *const farFragment =
-				state.LoadShader("impostor-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+				state.LoadShader("foliage-impostor-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 			if (farVertex != nullptr && farFragment != nullptr) {
 				SDL_GPUColorTargetDescription colour{};
 				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
 				SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(farVertex, farFragment);
 				info.vertex_input_state = {};
+				SceneDepth::PullNearer(info.rasterizer_state);
 				info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 				info.target_info.color_target_descriptions = &colour;
 				info.target_info.num_color_targets = 1;

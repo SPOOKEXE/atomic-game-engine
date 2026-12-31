@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Lights a plant's impostor where it is drawn, as `foliage-forward.frag` does its mesh.
+#define IMPOSTOR_PLANE
 #include "impostor-look.glsl"
 #include "foliage-fade.glsl"
 #include "impostor-crown.glsl"
@@ -26,7 +27,6 @@ void main() {
 	if (inFade != 0u && FoliagePieceFaded(inFade, FoliageClumpLot(inPoint, 7.0))) discard;
 	ImpostorHit hit = LookIntoImpostor();
 	vec3 world = ImpostorWorld(hit);
-	gl_FragDepth = ImpostorDepth(material.ViewProjection, world);
 	vec2 light = ImpostorCrown(hit, inCrownScale, inCrownShift, inCrownShrink, inCrownSun);
 	float through = material.Surface.z * LeafLight(hit);
 	vec3 colour = hit.Colour * mix(vec3(1.0), inTint, hit.Traits.w), toSun = ImpostorTurn(inTurn, inCrownSun);

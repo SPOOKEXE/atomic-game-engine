@@ -38,5 +38,5 @@ void main() {
 	PlaceImpostorBefore(root, outTurn, vec3(scale));
 	outBeforeLean =
 		FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock, 0.0);
-	gl_Position = frame.ViewProjection * vec4(world, 1.0);
+	gl_Position = ProjectImpostorPlane(frame.ViewProjection, world);
 }

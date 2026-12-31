@@ -121,9 +121,9 @@ drawn.
 
 Drawing finds the three views nearest to the eye's direction. Each says where its
 surface is along the pixel's own line of sight, the answers are averaged into one
-point, and that point is read in all three. The square writes the planes and the
-depth the mesh would have, so sun, lamps, fog, reflections, decals and picking treat
-both alike.
+point, and that point is read in all three. The square writes the planes the mesh would
+have written, so sun, lamps, fog, reflections, decals and picking treat both alike. A part's
+impostor also writes the depth of its mesh, pixel by pixel. A plant's does not.
 
 A pixel of a far crown holds many leaves, and the images keep only the mean of their
 normals. One smooth leaf that faces the mean way would catch more of the sun than they do.
@@ -182,6 +182,29 @@ was made while a texture had less detail than 256 pixels is made once more when 
 What the check found is remembered for as long as the look is. An atlas that lost its place
 and gets one again is drawn again, but not checked again. The comparison itself runs on a
 worker thread, and the next atlas is drawn meanwhile.
+
+### The depth of a plant
+
+A plant's impostor lies on one plane: through the middle of its mesh, facing the eye
+(`ProjectImpostorPlane` in `impostor-square.glsl`). Its corners carry that depth. So a trunk stands
+where it stands, and woods hide each other and the ground in the right order, but what reaches into
+a crown by less than its radius is all before it or all behind it. The far maps of the sun hold the
+same kind of plane, facing the sun.
+
+**No shader of a plant's impostor may write `gl_FragDepth`.** They did, and now and then a strip of
+far trees came to stand before the near ones: right in place, size and colour, with a depth of a few
+metres. On an RTX 4090 with driver 620.73.04, 40 seconds of the wood of the Planet demo showed it in
+about four of ten runs. All that the engine handed to the draw was the same before and after. What
+was stored were other numbers of the same shader, for 12 to 16 frames, and from two or three seconds
+later on for good. It did not help to leave `depth_less` out, to work the depth out another way or
+last, to fill every colour output, to set every variable, to take the branch between one view and
+three out, or to have the pipeline made without optimisation. The cause was not found. Any other
+shader that writes a depth beside the planes may do the same: the plants that a material scatters
+(`SURFACE_POINTS` in `engine-surface-main.glsl`) are the first to suspect, and a part's impostor was
+watched for thirteen such runs without it.
+
+Whoever tries again needs forty runs of 2,400 frames at 60 a second beside as many of the old
+shader. A few clean runs mean nothing: a form that had seven of them failed in two of the next six.
 
 ## What it costs
 

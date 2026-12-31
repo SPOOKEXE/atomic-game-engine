@@ -8,6 +8,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "impostor/ImpostorLibrary.hpp"
+#include "resources/BuiltInShaders.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -388,6 +389,33 @@ TEST_CASE("an atlas covers every direction, and an eye is read from its matrix",
 	const glm::vec4 sun = ImpostorEye(glm::orthoRH_ZO(-50.0f, 50.0f, -50.0f, 50.0f, 0.0f, 900.0f) * view);
 	CHECK(sun.w == 0.0f);
 	CHECK(glm::length(glm::vec3(sun) - glm::normalize(from - to)) < 1e-3f);
+}
+
+// A driver was seen to store other numbers of such a shader as its depth after some hundred frames,
+// see "The depth of a plant" in docs/engine/IMPOSTORS.md. That takes minutes to catch in a picture
+// and does not come every time, so the rule that keeps clear of it is what is looked at.
+TEST_CASE("no pixel of a plant's impostor writes a depth", "[render][impostor][shaders]") {
+	const auto writesDepth = [](const char *name) {
+		const auto program = MakeBuiltInShader(name);
+		INFO(name << ": " << program->Error);
+		REQUIRE_FALSE(program->Failed);
+		// Five words of head, then instructions that start with their length and number. 16 is
+		// `OpExecutionMode`, whose third word is 12 for `DepthReplacing`.
+		const std::vector<uint32_t> &words = program->SpirV;
+		for (size_t at = 5; at + 2 < words.size() && words[at] >> 16 != 0; at += words[at] >> 16)
+			if ((words[at] & 0xFFFFu) == 16 && words[at + 2] == 12) return true;
+		return false;
+	};
+	for (const char *const name :
+		 {"foliage-impostor.frag",
+		  "foliage-impostor-forward.frag",
+		  "foliage-impostor-shadow.frag",
+		  "foliage-impostor-velocity.frag"}) {
+		INFO(name);
+		CHECK_FALSE(writesDepth(name));
+	}
+	// A part's does, so the look at the words finds it.
+	CHECK(writesDepth("part-impostor.frag"));
 }
 
 TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {

@@ -33,6 +33,10 @@ layout(location = 14) flat out float outThin;
 // From the middle of the square to its sides, in the world.
 vec3 squareAcross, squareUpward;
 vec2 squareCorner;
+// From the eye to this corner, or the way a flat eye looks, and the share of that from the square to
+// the plane through the middle.
+vec3 squareSight;
+float squareBehind;
 
 // @return Where the corner is in the world.
 vec3 PlaceImpostor(vec3 position, vec4 turn, vec3 scale) {
@@ -53,6 +57,8 @@ vec3 PlaceImpostor(vec3 position, vec4 turn, vec3 scale) {
 	squareAcross = ImpostorTurn(turn, right * outHalf);
 	squareUpward = ImpostorTurn(turn, up * outHalf);
 	outPoint = forward + right * squareCorner.x + up * squareCorner.y;
+	squareSight = ImpostorTurn(turn, (outPoint * look.Eye.w - outEye.xyz) * outHalf);
+	squareBehind = look.Eye.w > 0.5 ? 1.0 / max(length(toEye) - 1.0, 0.1) : 1.0;
 	return outCentre + ImpostorTurn(turn, outPoint * outHalf);
 }
 
@@ -70,5 +76,16 @@ vec4 ProjectImpostor(mat4 viewProjection, vec3 world) {
 	vec4 across = viewProjection * vec4(squareAcross, 0.0), upward = viewProjection * vec4(squareUpward, 0.0);
 	float middle = PastNear(clip - across * squareCorner.x - upward * squareCorner.y);
 	if (middle < abs(PastNear(across)) + abs(PastNear(upward))) clip.z = DEPTH_NEAR * clip.w;
+	return clip;
+}
+
+// As `ProjectImpostor`, with the depth of the plane through the thing's middle that faces the eye,
+// for what no pixel writes a depth of its own for (`IMPOSTOR_PLANE`). On the screen the square stays
+// where it is: the plane is met further along the same lines from the eye.
+vec4 ProjectImpostorPlane(mat4 viewProjection, vec3 world) {
+	vec4 clip = viewProjection * vec4(world, 1.0);
+	float further = (viewProjection * vec4(squareSight, 0.0)).z * squareBehind;
+	clip.z = (clip.z + further) / (1.0 + squareBehind * look.Eye.w);
+	if (look.Centre.w > 0.5 && PastNear(clip) < 0.0) clip.z = DEPTH_NEAR * clip.w;
 	return clip;
 }

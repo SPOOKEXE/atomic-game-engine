@@ -543,6 +543,49 @@ TEST_CASE("an eye inside a crown sees the plant", "[render][impostor][foliage][g
 	}
 }
 
+// Its square touches the front of its crown, and one behind another would come before it there.
+TEST_CASE("a plant's impostor stands where the middle of the plant is", "[render][impostor][foliage][gpu]") {
+	StressStage stage(256, 160);
+	stage.Backdrop();
+	// Between the middle of the crate and its near face, and between the middle and its far face.
+	scene::DrawInstance &wall = stage.Add({0, 0, 4}, STRAIGHT, {400, 300}, {0.7f, 0.2f, 0.2f});
+	scene::RegisterSceneClasses();
+	ecs::Store store("impostor-middle");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+	store.SetParent(species, field);
+	stage.Know("stress.middle", FoliageCrateShape());
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = core::Name("stress.middle");
+	look.AlphaCutoff = look.WindStrength = look.WindFlutter = 0.0f;
+	look.CastShadow = false;
+	look.ImpostorDistance = 0.5f;
+	const std::vector plants{scene::MakeFoliageInstance(core::CFrame{}, 10.0f)};
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.CameraFrame.Position = {0, 0, 120};
+	const auto shown = [&](float z) {
+		wall.Frame.Position.Z = z;
+		stage.View.Foliage = {};
+		const HdrImage bare = stage.Capture("image-export");
+		stage.View.Foliage = fields;
+		stage.Settle();
+		const HdrImage image = stage.Capture("image-export");
+		size_t pixels = 0;
+		for (size_t at = 0; at < image.Pixels.size(); ++at)
+			pixels += glm::length(image.Pixels[at] - bare.Pixels[at]) > 0.02f ? 1 : 0;
+		return pixels;
+	};
+	const size_t behind = shown(4.0f), before = shown(-4.0f);
+	INFO(behind << " pixels behind the wall, " << before << " before it");
+	CHECK(stage.Library().Ready() == 1);
+	CHECK(behind == 0);
+	// Fourteen pixels a side.
+	CHECK(before > 150);
+}
+
 TEST_CASE("bodies of the device are never one impostor", "[render][impostor][bodies][gpu]") {
 	StressStage stage(256, 160);
 	stage.Backdrop();

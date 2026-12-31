@@ -10,6 +10,8 @@
 //
 // A shadow map defines IMPOSTOR_SHADOW: its depth does not run the way a scene's does.
 // The check of a new atlas defines IMPOSTOR_WHOLE: it wants all that is covered at all.
+// A plant defines IMPOSTOR_PLANE: its depth is that of `ProjectImpostorPlane`, and it must not write
+// `gl_FragDepth`. See "The depth of a plant" in docs/engine/IMPOSTORS.md.
 #include "impostor-common.glsl"
 #include "scene-depth.glsl"
 
@@ -33,10 +35,12 @@ layout(set = 2, binding = 2) uniform sampler2D impostorTraits;
 #endif
 
 // Between the eye and the square there is nothing, so a surface is only ever farther.
+#if !defined(IMPOSTOR_WHOLE) && !defined(IMPOSTOR_PLANE)
 #ifdef IMPOSTOR_SHADOW
 layout(depth_greater) out float gl_FragDepth;
-#elif !defined(IMPOSTOR_WHOLE)
+#else
 layout(depth_less) out float gl_FragDepth;
+#endif
 #endif
 
 // How `inThin` holds a number for each of the finest levels: the finest lowest, each in so many
@@ -149,6 +153,8 @@ ImpostorHit LookIntoImpostor() {
 		first = ImpostorViewOf(
 			drawn < weights.x ? corner : drawn < weights.x + weights.y ? beside : corner + 1.0, 1.0, sight
 		);
+		// Nobody reads them, but no value is left open.
+		second = third = first;
 	}
 
 	// What each view has where the line passes the middle of the sphere. Looking
@@ -167,7 +173,7 @@ ImpostorHit LookIntoImpostor() {
 
 	ImpostorHit hit;
 	hit.Point = inPoint - sight * (total.x / total.y);
-	vec2 at = ImpostorUv(first, hit.Point, margin), atSecond, atThird;
+	vec2 at = ImpostorUv(first, hit.Point, margin), atSecond = at, atThird = at;
 	vec4 colour = textureLod(impostorColour, at, level) * first.Weight;
 	if (mixed) {
 		atSecond = ImpostorUv(second, hit.Point, margin);
