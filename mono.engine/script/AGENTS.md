@@ -77,6 +77,8 @@ presents.
   [`SCRIPT_TRACEBACKS.md`](../../docs/engine/SCRIPT_TRACEBACKS.md).
 - Two names for one signal share one `SignalKind`. A signal chosen by name at run
   time is a filter on `Connection::Property`, not a new kind.
+- Properties share components, so `ChangeQueue` compares each one listened to and
+  tells only those whose value moved. When none moved it tells all of them.
 - Shared ordering lives here, with callables left opaque: `SignalTable`,
   `TaskQueue`, `TweenTable`, `DebrisQueue`, `ActionStack`, `ChildWaiters` and their
   like. Do not keep a list per language.

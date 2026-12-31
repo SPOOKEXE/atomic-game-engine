@@ -13,6 +13,10 @@
 //     Bounds     ->  Size
 //     Visual     ->  Color, Visible, Mesh, Transparency
 //
+// So a queue keeps what each of those names last read, and tells the ones that
+// read something else: a part that is painted says `Color`, and not that its
+// `Transparency` moved too.
+//
 // A script told that `Transform` moved would have to learn the component layout
 // to make sense of it, which is exactly the coupling `PropertyDescriptor` exists
 // to prevent. `PropertyDescriptor::Reads` is the map the fan-out needs, and it
@@ -79,7 +83,7 @@ namespace engine::script {
 
 		// Starts reporting changes for one instance.
 		//
-		// Subscribes to every component any of its properties reads, once per
+		// Subscribes to every component a property listened to reads, once per
 		// component for the whole world rather than once per instance -
 		// `Store::OnChangedComponent` fires for every entity, and the filter is
 		// what makes it per instance.
@@ -193,7 +197,11 @@ namespace engine::script {
 		// than one call with the value it ended at.
 		static uint64_t KeyOf(ecs::Entity instance, core::Name property);
 
-		// Fans one component write out to the property names reading it.
+		// Fans one component write out to the property names listened to that read
+		// it, and of those to the ones whose value moved. One whose value cannot
+		// be compared is told each time. When no value moved, all of them are: a
+		// script may have set one and set it back, or the engine a field that no
+		// property shows.
 		void Fan(const ecs::Store &store, ecs::Entity instance, ecs::ComponentId component);
 
 		// The keys queued since the last drain. Open addressed over a power of
@@ -220,7 +228,36 @@ namespace engine::script {
 			size_t Count = 0;
 		};
 
-		std::unordered_set<uint64_t> Watched;
+		// What one property last read, for the instances watched.
+		struct Reading {
+			core::Name Property;
+			// Of the value's bytes. Two values that share one are not told apart, once in 2^64.
+			uint64_t Value = 0;
+			// The round it last moved in.
+			uint64_t Moved = 0;
+			bool Listened = false;
+			// Whether `Value` answers: an opaque value has no bytes to compare.
+			bool Known = false;
+		};
+		struct WatchedInstance {
+			// `.Changed` rather than one property's signal.
+			bool All = false;
+			// Each property that shares a component with one listened to.
+			std::vector<Reading> Readings;
+		};
+		static bool Read(
+			const ecs::Store &store,
+			ecs::Entity instance,
+			const ecs::PropertyDescriptor &property,
+			uint64_t &value
+		);
+
+		// Whether a write of `property` or a read of it reaches the component.
+		static bool Touches(const ecs::PropertyDescriptor &property, ecs::ComponentId component);
+
+		std::unordered_map<uint64_t, WatchedInstance> Watched;
+		// Counts the drains, so that what one barrier told is known by its number.
+		uint64_t Round = 1;
 		KeySet Queued;
 		std::vector<Change> Pending;
 		// The last drain's storage, handed back to `Pending` by the next one.

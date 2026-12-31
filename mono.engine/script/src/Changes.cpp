@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
+#include <string>
+#include <string_view>
 
 namespace engine::script {
 
@@ -87,7 +90,7 @@ namespace engine::script {
 	}
 
 	void ChangeQueue::Watch(Store &store, Entity instance, core::Name listened) {
-		Watched.insert(instance.Id);
+		WatchedInstance &watched = Watched[instance.Id];
 
 		if (listened.IsValid()) {
 			for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
@@ -111,10 +114,35 @@ namespace engine::script {
 			}
 		}
 
-		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (property.Reads == nullptr) {
-				continue;
+		const auto listens = [&](const PropertyDescriptor &property) {
+			return property.Reads != nullptr && (!listened.IsValid() || property.Name == listened);
+		};
+		if (!watched.All) {
+			watched.All = !listened.IsValid();
+			// What a property shares a component with is read too: a write that moved
+			// only that one is no news of this one.
+			std::vector<ComponentId> heard;
+			for (const PropertyDescriptor &property : store.PropertiesOf(instance))
+				if (listens(property))
+					for (const ComponentId component : property.Reads->Ids())
+						if (std::ranges::find(heard, component) == heard.end()) heard.push_back(component);
+			for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+				const bool near = std::ranges::any_of(heard, [&](ComponentId component) {
+					return Touches(property, component);
+				});
+				if (!near) continue;
+				auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+				if (held == watched.Readings.end()) {
+					Reading reading{property.Name};
+					reading.Known = Read(store, instance, property, reading.Value);
+					held = watched.Readings.insert(held, reading);
+				}
+				held->Listened = held->Listened || listens(property);
 			}
+		}
+
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (!listens(property)) continue;
 			Await(store, instance, property);
 
 			for (const ComponentId component : property.Reads->Ids()) {
@@ -132,9 +160,7 @@ namespace engine::script {
 						// watched or not. The filter is what makes a
 						// per-type signal a per-instance one, and it is a
 						// hash lookup rather than a walk of the listeners.
-						if (Watched.find(changed.Id) != Watched.end()) {
-							Fan(world, changed, component);
-						}
+						if (Watched.contains(changed.Id)) Fan(world, changed, component);
 					}
 				));
 			}
@@ -203,22 +229,65 @@ namespace engine::script {
 		}
 	}
 
-	void ChangeQueue::Fan(const Store &store, Entity instance, ComponentId component) {
-		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (property.Reads == nullptr || !property.Reads->Contains(component)) {
-				continue;
-			}
+	bool ChangeQueue::Touches(const PropertyDescriptor &property, ComponentId component) {
+		return (property.Reads != nullptr && property.Reads->Contains(component)) ||
+			   (property.Writes != nullptr && property.Writes->Contains(component));
+	}
 
-			// **Any component in the set, not all of them**, and that is the
-			// correct direction to be imprecise in. `Position` and `Orientation`
-			// both read the whole `Transform`, so a pure rotation reports
-			// `Position` as well. A spurious call a script can ignore beats a
-			// missed one it can never recover from.
+	bool ChangeQueue::Read(
+		const Store &store, Entity instance, const PropertyDescriptor &property, uint64_t &value
+	) {
+		if (property.Get == nullptr) return false;
+		if (property.Type == PropertyType::String) {
+			// Text that is worked out may be a whole painting or graph.
+			if (property.Kind != ecs::PropertyKind::Field) return false;
+			std::string text;
+			value = property.Get(store, instance, &text) ? std::hash<std::string_view>{}(text) : 0;
+			return true;
+		}
+		// Wide enough for a `ColorSequence`.
+		alignas(std::max_align_t) std::array<std::byte, 1024> bytes;
+		if (property.Type == PropertyType::Opaque || property.Size > bytes.size()) return false;
+		std::memset(bytes.data(), 0, property.Size);
+		value =
+			property.Get(store, instance, bytes.data())
+				? std::hash<std::string_view>{}({reinterpret_cast<const char *>(bytes.data()), property.Size})
+				: 0;
+		return true;
+	}
+
+	void ChangeQueue::Fan(const Store &store, Entity instance, ComponentId component) {
+		WatchedInstance &watched = Watched.find(instance.Id)->second;
+		const auto tell = [&](const PropertyDescriptor &property) {
 			// One compared by value is reported by `Poll`, and only when it moved.
-			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name))) {
+			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name)))
 				Pending.push_back(Change{instance, property.Name});
+		};
+		const auto reads = [&](const PropertyDescriptor &property) {
+			return property.Reads != nullptr && property.Reads->Contains(component);
+		};
+
+		bool moved = false;
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (!Touches(property, component)) continue;
+			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+			if (held == watched.Readings.end()) continue;
+			uint64_t now = 0;
+			const bool same = held->Known && Read(store, instance, property, now) && now == held->Value;
+			if (!same) {
+				held->Value = now;
+				if (held->Known) held->Moved = Round;
+				if (held->Listened && reads(property)) tell(property);
 			}
-			Await(store, instance, property);
+			// One that moved with another component of it explains this one as well.
+			moved = moved || held->Moved == Round;
+			if (held->Listened && reads(property)) Await(store, instance, property);
+		}
+		if (moved) return;
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (!reads(property)) continue;
+			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+			if (held != watched.Readings.end() && held->Listened) tell(property);
 		}
 	}
 
@@ -231,6 +300,7 @@ namespace engine::script {
 	}
 
 	void ChangeQueue::Drain(const std::function<void(Entity, core::Name)> &body) {
+		Round++;
 		if (Pending.empty()) {
 			return;
 		}

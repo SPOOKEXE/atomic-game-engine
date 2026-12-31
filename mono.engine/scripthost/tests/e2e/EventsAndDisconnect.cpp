@@ -130,14 +130,13 @@ TEST_CASE("a script's handlers fire on events and stop when disconnected", "[scr
 		CHECK(Log(store).empty());
 
 		// The write landed during `Run`, so the barrier is what fans it out.
-		// `Transform` is one component that `Position`, `CFrame` and
-		// `Orientation` all read, so one write fires all three names and no
-		// name that reads another component.
+		// `Position`, `CFrame` and `Orientation` all read one component, `Transform`.
+		// The write moved the first two, so it fires those and not the third.
 		store.FlushSignals();
 		Beat(store, *runtime);
 		CHECK(Heard(store, "changed:Position") == 1);
 		CHECK(Heard(store, "changed:CFrame") == 1);
-		CHECK(Heard(store, "changed:Orientation") == 1);
+		CHECK(Heard(store, "changed:Orientation") == 0);
 		CHECK(Heard(store, "changed:Size") == 0);
 		CHECK(Heard(store, "position") == 1);
 		CHECK(Heard(store, "size") == 0);
