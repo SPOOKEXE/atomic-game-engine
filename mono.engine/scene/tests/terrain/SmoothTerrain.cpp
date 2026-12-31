@@ -325,6 +325,14 @@ TEST_CASE("a line straight down asks for few heights and ends on the ground", "[
 		CHECK(asked <= 4);
 		CHECK(hit[1] == Catch::Approx(footing.Height).margin(0.1));
 	}
+	// On whole numbers there is nothing to blend, so one height says it all.
+	for (const auto &[x, z, most] : {std::tuple{12.0, -31.0, 1u}, {12.0, 0.5, 2u}, {-7.25, 40.0, 2u}}) {
+		REQUIRE(TerrainFootingAt(ground, x, z, footing));
+		asked = 0;
+		REQUIRE(TerrainHit(ground, {x, 4000, z}, {0, -1, 0}, 8000, hit));
+		CHECK(asked == most);
+		CHECK(hit[1] == Catch::Approx(footing.Height).margin(0.1));
+	}
 	// One that crosses the land leaves its columns behind and still ends on it.
 	REQUIRE(TerrainHit(ground, {-300, 150, 0}, core::Vector3{1.0f, -0.4f, 0.1f}.Unit(), 2000, hit));
 	REQUIRE(TerrainFootingAt(ground, hit[0], hit[2], footing));

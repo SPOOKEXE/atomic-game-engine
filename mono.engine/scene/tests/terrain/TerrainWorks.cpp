@@ -2,6 +2,7 @@
 // else, and the same on every machine.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -16,6 +17,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <string>
 #include <vector>
@@ -347,4 +349,96 @@ TEST_CASE("the ground of a world has the pads and roads under its Terrain", "[sc
 	CHECK(TerrainSnapshotOf(copy).Recipe == wider.Recipe);
 	store.Destroy(road);
 	CHECK(TerrainSnapshotOf(store).Recipe == plain.Recipe);
+}
+
+// A script asks for the ground tens of thousands of times a frame, over dozens of roads.
+TEST_CASE("the ground of a world is worked out again only for what shapes it", "[scene][terrain]") {
+	ecs::Store store("asked often");
+	(void)InstallServices(store);
+	const ecs::Entity terrain = TerrainInstanceOf(store);
+	const auto named = [&](const char *klass, ecs::Entity parent) {
+		const ecs::Entity made = store.CreateInstance(ecs::Classes::Find(core::Name(klass)), klass);
+		REQUIRE(store.SetParent(made, parent));
+		return made;
+	};
+	const auto recipe = [&]() -> Terrain & { return *store.GetMutableImmediate<Terrain>(terrain); };
+	recipe().Generator = core::Name("Hills");
+	recipe().VerticalExtent = 60.0f;
+	recipe().Enabled = true;
+	store.GetMutableImmediate<SmoothTerrain>(terrain)->Smooth = true;
+	const ecs::Entity outer = named("Folder", terrain), folder = named("Folder", outer);
+	const ecs::Entity road = named("TerrainRoad", folder), pad = named("TerrainPad", terrain);
+	const auto lead = [&](const std::string &points) {
+		REQUIRE(store.SetProperty(road, core::Name("Points"), &points, sizeof(points)));
+	};
+	lead("-300,-20;0,40;300,-60");
+
+	uint64_t last = 0;
+	// Asks many times over, and says how often the ground was worked out for that. It is always the
+	// ground that a world finds which was never asked before.
+	const auto found = [&](const std::function<void()> &between = {}) {
+		core::DeltaProfile::Reset();
+		core::DeltaProfile::SetEnabled(true);
+		for (int time = 0; time < 5; ++time) {
+			if (between) between();
+			last = TerrainSnapshotOf(store).Recipe;
+		}
+		core::DeltaProfile::EndFrame();
+		core::DeltaProfile::SetEnabled(false);
+		core::DeltaSample sample;
+		core::DeltaProfile::Read(sample);
+		uint64_t times = 0;
+		for (const core::DeltaSource &source : sample.Sources)
+			if (source.Name == "scene.terrain.ground.find") times = source.Shown.Hits;
+		core::ByteWriter writer;
+		REQUIRE(store.Save(writer));
+		ecs::Store copy("never asked");
+		core::ByteReader reader(writer.Bytes());
+		REQUIRE(copy.Load(reader));
+		CHECK(TerrainSnapshotOf(copy).Recipe == last);
+		return times;
+	};
+	CHECK(found() == 1);
+	CHECK(found() == 0);
+	// What comes and goes elsewhere is nothing to it.
+	const ecs::Entity workspace = store.ParentOf(terrain);
+	CHECK(found([&] { store.Destroy(named("Folder", workspace)); }) == 0);
+
+	const auto changes = [&](const char *what, const std::function<void()> &change) {
+		INFO(what);
+		const uint64_t before = last;
+		change();
+		CHECK(found() == 1);
+		CHECK(last != before);
+	};
+	changes("a road leads elsewhere", [&] { lead("-300,-20;0,90;300,-60"); });
+	changes("a road is wider", [&] {
+		const float width = 9.0f;
+		REQUIRE(store.SetProperty(road, core::Name("Width"), &width, sizeof(width)));
+	});
+	changes("another layer", [&] {
+		const int32_t layer = 3;
+		REQUIRE(store.SetProperty(road, core::Name("Layer"), &layer, sizeof(layer)));
+	});
+	changes("the pad goes", [&] { store.Destroy(pad); });
+	changes("the folder of its folder leaves", [&] { REQUIRE(store.SetParent(outer, workspace)); });
+	changes("and comes back", [&] { REQUIRE(store.SetParent(outer, terrain)); });
+	changes("another seed", [&] { recipe().Seed += 1; });
+	changes("finer ground", [&] { store.GetMutableImmediate<SmoothTerrain>(terrain)->VoxelSize = 0.5f; });
+	changes("another generator", [&] { recipe().Generator = core::Name("Ridges"); });
+
+	// An edit is there at once, though the recipe stays.
+	CHECK(TerrainSnapshotOf(store).Volume->Empty());
+	REQUIRE(EditTerrain(store, {.Centre = {0.0, 80.0, 0.0}, .Extent = {6.0f, 6.0f, 6.0f}}));
+	const uint64_t before = last;
+	CHECK(found() == 0);
+	CHECK(last == before);
+	CHECK_FALSE(TerrainSnapshotOf(store).Volume->Empty());
+
+	// Whoever keeps a pointer to a road may write it unseen, so nothing is kept then.
+	TerrainRoad &held = *store.GetMutable<TerrainRoad>(road);
+	(void)found();
+	const uint64_t narrow = last;
+	held.Width = 3.0f;
+	CHECK(TerrainSnapshotOf(store).Recipe != narrow);
 }

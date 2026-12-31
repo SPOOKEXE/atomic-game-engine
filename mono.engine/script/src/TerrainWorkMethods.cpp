@@ -173,7 +173,7 @@ namespace engine::script {
 				const world::WorldPoint place = world::WorldPointOf(call.World(), {point.X, 0.0f, point.Z});
 				points.push_back({float(place.X), float(place.Z)});
 			}
-			call.World().GetMutable<scene::TerrainRoad>(call.Subject())->Points = std::move(points);
+			call.World().GetMutableImmediate<scene::TerrainRoad>(call.Subject())->Points = std::move(points);
 			call.ReturnNil();
 		}
 

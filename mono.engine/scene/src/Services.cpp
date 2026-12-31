@@ -881,7 +881,7 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const float authored = *static_cast<const float *>(value);
 				if (!(authored >= 0.0f)) return false;
-				Terrain *terrain = store.GetMutable<Terrain>(instance);
+				Terrain *terrain = store.GetMutableImmediate<Terrain>(instance);
 				if (terrain == nullptr) return false;
 				if constexpr (Member == &Terrain::ChunkExtent) {
 					terrain->*Member = std::min(authored, MAX_CHUNK_EXTENT);
@@ -911,7 +911,7 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const int32_t authored = *static_cast<const int32_t *>(value);
 				if (authored < 0) return false;
-				Terrain *terrain = store.GetMutable<Terrain>(instance);
+				Terrain *terrain = store.GetMutableImmediate<Terrain>(instance);
 				if (terrain == nullptr) return false;
 				terrain->ChunkResolution =
 					static_cast<uint16_t>(std::min<int32_t>(authored, MAX_CHUNK_RESOLUTION));

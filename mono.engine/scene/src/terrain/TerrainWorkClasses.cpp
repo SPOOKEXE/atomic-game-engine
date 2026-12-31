@@ -130,7 +130,7 @@ namespace engine::scene {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				std::vector<core::Vector2> points;
 				if (!ReadRoadPoints(*static_cast<const std::string *>(value), points)) return false;
-				auto *const road = store.GetMutable<TerrainRoad>(instance);
+				auto *const road = store.GetMutableImmediate<TerrainRoad>(instance);
 				if (road == nullptr) return false;
 				road->Points = std::move(points);
 				return true;
@@ -153,7 +153,7 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *const work = store.GetMutable<T>(instance);
+				auto *const work = store.GetMutableImmediate<T>(instance);
 				if (work == nullptr) return false;
 				work->Layer = LayerWithin(*static_cast<const int32_t *>(value));
 				return true;

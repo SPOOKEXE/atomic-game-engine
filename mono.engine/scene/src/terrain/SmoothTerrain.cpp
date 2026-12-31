@@ -8,6 +8,7 @@
 #include "TerrainStreaming.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -29,6 +30,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -64,6 +66,22 @@ namespace engine::scene {
 		// Metres up and down a recipe may reach.
 		constexpr float MAXIMUM_VERTICAL = 100000.0f;
 
+		// Flat ground as it was worked out last, and what from. Scripts ask for the ground tens of
+		// thousands of times in one frame, and to read every road for each is most of an answer.
+		struct FlatGround {
+			// Which world, and how often each component that has a say was written.
+			std::array<uint64_t, 7> From{};
+			// How often anything in the world came, went or moved.
+			uint64_t Layout = 0;
+			// The Terrain, and which islands, pads and roads stand under it.
+			ecs::Entity Terrain;
+			uint64_t Shapers = 0;
+			core::Name Generator;
+			TerrainHeightFunction Found = nullptr;
+			// Without its volume, which `EditedGround` keeps.
+			TerrainSnapshot Ground;
+		};
+
 		// The islands and rivers of a world's ground: those it shows, and newer ones on their
 		// way.
 		struct TerrainRivers {
@@ -81,6 +99,7 @@ namespace engine::scene {
 			std::array<std::shared_ptr<const TerrainVolume>, 2> Whole, Decided;
 			// Whether somebody was told that a planet leaves flat ground out.
 			bool Refused = false;
+			std::shared_ptr<FlatGround> Flat;
 		};
 
 		core::Name IslesName() {
@@ -588,7 +607,64 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		// What `FlatGround::From` is now, or nothing while somebody may write one of those
+		// components without a word.
+		std::optional<std::array<uint64_t, 7>> FlatGroundFrom(const ecs::Store &store) {
+			const std::array read{
+				ecs::Components::Of<Terrain>(),
+				ecs::Components::Of<SmoothTerrain>(),
+				ecs::Components::Of<TerrainIsland>(),
+				ecs::Components::Of<TerrainPad>(),
+				ecs::Components::Of<TerrainRoad>(),
+				ecs::Components::Of<TerrainPlanet>()
+			};
+			std::array<uint64_t, 7> from{store.Identity()};
+			for (size_t index = 0; index < read.size(); ++index) {
+				if (store.ComponentMutationEscaped(read[index])) return std::nullopt;
+				from[index + 1] = store.ComponentMutationVersion(read[index]);
+			}
+			return from;
+		}
+
+		// Another number when an island, a pad or a road is put under the Terrain or taken from it,
+		// alone or with its folder.
+		uint64_t ShapersOf(ecs::Store &store, ecs::Entity terrain) {
+			uint64_t sum = 0;
+			const auto add = [&](ecs::Entity entity, const auto &) {
+				if (ShapesTerrain(store, entity, terrain)) sum += TerrainMix(entity.Id, 1);
+			};
+			store.Each<const TerrainIsland>(add);
+			store.Each<const TerrainPad>(add);
+			store.Each<const TerrainRoad>(add);
+			return sum;
+		}
+
+		// The ground that was worked out last, or null when it may be another by now.
+		const TerrainSnapshot *
+		KeptFlatGround(ecs::Store &store, const std::optional<std::array<uint64_t, 7>> &from) {
+			const auto *held = store.Resource<TerrainRivers>();
+			if (!from || held == nullptr || held->Flat == nullptr || held->Flat->From != *from)
+				return nullptr;
+			FlatGround &flat = *held->Flat;
+			if (flat.Layout != store.LayoutRevision()) {
+				if (TerrainInstanceOf(store) != flat.Terrain ||
+					ShapersOf(store, flat.Terrain) != flat.Shapers)
+					return nullptr;
+				flat.Layout = store.LayoutRevision();
+			}
+			return FindTerrainGenerator(flat.Generator) == flat.Found ? &flat.Ground : nullptr;
+		}
+	}
+
 	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store, TerrainWait wait) {
+		const std::optional from = FlatGroundFrom(store);
+		if (const TerrainSnapshot *const kept = KeptFlatGround(store, from)) {
+			TerrainSnapshot snapshot = *kept;
+			snapshot.Volume = detail::EditedGround::Of(store).Volume(store, TerrainMatter::Ground);
+			return snapshot;
+		}
+		ENGINE_DELTA("scene.terrain.ground.find");
 		const Terrain recipe = TerrainSettings(store);
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
 		TerrainSnapshot snapshot;
@@ -637,6 +713,23 @@ namespace engine::scene {
 		if (snapshot.Works != nullptr) {
 			key = TerrainMix(snapshot.Land, snapshot.Works->Signature());
 			snapshot.Recipe = key == 0 ? 1 : key;
+		}
+		const ecs::Entity terrain = TerrainInstanceOf(store);
+		if (from && snapshot.Height != nullptr && !snapshot.Growing && terrain != ecs::NULL_ENTITY &&
+			store.CountMatching<TerrainPlanet>() == 0) {
+			auto flat = std::make_shared<FlatGround>();
+			*flat = {
+				*from,
+				store.LayoutRevision(),
+				terrain,
+				ShapersOf(store, terrain),
+				recipe.Generator,
+				FindTerrainGenerator(recipe.Generator),
+				snapshot
+			};
+			flat->Ground.Volume.reset();
+			if (!store.HasResource<TerrainRivers>()) store.SetResource(TerrainRivers{});
+			store.ResourceMutable<TerrainRivers>()->Flat = std::move(flat);
 		}
 		return snapshot;
 	}
@@ -868,14 +961,22 @@ namespace engine::scene {
 		struct HeldColumns {
 			std::array<int32_t, 2> Low{};
 			std::array<float, 4> Heights{};
-			bool Any = false;
+			// A bit for each that was read.
+			uint32_t Known = 0;
 
-			void Hold(const TerrainField &field, int32_t x, int32_t z) {
-				if (Any && Low[0] == x && Low[1] == z) return;
-				Any = true;
+			void Hold(int32_t x, int32_t z) {
+				if (Low[0] == x && Low[1] == z) return;
 				Low = {x, z};
-				for (int32_t column = 0; column < 4; ++column)
-					Heights[size_t(column)] = field.HeightAt(x + (column & 1), z + (column >> 1));
+				Known = 0;
+			}
+
+			float At(const TerrainField &field, int32_t right, int32_t back) {
+				const auto column = size_t(right + 2 * back);
+				if ((Known >> column & 1u) == 0) {
+					Known |= 1u << column;
+					Heights[column] = field.HeightAt(Low[0] + right, Low[1] + back);
+				}
+				return Heights[column];
 			}
 		};
 	}
@@ -891,16 +992,16 @@ namespace engine::scene {
 			low[axis] = int32_t(whole);
 			part[axis] = float(at - whole);
 		}
-		columns.Hold(field, low[0], low[2]);
+		columns.Hold(low[0], low[2]);
 		std::array<float, 8> corners{};
 		for (int32_t index = 0; index < 8; ++index) {
-			const int32_t right = index & 1, back = index >> 2;
-			corners[size_t(index)] = field.DistanceAt(
-				low[0] + right,
-				low[1] + ((index >> 1) & 1),
-				low[2] + back,
-				columns.Heights[size_t(right + 2 * back)]
-			);
+			const int32_t right = index & 1, up = (index >> 1) & 1, back = index >> 2;
+			// A place on a whole number has nothing of the corner past it, and a height is dear.
+			if ((right != 0 && part[0] == 0.0f) || (up != 0 && part[1] == 0.0f) ||
+				(back != 0 && part[2] == 0.0f))
+				continue;
+			corners[size_t(index)] =
+				field.DistanceAt(low[0] + right, low[1] + up, low[2] + back, columns.At(field, right, back));
 		}
 		const auto across = [&](size_t first) {
 			return std::lerp(
