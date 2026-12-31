@@ -134,6 +134,24 @@ namespace engine::ecs {
 		// See `Classes::Revision`. Mirrors every `Table::Revision` bump, plus
 		// viewer-only flag changes, so readers need no lock.
 		std::atomic<uint64_t> publishedRevision{0};
+
+		// What a thread has asked `Find` and `IsA` before. A name keeps its class
+		// and a class its ancestry for the life of the process, so an answer
+		// stays true and needs no lock to be given again.
+		struct AskedClasses {
+			static constexpr size_t SLOTS = 512;
+
+			struct Named {
+				uint32_t Name = 0;
+				ClassId Id;
+			};
+
+			Named Names[SLOTS]{};
+			// Both ids above one bit that says a pair stands here and one with the answer.
+			uint64_t Pairs[SLOTS]{};
+		};
+
+		thread_local AskedClasses asked;
 	}
 
 	ClassId
@@ -425,11 +443,17 @@ namespace engine::ecs {
 	}
 
 	ClassId Classes::Find(core::Name name) {
+		AskedClasses::Named &before = asked.Names[name.Id() % AskedClasses::SLOTS];
+		if (before.Name == name.Id() && before.Id.IsValid()) return before.Id;
+
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
 
+		// A name without a class is not remembered, because it may get one.
 		const auto found = table.ByName.find(name.Id());
-		return found == table.ByName.end() ? ClassId{} : found->second;
+		if (found == table.ByName.end()) return {};
+		before = {name.Id(), found->second};
+		return found->second;
 	}
 
 	void Classes::SetCreatable(ClassId id, bool creatable) {
@@ -498,6 +522,10 @@ namespace engine::ecs {
 			return false;
 		}
 
+		const uint64_t pair = (uint64_t{derived.Index} << 32 | base.Index) << 1 | 1;
+		uint64_t &before = asked.Pairs[(derived.Index * 31 + base.Index) % AskedClasses::SLOTS];
+		if (before >> 1 == pair) return (before & 1) != 0;
+
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
 
@@ -506,7 +534,9 @@ namespace engine::ecs {
 		}
 
 		const std::vector<ClassId> &ancestry = table.Entries[derived.Index].Ancestry;
-		return std::find(ancestry.begin(), ancestry.end(), base) != ancestry.end();
+		const bool is = std::find(ancestry.begin(), ancestry.end(), base) != ancestry.end();
+		before = pair << 1 | (is ? 1 : 0);
+		return is;
 	}
 
 	void Classes::ResolveDefaults(ClassId id, std::vector<std::pair<ComponentId, const void *>> &out) {

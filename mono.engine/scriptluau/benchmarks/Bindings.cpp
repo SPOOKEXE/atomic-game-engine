@@ -14,6 +14,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 #include <engine/testing/Bench.hpp>
@@ -419,6 +420,7 @@ namespace {
 
 		explicit Counted(engine::script::HostRole role, std::string_view body) {
 			Prepare();
+			(void)engine::scene::EditableMeshClass();
 			(void)engine::scene::InstallServices(World);
 			engine::script::RuntimeLimits limits;
 			limits.Role = role;
@@ -463,6 +465,43 @@ namespace {
 			if here ~= 580 then error(`{here} houses`) end
 		end)
 	)";
+	constexpr std::string_view ASK_CLASS = R"(
+		local children = workspace:GetChildren()
+		game:GetService('RunService').Heartbeat:Connect(function()
+			local parts = 0
+			for _, child in children do
+				if child:IsA('BasePart') then parts += 1 end
+			end
+			if parts ~= 1 then error(`{parts} parts`) end
+		end)
+	)";
+	constexpr std::string_view MOVE_PARTS = R"(
+		local parts, frames = {}, {}
+		for index = 1, 2000 do
+			local part = Instance.new('Part')
+			part.Anchored = true
+			part.Parent = workspace
+			parts[index] = part
+		end
+		local beat = 0
+		game:GetService('RunService').Heartbeat:Connect(function()
+			beat += 1
+			for index = 1, #parts do frames[index] = CFrame.new(index, beat, 0) end
+			workspace:BulkMoveTo(parts, frames)
+		end)
+	)";
+	constexpr std::string_view MOVE_VERTICES = R"(
+		local mesh = Instance.new('EditableMesh')
+		local corners = table.create(3000)
+		for index = 1, 3000 do corners[index] = mesh:AddVertex(Vector3.new(index, 0, 0)) end
+		local beat = 0
+		game:GetService('RunService').Heartbeat:Connect(function()
+			beat += 1
+			for index, corner in corners do
+				if not mesh:SetVertexPosition(corner, Vector3.new(index, beat, 0)) then error('no vertex') end
+			end
+		end)
+	)";
 	constexpr std::string_view FIND_LAST = R"(
 		game:GetService('RunService').Heartbeat:Connect(function()
 			if workspace:FindFirstChild('Dungeon floor') == nil then error('no floor') end
@@ -492,5 +531,20 @@ BENCH("C++ to Luau · FindFirstChild, the last of 2900, as a client", 20) {
 
 BENCH("C++ to Luau · FindFirstChild, the first of 2900, as a client", 20) {
 	static Counted town(engine::script::HostRole::OfClient(), FIND_FIRST);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · IsA of 2900 children", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), ASK_CLASS);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · BulkMoveTo of 2000 parts", 20) {
+	static Counted town(engine::script::HostRole{.Server = true}, MOVE_PARTS);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · 3000 SetVertexPosition calls", 20) {
+	static Counted town(engine::script::HostRole{.Server = true}, MOVE_VERTICES);
 	town.Beat(20);
 }

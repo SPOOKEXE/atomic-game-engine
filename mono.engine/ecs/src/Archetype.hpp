@@ -24,6 +24,7 @@
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -232,6 +233,11 @@ namespace engine::ecs {
 		// One per component in Members, in the set's sorted order - so a term
 		// resolved to a position stays valid for every table sharing the set.
 		std::vector<Column> Columns;
+
+		// Where a component's column stands, by the component's index and as
+		// long as the highest one here. About a kilobyte a table.
+		static constexpr uint16_t NO_COLUMN = 0xFFFF;
+		std::vector<uint16_t> Places;
 
 		std::vector<Entity> Ids;
 	};

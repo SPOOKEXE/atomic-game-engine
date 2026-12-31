@@ -28,21 +28,19 @@ namespace engine::ecs {
 
 	Archetype::Archetype(const ComponentSet &set) : Members(&set) {
 		Columns.reserve(set.Size());
+		// Sorted, so the last id is the highest.
+		if (!set.IsEmpty()) Places.assign(static_cast<size_t>(set.Ids().back().Index) + 1, NO_COLUMN);
 		for (const ComponentId id : set.Ids()) {
+			Places[id.Index] = static_cast<uint16_t>(Columns.size());
 			Columns.emplace_back(id);
 		}
 	}
 
 	Column *Archetype::Find(ComponentId id) {
-		// A binary search over the set's sorted ids gives the position, and the
-		// column at that position is the one - the two arrays are built
-		// together and stay parallel for the table's whole life.
-		const std::span<const ComponentId> ids = Members->Ids();
-		const auto found = std::lower_bound(ids.begin(), ids.end(), id);
-		if (found == ids.end() || *found != id) {
-			return nullptr;
-		}
-		return &Columns[static_cast<size_t>(found - ids.begin())];
+		// Every read and write of a component comes through here, so the place is
+		// looked up by id and not searched for in the set.
+		if (id.Index >= Places.size() || Places[id.Index] == NO_COLUMN) return nullptr;
+		return &Columns[Places[id.Index]];
 	}
 
 	const Column *Archetype::Find(ComponentId id) const {

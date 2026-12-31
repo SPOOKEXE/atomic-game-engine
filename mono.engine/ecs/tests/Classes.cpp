@@ -16,7 +16,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <string>
 #include <string_view>
+#include <vector>
 
 TEST_SUITE_ID("engine.ecs.classes")
 
@@ -93,6 +95,30 @@ TEST_CASE("creatability does not change virtual class ancestry", "[ecs]") {
 	CHECK(Classes::Describe(concrete).Creatable);
 	CHECK(Classes::Describe(virtualBase).Retired.empty());
 	Classes::Retire(ClassId{}, "Nothing to retire.");
+}
+
+TEST_CASE("asking for a class again answers what the register says", "[ecs]") {
+	const Tree &tree = ClassTree();
+
+	// A name asked for too early gets its class once there is one.
+	REQUIRE_FALSE(Classes::Find(Name("test.AskedEarly")).IsValid());
+	const ClassId early = Classes::Register("test.AskedEarly", tree.Part, {});
+	REQUIRE(Classes::Find(Name("test.AskedEarly")) == early);
+
+	// More pairs than are remembered, each asked for twice.
+	std::vector<ClassId> classes{tree.Instance, tree.PVInstance, tree.BasePart, tree.Part, tree.Model, early};
+	for (int index = 0; index < 60; index++)
+		classes.push_back(
+			Classes::Register("test.Asked" + std::to_string(index), classes[static_cast<size_t>(index)], {})
+		);
+	for (int round = 0; round < 2; round++) {
+		for (const ClassId derived : classes) {
+			const auto &info = Classes::Describe(derived);
+			REQUIRE(Classes::Find(info.Name) == derived);
+			for (const ClassId base : classes)
+				REQUIRE(Classes::IsA(derived, base) == (std::ranges::count(info.Ancestry, base) == 1));
+		}
+	}
 }
 
 TEST_CASE("a field property generates a conversion that reads and writes it", "[ecs]") {
