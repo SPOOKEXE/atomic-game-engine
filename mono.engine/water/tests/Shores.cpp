@@ -774,6 +774,8 @@ TEST_CASE("a shore that follows a viewer is there wherever they go, without a ju
 // Each look casts a ray for every cell of the box, and a world that streams has parts come and
 // go somewhere all the time.
 TEST_CASE("only what stands in its box has a shore look at the ground again", "[water][shore]") {
+	// Nobody waits for a worker that bakes for an onlooker, and here seconds go by in no time.
+	parallel::Jobs::Stop();
 	WaterWorld world;
 	Block(world, {10.0f, -3.0f, 0.0f}, {20.0f, 8.0f, 20.0f});
 	const ecs::Entity body = Ocean(world);
