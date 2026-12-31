@@ -5,6 +5,7 @@
 Y is up and zero is the water of the pool. The middle of the pool is the origin, the wall stands round its far side, and
 whoever looks at it stands at +Z. An angle on the wall counts from -Z to +X, in degrees. One unit is a metre.
 `libraries/ForestFall` lays the ground and the water to the same numbers.
+`stones.py` checks that the stones it lays there lie on this rock.
 """
 import json
 import math
