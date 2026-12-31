@@ -364,6 +364,18 @@ namespace engine::render {
 			const glm::mat4 &viewProjection,
 			TargetFormats formats
 		);
+		// Draws the depth of the ground the camera sees where `Draw` would begin with it, for a pass that
+		// comes before and has much to hide behind hills. `Draw` leaves it out then.
+		//
+		// @param pass One with the targets of `Draw`'s.
+		// @return How many draw calls that took.
+		uint32_t DrawDepth(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const glm::mat4 &viewProjection,
+			TargetFormats formats
+		);
 		// Says in `info` how a chunk's vertices lie, for a pipeline that draws water.
 		static void DescribeVertices(SDL_GPUGraphicsPipelineCreateInfo &info);
 		// Draws the chunks of water that a picture, or without one the camera, sees with the
@@ -689,6 +701,8 @@ namespace engine::render {
 		std::shared_ptr<TerrainBuild> Making;
 		// Whether there is far grass, and whether pictures have it too.
 		bool Turfs = false, PictureTurfs = false;
+		// `Serial` when `DrawDepth` was last done.
+		uint64_t DepthDrawn = 0;
 		SDL_GPUSampler *Tiled = nullptr, *Smooth = nullptr;
 		// For ground without maps, which reads none.
 		SDL_GPUTexture *Blank = nullptr;

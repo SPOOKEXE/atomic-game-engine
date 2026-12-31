@@ -463,6 +463,49 @@ TEST_CASE(
 	CHECK(stoneApart < stone / 4);
 	CHECK(nearApart == 0);
 
+	// Plants are drawn between the depth of the ground and its colours. Those a hill hides change
+	// nothing, and those before it no pixel but their own.
+	{
+		REQUIRE(
+			world.Device.Render.AddMesh(core::Name("terrain_picture.tree"), FoliageTreeShape(60, 4).Mesh)
+		);
+		const ecs::Entity field = world.Store.CreateInstance(scene::FoliageFieldClass(), "Field");
+		world.Store.Set(field, scene::Transform{});
+		const ecs::Entity species = world.Store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+		REQUIRE(world.Store.SetParent(species, field));
+		auto &kind = *world.Store.GetMutable<scene::FoliageSpecies>(species);
+		kind.Meshes[0] = core::Name("terrain_picture.tree");
+		kind.AlphaCutoff = kind.WindStrength = kind.WindFlutter = 0.0f;
+		kind.ImpostorDistance = -1.0f;
+		kind.CastShadow = false;
+		std::vector<FoliageFieldView> fields;
+		const auto with = [&](float under, const char *name) {
+			REQUIRE(scene::SetFoliageBatches(world.Store, field, {}));
+			std::vector<scene::FoliageInstance> trees;
+			for (int tree = -4; tree <= 4; ++tree) {
+				const core::Vector3 off{16.0f - 2.0f * float(tree), -under, 9.0f + 4.0f * float(tree)};
+				trees.push_back(scene::MakeFoliageInstance(core::CFrame(eye + off), 0.5f));
+			}
+			REQUIRE(scene::AddFoliage(world.Store, field, core::Name("Tree"), std::move(trees)));
+			CollectFoliage(world.Store, fields);
+			world.Seen.Foliage = fields;
+			for (int frame = 0; frame < 8; ++frame)
+				world.Frame();
+			auto picture = world.Take(name);
+			size_t changed = 0;
+			for (size_t at = 0; at < picture.size(); at += 4)
+				changed += std::abs(int(picture[at + 1]) - int(grown[at + 1])) > 8 ? 1 : 0;
+			return changed;
+		};
+		const size_t hidden = with(90.0f, "terrain-turf-trees-under.bmp");
+		const size_t standing = with(3.0f, "terrain-turf-trees.bmp");
+		INFO("trees change " << hidden << " pixels from under the ground and " << standing << " on it");
+		CHECK(hidden == 0);
+		CHECK(standing > 500);
+		CHECK(standing < size_t(WIDE * HIGH) / 3);
+		world.Seen.Foliage = {};
+	}
+
 	// Through a doorway high over this place, from a hand before its plane, whoever steps through
 	// has seen the same land already: as much grass and in the same light.
 	const core::CFrame below = world.Seen.CameraFrame;

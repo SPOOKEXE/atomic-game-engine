@@ -1699,6 +1699,27 @@ namespace engine::render {
 		if (WoodTable != nullptr) SDL_PushGPUFragmentUniformData(command, 3, &Woods, sizeof(Woods));
 	}
 
+	uint32_t TerrainDevice::DrawDepth(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const glm::mat4 &viewProjection,
+		TargetFormats formats
+	) {
+		// Ground without far grass finds its depth together with its colours.
+		if (!Draws(TerrainEye::Camera) || !Shown->List.Turf.Draws(0) || state.WireframeMode) return 0;
+		state.Graphics.Bind(pass, SurfaceDepth, formats);
+		DepthDrawn = Serial;
+		return DrawCalls(
+			command,
+			pass,
+			Shown->List.Own[size_t(TerrainEye::Camera)],
+			0,
+			PassClip::OfScene(FromEye(viewProjection)),
+			Shown->List.Table
+		);
+	}
+
 	uint32_t TerrainDevice::Draw(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
@@ -1745,7 +1766,7 @@ namespace engine::render {
 		// Far grass is many slices of tufts a few pixels wide, and to find the layers of a pixel is
 		// dear. So what is nearest is found first, by the cheapest tests, and each pixel is coloured
 		// once. The ground's depth comes first, so that a hill in front hides the grass behind it.
-		draw(SurfaceDepth, ground, false);
+		if (DepthDrawn != Serial) draw(SurfaceDepth, ground, false);
 		draw(TurfDepth, turf);
 		draw(wooded ? WoodedSeen : SurfaceSeen, ground);
 		draw(TurfSeen, turf);

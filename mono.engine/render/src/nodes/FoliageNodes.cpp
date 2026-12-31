@@ -81,6 +81,11 @@ namespace engine::render {
 		TargetFormats formats;
 		SDL_GPURenderPass *const pass = OpenSurfacePass(formats);
 		if (pass == nullptr) return false;
+		// Plants behind a hill are found hidden before their leaves are cut out and coloured.
+		if (State->Terrain != nullptr && GraphEnabled(core::Name("terrain")))
+			Result.DrawCalls += State->Terrain->DrawDepth(
+				*State, Live.Command, pass, Prepared.Matrices.ViewProjection, formats
+			);
 		Result.DrawCalls += State->Foliage->Draw(
 			*State, Live.Command, pass, FoliageEye::Camera, Prepared.Matrices.ViewProjection, formats
 		);
