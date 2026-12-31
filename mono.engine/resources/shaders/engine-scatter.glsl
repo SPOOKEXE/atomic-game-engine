@@ -57,9 +57,8 @@ bool ReadScatterBlade(sampler2D shape, int row, int fine, int level, vec4 tuft, 
 // The one piece a small quad is of, out of the pictures `scatter-shapes.comp` baked: where
 // `surfacePoint` is set the two textures of the material hold those. It goes down the line of sight
 // through the slices the quad stands for. `seat` and `own` are what `PlacePiece` in fin-corner.glsl put
-// into the vertex channels 2 and 3. `farther` is how much more than the quad's the distance is for each
-// height of the piece further down, and then for what was found.
-Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, vec4 own, inout float farther) {
+// into the vertex channels 2 and 3.
+Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, vec4 own) {
 	Scattered made = Scattered(false, vec3(0.0), vec3(0.0), 0.0, 1.0, vec4(0.0));
 	ivec2 size = textureSize(shape, 0);
 	int tile = size.y / int(SCATTER_SHAPE_VARIANTS), row = int(seat.w);
@@ -95,7 +94,6 @@ Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, 
 		at += own.xy * gap;
 	}
 	if (!made.Hit) return made;
-	farther *= seat.z - rise;
 
 	vec2 slope;
 	vec4 worn;

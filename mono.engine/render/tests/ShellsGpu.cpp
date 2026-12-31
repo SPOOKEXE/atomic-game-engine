@@ -438,6 +438,10 @@ TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]
 		"scatter:biome=Top;facing=1;noise=Everywhere|piece=Cap;shape=Cap;in=Top;"
 		"spacing=0.35;density=0.8;root=0.4,0.1,0.5;tip=0.6,0.2,0.8|piece=Lawn;shape=Tuft;height=0.5;"
 		"spacing=0.12;root=0.05,0.15,0.03;tip=0.3,0.6,0.1";
+	// Each lies over the root of the next one, which only a depth that leans with them shows.
+	constexpr std::string_view SCALES =
+		"scatter:piece=Tile;shape=Scale;spacing=0.3;rows=4;height=1;width=1;"
+		"leaf=0.7;point=0.8;cup=0.5;lean=0.25;root=0.02,0.1,0.02;tip=0.7,0.9,0.2";
 	scene::ScatterStyle parsed;
 	REQUIRE(scene::ParseScatterStyle(LEAVES, parsed));
 	// A letter F with a foot under one end: it has no side that is like another one, so a drawing that
@@ -476,6 +480,7 @@ TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]
 		 {Worn{"leaves", LEAVES, "shells.ball", 0.0f, 0.06f},
 		  Worn{"mixed", MIXED, "shells.ball", 0.0f, 0.12f},
 		  Worn{"packed", LEAVES, "shells.packed", 0.0f, 0.06f},
+		  Worn{"scales", SCALES, "shells.ball", 0.0f, 0.118f},
 		  Worn{"letters", LETTERS, "shells.ball", 0.0f, 0.09f},
 		  Worn{"world", LEAVES, "shells.ball", 1.0f, 0.06f},
 		  Worn{"world-mixed", MIXED, "shells.packed", 1.0f, 0.12f}}) {

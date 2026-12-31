@@ -138,5 +138,13 @@ void main() {
 	outLightPosition = frame.LightViewProjection * world;
 	outSurfacePosition = frame.SurfaceViewProjection * world;
 
-	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, position, offset));
+	vec3 seen = SeenFrom(frame.Anchor, position, offset);
+	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, seen);
+#ifdef FIN_VERTEX
+	if (piece) {
+		// Further along the same lines from the eye, so on the screen nothing moves.
+		vec4 behind = ClipOfSeen(frame.ViewProjection, frame.Anchor, seen * (1.0 + pieceBehind));
+		gl_Position.z = behind.z * gl_Position.w / behind.w;
+	}
+#endif
 }

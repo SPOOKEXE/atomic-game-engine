@@ -56,6 +56,10 @@ namespace engine::render {
 		// And a number for all that says what it looks like, whatever stack it is in: equal ones share
 		// their pictures. What says where it stands is left out.
 		std::array<uint64_t, scene::MAXIMUM_SCATTER_PIECES> Look{};
+		// Between which heights the surface of a piece lies over the middle of its tile, and how much
+		// higher that is at the end of the tile along x, as shares of the piece's height. The depth of
+		// its quads goes by it: no pixel of them writes one.
+		std::array<glm::vec3, scene::MAXIMUM_SCATTER_PIECES> Surface{};
 		// Whether it is a tuft, and whether it wears one of the Material's pictures.
 		std::array<bool, scene::MAXIMUM_SCATTER_PIECES> Tuft{}, Pictured{};
 

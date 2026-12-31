@@ -79,6 +79,28 @@ namespace engine::render {
 		}
 	}
 
+	// `ScatterStack::Surface` of the piece whose numbers begin at `piece`, by what
+	// engine-scatter-shape.glsl makes of them.
+	static glm::vec3 SurfaceOf(std::span<const float> piece) {
+		const float leaf = piece[12], cup = piece[14], head = piece[16];
+		switch (scene::ShellShape(int(piece[0]))) {
+		case scene::ShellShape::Scale: {
+			// The straight line through its bend, with half of what the scales differ by.
+			const float lift = 0.68f * std::lerp(0.55f, 1.0f, cup * 0.5f + 0.5f);
+			const float middle = 0.18f + lift * 0.56f;
+			return {middle, middle, lift * 0.5f * std::clamp(leaf, 1.0f, 1.42f)};
+		}
+		case scene::ShellShape::Cap:
+		case scene::ShellShape::Bloom:
+			return {1.0f - head, 1.0f, 0.0f};
+		case scene::ShellShape::Ring:
+		case scene::ShellShape::Dome:
+			return {0.35f, 1.0f, 0.0f};
+		default:
+			return {0.0f, 1.0f, 0.0f};
+		}
+	}
+
 	ScatterStack ScatterStack::Of(std::span<const float> texels) {
 		ScatterStack stack;
 		const auto biomes = uint32_t(texels[0]);
@@ -97,6 +119,7 @@ namespace engine::render {
 			const float width = texels[texel + 7], blades = std::max(texels[texel + 10], 1.0f);
 			stack.Feature[at] = stack.Spacing[at] * (texels[texel] == 0.0f ? 1.4f / blades : 0.5f * width);
 			stack.Tuft[at] = texels[texel] == 0.0f;
+			stack.Surface[at] = SurfaceOf(texels.subspan(texel));
 			stack.Pictured[at] = texels[texel + 19] > 0.0f;
 
 			uint64_t look = 0x84222325cbf29ce4ull;

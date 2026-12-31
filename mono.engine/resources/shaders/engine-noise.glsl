@@ -21,6 +21,8 @@ const float SCATTER_SHAPE_DEEP = 2.1, SCATTER_SHAPE_NEAR = 1.5;
 // How many slices of a piece one quad shows, each a step further down the line of sight. As in
 // ScatterShapes.hpp. A pixel of a quad costs far more than a look into a sheet.
 const float SCATTER_SLICES = 8.0;
+// How much the scales of a stack differ in height, as a share of it.
+const float SCATTER_SCALE_UNEVEN = 0.22;
 
 float LookHash(vec3 p) {
 	p = fract(p * 0.1031);

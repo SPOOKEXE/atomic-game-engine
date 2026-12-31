@@ -187,8 +187,8 @@ Call `ReadShell` before anything discards. The skin itself is layer 0 and never 
 engine then finds the pieces ahead and draws each by itself. The two names are the parameters with the metres of a
 length of 1, and with 1 where the stack lies over the world. The shader is built twice: in the program for pieces the
 constant `surfacePoint` is true, and `Surface` asks `ReadScatterPoint` in place of `ReadScatter`. There the two textures
-of the Material are the sheets the engine baked of the pieces, whatever the Material has in them. It also gives back
-in `surfaceFarther` how far behind its quad the piece is, a share of the distance to the eye, which goes into the depth.
+of the Material are the sheets the engine baked of the pieces, whatever the Material has in them. The depth of a piece is
+the engine's: a plane for each quad, by the shape of the piece. `Surface` has no say in it.
 
 `builtin_demos/WildForest/libraries/ForestFall/Face.luau` does all of this in one shader: rock, moss of fur where the rock
 looks up, and clover and flowers from a stack in the moss. A piece knows its place and its slope but not the UVs under it.

@@ -303,6 +303,8 @@ program at work on the card:
   are as fine as the nearest one on the screen needs, 32, 64 or 128 texels wide: 0.5, 2 or 7 MB for a piece, and at most
   half of one for a tuft. They get finer when you come close, and go when nothing has worn them for 600 frames.
 - Two of each kind are baked, and every piece is turned, tinted and sized for itself.
+- The depth of a quad is a plane through its piece, not the depth of each pixel. Where grass is thick a near tuft hides a
+  bit more of the one behind it, so up close grass is darker than the layers draw it: 14 % on the ball of the test.
 - **When they are found**: when a part, a stack or a size is new, a few frames after it is first drawn, and
   a frame more for each kind of piece to bake. Until then the layers look the pieces up themselves, which looks nearly
   the same and costs more. Any change of the stack's text finds and bakes them again, and turning a part finds them
@@ -367,5 +369,5 @@ Then pack it in `ScatterTexels`, read it in the shader, run the `bindings` tool 
 `SampleBiomes` is the twin of `ReadBiomes` in the shader; a test compares them on the GPU, so change both. A rule for
 where a piece stands or how large it is belongs in `ReadScatter` and in `scatter-points.glsl`; another test compares
 their pictures. A shape that is a formula belongs in `engine-scatter-shape.glsl`, which both the layers and the baked
-sheets are cut with. A ready mask is a member of `ShellShape`, a function in `CellMask.cpp` and a constant in
-`engine-scatter-stack.glsl`.
+sheets are cut with, and `SurfaceOf` in `ScatterPoints.cpp` says at what height its depth lies. A ready mask is a member
+of `ShellShape`, a function in `CellMask.cpp` and a constant in `engine-scatter-stack.glsl`.

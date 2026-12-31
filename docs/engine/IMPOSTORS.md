@@ -198,10 +198,17 @@ about four of ten runs. All that the engine handed to the draw was the same befo
 was stored were other numbers of the same shader, for 12 to 16 frames, and from two or three seconds
 later on for good. It did not help to leave `depth_less` out, to work the depth out another way or
 last, to fill every colour output, to set every variable, to take the branch between one view and
-three out, or to have the pipeline made without optimisation. The cause was not found. Any other
-shader that writes a depth beside the planes may do the same: the plants that a material scatters
-(`SURFACE_POINTS` in `engine-surface-main.glsl`) are the first to suspect, and a part's impostor was
-watched for thirteen such runs without it.
+three out, or to have the pipeline made without optimisation. The cause was not found.
+
+The pieces that a material scatters wrote a depth too and failed the same way: 5 of 19 runs of
+ScatterStress, with 220,000 pixels at a wrong depth in each. They have a plane as well now
+(`PlacePiece` in `fin-corner.glsl`), and 38 runs beside the old ones were clean. The test "no pixel
+of a far plant or a scattered piece writes a depth" reads what the shaders compile to.
+
+Shaders that still write one, and how often they were watched without a failure: a part's impostor
+(`part-impostor.frag`, 19 runs of 2,400 frames with impostors on half of the picture) and the far
+woods of a planet (`terrain-woods.frag`, 20 runs). That does not prove them safe. If one fails, give
+it a plane by its corners.
 
 Whoever tries again needs forty runs of 2,400 frames at 60 a second beside as many of the old
 shader. A few clean runs mean nothing: a form that had seven of them failed in two of the next six.

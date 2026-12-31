@@ -451,10 +451,7 @@ namespace engine::render {
 		}
 		std::string declared;
 		// Whether the program is the one for pieces found ahead; see `ShaderBuild::Program`.
-		// The other is how much further off than its quad the piece is there, as a share of the distance.
-		if (layout.Shells.Points)
-			declared +=
-				"layout(constant_id = 0) const bool surfacePoint = false;\nfloat surfaceFarther = 0.0;\n";
+		if (layout.Shells.Points) declared += "layout(constant_id = 0) const bool surfacePoint = false;\n";
 		for (size_t slot = 0; slot < layout.Textures.size(); ++slot) {
 			const std::string &texture = layout.Textures[slot];
 			const uint32_t layers = slot < layout.TextureLayers.size() ? layout.TextureLayers[slot] : 0;
@@ -587,7 +584,6 @@ namespace engine::render {
 			if (gbuffer) text += "#define SURFACE_GBUFFER\n";
 			if (bake) text += "#define SURFACE_BAKE\n";
 			if (shelled) text += "#define SURFACE_SHELLS\n";
-			if (layout.Shells.Points && !bake && !writesDepth) text += "#define SURFACE_POINTS\n";
 			text += SURFACE_SHADING_GLSL;
 			text += "\n#line 1 \"engine/brdf\"\n";
 			text += ENGINE_BRDF_GLSL;

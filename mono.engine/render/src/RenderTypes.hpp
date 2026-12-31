@@ -289,7 +289,7 @@ namespace engine::render {
 		// x: slices of a piece as tall as the coat, a metre away. y: the most such a piece gets. z: how
 		// far off a piece is told apart, metres. w: the power that spaces the slices.
 		glm::vec4 Sight{0.0f};
-		// x: how tall the coat is, metres.
+		// x: how tall the coat is, metres. yzw: `ScatterStack::Surface` of the kind drawn.
 		glm::vec4 Coat{0.0f};
 	};
 	static_assert(sizeof(PieceValues) == 144, "the block of a fin in engine-vertex.glsl");

@@ -35,11 +35,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float up = normalize(i.Normal).y;
 	// `surfacePoint` is known when a program is made: one is for pieces alone and has no search. Its
 	// two textures are the pictures the engine baked of them.
-	surfaceFarther = i.Attributes[1].w;
 	Scattered found = surfacePoint
-		? ReadScatterPoint(scatter, pictures, k, i.Attributes[2], i.Attributes[3], surfaceFarther)
+		? ReadScatterPoint(scatter, pictures, k, i.Attributes[2], i.Attributes[3])
 		: ReadScatter(scatter, pictures, picturesBound(), k, size, 0.0, up, ScatterPointed());
-	if (!surfacePoint) surfaceFarther = 0.0;
 	if (found.Hit) {
 		o.Albedo = found.Colour * mix(0.45, 1.0, found.Open);
 		o.Roughness = mix(0.85, 0.3, found.Shine);

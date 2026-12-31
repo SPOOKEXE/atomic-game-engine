@@ -173,7 +173,7 @@ ScatterTop ScatterShape(sampler2D from, ScatterPiece p, vec2 off, float reach, f
 		float across = at.y / max(p.Picture > 0 ? p.Leaf * reach : wide, 1e-5);
 		if (abs(across) >= 1.0) return top;
 		float lift = mix(0.55, 1.0, p.Cup * 0.5 + 0.5);
-		float z = tall * (0.22 * own.x + 0.1 + 0.68 * lift * t * (1.35 - 0.35 * t)) - tall * 0.1 * across * across;
+		float z = tall * (SCATTER_SCALE_UNEVEN * own.x + 0.1 + 0.68 * lift * t * (1.35 - 0.35 * t)) - tall * 0.1 * across * across;
 		if (h > z || h < z - max(thick, tall * 0.16)) return top;
 		float rib = exp(-abs(at.y) / (0.07 * reach));
 		top.Z = z;

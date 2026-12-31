@@ -230,10 +230,14 @@ void main() {
 					turn = atan(way.y, way.x) / 6.2832 + 1.0;
 				}
 				uint variant = uint(more.z * 97.0) % SCATTER_SHAPE_VARIANTS;
+				// How high it lies among its like: a scale as its picture does (`own` in scatter-shapes.comp),
+				// and a little as chance has it, so that no two share a plane.
+				float lies = 0.5 + (own.y - 0.5) * 0.2;
+				if (scaled) lies += LookHash3(vec3(3.0, float(variant) + 11.0, 7.0)).x - 0.5;
 				points.rows[slot * 2u] = uvec4(floatBitsToUint(rest), packSnorm2x16(Octahedral(stands)));
 				points.rows[slot * 2u + 1u] = uvec4(
 					variant | (world ? 1u << 7 : 0u) | (tufted ? 1u << 6 : 0u) | Byte(thin, 8) | uint(fract(turn) * 65535.0) << 16,
-					Byte(0.5 + (more.z - 0.5) * p.Vary * 0.7, 0) | Byte(mix(1.0, max(1.0 - shade, 0.15), head.w), 8) | Byte(p.Shine, 16),
+					Byte(0.5 + (more.z - 0.5) * p.Vary * 0.7, 0) | Byte(mix(1.0, max(1.0 - shade, 0.15), head.w), 8) | Byte(p.Shine, 16) | Byte(lies, 24),
 					packHalf2x16(vec2(reach, spread)),
 					packHalf2x16(vec2(p.Tall * large, stalk))
 				);

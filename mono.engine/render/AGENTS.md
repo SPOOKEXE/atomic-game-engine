@@ -474,9 +474,10 @@ find what breaks them. What is there to use:
   it draws into the row images, and they are packed. Without that shader beside the program the
   library keeps plain pixels, which is how to compare the two. A test that fills all places makes
   them few with `ImpostorLibrary::Limit`.
-- No shader of a plant's impostor writes `gl_FragDepth`: a driver stored other numbers of the shader
-  as its depth, and far trees stood before near ones. `ProjectImpostorPlane` gives the depth by the
-  corners. Read "The depth of a plant" in `docs/engine/IMPOSTORS.md` before a new pass writes one.
+- No shader of a plant's impostor or a scattered piece writes `gl_FragDepth`: a driver stored other
+  numbers of the shader as its depth, and far trees stood before near ones. `ProjectImpostorPlane`
+  gives the depth by the corners. Read "The depth of a plant" in `docs/engine/IMPOSTORS.md` before a
+  new pass writes one.
 - The limits of `AcceptsImpostor` are measured. Change them with the shapes of
   `ImpostorPicture.cpp` in view.
 - A part shown as an impostor leaves the camera's draw list and nothing else. A pass
@@ -542,6 +543,8 @@ when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
   One program for both cost twice as much, as every pixel paid for the registers of the search.
 - What those pieces look like is baked once by `scatter/ScatterShapes`, one piece a frame. Until all of a stack are
   baked its slices look them up. `ReadScatterPoint` reads the sheets `scatter-shapes.comp` writes: change both.
+- The depth of a piece is a plane for each quad, never `gl_FragDepth`. `SurfaceOf` in `ScatterPoints.cpp` says where a
+  shape has it, so a new shape gets a case there. "pieces found ahead are the pieces the slices show" compares both ways.
 
 ## Device bodies
 

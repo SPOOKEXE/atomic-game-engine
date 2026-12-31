@@ -16,7 +16,10 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/content/StockShaders.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -394,17 +397,19 @@ TEST_CASE("an atlas covers every direction, and an eye is read from its matrix",
 // A driver was seen to store other numbers of such a shader as its depth after some hundred frames,
 // see "The depth of a plant" in docs/engine/IMPOSTORS.md. That takes minutes to catch in a picture
 // and does not come every time, so the rule that keeps clear of it is what is looked at.
-TEST_CASE("no pixel of a plant's impostor writes a depth", "[render][impostor][shaders]") {
-	const auto writesDepth = [](const char *name) {
-		const auto program = MakeBuiltInShader(name);
-		INFO(name << ": " << program->Error);
-		REQUIRE_FALSE(program->Failed);
-		// Five words of head, then instructions that start with their length and number. 16 is
-		// `OpExecutionMode`, whose third word is 12 for `DepthReplacing`.
-		const std::vector<uint32_t> &words = program->SpirV;
+TEST_CASE("no pixel of a far plant or a scattered piece writes a depth", "[render][impostor][shaders]") {
+	// Five words of head, then instructions that start with their length and number. 16 is
+	// `OpExecutionMode`, whose third word is 12 for `DepthReplacing`.
+	const auto replacesDepth = [](const std::vector<uint32_t> &words) {
 		for (size_t at = 5; at + 2 < words.size() && words[at] >> 16 != 0; at += words[at] >> 16)
 			if ((words[at] & 0xFFFFu) == 16 && words[at + 2] == 12) return true;
 		return false;
+	};
+	const auto writesDepth = [&](const char *name) {
+		const auto program = MakeBuiltInShader(name);
+		INFO(name << ": " << program->Error);
+		REQUIRE_FALSE(program->Failed);
+		return replacesDepth(program->SpirV);
 	};
 	for (const char *const name :
 		 {"foliage-impostor.frag",
@@ -416,6 +421,21 @@ TEST_CASE("no pixel of a plant's impostor writes a depth", "[render][impostor][s
 	}
 	// A part's does, so the look at the words finds it.
 	CHECK(writesDepth("part-impostor.frag"));
+
+	// Neither does what stands on a material.
+	const auto scatter = scene::StockSurfaceShader("engine.Scatter");
+	REQUIRE(scatter);
+	const ShaderAssembly assembled = AssembleShader("engine.Scatter", *scatter, {});
+	INFO(assembled.Error);
+	REQUIRE(assembled.Error.empty());
+	CHECK(assembled.Shells.Points);
+	ShaderCompiler compiler;
+	for (const std::string *const text : {&assembled.Forward, &assembled.GBuffer}) {
+		const auto compiled = compiler.Compile(*text, ShaderStage::Fragment, "engine.Scatter");
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		CHECK_FALSE(replacesDepth(compiled.SpirV));
+	}
 }
 
 TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {

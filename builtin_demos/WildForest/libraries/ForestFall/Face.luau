@@ -53,8 +53,7 @@ void Grown(Scattered found, vec3 out_, Shell k, inout SurfaceOutput o) {
 // where there is moss even with no water near.
 void Plant(SurfaceInput i, Shell k, inout SurfaceOutput o) {
 	vec3 out_ = normalize(i.Normal), at = i.WorldPosition - out_ * k.S * k.Height;
-	surfaceFarther = i.Attributes[1].w;
-	Scattered found = ReadScatterPoint(scatter, pictures, k, i.Attributes[2], i.Attributes[3], surfaceFarther);
+	Scattered found = ReadScatterPoint(scatter, pictures, k, i.Attributes[2], i.Attributes[3]);
 	float green = Mossed(0.1, LookNoise(at * vec3(0.45, 0.8, 0.45) + 7.0), LookNoise(at * vec3(2.3, 2.9, 2.3) + 31.0), 0.4, out_.y);
 	if (!found.Hit || green * smoothstep(0.35, 0.7, out_.y) < 0.45) discard;
 	Grown(found, out_, k, o);
@@ -105,7 +104,6 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		Plant(i, k, o);
 		return;
 	}
-	surfaceFarther = 0.0;
 	if (k.S > 1e-4) {
 		Coat(i, k, o);
 		return;

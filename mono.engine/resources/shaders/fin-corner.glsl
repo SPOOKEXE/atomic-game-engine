@@ -44,6 +44,11 @@ bool FinIsPiece() {
 	return lighting.Pieces.z > 0.0;
 }
 
+// How much further off than this corner of a quad the surface of the piece is, as a share of the distance
+// to the eye. `opaque.vert` gives the corner the depth of there, as no pixel of a piece may write one:
+// see "The depth of a plant" in docs/engine/IMPOSTORS.md.
+float pieceBehind = 0.0;
+
 float PieceByte(uint word, int at) {
 	return float(word >> at & 255u) / 255.0;
 }
@@ -123,7 +128,16 @@ void PlacePiece(vec3 scale, vec4 rotation, vec3 seen, inout vec4 channels[4]) {
 		vec2 shift = away * (slab - apart);
 		place = corner * half_ - mix(min(shift, 0.0), max(shift, 0.0), lessThan(corner, vec2(0.0)));
 		slant = away - place * tall / under;
-		channels[1].w = max(-tall / under, 0.0);
+		// A shape that leans has a plane of its own, so that one scale lies over the next. Of any other
+		// the middle of what is between the quad and the next one is taken.
+		float leans = lighting.PieceCoat.w, lies = leans * place.x + SCATTER_SCALE_UNEVEN * (PieceByte(second, 24) - 0.5);
+		vec2 surface = lighting.PieceCoat.yz + lies;
+		if (leans == 0.0) surface = clamp(surface, vec2(rise - slab), vec2(rise));
+		float drop = (rise - 0.5 * (surface.x + surface.y)) / max(1.0 + leans * slant.x, 0.5);
+		// Blades of a tuft that came nearer than that would stand in front of the taller pieces among them, and
+		// at the bottom the ground would cover them.
+		if ((first >> 6 & 1u) != 0u) drop = 0.75 * slab;
+		pieceBehind = max(-tall / under, 0.0) * clamp(drop, -slab, 2.0 * slab);
 	}
 	if (folds) place = vec2(0.0), rise = 0.0;
 	engineShell = max(rise * high.x, 2e-3);

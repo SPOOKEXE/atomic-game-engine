@@ -4,12 +4,6 @@
 //   SURFACE_BAKE     write the surface itself in UV space, for a baked layer prefix:
 //                    albedo and roughness, tangent-space normal and metalness,
 //                    emissive and occlusion, then Custom[0] and Custom[1]
-//   SURFACE_POINTS   the source has `surfaceFarther`, which says how far behind its quad a plant is
-
-#ifdef SURFACE_POINTS
-// Never nearer, so what is hidden is still thrown out before it is shaded.
-layout(depth_less) out float gl_FragDepth;
-#endif
 
 #ifdef SURFACE_BAKE
 layout(location = 0) out vec4 outBake0;
@@ -136,10 +130,6 @@ void main() {
 	o.Scattering = lighting.Scatter.x;
 	o.Sparkle = lighting.Scatter.y;
 	Surface(i, o);
-#ifdef SURFACE_POINTS
-	// The stored depth goes by one over the distance.
-	gl_FragDepth = gl_FragCoord.z / (1.0 + surfaceFarther);
-#endif
 	o.Roughness = clamp(o.Roughness, 0.045, 1.0);
 	o.Metalness = clamp(o.Metalness, 0.0, 1.0);
 #ifndef SURFACE_LIT

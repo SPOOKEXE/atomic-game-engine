@@ -1192,7 +1192,6 @@ namespace engine::render {
 				values.Sight = {
 					pieceHeight * FocalPixels / SPACING, pieceLayers, 0.0f, std::exp2(2.0f * layerCurve)
 				};
-				values.Coat.x = pieceHeight;
 				for (uint32_t kind = 0; kind < pieces->Stack.Pieces; ++kind) {
 					const uint32_t first = kind == 0 ? 0 : pieces->Ends[kind - 1];
 					const uint32_t many = pieces->Ends[kind] - first;
@@ -1215,6 +1214,8 @@ namespace engine::render {
 						float(ScatterShapes::SLICES)
 					);
 					values.Pieces = {float(first), float(many), slabs, pieceRound};
+					const glm::vec3 &surface = pieces->Stack.Surface[kind];
+					values.Coat = {pieceHeight, surface.x, surface.y, surface.z};
 					// The stage for plain vertices, whatever the mesh is.
 					encoder.VertexUniform(1, &values, sizeof(values));
 					const uint32_t quads = many * (uint32_t(slabs) + (fins != nullptr ? 1u : 0u));
