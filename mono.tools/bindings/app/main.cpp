@@ -4982,9 +4982,6 @@ declare task: {
 				// ClothLattice: particles counted from column 0, row 0; push and
 				// place change this side's simulation only.
 				out << "\tfunction GetParticles(self): { Vector3 }\n";
-				// ClothStrand: its points in its parent's frame, at most 64.
-				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
-				out << "\tfunction GetPoints(self): { Vector3 }\n";
 				out << "\tfunction GetParticleUVs(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
@@ -5414,6 +5411,12 @@ declare task: {
 				out << "\tfunction Impulse(self, position: Vector3, radius: number, speed: number): "
 					   "boolean\n";
 				out << "\tfunction ClearBodies(self): boolean\n";
+			}
+			if (name == "ClothStrand") {
+				// On its own type and not beside the lattice's on `Instance`, since other classes
+				// have these names with other types. In its parent's frame, at most 64.
+				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
+				out << "\tfunction GetPoints(self): { Vector3 }\n";
 			}
 			if (name == "InstanceGroup") {
 				out << "\t-- A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as "
@@ -9502,8 +9505,6 @@ declare const task: {
 
 				// ClothLattice, matching the Luau half.
 				out << "\tGetParticles(): Vector3[];\n";
-				out << "\tSetPoints(points: Vector3[]): void;\n";
-				out << "\tGetPoints(): Vector3[];\n";
 				out << "\tGetParticleUVs(): Vector3[];\n";
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
@@ -9861,6 +9862,10 @@ declare const task: {
 					   "Seed?: number }): boolean;\n";
 				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
 				out << "\tClearBodies(): boolean;\n";
+			}
+			if (name == "ClothStrand") {
+				out << "\tSetPoints(points: Vector3[]): void;\n";
+				out << "\tGetPoints(): Vector3[];\n";
 			}
 			if (name == "InstanceGroup") {
 				out << "\t// A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as "
