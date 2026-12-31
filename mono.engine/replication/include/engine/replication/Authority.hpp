@@ -208,7 +208,8 @@ namespace engine::replication {
 		core::Name PoseComponent = core::Name("scene.Transform");
 
 		// What says how to read a pose: that the body is inside a doorway, and has
-		// the coordinates of the door it entered, or that it came out of one. A pose
+		// the coordinates of the door it entered, or that it came out of one, or how
+		// much of the ground there the client must have to move it. A pose
 		// and such a row are only right together, so a message that carries one of
 		// them carries the other too when the client may lack it.
 		//
@@ -217,7 +218,9 @@ namespace engine::replication {
 		//
 		// @since v0.28
 		std::vector<core::Name> PoseCompanions{
-			core::Name("scene.WormholeRiding"), core::Name("scene.PortalTransit")
+			core::Name("scene.WormholeRiding"),
+			core::Name("scene.PortalTransit"),
+			core::Name("scene.EditsAround")
 		};
 
 		// Values that are always on their way: a client that has one of them has
@@ -2119,8 +2122,10 @@ namespace engine::replication {
 			std::optional<std::span<const ecs::Entity>> resourceOwners = std::nullopt
 		) const;
 
-		// Fills `into` with the values a client would decode for these entities.
+		// Fills `into` with the values a client would decode for these entities. `images` keeps
+		// what the copies of one publish share.
 		void CopyImage(
+			ImageSet &images,
 			ecs::Store &into,
 			ecs::Store &store,
 			std::span<const ecs::Entity> entities,

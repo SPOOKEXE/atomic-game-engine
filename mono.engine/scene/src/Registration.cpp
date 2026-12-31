@@ -3238,7 +3238,11 @@ namespace engine::scene {
 		 "and the script runtimes leave it as it is. Never sent."},
 		{"scene.AwaitsGround",
 		 "Tag on a body or character that is held, with `scene.Suspended`, because a planet beside it still "
-		 "waits for its map. Never sent."},
+		 "waits for its map, or the ground beside it for its edits. Never sent."},
+		{"scene.EditsAround",
+		 "On the root of a character whose player looks on from another machine: how many edited regions of "
+		 "a planet's ground that machine must have round it before it moves the character by itself. Written "
+		 "by the host, sent with the pose."},
 		{"scene.WorldShard",
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",

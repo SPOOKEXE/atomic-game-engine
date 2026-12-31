@@ -97,7 +97,7 @@ The build cannot refuse most of these, so they are conventions.
 - `Visual`, `SurfaceAppearance` and `Tags` are on `BasePart`, because the draw
   collection is a batched walk over fixed columns.
 - `Suspended` rows belong to a resting streaming cell, or wait for a planet's map
-  (`AwaitsGround`). A walk that moves,
+  or for the edits of its ground that lie packed (`AwaitsGround`). A walk that moves,
   animates, runs or pushes rows leaves them out. Queries, contacts with running
   bodies and drawing keep them.
 
@@ -314,6 +314,10 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
 - Ground that is not a `TerrainRegion` may still be edited: on a planet most of it lies in
   `TerrainPack`s. Whoever reads or changes edits where nobody may be calls `BringTerrainEdits` first,
   and one that goes over all of them uses `EditedTerrainRegions`, never `Each<TerrainRegion>`.
+- Packed edits close to somebody come over some ticks, those of everybody in turns. Until then what moves
+  there is held and no chunk is made there, so nothing may read ground beside a player without asking
+  `BringTerrainEdits`. `EditsAround` on the character tells its client what it must have before it
+  predicts.
 - What the pager's workers do is taken in a fixed number of calls later, not when it is done, or a
   replay moves patches in other ticks.
 - Every corner of round ground costs a height, half a microsecond in a lowland and three times that in

@@ -56,6 +56,10 @@ namespace engine::scene::detail {
 	inline constexpr uint32_t MAXIMUM_REGION_BYTES =
 		64 + uint32_t(TERRAIN_REGION_BRICKS) * MAXIMUM_TERRAIN_BRICK_BYTES;
 
+	// And packed, with its mark and the little that bytes which cannot be packed grow by.
+	inline constexpr uint32_t MAXIMUM_HELD_REGION_BYTES =
+		MAXIMUM_REGION_BYTES + (MAXIMUM_REGION_BYTES >> 8) + 256;
+
 	inline TerrainRegionKey PlaceOf(const TerrainRegion &region) {
 		return {region.X, region.Y, region.Z, region.Matter};
 	}
@@ -96,6 +100,11 @@ namespace engine::scene::detail {
 	//@{
 	void WriteRegion(core::ByteWriter &writer, const TerrainRegion &region);
 	bool ReadRegion(core::ByteReader &reader, TerrainRegion &out);
+	//@}
+	// The component's own form: that, or its packed bytes behind their size where it has them.
+	//@{
+	void WriteHeldRegion(core::ByteWriter &writer, const TerrainRegion &region);
+	bool ReadHeldRegion(core::ByteReader &reader, TerrainRegion &out);
 	//@}
 
 	// The same with a mark before it, packed and with a check sum: the form of a pack and of

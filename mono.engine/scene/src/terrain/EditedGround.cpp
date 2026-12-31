@@ -287,9 +287,23 @@ namespace engine::scene::detail {
 			Look(store, entity, true);
 	}
 
+	void EditedGround::Count(uint32_t patch, int32_t regions) {
+		if (Counted.first != patch) SettleCount();
+		Counted = {patch, Counted.second + regions};
+		if (!Counts) SettleCount();
+	}
+
+	void EditedGround::SettleCount() {
+		const auto [patch, regions] = std::exchange(Counted, {NONE, 0});
+		if (patch != NONE && regions != 0 && Tree.Count(patch, regions)) ++Grades;
+	}
+
 	void EditedGround::Took(ecs::Store &store, std::span<const ecs::Entity> changed, bool tells) {
+		Counts = true;
 		for (const ecs::Entity entity : changed)
 			Look(store, entity, tells);
+		Counts = false;
+		SettleCount();
 		Stamp(store);
 	}
 
@@ -355,7 +369,9 @@ namespace engine::scene::detail {
 			Changes.pop_front();
 			++FirstChange;
 		}
-		if (Patches[patch].Standing.empty() && Patches[patch].Pack == ecs::NULL_ENTITY) Tree.Leave(patch);
+		if (!Patches[patch].Standing.empty() || Patches[patch].Pack != ecs::NULL_ENTITY) return;
+		SettleCount();
+		Tree.Leave(patch);
 	}
 
 	void EditedGround::Tell(const TerrainRegionKey &place) {
@@ -397,7 +413,7 @@ namespace engine::scene::detail {
 			patch.Bricks -= old.Bricks;
 			StandingBricks -= old.Bricks;
 			--StandingRegions;
-			if (Tree.Count(old.Patch, -1)) ++Grades;
+			Count(old.Patch, -1);
 			ListStanding(old.Patch);
 			Regions.erase(held);
 		}
@@ -414,7 +430,7 @@ namespace engine::scene::detail {
 			patch.Bricks += bricks;
 			StandingBricks += bricks;
 			++StandingRegions;
-			if (Tree.Count(now, 1)) ++Grades;
+			Count(now, 1);
 			ListStanding(now);
 			Regions[entity.Id] = {place, region->Key, now, bricks};
 		}
@@ -443,7 +459,7 @@ namespace engine::scene::detail {
 			const uint32_t number = known->second;
 			Patch &patch = Patches[number];
 			before = std::move(PackRows[entity.Id]);
-			if (Tree.Count(number, -int32_t(before.size()))) ++Grades;
+			Count(number, -int32_t(before.size()));
 			for (const TerrainPack::Region &row : before) {
 				patch.PackedBricks -= row.Bricks;
 				PackedBricks -= row.Bricks;
@@ -468,7 +484,7 @@ namespace engine::scene::detail {
 		Patch &patch = Patches[number];
 		if (patch.Pack != ecs::NULL_ENTITY) ++patch.MorePacks;
 		patch.Pack = entity;
-		if (Tree.Count(number, int32_t(pack->Regions.size()))) ++Grades;
+		Count(number, int32_t(pack->Regions.size()));
 		for (const TerrainPack::Region &row : pack->Regions) {
 			patch.PackedBricks += row.Bricks;
 			PackedBricks += row.Bricks;

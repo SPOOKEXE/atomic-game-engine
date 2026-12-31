@@ -76,6 +76,11 @@ extern "C" int LLVMFuzzerInitialize(int *count, char ***arguments) {
 	detail::WriteRegion(plain, regions[0]);
 	write("region", REGION, plain.Bytes());
 	write("packed", PACKED_REGION, detail::PackRegion(regions[1]));
+	TerrainRegion held = regions[1];
+	held.Packed = std::make_shared<const std::vector<std::byte>>(detail::PackRegion(held));
+	engine::core::ByteWriter travels;
+	detail::WriteHeldRegion(travels, held);
+	write("held", REGION, travels.Bytes());
 	detail::PackedPatch packed = detail::PackRegions(regions);
 	TerrainPack pack;
 	pack.Patch = detail::PatchOf(detail::PlaceOf(regions[0]));
@@ -86,7 +91,7 @@ extern "C" int LLVMFuzzerInitialize(int *count, char ***arguments) {
 	write("pack", PACK, whole.Bytes());
 	constexpr std::string_view KEY = "12,-3,40,water";
 	write("name", NAME, std::as_bytes(std::span(KEY)));
-	std::cout << "wrote 4 terrain edit seeds\n";
+	std::cout << "wrote 5 terrain edit seeds\n";
 	std::exit(0);
 }
 
@@ -97,7 +102,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size) {
 	switch (input[0] % READERS) {
 	case REGION: {
 		TerrainRegion region;
-		if (detail::ReadRegion(reader, region)) CheckRegion(region);
+		if (detail::ReadHeldRegion(reader, region)) CheckRegion(region);
 		break;
 	}
 	case PACKED_REGION: {

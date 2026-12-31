@@ -1,5 +1,7 @@
 // See `PlanetWait.hpp`.
 
+#include "../terrain/EditedGround.hpp"
+
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -26,6 +28,10 @@
 namespace engine::scene {
 	namespace {
 		using ecs::Entity;
+
+		// Metres from ground still packed within which things are held: more than anything goes in
+		// one tick.
+		constexpr double EDITS_BESIDE = 32.0;
 
 		// Writes what is to be known of each planet where replicas read it, and tells of a map
 		// that will never come.
@@ -64,19 +70,17 @@ namespace engine::scene {
 			}
 		}
 
-		// Everything that moves near those planets, and what joints and welds fix to it, by number.
-		std::vector<Entity> NearThem(ecs::Store &store, const PlanetSet &awaited) {
+		// Everything that moves where ground is awaited, and what joints and welds fix to it, by
+		// number.
+		template <class Awaits> std::vector<Entity> NearThem(ecs::Store &store, Awaits &&awaits) {
 			std::unordered_set<Entity> held;
 			const auto isNear = [&](Entity row) {
 				const auto *placed = store.Get<Transform>(row);
-				if (placed == nullptr) return false;
-				const core::Vector3 &at = placed->Frame.Position;
-				return AwaitsGroundAt(awaited, {at.X, at.Y, at.Z});
+				return placed != nullptr && awaits(placed->Frame.Position);
 			};
 			store.Query<const Motion, const Transform>().Without<OutsideWorld, ShardGhost>().Each(
 				[&](Entity row, const Motion &, const Transform &placed) {
-					const core::Vector3 &at = placed.Frame.Position;
-					if (AwaitsGroundAt(awaited, {at.X, at.Y, at.Z})) held.insert(row);
+					if (awaits(placed.Frame.Position)) held.insert(row);
 				}
 			);
 			const auto isHeld = [&](Entity row) { return row != ecs::NULL_ENTITY && held.contains(row); };
@@ -153,11 +157,30 @@ namespace engine::scene {
 		DecideLands(store);
 		// Under a Terrain that is not smooth a planet never has ground to wait for.
 		const PlanetSet awaited = HasSmoothTerrain(store) ? LocalAwaitedPlanetsOf(store) : PlanetSet{};
-		if (!holding && !awaited.Any()) return;
+		// The edits of the ground somebody came to wait in their packs as its map does on the disk.
+		const detail::EditedGround *edits = nullptr;
+		if (!store.AdoptOnly() && store.CountMatching<TerrainPack>() != 0 && detail::HasRoundGround(store)) {
+			detail::EditedGround &found = detail::EditedGround::Of(store);
+			detail::LookClose(store, found);
+			found.Pages.LookedClose = true;
+			if (!found.Pages.Awaited.empty()) edits = &found;
+		}
+		if (!holding && !awaited.Any() && edits == nullptr) return;
 		ENGINE_PROFILE_CAT("wait for planets", core::ProfileCategory::Terrain);
 		ENGINE_DELTA("scene.planets.ground.await");
 		std::vector<Entity> held;
-		if (awaited.Any()) held = NearThem(store, awaited);
+		if (awaited.Any() || edits != nullptr) {
+			const world::WorldOrigin origin = world::WorldOriginOf(store);
+			const double voxel = SmoothTerrainSettings(store).VoxelSize;
+			held = NearThem(store, [&](const core::Vector3 &at) {
+				if (AwaitsGroundAt(awaited, {at.X, at.Y, at.Z})) return true;
+				if (edits == nullptr) return false;
+				const world::WorldPoint point = world::WorldPointOf(origin, at);
+				return detail::AwaitsEditsAt(
+					*edits, {point.X / voxel, point.Y / voxel, point.Z / voxel}, EDITS_BESIDE / voxel
+				);
+			});
+		}
 		core::Metrics::Count("terrain.planet-wait.held", double(held.size()));
 
 		std::vector<Entity> free;

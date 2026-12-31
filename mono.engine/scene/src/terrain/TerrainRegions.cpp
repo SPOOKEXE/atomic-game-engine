@@ -31,6 +31,8 @@ namespace engine::scene {
 		};
 		// "TPK1".
 		constexpr uint32_t PACK_FORMAT = 0x314B5054;
+		// "TRP1": a region that follows packed, behind its size.
+		constexpr uint32_t PACKED_REGION_FORMAT = 0x31505254;
 		constexpr std::string_view RAW_PACK = "atomic-terrain-pack-raw-1:";
 		constexpr std::string_view PACKED_PACK = "atomic-terrain-pack-1:";
 		// Of a pack that would not be worth a file of its own.
@@ -142,6 +144,7 @@ namespace engine::scene {
 			key = TerrainMix(key, part);
 		if (region.Matter != TerrainMatter::Ground) key = TerrainMix(key, uint64_t(region.Matter));
 		region.Key = key == 0 ? 1 : key;
+		region.Packed = nullptr;
 	}
 
 	void detail::WriteRegion(core::ByteWriter &writer, const TerrainRegion &region) {
@@ -180,7 +183,28 @@ namespace engine::scene {
 		return true;
 	}
 
+	void detail::WriteHeldRegion(core::ByteWriter &writer, const TerrainRegion &region) {
+		if (region.Packed == nullptr) return WriteRegion(writer, region);
+		writer.WriteUInt32(PACKED_REGION_FORMAT);
+		writer.WriteUInt32(uint32_t(region.Packed->size()));
+		writer.WriteRaw(region.Packed->data(), region.Packed->size());
+	}
+
+	bool detail::ReadHeldRegion(core::ByteReader &reader, TerrainRegion &out) {
+		core::ByteReader ahead = reader;
+		if (ahead.ReadUInt32() != PACKED_REGION_FORMAT) return ReadRegion(reader, out);
+		(void)reader.ReadUInt32();
+		const uint32_t size = reader.ReadUInt32();
+		if (reader.Failed() || size > MAXIMUM_HELD_REGION_BYTES || size > reader.Remaining()) return false;
+		std::vector<std::byte> bytes(size);
+		reader.ReadRaw(bytes.data(), bytes.size());
+		if (reader.Failed() || UnpackRegion(bytes, out) != nullptr) return false;
+		out.Packed = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
+		return true;
+	}
+
 	std::vector<std::byte> detail::PackRegion(const TerrainRegion &region) {
+		if (region.Packed != nullptr) return *region.Packed;
 		std::vector<std::byte> out;
 		AppendPacked(PackingContext().get(), region, out);
 		return out;
@@ -217,7 +241,10 @@ namespace engine::scene {
 		const Context context = PackingContext();
 		for (const TerrainRegion &region : regions) {
 			const size_t from = packed.Bytes.size();
-			AppendPacked(context.get(), region, packed.Bytes);
+			if (region.Packed != nullptr)
+				packed.Bytes.insert(packed.Bytes.end(), region.Packed->begin(), region.Packed->end());
+			else
+				AppendPacked(context.get(), region, packed.Bytes);
 			packed.Regions.push_back(
 				{PlaceOf(region),
 				 region.Key,
@@ -247,8 +274,9 @@ namespace engine::scene {
 		for (const TerrainPack::Region &held : pack.Regions) {
 			TerrainRegion region;
 			const char *fault = "its bytes are not all there";
-			if (size_t(held.Offset) + held.Size <= bytes.size())
-				fault = UnpackRegion(std::span(bytes).subspan(held.Offset, held.Size), region);
+			const bool whole = size_t(held.Offset) + held.Size <= bytes.size();
+			const auto part = std::span(bytes).subspan(whole ? held.Offset : 0, whole ? held.Size : 0);
+			if (whole) fault = UnpackRegion(part, region);
 			if (fault == nullptr && (PlaceOf(region) != held.Place || region.Key != held.Key))
 				fault = "its bytes are those of another region";
 			if (fault != nullptr) {
@@ -257,6 +285,7 @@ namespace engine::scene {
 				);
 				continue;
 			}
+			region.Packed = std::make_shared<const std::vector<std::byte>>(part.begin(), part.end());
 			out.push_back(std::move(region));
 		}
 		return out;

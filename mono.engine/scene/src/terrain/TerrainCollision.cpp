@@ -1,5 +1,6 @@
 // Smooth ground as things collide with it.
 
+#include "EditedGround.hpp"
 #include "GroundPieces.hpp"
 #include "TerrainStreaming.hpp"
 
@@ -225,6 +226,19 @@ namespace engine::scene::detail {
 			bool flown = false;
 			// A cube knows its edits by itself.
 			static const auto NONE = std::make_shared<const std::vector<TerrainEditedColumn>>();
+			// Where edits are still packed there is no ground until they come: whatever stood there
+			// would be other ground, and would have to be made twice.
+			const EditedGround *const edits = store.AdoptOnly() ? nullptr : &EditedGround::Of(store);
+			const uint64_t awaited = edits == nullptr ? 0 : AwaitedSignature(*edits);
+			const auto isAwaited = [&](const GroundSquare &cube) {
+				constexpr double HALF = TERRAIN_CHUNK_CELLS * 0.5;
+				// A slope is read from the samples two voxels to each side.
+				return AwaitsEditsAt(
+					*edits,
+					{cube.X * HALF * 2.0 + HALF, cube.Y * HALF * 2.0 + HALF, cube.Z * HALF * 2.0 + HALF},
+					HALF + 2.0
+				);
+			};
 			GroundSquares squares{
 				.Extent = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS,
 				.Reach = TerrainSettings(store).ViewDistance,
@@ -232,9 +246,12 @@ namespace engine::scene::detail {
 				.Cubes = true,
 				.Passes = [&](std::span<const GroundSquare> cubes,
 							  std::span<uint8_t> out) { held.Passes(ground, cubes, out); },
-				.Recipe = ground.Recipe,
+				.Recipe = awaited == 0 ? ground.Recipe : TerrainMix(ground.Recipe, awaited),
 				.Source = ground.Volume,
-				.Signature = [&](const GroundSquare &cube) { return held.SignatureOf(ground, cube); },
+				.Signature =
+					[&](const GroundSquare &cube) {
+						return awaited != 0 && isAwaited(cube) ? uint64_t(0) : held.SignatureOf(ground, cube);
+					},
 				.Build =
 					[&](const GroundSquare &cube, uint64_t signature) {
 						const auto at = std::ranges::find(pieces, cube, [](const auto &piece) {
@@ -286,7 +303,11 @@ namespace engine::scene::detail {
 				flown = true;
 				return held.Flown(ground, eye, squares.Extent, squares.Reach, squares.Most, wait);
 			};
-			squares.Loose = [&](bool resting) { return CubesOfBodies(store, squares.Extent, resting); };
+			squares.Loose = [&](bool resting) {
+				std::vector<GroundSquare> cubes = CubesOfBodies(store, squares.Extent, resting);
+				if (awaited != 0 && !resting) std::erase_if(cubes, isAwaited);
+				return cubes;
+			};
 			squares.Made = [&](const GroundSquare &cube, uint64_t signature) {
 				return held.Made(cube, signature);
 			};

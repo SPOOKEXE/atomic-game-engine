@@ -33,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -1802,6 +1803,13 @@ namespace engine::replication {
 	struct Authority::ImageSet {
 		std::vector<Image> Made;
 		std::vector<StagedClient> Clients;
+		// The children of a parent that a slice was cut from, and from the second slice on the
+		// place of each: a world's ground is one parent with a child for every region of it.
+		struct Family {
+			std::vector<ecs::Entity> Children;
+			std::unordered_map<ecs::Entity, uint32_t> Places;
+		};
+		std::unordered_map<ecs::Entity, Family> Families;
 	};
 
 	size_t Authority::StageImage(
@@ -1835,12 +1843,13 @@ namespace engine::replication {
 		image.Overlay = overlay;
 		image.Uses = 1;
 		image.Copy = std::make_unique<ecs::Store>("replica");
-		CopyImage(*image.Copy, store, entities, overlay, resourceOwners);
+		CopyImage(images, *image.Copy, store, entities, overlay, resourceOwners);
 		images.Made.push_back(std::move(image));
 		return images.Made.size() - 1;
 	}
 
 	void Authority::CopyImage(
+		ImageSet &images,
 		ecs::Store &into,
 		ecs::Store &store,
 		std::span<const ecs::Entity> entities,
@@ -1902,21 +1911,36 @@ namespace engine::replication {
 
 		if (overlay) {
 			// Preserve selected siblings' authored order, including gaps occupied
-			// by omitted rows. Each live parent is walked once per slice.
-			std::unordered_set<ecs::Entity> parents;
-			for (const ecs::Entity entity : entities) {
-				const auto *node = into.Get<ecs::Hierarchy>(entity);
-				if (node == nullptr || node->Parent == ecs::NULL_ENTITY ||
-					!parents.insert(node->Parent).second)
-					continue;
-				ecs::Entity previous = ecs::NULL_ENTITY;
-				store.EachChild(node->Parent, [&](ecs::Entity child) {
-					if (!into.Has<ecs::Hierarchy>(child)) return;
-					into.GetMutable<ecs::Hierarchy>(child)->PreviousSibling = previous;
-					if (previous != ecs::NULL_ENTITY)
-						into.GetMutable<ecs::Hierarchy>(previous)->NextSibling = child;
-					previous = child;
-				});
+			// by omitted rows. Each live parent is walked once per publish.
+			std::unordered_map<ecs::Entity, std::vector<ecs::Entity>> selected;
+			for (const ecs::Entity entity : entities)
+				if (const auto *node = into.Get<ecs::Hierarchy>(entity);
+					node != nullptr && node->Parent != ecs::NULL_ENTITY)
+					selected[node->Parent].push_back(entity);
+			for (auto &[parent, children] : selected) {
+				auto [held, fresh] = images.Families.try_emplace(parent);
+				ImageSet::Family &family = held->second;
+				if (fresh) {
+					store.EachChild(parent, [&](ecs::Entity child) { family.Children.push_back(child); });
+					children.clear();
+					for (const ecs::Entity child : family.Children)
+						if (into.Has<ecs::Hierarchy>(child)) children.push_back(child);
+				} else {
+					if (family.Places.empty())
+						for (const ecs::Entity child : family.Children)
+							family.Places.emplace(child, uint32_t(family.Places.size()));
+					std::erase_if(children, [&](ecs::Entity child) {
+						return !family.Places.contains(child);
+					});
+					std::ranges::sort(children, {}, [&](ecs::Entity child) {
+						return family.Places.at(child);
+					});
+					children.erase(std::ranges::unique(children).begin(), children.end());
+				}
+				for (size_t at = 1; at < children.size(); ++at) {
+					into.GetMutable<ecs::Hierarchy>(children[at])->PreviousSibling = children[at - 1];
+					into.GetMutable<ecs::Hierarchy>(children[at - 1])->NextSibling = children[at];
+				}
 			}
 		}
 

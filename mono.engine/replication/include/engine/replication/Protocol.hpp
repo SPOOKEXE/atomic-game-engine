@@ -150,7 +150,8 @@ namespace engine::replication {
 	// when the packed word is not equal to it.
 	// Version 33 sends a `scene.Attachment`'s authored frame and not its world frame.
 	// Version 34 sends `SwimSpeed` and `CanSwim` of `scene.Humanoid`.
-	inline constexpr uint16_t PROTOCOL_VERSION = 34;
+	// Version 35 may send a `scene.TerrainRegion` as the bytes it was packed in.
+	inline constexpr uint16_t PROTOCOL_VERSION = 35;
 
 	// How many messages that go after the world one client may have been sent and
 	// not said it got to, and their size. The sender keeps the rest back.

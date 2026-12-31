@@ -34,6 +34,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -500,7 +501,8 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<CellMember>() ||
 				   id == ecs::Components::Assigned<CellCoverage>() ||
 				   id == ecs::Components::Assigned<Suspended>() ||
-				   id == ecs::Components::Assigned<AwaitsGround>();
+				   id == ecs::Components::Assigned<AwaitsGround>() ||
+				   id == ecs::Components::Assigned<EditsAround>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {

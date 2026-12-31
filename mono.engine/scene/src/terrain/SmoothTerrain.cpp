@@ -110,13 +110,13 @@ namespace engine::scene {
 		void WriteTerrainRegions(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *regions = static_cast<const TerrainRegion *>(source);
 			for (size_t index = 0; index < count; ++index)
-				detail::WriteRegion(writer, regions[index]);
+				detail::WriteHeldRegion(writer, regions[index]);
 		}
 
 		void ReadTerrainRegions(core::ByteReader &reader, void *destination, size_t count) {
 			auto *regions = static_cast<TerrainRegion *>(destination);
 			for (size_t index = 0; index < count; ++index)
-				if (!detail::ReadRegion(reader, regions[index])) {
+				if (!detail::ReadHeldRegion(reader, regions[index])) {
 					reader.Fail();
 					return;
 				}
@@ -1519,11 +1519,12 @@ namespace engine::scene {
 			"scene.TerrainRegion",
 			WriteTerrainRegions,
 			ReadTerrainRegions,
-			detail::MAXIMUM_REGION_BYTES,
+			detail::MAXIMUM_HELD_REGION_BYTES + 8,
 			RegionRevision
 		);
 		ecs::Components::Register<TerrainLayer>("scene.TerrainLayer", WriteLayers, ReadLayers);
 		RegisterTerrainPackComponent();
+		RegisterEditsAroundComponent();
 		detail::RegisterEditedGround();
 		detail::RegisterTerrainHeights();
 	}

@@ -12,6 +12,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainEdits.hpp>
@@ -283,4 +284,102 @@ TEST_CASE("a client of flat ground is sent every edit of it", "[replication][ter
 	REQUIRE(pair.Replica.Joined());
 	CHECK_FALSE(pair.Interest.Active());
 	CHECK(KeysOf(pair.Client) == KeysOf(pair.Server));
+}
+
+TEST_CASE("who jumps on a planet knows what ground is still on its way to them", "[replication][terrain]") {
+	Joining pair(true);
+	// Far more than a world keeps, so what nobody is near goes into packs.
+	for (int place = 0; place < 8; ++place)
+		Dig(pair.Server, 20'000.0 * place, 64);
+	const auto page = [&] {
+		scene::StepPlanetWait(pair.Server);
+		scene::PageTerrainEdits(pair.Server);
+	};
+	for (int tick = 0; tick < 1500; ++tick)
+		page();
+	REQUIRE(scene::TerrainEditsStatisticsOf(pair.Server).Packs > 80);
+	pair.Join();
+	pair.Run(100);
+	REQUIRE(pair.Replica.Joined());
+
+	const auto rootOf = [&](ecs::Store &store) {
+		return store.Get<scene::Character>(scene::CharacterOf(store, pair.Player))->Root;
+	};
+	const ecs::Entity root = rootOf(pair.Server);
+	// The regions within so many metres of a place that a world has, by their keys.
+	const auto near = [](ecs::Store &store, const core::Vector3 &at, double reach) {
+		std::set<uint64_t> keys;
+		store.Each<const scene::TerrainRegion>([&](ecs::Entity, const scene::TerrainRegion &region) {
+			double square = 0.0;
+			const std::array<double, 3> place{at.X, at.Y, at.Z};
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const double low = std::array{region.X, region.Y, region.Z}[axis] * 32.0;
+				const double away = std::max({low - place[axis], place[axis] - low - 32.0, 0.0});
+				square += away * away;
+			}
+			if (square <= reach * reach) keys.insert(region.Key);
+		});
+		return keys;
+	};
+	int longest = 0;
+	size_t ahead = 0, blind = 0;
+	for (const int place : {5, 2, 6, 0, 3}) {
+		const core::Vector3 at = Joining::At(20'000.0 * place);
+		pair.Stand(20'000.0 * place);
+		int waited = 0;
+		bool arrived = false;
+		for (int tick = 0; tick < 60; ++tick) {
+			page();
+			pair.Run(1);
+			const core::Vector3 there = pair.Client.Get<scene::Transform>(root)->Frame.Position;
+			const bool jumped = (there - at).Magnitude() < 4.0f;
+			const bool may = scene::HasEditsAround(pair.Client, root);
+			const std::set<uint64_t> all = near(pair.Server, at, 60.0), held = near(pair.Client, at, 60.0);
+			const bool whole = !pair.Server.Has<scene::AwaitsGround>(root) && !all.empty() &&
+							   std::ranges::includes(held, all);
+			// Never on the ground of before the edits, not even for the tick of the jump.
+			ahead += jumped && may && !whole ? 1 : 0;
+			blind += jumped && whole && !may ? 1 : 0;
+			waited += whole && may ? 0 : 1;
+			arrived |= whole && may;
+		}
+		INFO("place " << place);
+		CHECK(arrived);
+		longest = std::max(longest, waited);
+	}
+	CHECK(ahead == 0);
+	CHECK(blind == 0);
+	// Half a second of 60 ticks.
+	CHECK(longest <= 30);
+	WARN("somebody who jumped had the ground round them after " << longest << " ticks at the most");
+
+	// What is dug beside them holds nobody up, nor does what is filled in again.
+	const double here = 60'000.0;
+	size_t halts = 0;
+	const auto watch = [&](int ticks) {
+		for (int tick = 0; tick < ticks; ++tick) {
+			page();
+			pair.Run(1);
+			halts += scene::HasEditsAround(pair.Client, root) ? 0 : 1;
+		}
+	};
+	const core::Vector3 at = Joining::At(here);
+	REQUIRE(
+		scene::EditTerrain(
+			pair.Server,
+			{.Kind = scene::TerrainEditKind::Add,
+			 .Centre = {double(at.X), double(at.Y) + 40.0, double(at.Z)},
+			 .Extent = {4.0f, 4.0f, 4.0f}}
+		)
+	);
+	watch(20);
+	CHECK(halts == 0);
+	CHECK(near(pair.Client, at, 60.0) == near(pair.Server, at, 60.0));
+	REQUIRE(pair.Server.Has<scene::EditsAround>(root));
+	REQUIRE(scene::ClearTerrainEdits(pair.Server, scene::TerrainMatter::Ground));
+	watch(20);
+	CHECK(halts <= 2);
+	CHECK(KeysOf(pair.Client).empty());
+	CHECK(scene::HasEditsAround(pair.Client, root));
+	CHECK_FALSE(pair.Server.Has<scene::EditsAround>(root));
 }

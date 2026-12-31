@@ -56,6 +56,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
@@ -230,7 +231,8 @@ namespace client {
 				const Vector3 &at = prediction.Frame.Position;
 				if (engine::scene::AwaitsGroundAt(
 						engine::scene::LocalAwaitedPlanetsOf(*store), {at.X, at.Y, at.Z}
-					))
+					) ||
+					!engine::scene::HasEditsAround(*store, prediction.Root))
 					return false;
 			}
 			const CFrame before = prediction.Frame;

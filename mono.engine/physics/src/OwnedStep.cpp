@@ -10,6 +10,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/planets/PlanetWait.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -42,6 +43,9 @@ namespace engine::physics {
 			std::vector<Entity> owned;
 			full = false;
 			if (player == ecs::NULL_ENTITY) return owned;
+			// Beside a player whose ground is still on its way there may be none, or another one.
+			const auto *const rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
+			if (rig != nullptr && !scene::HasEditsAround(store, rig->Root)) return owned;
 			const scene::PlanetSet awaited = scene::LocalAwaitedPlanetsOf(store);
 			for (const scene::OwnedAssembly &assembly : scene::OwnedAssemblies(store)) {
 				if (assembly.Player != player) continue;

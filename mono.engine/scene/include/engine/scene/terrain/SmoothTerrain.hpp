@@ -38,6 +38,7 @@
 #include <engine/scene/terrain/TerrainWorks.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -89,6 +90,9 @@ namespace engine::scene {
 		std::array<uint64_t, TERRAIN_REGION_BRICKS> Signatures{};
 		// A signature of the bricks and the place. Never zero once written.
 		uint64_t Key = 0;
+		// All of it in the form `ReadTerrainRegion` gives, where that is known: it came that way,
+		// and is sent, saved and put away again without being packed twice. Null after an edit.
+		std::shared_ptr<const std::vector<std::byte>> Packed;
 		TerrainMatter Matter = TerrainMatter::Ground;
 		// Explicit padding.
 		std::array<uint8_t, 7> Reserved{};

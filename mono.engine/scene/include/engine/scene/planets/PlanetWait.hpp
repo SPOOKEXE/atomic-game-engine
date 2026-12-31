@@ -1,11 +1,12 @@
 #pragma once
 
-// What stands near a planet while its map is still on its way.
+// What stands near a planet while its map, or what was dug and built there, is still on its way.
 //
 // Such a planet has no ground, for whatever ground it had would be another one than it gets,
 // and where a thing ends would hang on how fast a file was read. So its bodies and characters
 // are held where they are, with the speed they have, and go on in the tick that knows the land:
-// from there everything is as if the map had been there from the start.
+// from there everything is as if the map had been there from the start. The same holds beside ground
+// whose edits lie in a `TerrainPack` when somebody is put down there.
 //
 // @tier L7 · shared
 
@@ -39,7 +40,7 @@ namespace engine::scene {
 	bool AwaitsGroundAt(const PlanetSet &awaited, const PlanetPlace &place, double beside = 0.0);
 
 	// Decides for an authority which planets wait and which maps never come, telling once of each,
-	// and holds and lets go what is near them.
+	// and holds and lets go what is near them or near packed edits close to somebody.
 	void StepPlanetWait(ecs::Store &store);
 
 	// Registers `StepPlanetWait` as "scene.planet-wait" in PreSimulation, once what a host reads

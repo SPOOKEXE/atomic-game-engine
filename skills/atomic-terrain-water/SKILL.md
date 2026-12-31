@@ -36,6 +36,7 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 Edits are saved and sent as `TerrainRegion` instances (32 voxels a side), made by the
 engine. On a planet, those nobody is near lie packed in `TerrainPack` instances: saved with
 the place, never sent, so go over edits with `GetEditedRegions`, not over instances. A
+character moved there is held until they are back, under a second. A
 `TerrainChunk` is a local generated part, never saved or replicated. Do not build or keep
 any of the three.
 

@@ -208,6 +208,8 @@ namespace engine::scene::detail {
 			uint64_t Wanted = 0;
 			// Whether work on it is under way.
 			bool Busy = false;
+			// Whether somebody close by goes without it, for what is nearer to others left it no room.
+			bool Refused = false;
 		};
 
 		// The index of a world, in step with it.
@@ -277,8 +279,8 @@ namespace engine::scene::detail {
 		struct Job {
 			uint32_t Patch = NONE;
 			PatchKey At{};
-			// The call that takes in what came of it.
-			uint64_t Due = 0;
+			// The call it began in, and the one that takes in what came of it.
+			uint64_t Begun = 0, Due = 0;
 			// The pack that is unpacked, or null for a patch that is packed.
 			ecs::Entity Pack;
 			uint64_t PackKey = 0;
@@ -311,6 +313,13 @@ namespace engine::scene::detail {
 			// then.
 			std::vector<std::array<double, 3>> Close;
 			uint64_t ClosePacks = 0;
+			// The packed patches close to somebody, and the places of those that will come, sorted.
+			//@{
+			std::vector<uint32_t> Closest;
+			std::vector<PatchKey> Awaited;
+			// Whether that is of this tick already.
+			bool LookedClose = false;
+			//@}
 			// Packs that may be worth a place on the disk.
 			std::deque<ecs::Entity> Unlaid;
 			bool Held = false;
@@ -341,6 +350,14 @@ namespace engine::scene::detail {
 		void ListStanding(uint32_t patch);
 		// Tells of a patch whose regions changed, and lets it go when it has none.
 		void Changed(uint32_t patch);
+		// Counts regions of a patch in the tree, at once or when `Took` is through: a patch that
+		// goes in or out of its pack has as many as before.
+		//@{
+		void Count(uint32_t patch, int32_t regions);
+		void SettleCount();
+		bool Counts = false;
+		std::pair<uint32_t, int32_t> Counted{NONE, 0};
+		//@}
 		void Tell(const TerrainRegionKey &place);
 		void Stamp(ecs::Store &store);
 
@@ -390,6 +407,18 @@ namespace engine::scene::detail {
 
 	// Whether the ground of a world is round, so that its patches may go into packs.
 	bool HasRoundGround(const ecs::Store &store);
+
+	// Voxels from a place to a patch, wherever there is one.
+	double AwayFromPatch(const PatchKey &key, const std::array<double, 3> &voxel);
+	// Finds the packed patches close to somebody, a turn for each viewer and the nearest of theirs
+	// first. Costs a compare for a viewer who stands, unless something is still awaited.
+	void LookClose(ecs::Store &store, EditedGround &edits);
+	// Whether ground that `LookClose` found and that is still packed is within some voxels of a
+	// place.
+	bool AwaitsEditsAt(const EditedGround &edits, const std::array<double, 3> &voxel, double beside);
+
+	// Another number for other patches that are awaited, zero for none.
+	uint64_t AwaitedSignature(const EditedGround &edits);
 
 	// Takes some patches out of their packs at once. Their numbers stay the same.
 	void BringPatches(ecs::Store &store, EditedGround &edits, std::span<const uint32_t> patches);

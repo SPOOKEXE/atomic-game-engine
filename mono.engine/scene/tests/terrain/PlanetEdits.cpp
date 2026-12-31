@@ -11,7 +11,9 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/testing/Suite.hpp>
@@ -228,10 +230,18 @@ TEST_CASE(
 		CHECK(TerrainEditsStatisticsOf(world.Store).Brought == now.Brought);
 		CHECK(EditedTerrainRegions(world.Store).size() == now.Regions + now.PackedRegions);
 
-		// Whoever goes back to the first side finds what was dug under their feet at once, and
-		// the rest of it soon.
+		// Whoever goes back to the first side is held until what was dug under their feet is
+		// there, which is soon, and finds the rest of it a little later.
 		world.Stand(Sides()[0], player);
-		PageTerrainEdits(world.Store, &spill);
+		const ecs::Entity root = world.Store.Get<Character>(CharacterOf(world.Store, player))->Root;
+		int held = 0;
+		for (StepPlanetWait(world.Store); world.Store.Has<AwaitsGround>(root) && held < 100; ++held) {
+			PageTerrainEdits(world.Store, &spill);
+			StepPlanetWait(world.Store);
+		}
+		CHECK(held > 0);
+		CHECK(held < 12);
+		CHECK(world.Store.CountMatching<Suspended>() == 0);
 		const auto volume = TerrainSnapshotOf(world.Store).Volume;
 		size_t missing = 0;
 		for (const TerrainPlacedBrick &brick : sites[0]) {
@@ -261,7 +271,8 @@ TEST_CASE(
 		CHECK(WrongOf(world.Store, sites[0]) == 0);
 		WARN(
 			"the first side is back after " << calls << " calls, the slowest of " << longest << " ms, "
-											<< now.Waited << " patches were waited for"
+											<< now.Waited << " patches held somebody, who waited " << held
+											<< " calls"
 		);
 	}
 	std::filesystem::remove_all(root);
@@ -494,6 +505,36 @@ TEST_CASE("bytes of a region from anywhere are one region or are refused with a 
 		if (detail::ReadRegion(reader, read) && !detail::InLattice(detail::PlaceOf(read))) ++outside;
 	}
 	CHECK(outside == 0);
+
+	// As it travels: a region that has its packed bytes goes as those, is the same one there and
+	// still has them. One that was changed has none.
+	TerrainRegion packed = region;
+	packed.Packed = std::make_shared<const std::vector<std::byte>>(good);
+	core::ByteWriter sent;
+	detail::WriteHeldRegion(sent, region);
+	CHECK(std::ranges::equal(sent.Bytes(), inside));
+	sent.Clear();
+	detail::WriteHeldRegion(sent, packed);
+	CHECK(sent.Bytes().size() == good.size() + 8);
+	CHECK(sent.Bytes().size() <= detail::MAXIMUM_HELD_REGION_BYTES);
+	core::ByteReader arrives(sent.Bytes());
+	TerrainRegion there;
+	REQUIRE(detail::ReadHeldRegion(arrives, there));
+	CHECK(arrives.Remaining() == 0);
+	CHECK(there.Key == region.Key);
+	REQUIRE(there.Packed != nullptr);
+	CHECK(*there.Packed == good);
+	whole = 0;
+	for (size_t size = 0; size < sent.Bytes().size(); ++size) {
+		core::ByteReader reader(sent.Bytes().first(size));
+		TerrainRegion read;
+		whole += detail::ReadHeldRegion(reader, read) ? 1 : 0;
+	}
+	CHECK(whole == 0);
+	there.Bricks[1] = there.Bricks[0];
+	there.Signatures[1] = there.Signatures[0];
+	detail::SignRegion(there);
+	CHECK(there.Packed == nullptr);
 
 	// Names.
 	for (const char *const name :

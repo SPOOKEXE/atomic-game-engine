@@ -93,7 +93,8 @@ namespace engine::scene {
 	// tick, before the ground is made solid. Does nothing in a replica, and little more than a
 	// look where a world has less than `TERRAIN_BRICKS_KEPT`.
 	//
-	// What is within `TERRAIN_EDITS_NEAR` metres of somebody is there when it returns.
+	// What is within `TERRAIN_EDITS_NEAR` metres of somebody comes first, some of it each call and the
+	// nearest of everybody in turns. `StepPlanetWait` holds what moves there until it has come.
 	//
 	// @param spill Where packs are laid down, or null to keep them in memory.
 	void PageTerrainEdits(ecs::Store &store, world::CellSpill *spill = nullptr);
@@ -156,11 +157,26 @@ namespace engine::scene {
 		// Those in packs, how many packs, and their bytes.
 		size_t PackedBricks = 0, PackedRegions = 0, Packs = 0;
 		uint64_t PackedBytes = 0;
-		// Patches taken out and put away since the world was opened, and those of them that a
-		// tick waited for.
+		// Patches taken out and put away since the world was opened, and those of them that somebody
+		// was held for.
 		uint64_t Brought = 0, Packed = 0, Waited = 0;
 	};
 	TerrainEditsStatistics TerrainEditsStatisticsOf(ecs::Store &store);
+
+	// On the root of a character whose player looks on from another machine: how much of the edited
+	// ground round it that machine has to have before it moves the character by itself.
+	// `TerrainInterest` writes it in the tick that puts the character there, and it travels with
+	// the pose, so nobody is ahead of the ground they are on. What is dug later is not in it.
+	struct EditsAround {
+		// The lowest of the eight patches it is among.
+		std::array<int32_t, 3> Patch{};
+		// The regions of each, x fastest, then y, then z.
+		std::array<uint8_t, 8> Regions{};
+		bool operator==(const EditsAround &) const = default;
+	};
+	// Whether a replica has what the `EditsAround` of a row asks for. One without that asks for
+	// nothing.
+	bool HasEditsAround(ecs::Store &store, ecs::Entity root);
 
 	// Which edits of round ground each client is sent: those within reach of it, the nearest
 	// first, and more only as its connection takes them. Everything on flat ground.
@@ -173,7 +189,7 @@ namespace engine::scene {
 			ecs::Entity Player;
 			// Whether bytes of what it was shown before still wait for its connection
 			// (`Authority::StatusOf`). It is shown nothing more meanwhile but what is within
-			// `TERRAIN_EDITS_NEAR`.
+			// `TERRAIN_EDITS_NEAR`, which goes before everything else and to everybody in turns.
 			bool Busy = false;
 		};
 		// Regions or packs whose entities follow each other, and the number of their patch.
@@ -220,7 +236,14 @@ namespace engine::scene {
 			//@}
 			bool Asked = false;
 			bool Here = false;
+			// What the row on the character said, and which of its patches were close by then.
+			//@{
+			EditsAround Around;
+			uint8_t Close = 0;
+			//@}
 		};
+
+		void WriteAround(ecs::Store &store, ecs::Entity player, Standing &standing, double seen);
 
 		// By entity, or null for a world without any.
 		std::shared_ptr<const std::vector<Row>> Rows;
@@ -233,8 +256,8 @@ namespace engine::scene {
 		float VoxelSize = 0.0f;
 		//@}
 		std::unordered_map<uint64_t, Standing> Standings;
-		// Whose turn it is to be looked round for.
-		size_t Turn = 0;
+		// Whose turn it is to be looked round for, and to be sent what is close by.
+		size_t Turn = 0, CloseTurn = 0;
 	};
 
 	// Metres from an edit at which it is still sent and kept, for one that is `size` metres
@@ -245,6 +268,7 @@ namespace engine::scene {
 	// The component and the class of a pack. Called by the scene's own registration.
 	//@{
 	void RegisterTerrainPackComponent();
+	void RegisterEditsAroundComponent();
 	void RegisterTerrainPackClass(ecs::ClassId instance);
 	//@}
 }
