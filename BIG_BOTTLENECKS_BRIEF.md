@@ -140,8 +140,16 @@ An optimised build can inline wasteful code and hide it. Own time a drawn frame 
 
 A look must not wake the physics, and a thing the physics reads must not wake the picture. A value written again must wake nothing.
 
-- [_] **K1** Measure for each property of a part, of what hangs on it and of the interface which readers wake and how many rows they go through, for one part and for 1,000 in a world of 20,000.
-- [_] **K2** `Color` and `Transparency` are in one component with the mesh, which the fit of colliders follows. Find how far that goes in the physics.
-- [_] **K3** Setters that mark a component although the value is the same, as `CanTouch` does.
-- [_] **K4** Shadow maps, ray tracing, mirrors and replication: what a write of a look alone costs there.
-- [_] **K5** A test with a table of properties and the readers each may wake.
+Counted with 20,366 still parts, 60 bodies that move and 200 that sleep, on a client without a window and on a server with one player.
+
+- [x] **K1** Measured for 83 kinds of write. A new `Color` wakes the picture only and draws no shadow map anew, a new `Size` the picture, the collider and the shadows, a new `CFrame` the pose, the collider and the shadows, and `CanCollide`, `CanTouch`, `CanQuery` and the collision shape the physics only.
+- [x] **K2** A new `Color` goes no further than a look at the row of the part in the physics: it makes no collider anew.
+- [x] **K3** A value written again marked its component in 41 of 83 kinds of write and went on to physics, the picture or the effects in 17. None does now (8e0127638, whose message says 27 of 47). Some setters also left a pointer that had the server compare every row from then on: 103,055 rows a tick to 21,558 with nothing written.
+- [x] **K5** Tests with a table of properties and what each may wake: `PropertyWakes.cpp` (physics), `PropertyDamage.cpp` (render), `Changes.cpp` (script). The audit of properties names a setter that marks a value written again.
+- [x] **K6** `.Changed` told every property of a component: a new `Color` tells one name and not 8, a new `Size` one and not 9 (6eeaa7671).
+- [x] **K7** Too little was woken, too: a new grip or density of a still part left the bodies asleep on it asleep (d918df76b).
+- [_] **K8** A new `Transparency`, `CastShadow`, `AlphaMode` or `Shape` of one part writes all 20,367 slots of instances again.
+- [_] **K9** A new `Visible` or `LODHideDistance` of one part builds all 20,366 rows again.
+- [_] **K10** `Name` wakes the search for scripts and the weather, and a whole layout in an interface. `Locked`, `OutlineColor3`, `CornerSize` and `Active` do more than they need.
+- [_] **K4** Not judged yet for each property: ray tracing, mirrors and wormholes, shadow maps of lamps, water, trampled plants, and the properties of lights.
+- [_] **K11** The server compares the rows of `Transform` one by one, for the queries of bodies hand it out to be written.
