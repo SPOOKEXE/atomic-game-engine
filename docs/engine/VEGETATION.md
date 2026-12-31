@@ -492,6 +492,8 @@ for a picture.
 - Work runs on the job workers and is published a few chunks at a time, nearest
   first. In front of a viewer who goes faster than about 20 metres a second, chunks are
   grown up to 96 metres ahead.
+- A viewer near a mouth of a wormhole has plants round the mouth it leads to as well, as far
+  as the way there leaves of each distance. So they stand before anybody comes out of it.
 - Layers of a world that grow the same species with the same `Seed` hold its meshes once.
 
 `GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its

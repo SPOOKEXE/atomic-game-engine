@@ -95,6 +95,9 @@ guide for someone using it.
 - On round ground a tick waits for nothing that only a camera is near (`Chunk::Walker`), as one
   flies there at any speed. What stands there also stays when the world's origin moves
   (`CarryOver`), and trunks a character comes near are worked out again for their last bit.
+- How far a chunk is comes from `LayerStream`'s `DistanceOf` alone, which also counts the way through the
+  mouths of wormholes (`scene::ViewsThroughMouths`). A distance measured to an eye directly drops what is
+  seen through a mouth, and it pops in when the eye is through.
 - A viewer's step measures only the chunks near it (`SurveyNear`). Chunks come and go in
   `Survey`, every `FAR_STEP`. Whatever trunks or cover are decided by must lie in the
   first `Close` places of `Order`.

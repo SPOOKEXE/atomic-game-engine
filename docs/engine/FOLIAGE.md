@@ -260,7 +260,7 @@ the middle of its plant, and its shaders must not write a depth of their own:
 [The depth of a plant](IMPOSTORS.md#the-depth-of-a-plant) says why.
 
 Mirrors, surface cameras, flat doorways and the pictures inside a wormhole's
-mouth show plants too, culled and levelled for their own eye, down to the impostor, and
+mouth show plants too, culled and levelled for the eye that looks through them, down to the impostor, and
 lit like the parts beside them. That costs one more cull and one more set of draws a picture,
 and only in a frame that redraws the picture. A mirror whose plants move in the
 wind is redrawn every frame.

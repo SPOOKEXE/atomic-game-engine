@@ -14,7 +14,8 @@
 // exits are geometry alone (camera, mouth, shape), so a still camera on a
 // still mouth keeps last frame's and skips the march.
 //
-// A cube is six 90 degree faces of the world in the mouth's local axes, in
+// A cube is six 90 degree faces of the world in the mouth's local axes, seen
+// from where the view's rays leave a ball (`CubeStands`), in
 // one 2D strip texture, drawn with the surface-capture machinery (one scene
 // pass, a viewport per face, `CullCaptureSlots` per face). It holds the opaque
 // and transparent world, cleared to alpha 0 so the lens shows the world's

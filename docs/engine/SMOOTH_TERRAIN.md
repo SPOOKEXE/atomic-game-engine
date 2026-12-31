@@ -156,6 +156,9 @@ layer.TurfColor = Color3.new(0.62, 0.85, 0.6)
 
 Its blades have the layer's own colour. Where the plants near by are darker or greener, `TurfColor` closes the step.
 
+Mirrors, doorways and the pictures inside a wormhole's mouth show it too. It begins `TurfFrom` metres of way from the
+eye, so it has the same place before a camera goes through a mouth and after.
+
 ## Rivers and ponds
 
 `RiverCatchment` digs beds into the `Island` and `Isles` recipes: where the rain on that many square

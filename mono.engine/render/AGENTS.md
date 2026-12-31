@@ -190,6 +190,9 @@ find what breaks them. What is there to use:
   chunks takes its uniforms from `TerrainDevice::PushDraw`.
 - Far grass has a draw only for chunks where `TerrainMayHaveTurf` holds. A new thing that grows it, a layer
   or a painted stroke, has to be known there.
+- A picture shows ground by `TerrainDevice::DrawPicture`, far grass with it, lit by `picture-lighting.glsl`. That
+  file has to have every term of light the view has, with the world's own strengths: one that is missing is a
+  jump of the whole ground in the frame in which an eye goes through a mouth.
 - Where it grows, `TerrainDevice::Draw` finds the depth of ground and grass first and colours each pixel once,
   with depth `EQUAL`. So `terrain-turf-depth.frag` drops all that is dropped, and the shaders of the second
   turn must not discard, or a hole stays.
@@ -322,6 +325,8 @@ find what breaks them. What is there to use:
   `wormholes.cubes`, apart from the lens. A cube that is only a source of light is drawn a
   face a frame and timed as `wormholes.far`. The pair the eye is inside has larger cubes
   (`INSIDE_WORMHOLE_FACE`), its two mouths drawn on alternate frames.
+- The cubes of a ball are seen from `CubeStands`, not from the middle of the mouth, and the lens is told where
+  that was. Plants, their detail and `LightingAt` go by the same place.
 - The lens shows the lit frame rather than a cube wherever the frame sees what a bent ray
   meets (`SceneSees` in `wormhole.frag`). Only for rays that leave on the eye's own side: the
   frame's trees would otherwise stand in the other side's sky. Leaves and grass never agree
