@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -56,6 +57,16 @@ namespace engine::scene {
 		// @threadsafe
 		double RoughAt(const PlanetPlace &place, double slack) const;
 
+		// The two above for many places, with the same bits and in less than half the time, best for
+		// places that lie together.
+		//
+		// @param out As many as places.
+		// @threadsafe
+		//@{
+		void DistancesAt(std::span<const PlanetPlace> places, std::span<double> out) const;
+		void RoughsAt(std::span<const PlanetPlace> places, double slack, std::span<double> out) const;
+		//@}
+
 		// Whether the ground over or under a place is a shore that may stand as a cliff, so that
 		// its height says little about the ground a step aside.
 		//
@@ -89,6 +100,10 @@ namespace engine::scene {
 		}
 
 	  private:
+		// `RoughsAt`, or `DistancesAt` without a slack.
+		void
+		Read(std::span<const PlanetPlace> places, std::optional<double> slack, std::span<double> out) const;
+
 		std::vector<Body> Held;
 		uint64_t Key = 1;
 	};

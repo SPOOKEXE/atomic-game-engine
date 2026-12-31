@@ -6,6 +6,7 @@
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -77,6 +78,59 @@ namespace engine::scene {
 			// Off by a twentieth of the slack at most.
 			return out.Length - body.Radius - body.Land->HeightAt(OutOf(out), slack * 0.5);
 		});
+	}
+
+	void RoundGround::DistancesAt(std::span<const PlanetPlace> places, std::span<double> out) const {
+		Read(places, std::nullopt, out);
+	}
+
+	void
+	RoundGround::RoughsAt(std::span<const PlanetPlace> places, double slack, std::span<double> out) const {
+		Read(places, slack, out);
+	}
+
+	void RoundGround::Read(
+		std::span<const PlanetPlace> places, std::optional<double> slack, std::span<double> out
+	) const {
+		// So many of one body at a time.
+		constexpr size_t MOST = 64;
+		std::array<PlanetPlace, MOST> ways;
+		std::array<double, MOST> lengths, heights;
+		std::array<size_t, MOST> rows;
+		for (size_t at = 0; at < places.size();) {
+			const Body &body = Nearest(places[at]);
+			size_t count = 0;
+			for (; at < places.size() && count < MOST; ++at) {
+				if (Held.size() > 1 && &Nearest(places[at]) != &body) break;
+				const Offset offset = From(body.Middle, places[at]);
+				// The same two ways out as `RoughAt` has.
+				if (slack && offset.Length - body.Outer > *slack) {
+					out[at] = offset.Length - body.Outer;
+					continue;
+				}
+				if (slack && offset.Length - body.Inner < -*slack) {
+					out[at] = offset.Length - body.Inner;
+					continue;
+				}
+				ways[count] = OutOf(offset);
+				lengths[count] = offset.Length;
+				rows[count++] = at;
+			}
+			body.Land->HeightsAt(
+				std::span(ways).first(count), slack ? *slack * 0.5 : 0.0, std::span(heights).first(count)
+			);
+			for (size_t row = 0; row < count; ++row)
+				out[rows[row]] = lengths[row] - body.Radius - heights[row];
+		}
+		if (Held.size() < 2) return;
+		// Where another body may be nearer still.
+		for (size_t at = 0; at < places.size(); ++at) {
+			const Body &nearest = Nearest(places[at]);
+			const bool other = std::ranges::any_of(Held, [&](const Body &body) {
+				return &body != &nearest && From(body.Middle, places[at]).Length - body.Outer < out[at];
+			});
+			if (other) out[at] = slack ? RoughAt(places[at], *slack) : DistanceAt(places[at]);
+		}
 	}
 
 	bool RoundGround::IsShore(const PlanetPlace &place, double away) const {

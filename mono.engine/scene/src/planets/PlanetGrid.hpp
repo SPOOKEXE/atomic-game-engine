@@ -8,6 +8,7 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/TestHook.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 
 #include <algorithm>
@@ -18,6 +19,8 @@
 #include <vector>
 
 namespace engine::scene::detail {
+	ENGINE_TEST_HOOK(NarrowHeights, "test.planet-narrow-heights");
+
 	// Each face's way out, the way its columns go and the way its rows go: those of the
 	// faces of a cube picture.
 	struct FaceAxes {
@@ -85,6 +88,36 @@ namespace engine::scene::detail {
 			const double x = std::abs(way[0]), y = std::abs(way[1]), z = std::abs(way[2]);
 			const uint32_t axis = x >= y && x >= z ? 0u : y >= z ? 1u : 2u;
 			return axis * 2 + (way[axis] < 0.0 ? 1u : 0u);
+		}
+
+		// How far a cell reaches, in cells of the middle of a face, where they are widest. At this
+		// radius the weights of a level row of cells add up alike wherever one stands between
+		// them, so a slope has no ripple in it.
+		constexpr double REACH = 1.761;
+
+		// The ways of `PlanetCell::Fold`, by the axes of a face.
+		constexpr size_t FOLDS = 32;
+		struct FoldWay {
+			double Right, Down;
+		};
+		[[maybe_unused]] const std::array<FoldWay, FOLDS> &FoldWays() {
+			static const std::array<FoldWay, FOLDS> ways = [] {
+				std::array<FoldWay, FOLDS> made{};
+				for (size_t index = 0; index < FOLDS; ++index) {
+					// Half a turn, by the tangent of half the angle.
+					const double half = 0.5 * std::numbers::pi * double(index) / FOLDS;
+					// Past an eighth of a turn by its rest to a quarter.
+					const bool past = index > FOLDS / 2;
+					const double tangent = TangentOf(past ? 0.5 * std::numbers::pi - half : half);
+					const double under = 1.0 + tangent * tangent;
+					made[index] = {
+						(past ? tangent * tangent - 1.0 : 1.0 - tangent * tangent) / under,
+						2.0 * tangent / under
+					};
+				}
+				return made;
+			}();
+			return ways;
 		}
 	}
 }

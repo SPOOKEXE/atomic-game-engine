@@ -221,6 +221,20 @@ TEST_CASE("a lake's level is known round its shore, and the maps of a world go b
 	const PlanetMapPlace shore = map->At(map->WayOf(PlanetMap::Beside(SIDE, middle, 0)));
 	CHECK(shore.Water == lake.Water);
 	CHECK(shore.Lake < lake.Lake);
+	// `LakeNear` says yes wherever a place that wavers by a cell may meet the lake, and it spares the
+	// rest of the ball the question.
+	size_t wet = 0, near = 0;
+	for (uint32_t cell = 0; cell < CELLS; ++cell) {
+		near += map->LakeNear(cell);
+		if (map->At(map->WayOf(cell)).Lake <= 0.0) continue;
+		++wet;
+		CHECK(map->LakeNear(cell));
+		for (uint32_t way = 0; way < 8; ++way)
+			if (const uint32_t beside = PlanetMap::Beside(SIDE, cell, way); beside != PlanetMap::NO_CELL)
+				CHECK(map->LakeNear(beside));
+	}
+	CHECK(wet > 9);
+	CHECK(near < 400);
 
 	ecs::Store store("maps");
 	CHECK(PlanetMapOf(store, core::Name("a.planet")) == nullptr);

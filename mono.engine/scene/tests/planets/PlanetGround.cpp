@@ -1,6 +1,8 @@
 // The land of a round body from its map: the same bits everywhere, no jumps, shores that
 // hold their water, and what a coarser look at it leaves out.
 
+#include "planets/PlanetGrid.hpp"
+
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/testing/Suite.hpp>
@@ -203,6 +205,58 @@ TEST_CASE("the ground of a map has the same bits on every machine", "[planetgrou
 	const auto changed = PlanetMap::Make(world.Map->About(), std::move(cells));
 	CHECK(PlanetGround::Make(Planet(), changed)->Signature() != world.Ground->Signature());
 	CHECK(world.Ground->Map() == world.Map.get());
+}
+
+TEST_CASE("many heights asked for together are those asked for one by one", "[planetground]") {
+	const World &world = TheWorld();
+	std::mt19937 random(13);
+	// Any way at all, over the edges and corners of the map's faces, and round the lakes. Groups lie
+	// within a step of each other as the corners of a mesh do, or further off.
+	std::vector<PlanetPlace> ways;
+	const auto group = [&](const PlanetPlace &middle, double wide) {
+		for (int at = 0; at < 8; ++at)
+			ways.push_back(Beside(middle, Way(random), wide * at));
+	};
+	for (int place = 0; place < 1'500; ++place) {
+		const double wide = std::array{0.5, 20.0, 700.0, 9'000.0}[size_t(place) % 4];
+		group(Way(random), wide);
+		group(Beside(world.Map->WayOf(world.Lakes[size_t(place) % LAKES]), Way(random), place % 4'000), wide);
+		PlanetPlace edge = Way(random);
+		edge[size_t(place) % 3] = edge[size_t(place + 1) % 3];
+		group(Unit(edge), wide);
+	}
+	group(Unit({1.0, 1.0, 1.0}), 300.0);
+	group({0.0, 0.0, 1.0}, 300.0);
+	// A few more than whole groups.
+	for (int more = 0; more < 5; ++more)
+		ways.push_back(Way(random));
+
+	TerrainPlanet bare = Planet(), moon = Planet();
+	bare.Relief = 1'000.0f, moon.Relief = 1'000.0f, moon.Craters = 0.5f;
+	const std::array grounds{
+		world.Ground, PlanetGround::Make(bare, nullptr), PlanetGround::Make(moon, nullptr)
+	};
+	for (size_t ground = 0; ground < grounds.size(); ++ground)
+		for (const double cell : {0.0, 3.0, 500.0}) {
+			std::vector<double> one(ways.size()), many(ways.size()), narrow(ways.size()), few(ways.size());
+			for (size_t at = 0; at < ways.size(); ++at)
+				one[at] = grounds[ground]->HeightAt(ways[at], cell);
+			grounds[ground]->HeightsAt(ways, cell, many);
+			detail::NarrowHeights.Arm();
+			grounds[ground]->HeightsAt(ways, cell, narrow);
+			detail::NarrowHeights.Disarm();
+			// Any number of them.
+			for (size_t from = 0, count = 0; from < ways.size(); from += count, ++count)
+				grounds[ground]->HeightsAt(
+					std::span(ways).subspan(from).first(std::min(count, ways.size() - from)),
+					cell,
+					std::span(few).subspan(from)
+				);
+			CAPTURE(ground, cell);
+			CHECK(many == one);
+			CHECK(narrow == one);
+			CHECK(few == one);
+		}
 }
 
 TEST_CASE("the ground has no jump, and a coarse look at it is close", "[planetground]") {

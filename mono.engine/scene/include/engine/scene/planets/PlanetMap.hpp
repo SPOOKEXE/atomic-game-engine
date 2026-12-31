@@ -146,6 +146,15 @@ namespace engine::scene {
 		// The way out through the middle of a cell, of length one.
 		PlanetPlace WayOf(uint32_t cell) const;
 		uint32_t CellAt(const PlanetPlace &way) const;
+		// The tangent of the angle from the middle of a face to each of its columns, or rows.
+		std::span<const double> Columns() const {
+			return Tangents;
+		}
+		// Whether `At` may find a lake at a place of this cell, or one that lies up to two cells
+		// from there. Costs nothing, and most land has none.
+		bool LakeNear(uint32_t cell) const {
+			return (Lakes[cell / 64] >> (cell % 64) & 1) != 0;
+		}
 		// The cell next to one: ways 0 to 3 go along a row or a column and 4 to 7 slantwise.
 		// Slantwise over a corner of the cube there is none, which is `NO_CELL`.
 		static uint32_t Beside(uint32_t side, uint32_t cell, uint32_t way);
@@ -190,6 +199,8 @@ namespace engine::scene {
 		std::vector<PlanetCell> Held;
 		// The tangent of each column's angle from the middle of a face.
 		std::vector<double> Tangents;
+		// Of `LakeNear`, 64 cells to a word.
+		std::vector<uint64_t> Lakes;
 		double Step = 1.0;
 		uint64_t Key = 1;
 	};

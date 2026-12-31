@@ -3,6 +3,7 @@
 // Every machine must come to the same bits, so this file uses `+ - * /`, `floor` and the
 // square root alone. `CMakeLists.txt` keeps the compiler from fusing its products.
 
+#include "Eight.hpp"
 #include "PlanetGrid.hpp"
 
 #include <engine/ecs/Store.hpp>
@@ -16,36 +17,6 @@
 namespace engine::scene {
 	namespace {
 		using namespace detail;
-
-		// How far a cell reaches, in cells of the middle of a face, where they are widest. At this
-		// radius the weights of a level row of cells add up alike wherever one stands between
-		// them, so a slope has no ripple in it.
-		constexpr double REACH = 1.761;
-
-		// The ways of `PlanetCell::Fold`, by the axes of a face.
-		constexpr size_t FOLDS = 32;
-		struct FoldWay {
-			double Right, Down;
-		};
-		const std::array<FoldWay, FOLDS> &FoldWays() {
-			static const std::array<FoldWay, FOLDS> ways = [] {
-				std::array<FoldWay, FOLDS> made{};
-				for (size_t index = 0; index < FOLDS; ++index) {
-					// Half a turn, by the tangent of half the angle.
-					const double half = 0.5 * std::numbers::pi * double(index) / FOLDS;
-					// Past an eighth of a turn by its rest to a quarter.
-					const bool past = index > FOLDS / 2;
-					const double tangent = TangentOf(past ? 0.5 * std::numbers::pi - half : half);
-					const double under = 1.0 + tangent * tangent;
-					made[index] = {
-						(past ? tangent * tangent - 1.0 : 1.0 - tangent * tangent) / under,
-						2.0 * tangent / under
-					};
-				}
-				return made;
-			}();
-			return ways;
-		}
 
 		bool Fits(const PlanetMapAbout &about) {
 			const auto within = [](float value, float least, float most) {
@@ -98,6 +69,25 @@ namespace engine::scene {
 					uint64_t(cell.Flow) << 40 | uint64_t(cell.Way) << 48 | uint64_t(cell.Fold) << 56
 			);
 		Key = key == 0 ? 1 : key;
+
+		// As far as `Gather` looks at the corner of a face, and two cells more.
+		constexpr int NEAR = 6;
+		Lakes.resize((Held.size() + 63) / 64);
+		std::vector<uint32_t> last, next;
+		const auto mark = [&](uint32_t cell) {
+			uint64_t &word = Lakes[cell / 64];
+			const uint64_t bit = uint64_t(1) << (cell % 64);
+			if ((word & bit) == 0) word |= bit, next.push_back(cell);
+		};
+		for (uint32_t cell = 0; cell < Held.size(); ++cell)
+			if (Held[cell].IsLake()) mark(cell);
+		for (int step = 0; step < NEAR; ++step) {
+			last.swap(next), next.clear();
+			for (const uint32_t cell : last)
+				for (uint32_t way = 0; way < 8; ++way)
+					if (const uint32_t beside = Beside(about.Side, cell, way); beside != NO_CELL)
+						mark(beside);
+		}
 	}
 
 	const char *PlanetMap::FaceName(uint32_t face) {
@@ -186,7 +176,7 @@ namespace engine::scene {
 		return uint8_t(low);
 	}
 
-	template <bool All> PlanetMapPlace PlanetMap::Gather(const PlanetPlace &way) const {
+	template <bool All> ENGINE_EIGHT_INLINE PlanetMapPlace PlanetMap::Gather(const PlanetPlace &way) const {
 		const auto side = int32_t(Numbers.Side);
 		const double cells = side * (2.0 / std::numbers::pi);
 		// A cell weighs by the square of the tangent of the angle to it, which no face changes.
@@ -194,7 +184,10 @@ namespace engine::scene {
 
 		double total = 0.0, height = 0.0;
 		PlanetPlace rise{}, shift{};
-		double sea = 0.0, moist = 0.0, rock = 0.0, foldAlong = 0.0, foldAcross = 0.0, lake = 0.0, lakes = 0.0;
+		// Of the weights, times what the cells hold: nothing, their height, moisture, rock, and whether
+		// they are sea or lake. The first two of one face alone.
+		Eight sums = Eight(0.0);
+		double foldAlong = 0.0, foldAcross = 0.0, lake = 0.0;
 		uint16_t level = PlanetCell::NO_WATER;
 		// Two ways along the ground, to add up folds in.
 		PlanetPlace east{}, north{};
@@ -230,9 +223,13 @@ namespace engine::scene {
 			if (fromX > toX || fromY > toY) continue;
 
 			const PlanetCell *const cellsOfFace = Held.data() + size_t(face) * size_t(side) * size_t(side);
+			// The ways to add up folds in, along the axes of the face.
+			const double rightEast = Dot(axes.Right, east), rightNorth = Dot(axes.Right, north);
+			const double downEast = Dot(axes.Down, east), downNorth = Dot(axes.Down, north);
 			double sum = 0.0, high0 = 0.0;
-			// By the axes of the face: of the weights, and of the weights times their heights.
-			std::array<double, 3> turns{}, lifts{};
+			sums = sums * Eight(0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+			// By the axes of the face: of how the weights grow, and of that times the heights.
+			Eight turned = Eight(0.0);
 			for (int32_t y = fromY; y <= toY; ++y) {
 				const double tangentY = Tangents[size_t(y)];
 				const double level0 = out + tangentY * down, under = 1.0 + tangentY * tangentY;
@@ -245,29 +242,34 @@ namespace engine::scene {
 					if (near <= 0.0) continue;
 					const PlanetCell &cell = line[x];
 					const double weight = near * near * near, tall = cell.Height;
-					sum += weight, high0 += weight * tall;
-					if constexpr (!All) continue;
+					if constexpr (!All) {
+						sum += weight, high0 += weight * tall;
+						continue;
+					}
+					const bool isLake = cell.IsLake();
+					sums = sums + Eight(weight) * Eight(
+													  1.0,
+													  tall,
+													  double(cell.Moisture),
+													  double(cell.Way >> 4),
+													  cell.IsSea() ? 1.0 : 0.0,
+													  isLake ? 1.0 : 0.0,
+													  0.0,
+													  0.0
+												  );
 					// How the weight grows along each axis of the face, but for a factor.
-					const double turn = near * near * scaled / along;
-					turns[0] += turn, turns[1] += turn * tangentX, turns[2] += turn * tangentY;
-					const double lift = turn * tall;
-					lifts[0] += lift, lifts[1] += lift * tangentX, lifts[2] += lift * tangentY;
-					moist += weight * cell.Moisture;
-					rock += weight * (cell.Way >> 4);
-					if (cell.IsSea())
-						sea += weight;
-					else if (cell.IsLake()) {
+					const double turn = near * near * scaled / along, lift = turn * tall;
+					turned = turned + Eight(turn, turn, turn, 0.0, lift, lift, lift, 0.0) *
+										  Eight(1.0, tangentX, tangentY, 0.0, 1.0, tangentX, tangentY, 0.0);
+					if (isLake) {
 						// Two lakes do not lie this near each other in a map we bake.
 						if (level != cell.Water && weight > lake) level = cell.Water;
 						lake = std::max(lake, weight);
-						lakes += weight;
 					}
 					if (const uint32_t young = cell.Fold >> 5; young != 0) {
 						const FoldWay &fold = folds[cell.Fold & 31];
-						PlanetPlace flat;
-						for (size_t axis = 0; axis < 3; ++axis)
-							flat[axis] = axes.Right[axis] * fold.Right + axes.Down[axis] * fold.Down;
-						const double toEast = Dot(flat, east), toNorth = Dot(flat, north);
+						const double toEast = fold.Right * rightEast + fold.Down * downEast;
+						const double toNorth = fold.Right * rightNorth + fold.Down * downNorth;
 						const double much =
 							weight * young / std::max(toEast * toEast + toNorth * toNorth, 1.0e-9);
 						foldAlong += much * (toEast * toEast - toNorth * toNorth);
@@ -275,16 +277,21 @@ namespace engine::scene {
 					}
 				}
 			}
-			total += sum, height += high0;
-			if constexpr (All)
+			if constexpr (All) {
+				const Eight::Lanes ofFace = sums.Out(), ways = turned.Out();
+				sum = ofFace[0], high0 = ofFace[1];
 				for (size_t axis = 0; axis < 3; ++axis) {
-					const auto turned = [&](const std::array<double, 3> &of) {
+					const auto turnedBack = [&](const double *of) {
 						return axes.Out[axis] * of[0] + axes.Right[axis] * of[1] + axes.Down[axis] * of[2];
 					};
-					shift[axis] += turned(turns);
-					rise[axis] += turned(lifts);
+					shift[axis] += turnedBack(&ways[0]);
+					rise[axis] += turnedBack(&ways[4]);
 				}
+			}
+			total += sum, height += high0;
 		}
+		const Eight::Lanes held = sums.Out();
+		const double moist = held[2], rock = held[3], sea = held[4], lakes = held[5];
 
 		PlanetMapPlace place;
 		// Only a way that is none has no cell near it.

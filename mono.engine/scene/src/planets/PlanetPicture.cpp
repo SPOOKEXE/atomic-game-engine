@@ -52,8 +52,8 @@ namespace engine::scene {
 					ways[at] = WayOnFace(
 						face, (double(column) - 0.5) * texel - 1.0, (double(first + row) - 0.5) * texel - 1.0
 					);
-					heights[at] = ground.HeightAt(ways[at], texel * radius);
 				}
+			ground.HeightsAt(ways, texel * radius, heights);
 			const auto byte = [](double slope) {
 				const double part = std::clamp(slope / double(PLANET_PICTURE_STEEPEST), -1.0, 1.0);
 				return uint8_t(std::lround(part * 127.0) + 128);

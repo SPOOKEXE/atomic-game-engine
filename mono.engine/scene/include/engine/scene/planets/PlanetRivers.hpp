@@ -107,6 +107,11 @@ namespace engine::scene {
 			const std::function<double(const PlanetPlace &)> &land
 		);
 
+		// Whether `Carve` changes anything at the places of a cell of the map.
+		bool RunsBy(uint32_t cell) const {
+			return !Beside(cell).empty();
+		}
+
 		// The ground with valleys and beds in it.
 		//
 		// @param way  From the middle to the place, of length one.

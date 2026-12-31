@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace engine::scene {
 	// What the bake left: see `PlanetMap.hpp`.
@@ -20,6 +21,10 @@ namespace engine::scene {
 	class PlanetRivers;
 	struct PlanetRiver;
 	//@}
+
+	namespace detail {
+		struct LandNumbers;
+	}
 
 	// What grows and lies at a place.
 	struct PlanetClimate {
@@ -68,6 +73,11 @@ namespace engine::scene {
 		// @param cell Metres.
 		// @threadsafe
 		double HeightAt(const PlanetPlace &way, double cell) const;
+		// The same for many places, to the same bits, eight of them for the time of about three.
+		//
+		// @param ways Best in groups of eight that lie together.
+		// @param out  As many as `ways`.
+		void HeightsAt(std::span<const PlanetPlace> ways, double cell, std::span<double> out) const;
 		// @param height Metres over the planet's `Radius`.
 		// @threadsafe
 		PlanetClimate ClimateAt(const PlanetPlace &way, double height) const;
@@ -111,6 +121,7 @@ namespace engine::scene {
 
 	  private:
 		double BakedHeightAt(const PlanetPlace &way, double cell) const;
+		detail::LandNumbers Numbers() const;
 		// All of `Make` but the rivers.
 		static std::shared_ptr<PlanetGround>
 		WithoutRivers(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map);

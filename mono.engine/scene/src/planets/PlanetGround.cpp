@@ -8,6 +8,7 @@
 // `+ - * /`, `floor` and the square root alone: see `IslandGround.cpp`.
 
 #include "PlanetCraters.hpp"
+#include "PlanetGrid.hpp"
 #include "PlanetNoise.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -22,17 +23,67 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <span>
+#include <type_traits>
 #include <vector>
+
+namespace engine::scene::detail {
+	// What `LandHeight` goes by.
+	struct LandNumbers {
+		const PlanetMap *Map = nullptr;
+		// Null where none run.
+		const PlanetRivers *Rivers = nullptr;
+		uint32_t Seed = 0;
+		// Metres. The `Cell` is one of the map's.
+		double Radius = 1.0, Cell = 1.0, Bottom = 0.0, Top = 0.0;
+	};
+
+	namespace {
+		// The finest hills and furrows, in metres.
+		constexpr double FINEST = 4.0, NARROWEST = 45.0;
+
+#define ENGINE_EIGHT_WIDE 0
+#define ENGINE_EIGHT_LAMBDA
+#include "EightLand.inl"
+#undef ENGINE_EIGHT_LAMBDA
+#undef ENGINE_EIGHT_WIDE
+
+		// The same again for registers twice as wide, which makes it nearly twice as fast. Only
+		// processors with AVX2 may run it, so nothing outside of this namespace may be made of it.
+#if ENGINE_EIGHT_TWICE
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#else
+#pragma GCC push_options
+#pragma GCC target("avx2")
+#endif
+#define ENGINE_EIGHT_WIDE 1
+#define ENGINE_EIGHT_LAMBDA __attribute__((target("avx2")))
+		namespace wide {
+			using detail::Any, detail::Both, detail::Least, detail::Mix, detail::Most, detail::Noise,
+				detail::Pick, detail::Root, detail::Size, detail::Step;
+#include "EightLanes.inl"
+
+// Made of the lanes, so it comes after them.
+#include "EightLand.inl"
+		}
+#undef ENGINE_EIGHT_LAMBDA
+#undef ENGINE_EIGHT_WIDE
+#if defined(__clang__)
+#pragma clang attribute pop
+#else
+#pragma GCC pop_options
+#endif
+#endif
+	}
+}
 
 namespace engine::scene {
 	namespace {
+		using detail::FINEST;
 		// Waves of a ball without a map, across its radius.
 		constexpr double WAVES = 1.6;
-		// The finest one is about four metres long.
-		constexpr double FINEST = 4.0;
 		constexpr int MOST_OCTAVES = 20;
-		// The finest furrows, in metres.
-		constexpr double NARROWEST = 45.0;
 		// Counts up when the same numbers and map come to give other land.
 		constexpr uint64_t LAID = 3;
 		// How far the ground may lie off the map, as a share of its cell.
@@ -44,24 +95,6 @@ namespace engine::scene {
 				++octaves;
 			return octaves;
 		}
-		double Dot(const PlanetPlace &a, const PlanetPlace &b) {
-			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-		}
-		PlanetPlace Cross(const PlanetPlace &a, const PlanetPlace &b) {
-			return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-		}
-		PlanetPlace Times(const PlanetPlace &a, double by) {
-			return {a[0] * by, a[1] * by, a[2] * by};
-		}
-		void Add(PlanetPlace &to, const PlanetPlace &what, double by) {
-			for (size_t axis = 0; axis < 3; ++axis)
-				to[axis] += what[axis] * by;
-		}
-		// The larger of two, round where they meet.
-		double Larger(double a, double b, double round) {
-			const double off = a - b;
-			return 0.5 * (a + b + std::sqrt(off * off + round * round));
-		}
 		// Of a body with craters.
 		detail::CraterNumbers CratersOn(const TerrainPlanet &planet) {
 			return {
@@ -69,14 +102,6 @@ namespace engine::scene {
 				double(planet.Radius),
 				double(planet.Relief),
 				double(planet.Craters)
-			};
-		}
-		// A lattice of its own for each set of waves, or their lattices would show together.
-		PlanetPlace Turned(const PlanetPlace &at) {
-			return {
-				-(at[1] * 0.8 + at[2] * 0.6),
-				at[0] * 0.8 + at[1] * 0.36 - at[2] * 0.48,
-				at[0] * 0.6 - at[1] * 0.48 + at[2] * 0.64,
 			};
 		}
 	}
@@ -223,167 +248,39 @@ namespace engine::scene {
 		return std::clamp(noise * 1.6, -1.0, 1.0) * double(Of.Relief);
 	}
 
+	detail::LandNumbers PlanetGround::Numbers() const {
+		return {Baked.get(), Rivers.get(), Of.Seed, double(Of.Radius), Cell, Bottom, Top};
+	}
+
 	double PlanetGround::BakedHeightAt(const PlanetPlace &way, double cell) const {
-		// The one that asks for the land without rivers is `PlanetRivers::Make`, before there are any.
-		using detail::Mix, detail::Step;
-		const uint64_t seed = detail::Mix(uint64_t(Of.Seed) + 3);
-		const double radius = double(Of.Radius);
-		const PlanetMapPlace place =
-			Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, radius / Cell));
-		const PlanetMapAbout &about = Baked->About();
-		const double sea = double(about.SeaLevel);
-		const PlanetPlace at = Times(way, radius);
-		// Of a map that was baked for another size, and so stretched.
-		const double stretch = double(about.Radius) / radius;
-		PlanetPlace rise = Times(place.Slope, stretch);
-		const double given = std::sqrt(Dot(rise, rise));
-		double height = place.Height;
+		return detail::LandHeight<double>(Numbers(), way, cell);
+	}
 
-		// Little is put on beside water, or a level shore would be all pools and mounds.
-		const double over = height - sea;
-		const double calm = Mix(0.25, 1.0, Step(0.0, 0.035 * Cell, std::abs(over) - 0.002 * Cell)) *
-							(1.0 - 0.8 * Step(0.05, 0.6, place.Lake));
-		const double land = about.HasSea ? Step(-0.02 * Cell, 0.02 * Cell, over) : 1.0;
-		const double steepLand = Step(0.03, 0.3, given);
-
-		// Furrows down the slope, each smaller set down the slope with the larger ones in it,
-		// so gullies join into valleys. See `IslandGround.cpp`.
-		PlanetPlace from = at;
-		double wave = 1.1 * Cell;
-		const auto furrow = [&](uint64_t octave, double share) {
-			constexpr double PATCH = 1.25;
-			from = Turned(from);
-			Add(rise, way, -Dot(rise, way));
-			const double square = Dot(rise, rise);
-			// Some centimetres less, so that level land has none and costs nothing.
-			const double deep =
-				0.085 * wave * calm * share * Mix(0.5, 1.0, land) * square / (0.1 + square) - 0.05;
-			if (deep > 0.0) {
-				const PlanetPlace across = Times(Cross(way, rise), 1.0 / std::sqrt(square));
-				const detail::Fold cut = detail::Folds(
-					seed + 21 + octave * 0xe7037ed1a0b428dbull,
-					Times(from, 1.0 / (wave * PATCH)),
-					// The lattice is turned, so the way across is as well.
-					Turned(across),
-					PATCH
-				);
-				height += deep * cut.Height;
-				Add(rise, across, deep / wave * cut.Rise);
-			}
-			wave *= 0.47;
-		};
-		if (wave * 0.4 > cell) furrow(0, 1.0);
-
-		// Ridges along the folds: sharp ones on a young chain and round ones on an old.
-		// Close to a sharp crest the way down turns round within some metres, and furrows that
-		// turned with it would stand up as walls.
-		double clear = 1.0;
-		if (const double much = place.Folded * steepLand * calm; much > 0.0) {
-			const double wide = 1.5 * Cell;
-			constexpr double PATCH = 1.6;
-			const PlanetPlace across = Cross(way, place.Fold);
-			const detail::Fold fold =
-				detail::Folds(seed + 11, Times(at, 1.0 / (wide * PATCH)), across, PATCH);
-			const double root = std::sqrt(fold.Height * fold.Height + 0.03);
-			const double sharp = Step(0.25, 0.75, place.Folded);
-			const double deep = 0.075 * wide * much;
-			height += deep * Mix(fold.Height, 1.0 - 2.0 * root, sharp);
-			Add(rise, across, deep / wide * fold.Rise * Mix(1.0, -2.0 * fold.Height / root, sharp));
-			clear = Mix(1.0, Step(0.0, 0.5, std::abs(fold.Height)), much * sharp);
-		}
-
-		for (uint64_t octave = 1; octave < 8 && wave > NARROWEST && wave * 0.4 > cell; ++octave)
-			furrow(octave, clear);
-		const double steep = std::sqrt(Dot(rise, rise));
-
-		// Hills on level land and stones on steep land, sharp where the rock is bare.
-		{
-			const double rough =
-				Mix(0.0045 + 0.007 * place.Rock, 0.03, Step(0.05, 0.7, steep)) * calm * Mix(0.55, 1.0, land);
-			const double bare = place.Rock * Step(0.25, 0.8, steep);
-			from = at, wave = std::min(1.9 * Cell, 2'400.0);
-			for (int octave = 0; octave < 14 && wave > FINEST && wave > cell; ++octave, wave *= 0.49) {
-				from = Turned(from);
-				const double by = 1.0 / wave;
-				const double noise = detail::Noise(
-					seed + 41 + uint64_t(octave) * 0x8ebc6af09c88c6e3ull,
-					from[0] * by,
-					from[1] * by,
-					from[2] * by
-				);
-				// Tussocks, hollows and knolls stand out more for their size than hills do, or level
-				// land would be a floor to somebody on foot.
-				const double close =
-					Mix(1.0, Mix(4.0, 1.3, Step(0.05, 0.4, steep)), Step(1.0 / 90.0, 1.0 / 30.0, by));
-				height +=
-					rough * close * wave * Mix(noise, 0.7 - 2.0 * std::sqrt(noise * noise + 0.002), bare);
+	void
+	PlanetGround::HeightsAt(std::span<const PlanetPlace> ways, double cell, std::span<double> out) const {
+		size_t at = 0;
+		if (Baked != nullptr) {
+			const detail::LandNumbers land = Numbers();
+			auto *heights = &detail::LandHeights;
+#if ENGINE_EIGHT_TWICE
+			static const bool TWICE = __builtin_cpu_supports("avx2") != 0;
+			if (TWICE && !detail::NarrowHeights.Armed()) heights = &detail::wide::LandHeights;
+#endif
+			for (; at + 8 <= ways.size(); at += 8)
+				heights(land, &ways[at], cell, &out[at]);
+			// Three or fewer cost less one by one.
+			if (const size_t left = ways.size() - at; left > 3) {
+				std::array<PlanetPlace, 8> last;
+				last.fill(ways.back());
+				std::ranges::copy(ways.subspan(at), last.begin());
+				std::array<double, 8> found{};
+				heights(land, last.data(), cell, found.data());
+				std::copy_n(found.begin(), left, out.begin() + std::ptrdiff_t(at));
+				at = ways.size();
 			}
 		}
-
-		// Dunes on dry, soft and level land, across the wind that blows along the belts.
-		const double sandy = 1.0 - Step(0.08, 0.2, place.Moisture);
-		if (double much = sandy * land * calm * (1.0 - Step(0.05, 0.14, given)) *
-						  (1.0 - Step(0.4, 0.62, place.Rock)) * (1.0 - Step(0.75, 0.9, std::abs(way[1])));
-			much > 0.0) {
-			// They lie together in seas of sand, with bare plains between.
-			const double wide = 1.0 / std::max(9.0 * Cell, 3'000.0);
-			much *= Step(-0.15, 0.3, detail::Noise(seed + 61, at[0] * wide, at[1] * wide, at[2] * wide));
-			if (much > 0.0) {
-				constexpr double WAVE = 210.0, PATCH = 2.2, TALL = 24.0;
-				const double ring = 1.0 / std::sqrt(way[0] * way[0] + way[2] * way[2]);
-				const PlanetPlace wind{way[2] * ring, 0.0, -way[0] * ring};
-				const detail::Fold dune =
-					detail::Folds(seed + 62, Times(at, 1.0 / (WAVE * PATCH)), wind, PATCH);
-				// Long up the wind and short down it.
-				const double part =
-					std::clamp(0.5 + 0.5 * (0.8 * dune.Height + 0.45 * dune.Height * dune.Behind), 0.0, 1.0);
-				height += much * TALL * part * (0.4 + 0.6 * part);
-			}
-		}
-
-		if (about.HasSea) {
-			// Hard rock that falls steeply to the sea stands as a cliff, and all else runs out
-			// in a beach.
-			const double up = height - sea;
-			if (up > 0.0 && up < 90.0) {
-				const double cliff = Step(0.025, 0.09, given) * Step(0.42, 0.62, place.Rock);
-				const double beach = up * Mix(0.4, 1.0, Step(0.0, 9.0, up));
-				const double top = 26.0 * Step(0.2, 2.6, up) * (1.0 - Step(20.0, 90.0, up));
-				height = sea + Mix(beach, up + top, cliff);
-			}
-			// Dry land that no sea is near lies over it, and the sea that no land is near under it.
-			// Each bound is gone where there is as much of the one as of the other.
-			const auto slack = [&](double share) {
-				const double gone = Step(0.0, 0.5, share);
-				return 0.03 * Cell * gone / std::max(1.0 - gone, 1.0e-3);
-			};
-			if (const double wet = std::max(place.Sea, place.Lake); wet < 0.5)
-				height = Larger(height, sea + 1.2 - slack(wet), 1.0);
-			if (const double dry = 1.0 - place.Sea; dry < 0.5)
-				height = -Larger(-height, -(sea - 1.2 + slack(dry)), 1.0);
-		}
-		if (place.Lake > 0.0) {
-			// The shore runs where half of what is round it is lake, and wavers a little. The
-			// land keeps over the water as far as the share of the lake tells of it.
-			const double by = 1.0 / (0.7 * Cell);
-			const double waver = 0.16 * detail::Noise(seed + 71, at[0] * by, at[1] * by, at[2] * by) *
-								 Step(0.1, 0.3, place.Lake) * (1.0 - Step(0.7, 0.9, place.Lake));
-			// From 0.5 far out to -0.5 in the middle.
-			const double off = 0.5 - place.Lake - waver;
-			const double near = 0.006 * Cell * off;
-			const double far =
-				off > 0.0 ? 1.2 * Cell * off : 0.12 * Cell * off - 2.0 * Cell * Step(0.65, 1.0, place.Lake);
-			const double fades =
-				0.1 * Cell * (1.0 - Step(0.02, 0.14, place.Lake)) * (1.0 + 0.05 / place.Lake);
-			height = std::clamp(
-				height, place.Water + std::min(near, far) - fades, place.Water + std::max(near, far) + fades
-			);
-		}
-		// Last, for a river runs through the shore it comes to.
-		if (Rivers != nullptr && cell < Rivers->Reach())
-			height =
-				Rivers->Carve(way, Baked->CellAt(way), height, place.Rock, given, {place.Lake, place.Water});
-		return std::clamp(height, Bottom, Top);
+		for (; at < ways.size(); ++at)
+			out[at] = HeightAt(ways[at], cell);
 	}
 
 	bool PlanetGround::RiverAt(const PlanetPlace &way, double within, PlanetRiver &out) const {
@@ -391,7 +288,7 @@ namespace engine::scene {
 	}
 
 	PlanetLake PlanetGround::LakeAt(const PlanetPlace &way) const {
-		if (Baked == nullptr) return {};
+		if (Baked == nullptr || !Baked->LakeNear(Baked->CellAt(way))) return {};
 		// As `BakedHeightAt` asks, or the water would lie beside its hollow.
 		const PlanetMapPlace place =
 			Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, double(Of.Radius) / Cell));
@@ -434,10 +331,10 @@ namespace engine::scene {
 		const PlanetMapPlace place = Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, cells));
 		const uint64_t seed = detail::Mix(uint64_t(Of.Seed) + 4);
 		// Its borders are ragged, down to some hundred metres, or they would run as drawn.
-		const double ragged = detail::Rolling(seed, Times(way, 7.0), 5);
+		const double ragged = detail::Rolling(seed, detail::Times(way, 7.0), 5);
 		climate.Temperature += float(4.5 * ragged);
 		const double by = 1.0 / std::max(24.0 * Cell, 2'000.0) * double(Of.Radius);
-		const double patches = detail::Rolling(seed + 1, Times(way, by), 6);
+		const double patches = detail::Rolling(seed + 1, detail::Times(way, by), 6);
 		const double damp = place.Moisture;
 		climate.Moisture = float(
 			std::clamp(damp + (0.1 + 1.5 * damp * (1.0 - damp)) * (0.75 * patches + 0.2 * ragged), 0.0, 1.0)

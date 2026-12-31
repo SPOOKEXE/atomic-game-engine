@@ -243,6 +243,7 @@ TEST_CASE("ground among many bodies is that of the nearest one, in any order of 
 	const auto ground = RoundGround::Make(set, lands);
 	REQUIRE(ground != nullptr);
 	size_t rocks = 0, wrong = 0;
+	std::vector<PlanetPlace> places;
 	for (const PlanetPlace &way : Ways(6))
 		for (const double off : {300.0, 480.0, 2'000.0}) {
 			const PlanetPlace place{way[0] * off, 270'900.0 + way[1] * off, way[2] * off};
@@ -258,7 +259,19 @@ TEST_CASE("ground among many bodies is that of the nearest one, in any order of 
 			wrong += ground->DistanceAt(place) != std::ranges::min(each);
 			wrong += std::abs(ground->RoughAt(place, 1.0e5) - std::ranges::min(each)) > 5.0e3;
 			rocks += each[0] < each[1];
+			places.push_back(place);
 		}
+	// All of them asked for together, with places far under and over any ground among them.
+	places.insert(places.end(), {{0.0, 0.0, 0.0}, {0.0, 9.0e6, 0.0}, {2.0e7, 0.0, 0.0}});
+	std::vector<double> many(places.size());
+	ground->DistancesAt(places, many);
+	for (size_t at = 0; at < places.size(); ++at)
+		wrong += many[at] != ground->DistanceAt(places[at]);
+	for (const double slack : {50.0, 1.0e5}) {
+		ground->RoughsAt(places, slack, many);
+		for (size_t at = 0; at < places.size(); ++at)
+			wrong += many[at] != ground->RoughAt(places[at], slack);
+	}
 	CHECK(wrong == 0);
 	CHECK(rocks > 100);
 	CHECK(rocks < 640);

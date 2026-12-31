@@ -108,6 +108,7 @@ namespace engine::scene::detail {
 	const std::array<double, size_t(GrownHeights::SIDE) * GrownHeights::SIDE> &GrownHeights::All() {
 		std::call_once(Once, [this] {
 			const size_t across = (Of.Axis + 1) % 3, along = (Of.Axis + 2) % 3;
+			std::array<PlanetPlace, size_t(SIDE) * SIDE> ways;
 			for (int32_t row = 0; row < SIDE; ++row)
 				for (int32_t column = 0; column < SIDE; ++column) {
 					PlanetPlace way{};
@@ -115,9 +116,11 @@ namespace engine::scene::detail {
 					way[across] = (double(Of.At[0]) * SIDE + column) / Of.Steps;
 					way[along] = (double(Of.At[1]) * SIDE + row) / Of.Steps;
 					const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
-					Heights[size_t(row) * SIDE + size_t(column)] =
-						Of.Land->HeightAt({way[0] / length, way[1] / length, way[2] / length});
+					ways[size_t(row) * SIDE + size_t(column)] = {
+						way[0] / length, way[1] / length, way[2] / length
+					};
 				}
+			Of.Land->HeightsAt(ways, 0.0, Heights);
 			Filled.store(true, std::memory_order_release);
 		});
 		return Heights;

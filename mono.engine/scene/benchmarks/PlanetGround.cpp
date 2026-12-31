@@ -55,6 +55,25 @@ namespace {
 		testing::Consume(sum);
 	}
 
+	// The same places as `Heights` asks for, a row at a time.
+	void HeightsTogether(double cell) {
+		const scene::PlanetGround &ground = *Land();
+		std::array<scene::PlanetPlace, SIDE> ways;
+		std::array<double, SIDE> heights;
+		double sum = 0.0;
+		for (int z = 0; z < SIDE; ++z) {
+			for (int x = 0; x < SIDE; ++x) {
+				const double right = x * 1.0e-3, up = z * 1.0e-3;
+				const double out = 1.0 / std::sqrt(1.0 + right * right + up * up);
+				ways[size_t(x)] = {right * out, up * out, out};
+			}
+			ground.HeightsAt(ways, cell, heights);
+			for (const double height : heights)
+				sum += height;
+		}
+		testing::Consume(sum);
+	}
+
 	float Hill(const void *, double x, double z) {
 		return float(9.0 * std::sin(x * 0.05) * std::cos(z * 0.043));
 	}
@@ -106,6 +125,10 @@ BENCH_PER_ITEM("height of a planet with a map", SIDE *SIDE) {
 
 BENCH_PER_ITEM("height of a planet with a map, for cells of 256 m", SIDE *SIDE) {
 	Heights(256.0);
+}
+
+BENCH_PER_ITEM("height of a planet with a map, a hundred together", SIDE *SIDE) {
+	HeightsTogether(0.0);
 }
 
 BENCH("dig a ball of 4 m into flat ground", 64) {

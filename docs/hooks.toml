@@ -437,6 +437,11 @@ boundary = "Before the next device particle field buffer is created"
 
 [[hook]]
 family = "test"
+name = "test.planet-narrow-heights"
+boundary = "Where many heights of a planet are asked for, which are then worked out as on a processor without wide lanes"
+
+[[hook]]
+family = "test"
 name = "test.mesh-buffer-failure"
 boundary = "Before the mesh table makes a larger buffer"
 

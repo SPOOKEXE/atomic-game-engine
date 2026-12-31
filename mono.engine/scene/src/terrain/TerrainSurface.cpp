@@ -240,19 +240,31 @@ namespace engine::scene {
 			//
 			// @param block Counted in blocks of `side` corners from the world's zero.
 			double Far(const std::array<int32_t, 3> &block, int32_t side) {
+				double away = 0.0;
+				Far(std::span(&block, 1), side, std::span(&away, 1));
+				return away;
+			}
+			// The same for many, in far less time.
+			//
+			// @param out As many as blocks.
+			void Far(std::span<const std::array<int32_t, 3>> blocks, int32_t side, std::span<double> out) {
 				// How far off the ground has to be, in blocks. A corner is at most 0.44 of a tiny
 				// one from its middle, 0.65 of a small one and 0.81 of a large one, so ground of
 				// 65 degrees is seen.
 				const double slack = (side == TINY ? 1.0 : side == SMALL ? 1.5 : 2.0) * side * Cell;
-				PlanetPlace middle{};
-				for (size_t axis = 0; axis < 3; ++axis)
-					middle[axis] = (double(block[axis]) * side + (side - 1) * 0.5) * Cell;
-				++Heights;
-				const double away = Ground.RoughAt(middle, slack);
-				if (!(std::abs(away) > slack)) return 0.0;
-				return std::abs(away) < CLIFF && Ground.IsShore(middle, away) && !Holds(block, side, away)
-						   ? 0.0
-						   : away;
+				Middles.resize(blocks.size());
+				for (size_t at = 0; at < blocks.size(); ++at)
+					for (size_t axis = 0; axis < 3; ++axis)
+						Middles[at][axis] = (double(blocks[at][axis]) * side + (side - 1) * 0.5) * Cell;
+				Heights += blocks.size();
+				Ground.RoughsAt(Middles, slack, out);
+				for (size_t at = 0; at < blocks.size(); ++at) {
+					const double away = out[at];
+					if (!(std::abs(away) > slack) ||
+						(std::abs(away) < CLIFF && Ground.IsShore(Middles[at], away) &&
+						 !Holds(blocks[at], side, away)))
+						out[at] = 0.0;
+				}
 			}
 
 			// The same for the block of a corner, counted in corners from the world's zero. For
@@ -280,15 +292,17 @@ namespace engine::scene {
 			// middle. A large one leaves that to its small ones, and a tiny one to its corners.
 			bool Holds(const std::array<int32_t, 3> &block, int32_t side, double away) {
 				if (side != SMALL) return false;
-				for (int32_t corner = 0; corner < 8; ++corner) {
-					PlanetPlace place{};
+				std::array<PlanetPlace, 8> places;
+				for (size_t corner = 0; corner < places.size(); ++corner)
 					for (size_t axis = 0; axis < 3; ++axis)
-						place[axis] = double(block[axis] * side + (corner >> axis & 1) * (side - 1)) * Cell;
-					++Heights;
-					const double there = Ground.DistanceAt(place);
-					if ((there < 0.0) != (away < 0.0) || std::abs(there) < 2.0 * Cell) return false;
-				}
-				return true;
+						places[corner][axis] =
+							double(block[axis] * side + int32_t(corner >> axis & 1) * (side - 1)) * Cell;
+				Heights += places.size();
+				std::array<double, 8> found;
+				Ground.DistancesAt(places, found);
+				return std::ranges::all_of(found, [&](double there) {
+					return (there < 0.0) == (away < 0.0) && std::abs(there) >= 2.0 * Cell;
+				});
 			}
 
 		  public:
@@ -296,6 +310,8 @@ namespace engine::scene {
 			double Cell;
 			uint64_t Heights = 0;
 			std::unordered_map<uint32_t, double> Known;
+			// Of the blocks `Far` was asked for last.
+			std::vector<PlanetPlace> Middles;
 		};
 
 		// The distances and vertices one chunk needs.
@@ -320,17 +336,18 @@ namespace engine::scene {
 			TerrainChunkSurface Run() {
 				if (!Sample()) return {};
 				CellRows.assign(size_t(CELLS + 2) * (CELLS + 2) * (CELLS + 2), UNPLACED);
-				for (int32_t z = 0; z <= CELLS; ++z)
-					for (int32_t y = 0; y <= CELLS; ++y)
-						for (int32_t x = 0; x <= CELLS; ++x) {
-							const bool inside = Corner(x, y, z) < 0.0f;
-							if (x < CELLS && inside != (Corner(x + 1, y, z) < 0.0f))
-								Emit({x, y, z}, 0, inside);
-							if (y < CELLS && inside != (Corner(x, y + 1, z) < 0.0f))
-								Emit({x, y, z}, 1, inside);
-							if (z < CELLS && inside != (Corner(x, y, z + 1) < 0.0f))
-								Emit({x, y, z}, 2, inside);
-						}
+				if (Field.Round != nullptr) {
+					std::vector<bool> wished(CellRows.size());
+					EachCrossing([&](const std::array<int32_t, 3> &at, size_t axis, bool) {
+						if (const auto cells = CellsAt(at, axis))
+							for (size_t index = 0; index < cells->Low.size(); ++index)
+								WishCell(cells->Low[index], cells->Level[index], wished);
+					});
+					GrantWishes();
+				}
+				EachCrossing([this](const std::array<int32_t, 3> &at, size_t axis, bool inside) {
+					Emit(at, axis, inside);
+				});
 				if (!Out.Vertices.empty()) {
 					std::array<int32_t, 3> low{INT32_MAX, INT32_MAX, INT32_MAX},
 						high{INT32_MIN, INT32_MIN, INT32_MIN};
@@ -354,6 +371,21 @@ namespace engine::scene {
 			static constexpr uint16_t UNPLACED = UINT16_MAX;
 			// Metres along the shore of a lake for one up.
 			static constexpr double LAKE_SHORE = 8.0;
+
+			// Runs `with(corner, axis, inside)` for the lattice's edges the surface crosses.
+			template <class With> void EachCrossing(With &&with) const {
+				for (int32_t z = 0; z <= CELLS; ++z)
+					for (int32_t y = 0; y <= CELLS; ++y)
+						for (int32_t x = 0; x <= CELLS; ++x) {
+							const bool inside = Corner(x, y, z) < 0.0f;
+							if (x < CELLS && inside != (Corner(x + 1, y, z) < 0.0f))
+								with(std::array{x, y, z}, size_t(0), inside);
+							if (y < CELLS && inside != (Corner(x, y + 1, z) < 0.0f))
+								with(std::array{x, y, z}, size_t(1), inside);
+							if (z < CELLS && inside != (Corner(x, y, z + 1) < 0.0f))
+								with(std::array{x, y, z}, size_t(2), inside);
+						}
+			}
 
 			// Reads the corners from -1 to one past the far side. False when the
 			// surface cannot be here.
@@ -417,32 +449,7 @@ namespace engine::scene {
 				RoundBlocks blocks(Field, Step);
 				using Row = std::array<int32_t, 3>;
 				const Row first{Origin[0] / Step, Origin[1] / Step, Origin[2] / Step};
-				bool any = false, inside = false, outside = false;
-				// Runs `with(block, low, high)` for the blocks that hold corners from `low` to
-				// `high`, which are counted from the chunk's low corner.
-				const auto each = [&](const Row &from, const Row &to, int32_t side, const auto &with) {
-					Row block{};
-					const auto range = [&](size_t axis) {
-						return std::pair{
-							FloorDivide(first[axis] + from[axis], side),
-							FloorDivide(first[axis] + to[axis], side)
-						};
-					};
-					const auto [x0, x1] = range(0);
-					const auto [y0, y1] = range(1);
-					const auto [z0, z1] = range(2);
-					for (block[2] = z0; block[2] <= z1; ++block[2])
-						for (block[1] = y0; block[1] <= y1; ++block[1])
-							for (block[0] = x0; block[0] <= x1; ++block[0]) {
-								Row low{}, high{};
-								for (size_t axis = 0; axis < 3; ++axis) {
-									low[axis] = std::max(from[axis], block[axis] * side - first[axis]);
-									high[axis] =
-										std::min(to[axis], (block[axis] + 1) * side - 1 - first[axis]);
-								}
-								with(block, low, high);
-							}
-				};
+				bool inside = false, outside = false;
 				const auto fill = [&](const Row &low, const Row &high, float away) {
 					(away < 0.0f ? inside : outside) = true;
 					for (int32_t z = low[2]; z <= high[2]; ++z)
@@ -452,38 +459,50 @@ namespace engine::scene {
 							std::fill(row + low[0], row + high[0] + 1, away);
 						}
 				};
-				const auto corners = [&](const Row &tiny, const Row &low, const Row &high) {
-					if (const double away = blocks.Far(tiny, RoundBlocks::TINY); away != 0.0)
-						return fill(low, high, float(away));
-					any = true;
-					for (int32_t z = low[2]; z <= high[2]; ++z)
-						for (int32_t y = low[1]; y <= high[1]; ++y)
-							for (int32_t x = low[0]; x <= high[0]; ++x)
-								Corners
-									[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE +
-									 size_t(x + 1)] = GrownAt(x, y, z);
+				// Corners the ground may be near, counted from the chunk's low one. Only the chunk's
+				// own say where the surface is. A vertex asks for the values it needs itself.
+				struct Piece {
+					Row Low, High;
 				};
-				// Only the chunk's own corners say where the surface is. A vertex asks for the values
-				// it needs itself.
-				each(
-					{0, 0, 0},
-					{CELLS, CELLS, CELLS},
-					RoundBlocks::LARGE,
-					[&](const Row &large, const Row &from, const Row &to) {
-						if (const double away = blocks.Far(large, RoundBlocks::LARGE); away != 0.0)
-							return fill(from, to, float(away));
-						each(
-							from,
-							to,
-							RoundBlocks::SMALL,
-							[&](const Row &small, const Row &low, const Row &high) {
-								if (const double away = blocks.Far(small, RoundBlocks::SMALL); away != 0.0)
-									return fill(low, high, float(away));
-								each(low, high, RoundBlocks::TINY, corners);
+				std::vector<Piece> near{{{0, 0, 0}, {CELLS, CELLS, CELLS}}}, parts;
+				std::vector<Row> names;
+				std::vector<double> aways;
+				for (const int32_t side : {RoundBlocks::LARGE, RoundBlocks::SMALL, RoundBlocks::TINY}) {
+					parts.clear(), names.clear();
+					for (const Piece &piece : near)
+						EachBlock(piece.Low, piece.High, first, side, [&](const Row &block) {
+							Piece &part = parts.emplace_back();
+							for (size_t axis = 0; axis < 3; ++axis) {
+								part.Low[axis] = std::max(piece.Low[axis], block[axis] * side - first[axis]);
+								part.High[axis] =
+									std::min(piece.High[axis], (block[axis] + 1) * side - 1 - first[axis]);
 							}
-						);
+							names.push_back(block);
+						});
+					aways.resize(names.size());
+					blocks.Far(names, side, aways);
+					near.clear();
+					for (size_t at = 0; at < parts.size(); ++at) {
+						if (aways[at] != 0.0)
+							fill(parts[at].Low, parts[at].High, float(aways[at]));
+						else
+							near.push_back(parts[at]);
 					}
-				);
+				}
+				bool any = !near.empty();
+				const auto corners = [&](const auto &with) {
+					for (const auto &[low, high] : near)
+						for (int32_t z = low[2]; z <= high[2]; ++z)
+							for (int32_t y = low[1]; y <= high[1]; ++y)
+								for (int32_t x = low[0]; x <= high[0]; ++x)
+									with(x, y, z);
+				};
+				corners([&](int32_t x, int32_t y, int32_t z) { Wish(x, y, z); });
+				GrantWishes();
+				corners([&](int32_t x, int32_t y, int32_t z) {
+					Corners[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE + size_t(x + 1)] =
+						GrownAt(x, y, z);
+				});
 				Asked += blocks.Heights;
 				SideWithFiner(any);
 				if (Keeps) {
@@ -497,6 +516,28 @@ namespace engine::scene {
 				if (!Edited && !any && !(inside && outside)) return false;
 				if (Edited) Overlay();
 				return true;
+			}
+
+			// Runs `with(block)` for the blocks of `side` corners that hold those from `low` to `high`.
+			//
+			// @param first The corner both are counted from, and the blocks from the world's zero.
+			template <class With>
+			static void EachBlock(
+				const std::array<int32_t, 3> &low,
+				const std::array<int32_t, 3> &high,
+				const std::array<int32_t, 3> &first,
+				int32_t side,
+				With &&with
+			) {
+				std::array<int32_t, 3> from{}, to{}, block{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					from[axis] = FloorDivide(first[axis] + low[axis], side);
+					to[axis] = FloorDivide(first[axis] + high[axis], side);
+				}
+				for (block[2] = from[2]; block[2] <= to[2]; ++block[2])
+					for (block[1] = from[1]; block[1] <= to[1]; ++block[1])
+						for (block[0] = from[0]; block[0] <= to[0]; ++block[0])
+							with(block);
 			}
 
 			// Runs `with(index, corner)` for the chunk's own corners, as `GrownSides` counts them.
@@ -556,10 +597,7 @@ namespace engine::scene {
 			// The round ground at a corner without the edits, worked out once. Counted from the
 			// chunk's low corner, no further out than `TerrainColumn::MARGIN`.
 			float GrownAt(int32_t x, int32_t y, int32_t z) const {
-				constexpr int32_t MARGIN = TerrainColumn::MARGIN;
-				float &held = Exact
-					[(size_t(z + MARGIN) * EXACT_SIDE + size_t(y + MARGIN)) * EXACT_SIDE +
-					 size_t(x + MARGIN)];
+				float &held = Exact[ExactOf(x, y, z)];
 				if (std::isnan(held))
 					held = GrownFrom(Origin[0] + x * Step, Origin[1] + y * Step, Origin[2] + z * Step);
 				return held;
@@ -575,6 +613,94 @@ namespace engine::scene {
 				if (kept != nullptr) kept->Set(TerrainCornerOf(x, y, z), grown);
 				return grown;
 			}
+			static size_t ExactOf(int32_t x, int32_t y, int32_t z) {
+				constexpr int32_t MARGIN = TerrainColumn::MARGIN;
+				return (size_t(z + MARGIN) * EXACT_SIDE + size_t(y + MARGIN)) * EXACT_SIDE +
+					   size_t(x + MARGIN);
+			}
+
+			// Says that `GrownAt` will be asked for a corner. Many worked out together by
+			// `GrantWishes` cost less than half of what they do one by one, and what was not
+			// wished for is still answered.
+			//@{
+			void Wish(int32_t x, int32_t y, int32_t z) {
+				float &held = Exact[ExactOf(x, y, z)];
+				if (!std::isnan(held)) return;
+				const std::array<int32_t, 3> at{
+					Origin[0] + x * Step, Origin[1] + y * Step, Origin[2] + z * Step
+				};
+				if (const detail::GrownBrick *const kept = GrownBrickAt(at[0], at[1], at[2]))
+					if (const float known = kept->At(TerrainCornerOf(at[0], at[1], at[2]));
+						!std::isnan(known)) {
+						held = known;
+						return;
+					}
+				// No distance, so it is not wished for twice.
+				held = std::numeric_limits<float>::infinity();
+				Wishes.push_back({x, y, z});
+			}
+			void GrantWishes() {
+				if (Wishes.empty()) return;
+				const auto corner = [&](const std::array<int32_t, 3> &wish, size_t axis) {
+					return Origin[axis] + wish[axis] * Step;
+				};
+				std::vector<PlanetPlace> places(Wishes.size());
+				for (size_t row = 0; row < places.size(); ++row)
+					for (size_t axis = 0; axis < 3; ++axis)
+						places[row][axis] = double(corner(Wishes[row], axis)) * double(Field.VoxelSize);
+				std::vector<double> found(places.size());
+				Field.Round->DistancesAt(places, found);
+				Asked += places.size();
+				for (size_t row = 0; row < places.size(); ++row) {
+					const std::array<int32_t, 3> &wish = Wishes[row];
+					Exact[ExactOf(wish[0], wish[1], wish[2])] = float(found[row]);
+					const std::array<int32_t, 3> at{corner(wish, 0), corner(wish, 1), corner(wish, 2)};
+					if (detail::GrownBrick *const kept = GrownBrickAt(at[0], at[1], at[2]))
+						kept->Set(TerrainCornerOf(at[0], at[1], at[2]), float(found[row]));
+				}
+				Wishes.clear();
+			}
+			//@}
+
+			// Wishes for the corners that the vertex of a cell and its parent will read.
+			//
+			// @param wished The chunk's own cells that were.
+			void WishCell(const std::array<int32_t, 3> &cell, uint8_t level, std::vector<bool> &wished) {
+				const int32_t size = level == Level ? 1 : 2;
+				if (size == 1) {
+					auto &&was = wished
+						[(size_t(cell[2] + 1) * (CELLS + 2) + size_t(cell[1] + 1)) * (CELLS + 2) +
+						 size_t(cell[0] + 1)];
+					if (was) return;
+					was = true;
+				}
+				WishWide(size == 1 ? cell : Rounded(cell, 2), size);
+				WishWide(Rounded(cell, size * 2), size * 2);
+			}
+			// The corners `PlaceWide` reads: the cell's own, and one more beyond each.
+			void WishWide(const std::array<int32_t, 3> &low, int32_t size) {
+				const auto wish = [&](const std::array<int32_t, 3> &at) {
+					if (TerrainColumn::Holds(at[0], at[2]) && TerrainColumn::Holds(at[1], at[1]) &&
+						BrickAt(
+							Origin[0] + at[0] * Step, Origin[1] + at[1] * Step, Origin[2] + at[2] * Step
+						) == nullptr)
+						Wish(at[0], at[1], at[2]);
+				};
+				for (int32_t index = 0; index < 8; ++index) {
+					const std::array<int32_t, 3> at{
+						low[0] + (index & 1) * size,
+						low[1] + (index >> 1 & 1) * size,
+						low[2] + (index >> 2 & 1) * size
+					};
+					wish(at);
+					for (size_t axis = 0; axis < 3; ++axis) {
+						std::array<int32_t, 3> beyond = at;
+						beyond[axis] += (index >> axis & 1) != 0 ? size : -size;
+						wish(beyond);
+					}
+				}
+			}
+
 			// What is kept of the brick a corner is in, or null where nothing is to be.
 			detail::GrownBrick *GrownBrickAt(int32_t x, int32_t y, int32_t z) const {
 				if (!Keeps) return nullptr;
@@ -793,9 +919,13 @@ namespace engine::scene {
 				return uint16_t(Out.Vertices.size() - 1);
 			}
 
-			// The quad of the edge that leaves `at` along `axis`, when it is this
-			// chunk's to make.
-			void Emit(const std::array<int32_t, 3> &at, size_t axis, bool inside) {
+			// The four cells round an edge, each as the lattice of this chunk counts it.
+			struct EdgeCells {
+				std::array<std::array<int32_t, 3>, 4> Low;
+				std::array<uint8_t, 4> Level;
+			};
+			// Those of the edge that leaves `at` along `axis`, when its quad is this chunk's to make.
+			std::optional<EdgeCells> CellsAt(const std::array<int32_t, 3> &at, size_t axis) const {
 				const size_t u = (axis + 1) % 3, v = (axis + 2) % 3;
 				std::array<std::array<int32_t, 3>, 4> cells{at, at, at, at};
 				// Round the edge, so neighbours in the list share a side.
@@ -813,11 +943,18 @@ namespace engine::scene {
 						if (owner == 4 || levels[index] <= levels[owner]) owner = index;
 					}
 					const auto &cell = cells[owner];
-					if (Side(cell[0]) != 0 || Side(cell[1]) != 0 || Side(cell[2]) != 0) return;
+					if (Side(cell[0]) != 0 || Side(cell[1]) != 0 || Side(cell[2]) != 0) return std::nullopt;
 				}
+				return EdgeCells{cells, levels};
+			}
+
+			// Makes that quad.
+			void Emit(const std::array<int32_t, 3> &at, size_t axis, bool inside) {
+				const std::optional<EdgeCells> cells = CellsAt(at, axis);
+				if (!cells) return;
 				std::array<uint16_t, 4> corners{};
 				for (size_t index = 0; index < 4; ++index)
-					corners[index] = VertexOf(cells[index], levels[index]);
+					corners[index] = VertexOf(cells->Low[index], cells->Level[index]);
 				if (!inside) std::swap(corners[1], corners[3]);
 				// The shorter diagonal folds less.
 				const auto apart = [&](size_t a, size_t b) {
@@ -870,6 +1007,7 @@ namespace engine::scene {
 				array<std::shared_ptr<detail::GrownBrick>, size_t(GROWN_SIDE) * GROWN_SIDE * GROWN_SIDE>
 					Grown;
 			mutable uint64_t Asked = 0;
+			std::vector<std::array<int32_t, 3>> Wishes;
 			//@}
 			std::vector<uint16_t> CellRows;
 			std::unordered_map<uint32_t, uint16_t> Coarse;
