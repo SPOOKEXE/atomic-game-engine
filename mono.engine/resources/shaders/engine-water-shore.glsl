@@ -220,10 +220,10 @@ struct ShoreSums {
 	float Crowded, Height, Lost;
 };
 
-// Adds the share `part` of a wave that has the phase `angle` there.
+// Adds a wave that has the phase `angle` there.
 //
-// @param sea How high the whole wave is there, and `run` how high it climbs.
-void ShoreAdd(inout ShoreSums sums, WaterWave wave, vec4 angle, vec4 part, vec4 sea, vec4 run, vec4 sideways, vec4 grain) {
+// @param sea How high it is there, and `run` how high it climbs.
+void ShoreAdd(inout ShoreSums sums, WaterWave wave, vec4 angle, vec4 sea, vec4 run, vec4 sideways, vec4 grain) {
 	float waveNumber = wave.Shape.z;
 	vec4 sine = ShoreThrough(angle, sin(angle.x), cos(angle.x));
 	vec4 cosine = ShoreThrough(angle, cos(angle.x), -sin(angle.x));
@@ -232,10 +232,9 @@ void ShoreAdd(inout ShoreSums sums, WaterWave wave, vec4 angle, vec4 part, vec4 
 	float stretch = number / waveNumber;
 	vec2 toward = number > 1e-6 ? angle.yz / number : wave.Shape.xy;
 	float seen = WaterWaveSeen(toward, max(number, waveNumber), grain);
-	float slope = sea.x * part.x * number;
+	float slope = sea.x * number;
 	sums.Lost += slope * slope * 0.5 * (1.0 - seen * seen);
-	vec4 shown = part * seen;
-	vec4 atSea = ShoreTimes(sea, shown), atRun = ShoreTimes(run, shown);
+	vec4 atSea = sea * seen, atRun = run * seen;
 	sums.SeaUp += ShoreTimes(atSea, cosine);
 	sums.SeaAside += ShoreTimes(atSea, sine);
 	sums.RunUp += ShoreTimes(atRun, cosine);
@@ -295,18 +294,22 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 			vec4 angle = (way.Row[0] * direction.x + way.Row[1] * direction.y) * waveNumber +
 						 vec4(waveNumber * dot(direction, rest) + wave.Motion.z + wave.Motion.y * -later,
 							 waveNumber * direction, -wave.Motion.y);
-			vec4 faces = wall.Row[2] * stays;
-			ShoreAdd(sums, wave, angle, ShorePlus(-faces, 1.0), sea, run, sideways, grain);
 			kept += way.Row[2] * rise.x;
 			came += rise.x;
-			if (!isWalled) continue;
+			if (!isWalled) {
+				ShoreAdd(sums, wave, angle, sea, run, sideways, grain);
+				continue;
+			}
+			vec4 faces = wall.Row[2] * stays, goesBy = ShorePlus(-faces, 1.0);
+			ShoreAdd(sums, wave, angle, ShoreTimes(sea, goesBy), ShoreTimes(run, goesBy), sideways, grain);
 			float square = wave.Shape.w * wave.Shape.w, gathers = shore.Gathers * square * square;
 			if (gathers <= SHORE_GATHERED_LEAST) continue;
 			vec4 there = vec4(waveNumber * dot(SHORE_FACED_LATER, rest) + wave.Motion.w + wave.Motion.y * -later,
 				waveNumber * SHORE_FACED_LATER, -wave.Motion.y);
 			vec4 comes = faces * gathers;
-			ShoreAdd(sums, wave, wall.Row[0] * waveNumber + there, comes, sea, run, sideways, grain);
-			ShoreAdd(sums, wave, wall.Row[1] * waveNumber + there, ShoreTimes(comes, wall.Row[3]), sea, vec4(0.0), sideways, grain);
+			sea = ShoreTimes(sea, comes);
+			ShoreAdd(sums, wave, wall.Row[0] * waveNumber + there, sea, ShoreTimes(run, comes), sideways, grain);
+			ShoreAdd(sums, wave, wall.Row[1] * waveNumber + there, ShoreTimes(sea, wall.Row[3]), vec4(0.0), sideways, grain);
 		}
 	}
 	vec4 seaUp = sums.SeaUp, seaAside = sums.SeaAside, runUp = sums.RunUp, runAside = sums.RunAside;
