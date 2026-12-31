@@ -5,6 +5,7 @@
 #include <engine/scene/planets/PlanetMap.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace engine::scene {
 	namespace {
@@ -44,6 +45,20 @@ namespace engine::scene {
 		}
 		float Meets(float value, float least, float most, float soft) {
 			return Falls(std::max({least - value, value - most, 0.0f}) / soft);
+		}
+
+		// Metres over a lake at which the biomes of water have as much of a place as this much of
+		// the lake round it is to give them. The share of a lake goes from nothing to all within a
+		// kilometre or two, so what they have grows evenly with it, all of the way.
+		double ShoreAway(double share) {
+			// From where on they have all they get, which is past the shore.
+			constexpr double WHOLE = 0.75;
+			// What that is beside a biome that suits as well, and how `Falls` is turned round.
+			constexpr double MOST = double(BY_WATER) / (double(BY_WATER) + 1.0);
+			constexpr double SOFT = 36.0;
+			const double wet = std::min(share / WHOLE, 1.0) * MOST;
+			const double under = std::sqrt(std::sqrt(double(BY_WATER) * (1.0 - wet) / wet));
+			return SOFT * std::sqrt(std::max(under - 1.0, 0.0));
 		}
 	}
 
@@ -92,7 +107,23 @@ namespace engine::scene {
 		return float(over);
 	}
 
+	PlanetSite PlanetSiteAt(const PlanetGround &ground, const PlanetPlace &way, double height) {
+		PlanetSite site;
+		PlanetLake lake;
+		site.Climate = ground.ClimateAt(way, height, lake);
+		const double sea =
+			ground.Planet().HasSea ? height - double(ground.Planet().SeaLevel) : double(NO_PLANET_WATER);
+		site.OverWater = site.FromWater = float(sea);
+		if (lake.Share <= 0.0) return site;
+		const double over = height - lake.Level;
+		if (!ground.RunsOut(way, lake))
+			site.OverWater = float(std::min(sea, over + PlanetLakeAway(lake.Share)));
+		site.FromWater = float(std::min(sea, std::max(over, 0.0) + ShoreAway(lake.Share)));
+		return site;
+	}
+
 	PlanetBiomeShares PlanetBiomesAt(const PlanetGround &ground, const PlanetPlace &way, double height) {
-		return PlanetBiomesOf(ground.ClimateAt(way, height), PlanetOverWaterAt(ground, way, height));
+		const PlanetSite site = PlanetSiteAt(ground, way, height);
+		return PlanetBiomesOf(site.Climate, site.FromWater);
 	}
 }

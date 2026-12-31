@@ -81,12 +81,21 @@ namespace engine::scene {
 		// @param height Metres over the planet's `Radius`.
 		// @threadsafe
 		PlanetClimate ClimateAt(const PlanetPlace &way, double height) const;
+		// The same with the lake round the place, for no more than the climate alone.
+		//
+		// @param beside The lake also where its water has run out, see `RunsOut`.
+		// @threadsafe
+		PlanetClimate ClimateAt(const PlanetPlace &way, double height, PlanetLake &beside) const;
 		// The temperature of `ClimateAt` by latitude and height alone, before its borders waver.
 		// @threadsafe
 		double EvenTemperatureAt(const PlanetPlace &way, double height) const;
 		// Whether there is water is for `HeightAt` to say: where it is under the `Level`.
 		// @threadsafe
 		PlanetLake LakeAt(const PlanetPlace &way) const;
+		// Whether the water of the lake beside a place ends before it, because a river that comes
+		// out of the lake has begun to fall there. `LakeAt` has none then.
+		// @threadsafe
+		bool RunsOut(const PlanetPlace &way, const PlanetLake &beside) const;
 		// The river whose water a place is in, or else the nearest one.
 		//
 		// `HeightAt` has its valley and its bed. A place is in its water where `Away` is below zero.

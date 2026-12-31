@@ -272,13 +272,13 @@ namespace studio {
 									slope[axis] += to[axis] * rise;
 							}
 						}
-						const auto climate = ground.ClimateAt(way, double(cell.Height));
-						cell.Temperature = climate.Temperature;
-						cell.Moisture = uint8_t(std::clamp(climate.Moisture, 0.0f, 1.0f) * 255.0f + 0.5f);
+						const auto site = engine::scene::PlanetSiteAt(ground, way, double(cell.Height));
+						cell.Temperature = site.Climate.Temperature;
+						cell.Moisture =
+							uint8_t(std::clamp(site.Climate.Moisture, 0.0f, 1.0f) * 255.0f + 0.5f);
 						const bool land = !cell.Sea && !cell.Lake;
 						if (land) {
-							const auto shares =
-								engine::scene::PlanetBiomesAt(ground, way, double(cell.Height));
+							const auto shares = engine::scene::PlanetBiomesOf(site.Climate, site.FromWater);
 							cell.Biome = uint8_t(std::ranges::max_element(shares) - shares.begin());
 						}
 						for (size_t axis = 0; axis < 3; ++axis)

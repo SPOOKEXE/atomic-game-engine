@@ -125,6 +125,84 @@ TEST_CASE("the biomes of a planet go over into each other without a border", "[s
 	CHECK(PlanetOverWaterAt(*PlanetGround::Make(planet, nullptr), {1.0, 0.0, 0.0}, 30.0) == NO_PLANET_WATER);
 }
 
+TEST_CASE("the biomes of water go over into those of the land all the way round a lake", "[scene][planet]") {
+	// Level land with lakes of one cell to some dozen, a cell as wide as on the largest planet we ship.
+	constexpr uint32_t SIDE = 512;
+	constexpr uint16_t LAND = 30'000, LEVEL = 29'900, BED = 29'000;
+	PlanetMapAbout about;
+	about.Side = SIDE, about.Radius = 250'000.0f, about.Lowest = -1'000.0f, about.Highest = 1'500.0f;
+	std::vector<PlanetCell> cells(
+		size_t(PlanetMap::FACES) * SIDE * SIDE,
+		PlanetCell{.Height = LAND, .Moisture = 120, .Way = PlanetCell::NOWHERE}
+	);
+	std::mt19937 random(23);
+	std::vector<uint32_t> wet;
+	for (uint32_t lake = 0; lake < 1'500; ++lake) {
+		auto cell = uint32_t(random() % cells.size());
+		for (uint32_t more = random() % 40; cell != PlanetMap::NO_CELL; --more) {
+			cells[cell].Height = BED, cells[cell].Water = LEVEL;
+			wet.push_back(cell);
+			if (more == 0) break;
+			cell = PlanetMap::Beside(SIDE, cell, random() % 4);
+		}
+	}
+	for (const uint32_t cell : wet)
+		for (uint32_t way = 0; way < 8; ++way)
+			if (const uint32_t beside = PlanetMap::Beside(SIDE, cell, way); beside != PlanetMap::NO_CELL)
+				cells[beside].Water = LEVEL;
+	TerrainPlanet planet;
+	planet.Radius = about.Radius, planet.Seed = 3, planet.HasSea = false;
+	const auto map = PlanetMap::Make(about, cells);
+	REQUIRE(map != nullptr);
+	const auto ground = PlanetGround::Make(planet, map);
+
+	const auto lakeside = [](const PlanetBiomeShares &shares) {
+		return double(shares[size_t(PlanetBiome::Wetland)] + shares[size_t(PlanetBiome::TropicalShore)]);
+	};
+	std::vector<double> steps;
+	double shore = 0.0, shores = 0.0, open = 0.0;
+	for (int index = 0; index < 30'000; ++index) {
+		const PlanetPlace middle = map->WayOf(wet[random() % wet.size()]), off = Way(random);
+		const double far = 3'000.0 * double(random() % 1'000) / 1'000.0 / double(about.Radius);
+		const PlanetPlace way =
+			Unit({middle[0] + off[0] * far, middle[1] + off[1] * far, middle[2] + off[2] * far});
+		const double height = ground->HeightAt(way);
+		const PlanetSite site = PlanetSiteAt(*ground, way, height);
+		// One look says what each of the others does.
+		const PlanetClimate climate = ground->ClimateAt(way, height);
+		const PlanetMapPlace whole = map->At(way), soil = map->SoilAt(way);
+		REQUIRE(site.Climate.Temperature == climate.Temperature);
+		REQUIRE(site.Climate.Moisture == climate.Moisture);
+		REQUIRE(site.Climate.Rock == climate.Rock);
+		REQUIRE(site.OverWater == PlanetOverWaterAt(*ground, way, height));
+		REQUIRE((whole.Lake == soil.Lake && whole.Water == soil.Water && whole.Sea == soil.Sea));
+		REQUIRE((whole.Moisture == soil.Moisture && whole.Rock == soil.Rock));
+		if (site.OverWater < 0.0f) continue;
+
+		const PlanetBiomeShares here = PlanetBiomesAt(*ground, way, height);
+		REQUIRE(here == PlanetBiomesOf(site.Climate, site.FromWater));
+		const PlanetPlace aside = Way(random);
+		const double out = way[0] * aside[0] + way[1] * aside[1] + way[2] * aside[2];
+		PlanetPlace along = Unit({aside[0] - way[0] * out, aside[1] - way[1] * out, aside[2] - way[2] * out});
+		for (size_t axis = 0; axis < 3; ++axis)
+			along[axis] = way[axis] + along[axis] * (100.0 / double(about.Radius));
+		steps.push_back(Step(here, PlanetBiomesAt(*ground, Unit(along), height)));
+		const PlanetLake lake = ground->LakeAt(way);
+		if (lake.Share <= 0.0)
+			open = std::max(open, lakeside(here));
+		else if (lake.Share > 0.45)
+			shore += lakeside(here), shores += 1.0;
+	}
+	std::ranges::sort(steps);
+	CAPTURE(steps.size(), shores, shore / shores, open, steps.back(), steps[steps.size() * 99 / 100]);
+	// The share of a lake itself moves by up to a fifth over 100 metres.
+	CHECK(steps[steps.size() * 99 / 100] < 0.2);
+	CHECK(steps.back() < 0.4);
+	CHECK(shores > 500.0);
+	CHECK(shore / shores > 0.3);
+	CHECK(open == 0.0);
+}
+
 TEST_CASE(
 	"a place on a face is found again, and the squares of all faces cover the ball", "[scene][planet]"
 ) {

@@ -176,7 +176,9 @@ namespace engine::scene {
 		return uint8_t(low);
 	}
 
-	template <bool All> ENGINE_EIGHT_INLINE PlanetMapPlace PlanetMap::Gather(const PlanetPlace &way) const {
+	template <PlanetMap::Asked For>
+	ENGINE_EIGHT_INLINE PlanetMapPlace PlanetMap::Gather(const PlanetPlace &way) const {
+		constexpr bool All = For == Asked::All;
 		const auto side = int32_t(Numbers.Side);
 		const double cells = side * (2.0 / std::numbers::pi);
 		// A cell weighs by the square of the tangent of the angle to it, which no face changes.
@@ -242,7 +244,7 @@ namespace engine::scene {
 					if (near <= 0.0) continue;
 					const PlanetCell &cell = line[x];
 					const double weight = near * near * near, tall = cell.Height;
-					if constexpr (!All) {
+					if constexpr (For == Asked::Height) {
 						sum += weight, high0 += weight * tall;
 						continue;
 					}
@@ -257,15 +259,16 @@ namespace engine::scene {
 													  0.0,
 													  0.0
 												  );
-					// How the weight grows along each axis of the face, but for a factor.
-					const double turn = near * near * scaled / along, lift = turn * tall;
-					turned = turned + Eight(turn, turn, turn, 0.0, lift, lift, lift, 0.0) *
-										  Eight(1.0, tangentX, tangentY, 0.0, 1.0, tangentX, tangentY, 0.0);
 					if (isLake) {
 						// Two lakes do not lie this near each other in a map we bake.
 						if (level != cell.Water && weight > lake) level = cell.Water;
 						lake = std::max(lake, weight);
 					}
+					if constexpr (!All) continue;
+					// How the weight grows along each axis of the face, but for a factor.
+					const double turn = near * near * scaled / along, lift = turn * tall;
+					turned = turned + Eight(turn, turn, turn, 0.0, lift, lift, lift, 0.0) *
+										  Eight(1.0, tangentX, tangentY, 0.0, 1.0, tangentX, tangentY, 0.0);
 					if (const uint32_t young = cell.Fold >> 5; young != 0) {
 						const FoldWay &fold = folds[cell.Fold & 31];
 						const double toEast = fold.Right * rightEast + fold.Down * downEast;
@@ -277,9 +280,12 @@ namespace engine::scene {
 					}
 				}
 			}
-			if constexpr (All) {
-				const Eight::Lanes ofFace = sums.Out(), ways = turned.Out();
+			if constexpr (For != Asked::Height) {
+				const Eight::Lanes ofFace = sums.Out();
 				sum = ofFace[0], high0 = ofFace[1];
+			}
+			if constexpr (All) {
+				const Eight::Lanes ways = turned.Out();
 				for (size_t axis = 0; axis < 3; ++axis) {
 					const auto turnedBack = [&](const double *of) {
 						return axes.Out[axis] * of[0] + axes.Right[axis] * of[1] + axes.Down[axis] * of[2];
@@ -298,6 +304,12 @@ namespace engine::scene {
 		if (!(total > 0.0)) return place;
 		const double mean = height / total;
 		place.Height = double(Numbers.Lowest) + mean * Step;
+		if constexpr (For == Asked::Height) return place;
+		place.Sea = sea / total;
+		place.Lake = lakes / total;
+		if (level != PlanetCell::NO_WATER) place.Water = double(Numbers.Lowest) + level * Step;
+		place.Moisture = moist / total / 255.0;
+		place.Rock = rock / total / 15.0;
 		if constexpr (!All) return place;
 		PlanetPlace up;
 		for (size_t axis = 0; axis < 3; ++axis)
@@ -306,11 +318,6 @@ namespace engine::scene {
 		const double scale = 6.0 * share / total * Step / double(Numbers.Radius);
 		for (size_t axis = 0; axis < 3; ++axis)
 			place.Slope[axis] = (up[axis] - out * way[axis]) * scale;
-		place.Sea = sea / total;
-		place.Lake = lakes / total;
-		if (level != PlanetCell::NO_WATER) place.Water = double(Numbers.Lowest) + level * Step;
-		place.Moisture = moist / total / 255.0;
-		place.Rock = rock / total / 15.0;
 		const double folded = std::sqrt(foldAlong * foldAlong + foldAcross * foldAcross);
 		if (folded > 1.0e-9) {
 			place.Folded = std::min(folded / total / 7.0, 1.0);
@@ -326,11 +333,15 @@ namespace engine::scene {
 	}
 
 	PlanetMapPlace PlanetMap::At(const PlanetPlace &way) const {
-		return Gather<true>(way);
+		return Gather<Asked::All>(way);
+	}
+
+	PlanetMapPlace PlanetMap::SoilAt(const PlanetPlace &way) const {
+		return Gather<Asked::Soil>(way);
 	}
 
 	double PlanetMap::HeightAt(const PlanetPlace &way) const {
-		return Gather<false>(way).Height;
+		return Gather<Asked::Height>(way).Height;
 	}
 
 	namespace {

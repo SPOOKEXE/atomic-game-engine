@@ -219,7 +219,8 @@ end
 ```
 
 Towards a border the one biome's plants get fewer as the next one's get more, over some
-hundred metres. There is no line. Another `Biome`, such as `"Desert"`, grows only where the
+hundred metres. There is no line. Round a lake Wetland or Tropical Shore grow less the further its
+water is, up to a kilometre or two away. Another `Biome`, such as `"Desert"`, grows only where the
 planet has that biome. `Species` names your own, one list for each biome:
 
 ```lua

@@ -32,6 +32,8 @@ namespace engine::vegetation {
 		// Metres over still water from which on a site counts. What roots in shallow water has a
 		// `WaterDistance` for it, and everything else begins above the waves.
 		constexpr float WET = -1.4f;
+		// Degrees that a metre over the sea takes, as in `scene::PlanetGround::EvenTemperatureAt`.
+		constexpr double COLDER = 0.0065;
 		// Steeper than this no trunk roots.
 		constexpr float CLIFF = 0.5f;
 		// Metres that the ground may be off from the generated one before it counts as dug or
@@ -131,18 +133,29 @@ namespace engine::vegetation {
 			static_cast<double>(across),
 			static_cast<double>(down)
 		);
-		const double height = land.HeightAt(way, GULLY * 0.25);
-		const scene::PlanetClimate climate = land.ClimateAt(way, land.Planet().SeaLevel);
-		Corner corner;
-		corner.Temperature = climate.Temperature;
-		corner.Moisture = climate.Moisture;
-		corner.Rock = climate.Rock;
-		corner.Water = height - std::min<double>(scene::PlanetOverWaterAt(land, way, height), DRY);
-		double around = 0.0;
 		const std::array<PlanetPlace, 2> level = Level(way);
-		for (const PlanetPlace &along : level)
-			for (const double metres : {-GULLY, GULLY})
-				around += land.HeightAt(Step(way, along, metres, body.Radius), GULLY * 0.25) * 0.25;
+		const std::array<PlanetPlace, 5> ways{
+			way,
+			Step(way, level[0], -GULLY, body.Radius),
+			Step(way, level[0], GULLY, body.Radius),
+			Step(way, level[1], -GULLY, body.Radius),
+			Step(way, level[1], GULLY, body.Radius)
+		};
+		std::array<double, ways.size()> heights{};
+		land.HeightsAt(ways, GULLY * 0.25, heights);
+		const double height = heights[0];
+		const scene::PlanetSite site = scene::PlanetSiteAt(land, way, height);
+		Corner corner;
+		// As at the level of the sea: a site has a height of its own.
+		corner.Temperature =
+			site.Climate.Temperature + std::max(height - double(land.Planet().SeaLevel), 0.0) * COLDER;
+		corner.Moisture = site.Climate.Moisture;
+		corner.Rock = site.Climate.Rock;
+		corner.Water = height - std::min<double>(site.OverWater, DRY);
+		corner.Shore = height - std::min<double>(site.FromWater, DRY);
+		double around = 0.0;
+		for (size_t beside = 1; beside < heights.size(); ++beside)
+			around += heights[beside] * 0.25;
 		corner.Hollow = std::clamp((around - height) / (GULLY * DEEP), -1.0, 1.0);
 		return corner;
 	}
@@ -224,10 +237,11 @@ namespace engine::vegetation {
 		};
 		const double sea = square.Body->Land->Planet().SeaLevel;
 		site.Climate.Temperature =
-			static_cast<float>(even(&Corner::Temperature) - std::max(height - sea, 0.0) * 0.0065);
+			static_cast<float>(even(&Corner::Temperature) - std::max(height - sea, 0.0) * COLDER);
 		site.Climate.Moisture = static_cast<float>(even(&Corner::Moisture));
 		site.Climate.Rock = static_cast<float>(even(&Corner::Rock));
 		site.OverWater = static_cast<float>(height - even(&Corner::Water));
+		site.FromWater = static_cast<float>(height - even(&Corner::Shore));
 		// The corners are too far apart for a river. Its banks are land like any other, and in its bed
 		// nothing takes root: `Spread` leaves out what is so deep.
 		if (scene::PlanetRiver river;

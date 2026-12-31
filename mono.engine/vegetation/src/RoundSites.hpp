@@ -35,6 +35,8 @@ namespace engine::vegetation {
 		scene::PlanetClimate Climate;
 		// Metres over the sea or the lake beside it.
 		float OverWater = scene::NO_PLANET_WATER;
+		// What the biomes take for that, `scene::PlanetSite::FromWater`.
+		float FromWater = scene::NO_PLANET_WATER;
 		// As `SampleClimate` takes it.
 		float Hollow = 0.0f;
 		// Whether it is in the square asked for, and not only in its margin.
@@ -92,7 +94,11 @@ namespace engine::vegetation {
 			double Temperature = 0.0;
 			double Moisture = 0.0;
 			double Rock = 0.0;
+			// Metres over the zero height that `OverWater` and `FromWater` count from.
+			//@{
 			double Water = 0.0;
+			double Shore = 0.0;
+			//@}
 			double Hollow = 0.0;
 		};
 		struct Square;

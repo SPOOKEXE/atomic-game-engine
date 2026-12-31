@@ -291,14 +291,16 @@ namespace engine::scene {
 		if (Baked == nullptr || !Baked->LakeNear(Baked->CellAt(way))) return {};
 		// As `BakedHeightAt` asks, or the water would lie beside its hollow.
 		const PlanetMapPlace place =
-			Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, double(Of.Radius) / Cell));
-		if (place.Lake <= 0.0) return {};
-		// Its water ends where a river that comes out of it begins to fall.
-		if (PlanetRiver river;
-			Rivers != nullptr && Rivers->At(way, Baked->CellAt(way), Rivers->Reach(), river) &&
-			std::abs(river.Source - place.Water) < 0.01 && river.Surface < place.Water - 0.02)
-			return {};
-		return {place.Lake, place.Water};
+			Baked->SoilAt(detail::Wavered(detail::PlacesSeed(Of.Seed), way, double(Of.Radius) / Cell));
+		const PlanetLake lake{place.Lake, place.Water};
+		return lake.Share <= 0.0 || RunsOut(way, lake) ? PlanetLake{} : lake;
+	}
+
+	bool PlanetGround::RunsOut(const PlanetPlace &way, const PlanetLake &beside) const {
+		PlanetRiver river;
+		return beside.Share > 0.0 && Rivers != nullptr &&
+			   Rivers->At(way, Baked->CellAt(way), Rivers->Reach(), river) &&
+			   std::abs(river.Source - beside.Level) < 0.01 && river.Surface < beside.Level - 0.02;
 	}
 
 	// `TerrainClimateAt` of `terrain-weights.glsl` is the same.
@@ -310,6 +312,12 @@ namespace engine::scene {
 	}
 
 	PlanetClimate PlanetGround::ClimateAt(const PlanetPlace &way, double height) const {
+		PlanetLake beside;
+		return ClimateAt(way, height, beside);
+	}
+
+	PlanetClimate PlanetGround::ClimateAt(const PlanetPlace &way, double height, PlanetLake &beside) const {
+		beside = {};
 		PlanetClimate climate;
 		climate.Temperature = float(EvenTemperatureAt(way, height));
 		if (Baked == nullptr && Of.Craters > 0.0f) {
@@ -328,7 +336,8 @@ namespace engine::scene {
 			return climate;
 		}
 		const double cells = double(Of.Radius) / Cell;
-		const PlanetMapPlace place = Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, cells));
+		const PlanetMapPlace place = Baked->SoilAt(detail::Wavered(detail::PlacesSeed(Of.Seed), way, cells));
+		if (place.Lake > 0.0) beside = {place.Lake, place.Water};
 		const uint64_t seed = detail::Mix(uint64_t(Of.Seed) + 4);
 		// Its borders are ragged, down to some hundred metres, or they would run as drawn.
 		const double ragged = detail::Rolling(seed, detail::Times(way, 7.0), 5);

@@ -68,6 +68,21 @@ namespace engine::scene {
 	// @threadsafe
 	PlanetBiomeShares PlanetBiomesOf(const PlanetClimate &climate, float overWater = NO_PLANET_WATER);
 
+	// All that says what grows at a place, for one look at the map.
+	struct PlanetSite {
+		PlanetClimate Climate;
+		// As `PlanetOverWaterAt`: below zero there is water.
+		float OverWater = NO_PLANET_WATER;
+		// What `PlanetBiomesOf` takes for that. Beside a lake the way to its shore is in it, so the
+		// biomes of water go over into those of the land from the middle of the lake to where
+		// nothing of it is near.
+		float FromWater = NO_PLANET_WATER;
+	};
+	// @param way    From the middle to the place, of length one.
+	// @param height Of the ground there, in metres over the planet's `Radius`.
+	// @threadsafe
+	PlanetSite PlanetSiteAt(const PlanetGround &ground, const PlanetPlace &way, double height);
+
 	// The biomes of the land at a place.
 	//
 	// @param way    From the middle to the place, of length one.
@@ -75,8 +90,8 @@ namespace engine::scene {
 	// @threadsafe
 	PlanetBiomeShares PlanetBiomesAt(const PlanetGround &ground, const PlanetPlace &way, double height);
 
-	// Metres to add to a height over a lake for the way to its shore, by `PlanetLake::Share`. So a
-	// lake begins to count little by little, and not with the first of its cells in reach.
+	// Metres to add to a height over a lake for the way to its shore, by `PlanetLake::Share`, or a
+	// low valley a mile from it would count as its shore. None are added at the shore itself.
 	double PlanetLakeAway(double share);
 
 	// Metres that a height lies over the sea or the lake round a place, whichever is less.

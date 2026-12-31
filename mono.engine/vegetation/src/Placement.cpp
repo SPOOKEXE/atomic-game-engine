@@ -659,7 +659,7 @@ namespace engine::vegetation {
 
 			ClimateSample ClimateAt(const Site &site) {
 				Here = &site;
-				Shares = scene::PlanetBiomesOf(site.Climate, site.OverWater);
+				Shares = scene::PlanetBiomesOf(site.Climate, site.FromWater);
 				Woody = PlanetWoods::WoodySharesOf(Shares);
 				Wooded = -1.0f;
 				Thicket = -1.0f;

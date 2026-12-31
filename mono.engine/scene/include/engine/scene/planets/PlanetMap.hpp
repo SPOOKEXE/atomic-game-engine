@@ -181,6 +181,9 @@ namespace engine::scene {
 		// @param way Of length one.
 		// @threadsafe
 		PlanetMapPlace At(const PlanetPlace &way) const;
+		// `At` but for the `Slope` and the folds, for about half: what grows there asks for no more.
+		// @threadsafe
+		PlanetMapPlace SoilAt(const PlanetPlace &way) const;
 		// The height of `At` alone, for less.
 		// @threadsafe
 		double HeightAt(const PlanetPlace &way) const;
@@ -193,7 +196,8 @@ namespace engine::scene {
 		PlanetMap(Token, const PlanetMapAbout &about, std::vector<PlanetCell> cells);
 
 	  private:
-		template <bool All> PlanetMapPlace Gather(const PlanetPlace &way) const;
+		enum class Asked : uint8_t { Height, Soil, All };
+		template <Asked For> PlanetMapPlace Gather(const PlanetPlace &way) const;
 
 		PlanetMapAbout Numbers;
 		std::vector<PlanetCell> Held;
