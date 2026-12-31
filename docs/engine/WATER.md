@@ -183,9 +183,10 @@ the ledge it strikes, so steps in a creek join up. Let the way go down a little 
 sees level water edge-on. The rock of a lip is uneven, so more water comes over it in some places than in
 others: thick strands hang under the low places, and rock shows through the spray between them. The strands are round, up
 to half a metre deep: near ones move before far ones as you walk by, and each has a side in the sun. The middle of the
-sheet stands out before its sides by up to half a metre. No two falls run in step. The water is white all
-over where it lands, for two to three metres, and the foam floats on from there as a net that tears and grows thin with
-the way. Where a river ends in a lake, its foam floats on over the lake. A long slide with points on its way down is bent only over
+sheet stands out before its sides by up to half a metre. Drops leave the
+sides of a high fall and fly beside it. No two falls run in step. The water is white all
+over where it lands, for two to three metres, and the foam floats on from there in broken arcs, as a net that tears
+and grows thin with the way. Where a river ends in a lake, its foam floats on over the lake. A long slide with points on its way down is bent only over
 its lip and follows its points below that. A rapid is not white all over: riffles break on it with darker pools between.
 
 Drops and mist stand at the foot of a fall. How much depends on the power the water brings down for each metre of width: how
