@@ -112,7 +112,8 @@ namespace engine::scene {
 		// 13. how much of it is desert, how much is hot coast, whose beaches are bare in stretches, how much
 		//    of the outlines of its shrubs gather in bushes, and how much of all its crowns are cones;
 		// 14. as in 3., of those trees alone that stand on land `STEEP` degrees steep;
-		// 15. as in 10. and 12. the colour of the ground cover at the very edge of the water, and the share of
+		// 15. as in 10. and 12. the colour of the ground cover at the very edge of the water, and the share
+		// of
 		//    the ground that it hides.
 		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
 		// Of all of that. Never zero.

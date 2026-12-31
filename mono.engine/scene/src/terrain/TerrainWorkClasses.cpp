@@ -343,24 +343,23 @@ namespace engine::scene {
 		Classes::ClampedProperty<&TerrainRoad::Wear, 0.0f, 1.0f>(road, "Wear");
 		Classes::Computed(road, LayerProperty<TerrainRoad>());
 		TagDeclaredProperties(road, core::Name("Terrain"));
-		constexpr ecs::PropertyDoc ROAD_DOCS[] =
-			{
-				{"Points",
-				 "What it runs through, in order, as text: x,z;x,z in metres from the world's zero. "
-				 "SetPoints takes "
-				 "a list."},
-				{"Width", "Metres across."},
-				{"Blend",
-				 "Metres beside it over which the ground comes back to what it was, and more where it cuts "
-				 "deep."},
-				{"Grade",
-				 "The most it climbs, in metres for each metre along. The ground is cut and filled for it."},
-				{"Wear",
-				 "0 is paved. 1 is two wheel tracks with plants between them, or one path when it is too "
-				 "narrow."},
-				{"Layer",
-				 "The Index of the TerrainLayer that covers it, or -1 for what covers the ground there."},
-			};
+		constexpr ecs::PropertyDoc ROAD_DOCS[] = {
+			{"Points",
+			 "What it runs through, in order, as text: x,z;x,z in metres from the world's zero. "
+			 "SetPoints takes "
+			 "a list."},
+			{"Width", "Metres across."},
+			{"Blend",
+			 "Metres beside it over which the ground comes back to what it was, and more where it cuts "
+			 "deep."},
+			{"Grade",
+			 "The most it climbs, in metres for each metre along. The ground is cut and filled for it."},
+			{"Wear",
+			 "0 is paved. 1 is two wheel tracks with plants between them, or one path when it is too "
+			 "narrow."},
+			{"Layer",
+			 "The Index of the TerrainLayer that covers it, or -1 for what covers the ground there."},
+		};
 		Classes::Document(road, ROAD_DOCS);
 	}
 }

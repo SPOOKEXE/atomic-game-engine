@@ -171,7 +171,9 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("a wall in the shade sees half the sky and half the lit ground of its planet", "[render][gpu][planet]") {
+TEST_CASE(
+	"a wall in the shade sees half the sky and half the lit ground of its planet", "[render][gpu][planet]"
+) {
 	RoundStage stage;
 	stage.Eye = {0, 1.5f, 6}, stage.Look = glm::quat(1, 0, 0, 0);
 	// Behind the wall and high, so the wall and the ground before it lie in its shade.
@@ -193,14 +195,18 @@ TEST_CASE("a wall in the shade sees half the sky and half the lit ground of its 
 	const auto light = [](const HdrImage &image, float x, float y) {
 		float sum = 0.0f;
 		for (int at = 0; at < 64; ++at)
-			sum += image.At(uint32_t(x * float(image.Width)) + at % 8, uint32_t(y * float(image.Height)) + at / 8)[1];
+			sum += image.At(
+				uint32_t(x * float(image.Width)) + at % 8, uint32_t(y * float(image.Height)) + at / 8
+			)[1];
 		return sum / 64.0f;
 	};
 	for (const auto &[name, turn] :
-		 {std::pair{"top", glm::quat(1, 0, 0, 0)}, {"flank", glm::angleAxis(-HALF_TURN / 2, glm::vec3(0, 0, 1))}}) {
+		 {std::pair{"top", glm::quat(1, 0, 0, 0)},
+		  {"flank", glm::angleAxis(-HALF_TURN / 2, glm::vec3(0, 0, 1))}}) {
 		const HdrImage seen = lay(turn, 1.0f);
 		seen.Save(std::string("roundworld wall ") + name);
-		const float wall = light(seen, 0.2f, 0.5f), floor = light(seen, 0.2f, 0.85f), roof = light(seen, 0.48f, 0.28f);
+		const float wall = light(seen, 0.2f, 0.5f), floor = light(seen, 0.2f, 0.85f),
+					roof = light(seen, 0.48f, 0.28f);
 		INFO(name << ": wall " << wall << ", floor " << floor << ", roof " << roof);
 		CHECK(floor > 0.0f);
 		// Half of what the floor gets, and as much again from the ground in the sun.

@@ -866,8 +866,9 @@ namespace engine::scene {
 			mutable std::vector<float> Exact;
 			// The bricks the chunk and what it reads round it lie in, for those that keep them.
 			static constexpr int32_t GROWN_SIDE = CELLS / TERRAIN_BRICK + 2;
-			mutable std::array<std::shared_ptr<detail::GrownBrick>, size_t(GROWN_SIDE) * GROWN_SIDE * GROWN_SIDE>
-				Grown;
+			mutable std::
+				array<std::shared_ptr<detail::GrownBrick>, size_t(GROWN_SIDE) * GROWN_SIDE * GROWN_SIDE>
+					Grown;
 			mutable uint64_t Asked = 0;
 			//@}
 			std::vector<uint16_t> CellRows;

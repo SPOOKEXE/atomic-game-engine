@@ -35,9 +35,8 @@ namespace engine::water {
 		// Mixes the wet samples round (`x`, `z`). False when all are dry.
 		//
 		// @param wet Gets the share of the place that is on the wet side of them, 0 to 1.
-		bool At(
-			float x, float z, float &height, core::Vector3 &velocity, const Point *&nearest, float &wet
-		) const;
+		bool
+		At(float x, float z, float &height, core::Vector3 &velocity, const Point *&nearest, float &wet) const;
 	};
 
 	// The surface over a part, found with one search of the field where one body of water
