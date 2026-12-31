@@ -845,7 +845,58 @@ namespace engine::scene {
 				activity.SinceTick = Tick;
 			}
 
-			// Where the bodies that run can get to before the next step.
+			// Boxes around everything that `IsTouched` is asked about, which is what does
+			// not run: the cells of the grid, and the groups. A little too wide, so that
+			// no rounding of a face leaves something out.
+			struct Quiet {
+				std::optional<core::AABB> Cells{};
+				std::optional<core::AABB> Groups{};
+			};
+			Quiet QuietBounds() const {
+				Quiet quiet;
+				const auto add = [](std::optional<core::AABB> &all, const core::AABB &one) {
+					all = all ? all->Union(one) : one;
+				};
+				std::optional<CellSpan> grid;
+				for (const CellActivity &activity : Activities.Cells) {
+					const CellCoordinate &cell = activity.Coordinate;
+					if (activity.Ring == CellRing::Running || world::IsGroup(cell)) continue;
+					if (!grid) grid = CellSpan{cell, cell};
+					grid->Minimum = {
+						std::min(grid->Minimum.X, cell.X),
+						std::min(grid->Minimum.Y, cell.Y),
+						std::min(grid->Minimum.Z, cell.Z)
+					};
+					grid->Maximum = {
+						std::max(grid->Maximum.X, cell.X),
+						std::max(grid->Maximum.Y, cell.Y),
+						std::max(grid->Maximum.Z, cell.Z)
+					};
+				}
+				if (grid) quiet.Cells = Grid.BoundsOf(grid->Minimum).Union(Grid.BoundsOf(grid->Maximum));
+				// The entries that are not just their own cell.
+				for (const uint32_t entry : Subtrees.Entries.Elsewhere) {
+					const CellActivity &activity = Activities.Cells[entry];
+					if (activity.Ring == CellRing::Running) continue;
+					if (const world::CellGroup *group = Space.GroupOf(activity.Coordinate)) {
+						add(quiet.Groups, group->Volume.Bounds());
+					} else if (!world::IsGroup(activity.Coordinate)) {
+						const CellSpan reach =
+							ReachOf(DeclarationOf(activity.Coordinate), activity.Coordinate);
+						add(quiet.Cells, Grid.BoundsOf(reach.Minimum).Union(Grid.BoundsOf(reach.Maximum)));
+					}
+				}
+				const auto widen = [](std::optional<core::AABB> &box, const core::Vector3 &by) {
+					if (box) box = core::AABB{box->Minimum - by, box->Maximum + by};
+				};
+				widen(quiet.Cells, Grid.Size);
+				widen(quiet.Groups, {1.0f, 1.0f, 1.0f});
+				return quiet;
+			}
+
+			// Where the bodies that run can get to before the next step. What comes
+			// near nothing that rests or is stored is left out: a town runs thousands
+			// of bodies, and nobody asks about where they are.
 			void Follow() {
 				Touched.clear();
 				TouchedGroups.clear();
@@ -855,6 +906,7 @@ namespace engine::scene {
 					}
 				);
 				if (!stored) return;
+				const Quiet quiet = QuietBounds();
 				const float ahead =
 					static_cast<float>(CELL_SIMULATION_INTERVAL + 1) * std::max(Store.Time().Delta, 0.0f);
 				// A player's own body never brings a group back: its region says when
@@ -866,7 +918,15 @@ namespace engine::scene {
 					});
 				const auto touch =
 					[&](Entity body, const core::Vector3 &from, const core::Vector3 &to, float around) {
-						if (!Space.Groups().empty()) {
+						const core::Vector3 margin{around, around, around};
+						const core::AABB path{
+							{std::min(from.X, to.X), std::min(from.Y, to.Y), std::min(from.Z, to.Z)},
+							{std::max(from.X, to.X), std::max(from.Y, to.Y), std::max(from.Z, to.Z)}
+						};
+						const core::AABB swept{path.Minimum - margin, path.Maximum + margin};
+						// A body on its way to nowhere compares as outside of every box.
+						if (quiet.Groups &&
+							(quiet.Groups->Overlaps(path) || !std::isfinite(from.Dot(from) + to.Dot(to)))) {
 							const auto *owner = OwnerOf(Subtrees, body);
 							if (owner == nullptr ||
 								std::find(played.begin(), played.end(), owner->second) == played.end())
@@ -877,17 +937,13 @@ namespace engine::scene {
 										cell && world::IsGroup(*cell))
 										TouchedGroups.push_back(*cell);
 						}
-						const core::Vector3 margin{around, around, around};
-						const core::AABB swept{
-							{std::min(from.X, to.X), std::min(from.Y, to.Y), std::min(from.Z, to.Z)},
-							{std::max(from.X, to.X), std::max(from.Y, to.Y), std::max(from.Z, to.Z)}
-						};
-						if (const auto span = Grid.SpanOf({swept.Minimum - margin, swept.Maximum + margin}))
-							Touched.push_back(*span);
+						if (!quiet.Cells || !quiet.Cells->Overlaps(swept)) return;
+						if (const auto span = Grid.SpanOf(swept)) Touched.push_back(*span);
 					};
 				Store.Query<const Motion, const Transform>().Without<Suspended, OutsideWorld>().Each(
 					[&](Entity body, const Motion &motion, const Transform &placed) {
-						const Bounds *size = Store.Get<Bounds>(body);
+						// Its size matters to the grid alone.
+						const Bounds *size = quiet.Cells ? Store.Get<Bounds>(body) : nullptr;
 						const float radius = size == nullptr ? 0.0f : size->HalfExtent.Magnitude();
 						const core::Vector3 &at = placed.Frame.Position;
 						touch(body, at, at + motion.Linear * ahead, radius + STORED_MARGIN);

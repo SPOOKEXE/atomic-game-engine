@@ -62,7 +62,9 @@ namespace cellsimulation_bench {
 		ecs::Scheduler Systems;
 		uint64_t Steps = 0;
 
-		explicit Town(std::string_view simulation) {
+		// @param simulation What a cell without a word of its own does.
+		// @param cellar     Whether a group nobody is in hangs under the town, away in memory.
+		explicit Town(std::string_view simulation, bool cellar = false) {
 			game::RegisterGameClasses();
 			const Entity workspace = scene::InstallServices(Store);
 			const Entity service = scene::WorldStreamingServiceOf(Store);
@@ -87,6 +89,16 @@ namespace cellsimulation_bench {
 						Set(Store, wall, "Anchored", part != 15);
 					}
 				}
+			if (cellar) {
+				const Entity region = Make(Store, "StreamingRegion", "Cellar", workspace);
+				Set(Store, region, "Size", Vector3{40.0f, 8.0f, 80.0f});
+				Set(Store, region, "CFrame", core::CFrame{Vector3{100.0f, -20.0f, 100.0f}});
+				Set(Store, region, "Group", true);
+				Set(Store, region, "Load", Name("Inside"));
+				const Entity chest = Make(Store, "Part", "Chest", workspace);
+				Store.GetMutable<scene::Transform>(chest)->Frame.Position = {100.0f, -20.0f, 100.0f};
+				Set(Store, chest, "Anchored", true);
+			}
 			(void)scene::DeclareCells(Store);
 			scene::RegisterCellSimulationSystem(Systems, {});
 			// Long enough for every cell nobody is near to rest, or to leave.
@@ -112,10 +124,10 @@ namespace cellsimulation_bench {
 
 	// One town for each row, kept until exit, so a row never measures another's
 	// state.
-	template <int Row> Town &TownFor(std::string_view simulation) {
+	template <int Row> Town &TownFor(std::string_view simulation, bool cellar = false) {
 		static std::unique_ptr<Town> kept;
 		if (kept == nullptr) {
-			kept = std::make_unique<Town>(simulation);
+			kept = std::make_unique<Town>(simulation, cellar);
 			if (std::atexit([] { kept.reset(); }) != 0) Refuse("no exit handler");
 		}
 		return *kept;
@@ -152,6 +164,14 @@ BENCH("StepCellSimulation · 1,024 cells · a lease walking, cells resting", LOO
 BENCH("StepCellSimulation · 1,024 cells · a lease walking, cells leaving in memory", LOOKS) {
 	Town &town = TownFor<2>("UnloadWhenEmpty");
 	static const bool said = (Report("leaving", town), true);
+	Consume(said);
+	for (int look = 0; look < LOOKS; look++)
+		town.Look(4.0f);
+}
+
+BENCH("StepCellSimulation · 1,024 cells that always run · a lease walking, a cellar in memory", LOOKS) {
+	Town &town = TownFor<3>("AlwaysSimulate", true);
+	static const bool said = (Report("cellar", town), true);
 	Consume(said);
 	for (int look = 0; look < LOOKS; look++)
 		town.Look(4.0f);
