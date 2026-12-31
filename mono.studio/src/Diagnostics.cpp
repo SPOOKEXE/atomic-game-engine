@@ -1689,7 +1689,8 @@ namespace studio {
 				if (ImGui::Checkbox("precise breakdown", &view.Precise)) view.DisplayDirty = true;
 				if (ImGui::IsItemHovered()) {
 					ImGui::SetTooltip(
-						"Every scope. Off, one bar for each system that ran, with the time of all inside it.\n"
+						"Every scope. Off, one bar for each system that ran, with the time of all inside "
+						"it.\n"
 						"A saved report has every scope either way."
 					);
 				}

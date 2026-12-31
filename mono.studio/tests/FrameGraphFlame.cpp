@@ -212,9 +212,8 @@ namespace studio {
 		FlameBarCentre(engine::core::ProfileCategory category = engine::core::ProfileCategory::ECS) {
 			const auto *window = ImGui::FindWindowByName("CPU FrameGraph###Frame Graph");
 			REQUIRE(window != nullptr);
-			const auto colour = engine::ui::SystemPalette(
-				engine::ui::AccentColour()
-			)[static_cast<size_t>(category)];
+			const auto colour =
+				engine::ui::SystemPalette(engine::ui::AccentColour())[static_cast<size_t>(category)];
 			const auto &vertices = window->DrawList->VtxBuffer;
 			// The widest, since the category switches carry the same colour.
 			float width = 0.0f;
