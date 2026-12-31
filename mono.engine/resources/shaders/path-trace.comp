@@ -16,9 +16,6 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #define RAY_SCENE_COLOUR 0
 #define RAY_SCENE_BUFFER 4
 #define RAY_PLANTS
-// No entry of `aimed` is read before it is written, but Mesa's compiler for AMD (RADV 26.3.1) runs out
-// of registers over the empty ones here, and then rays miss everything and blue is random bits.
-#define RAY_BLANK_AIMS
 #include "path-common.glsl"
 #include "camera-rays.glsl"
 #define PATH_TILES 1
