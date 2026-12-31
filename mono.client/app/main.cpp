@@ -19,6 +19,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/net/ConditionOptions.hpp>
+#include <engine/net/Settings.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -84,6 +85,7 @@ int main(int argc, char **argv) {
 	engine::parallel::DeclareFlags();
 	engine::examples::DeclareFlags();
 	engine::world::DeclarePortalTraceFlags();
+	engine::net::DeclareFlags();
 	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);
 	client::DeclareFlags();

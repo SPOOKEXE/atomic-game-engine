@@ -1,14 +1,14 @@
+#include "Settings.hpp"
+
+#include <engine/core/Config.hpp>
 #include <engine/net/Transport.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <cstring>
 #include <emscripten/em_js.h>
 #include <map>
-#include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 // A page has no UDP. A server whose certificate the page was told gets a WebTransport session, which
@@ -157,25 +157,18 @@ EM_JS(int, AtomicSocketsReceive, (int id, int *peerId, void *bytes, int capacity
 
 namespace engine::net {
 	namespace {
-		// Where `to` is reached. The page can give one server another address, such as `wss://` and a
-		// name, which an `Endpoint` cannot hold: $ATOMIC_SERVER_URL is `ENDPOINT=URL`.
-		std::string AddressOf(const Endpoint &to) {
-			const std::string text = to.Text();
-			if (const char *const given = std::getenv("ATOMIC_SERVER_URL"); given != nullptr) {
-				const std::string_view words(given);
-				if (words.starts_with(text) && words.substr(text.size()).starts_with('='))
-					return std::string(words.substr(text.size() + 1));
-			}
-			return "ws://" + text + "/";
+		// What `setting` says of `to`: the text after `ENDPOINT=`, or nothing when it is about another.
+		std::string SaidOf(const Endpoint &to, const core::FlagDescription &setting) {
+			const std::string text = to.Text() + "=";
+			const core::FlagValue given = core::Config::Read(setting);
+			return given.Text.starts_with(text) ? given.Text.substr(text.size()) : "";
 		}
 
-		// The certificates that a server may show, as SHA-256 hashes in hex with commas between:
-		// $ATOMIC_SERVER_CERTIFICATES is `ENDPOINT=HASHES`. Empty for a server the page knows none of.
-		std::string CertificatesOf(const Endpoint &to) {
-			const char *const given = std::getenv("ATOMIC_SERVER_CERTIFICATES");
-			const std::string text = to.Text() + "=";
-			if (given == nullptr || !std::string_view(given).starts_with(text)) return {};
-			return given + text.size();
+		// Where `to` is reached. The page can give one server another address, such as `wss://` and a
+		// name, which an `Endpoint` cannot hold.
+		std::string AddressOf(const Endpoint &to) {
+			const std::string given = SaidOf(to, settings::SERVER_URL);
+			return given.empty() ? "ws://" + to.Text() + "/" : given;
 		}
 
 		class PageSocket final : public Transport {
@@ -197,8 +190,16 @@ namespace engine::net {
 					return TransportStatus::Unreachable;
 				auto known = Peers.find(to);
 				if (known == Peers.end()) {
-					known =
-						Peers.emplace(to, Peer{int(Reached.size()), AddressOf(to), CertificatesOf(to)}).first;
+					known = Peers
+								.emplace(
+									to,
+									Peer{
+										int(Reached.size()),
+										AddressOf(to),
+										SaidOf(to, settings::SERVER_CERTIFICATES)
+									}
+								)
+								.first;
 					Reached.push_back(to);
 				}
 				switch (AtomicSocketsSend(
