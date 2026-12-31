@@ -40,6 +40,7 @@
 #include <memory>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
@@ -232,6 +233,8 @@ namespace engine::physics {
 		for (uint32_t &slot : slots) {
 			if (slot != PARKED) slot = static_cast<uint32_t>(bodyCount++);
 		}
+		// The bodies this pass may move come first, and the characters they may meet after.
+		const size_t movingCount = bodyCount;
 		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, bodyCount);
 		// Exact reserves first: `resize` alone may double the capacity, and the
 		// world reports what it retains.
@@ -789,32 +792,39 @@ namespace engine::physics {
 		std::vector<uint32_t> &listStart = ownerListStart;
 		std::vector<uint32_t> &listCount = ownerListCount;
 		std::vector<uint64_t> &walkCost = ownerWalkCost;
-		struct Overlaps {
-			std::vector<std::pair<uint32_t, uint32_t>> Pairs;
-			// Each walked body's moving hits, from `listStart` for `listCount`.
-			std::vector<uint32_t> Moving;
-		};
-		static thread_local std::vector<Overlaps> ownerOverlaps;
-		std::vector<Overlaps> &overlaps = ownerOverlaps;
+		// Per batch, each walked body's moving hits, from `listStart` for `listCount`.
+		static thread_local std::vector<std::vector<uint32_t>> ownerOverlaps;
+		std::vector<std::vector<uint32_t>> &overlaps = ownerOverlaps;
 		bool listedNeighbours = false;
 		parents.resize(bodyCount);
 		for (size_t body = 0; body < bodyCount; body++)
 			parents[body] = static_cast<uint32_t>(body);
+		// Both may run on any number of workers at once. A parent is never above its
+		// body and only ever replaced by a lower one, so whoever reads an old value
+		// still climbs to the root.
 		const auto rootOf = [&](uint32_t body) {
-			while (parents[body] != body) {
-				parents[body] = parents[parents[body]];
-				body = parents[body];
+			const auto at = [&](uint32_t of) { return std::atomic_ref<uint32_t>(parents[of]); };
+			for (;;) {
+				const uint32_t parent = at(body).load(std::memory_order_relaxed);
+				if (parent == body) return body;
+				const uint32_t above = at(parent).load(std::memory_order_relaxed);
+				if (above != parent) at(body).store(above, std::memory_order_relaxed);
+				body = above;
 			}
-			return body;
 		};
 		const auto join = [&](uint32_t first, uint32_t second) {
-			const uint32_t firstRoot = rootOf(first);
-			const uint32_t secondRoot = rootOf(second);
-			// The lower root wins, so the partition never depends on order.
-			if (firstRoot < secondRoot)
-				parents[secondRoot] = firstRoot;
-			else if (secondRoot < firstRoot)
-				parents[firstRoot] = secondRoot;
+			for (;;) {
+				first = rootOf(first);
+				second = rootOf(second);
+				if (first == second) return;
+				// The lower root wins, so the root of a set is its lowest body
+				// whatever order it was joined in.
+				if (first > second) std::swap(first, second);
+				uint32_t expected = second;
+				if (std::atomic_ref<uint32_t>(parents[second])
+						.compare_exchange_strong(expected, first, std::memory_order_relaxed))
+					return;
+			}
 		};
 		// A continuous body may meet anything in its reach, so it is joined with
 		// all of it, and so are the members of one assembly.
@@ -848,9 +858,7 @@ namespace engine::physics {
 				[&](size_t firstBatch, size_t lastBatch) {
 					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 					for (size_t batch = firstBatch; batch < lastBatch; batch++) {
-						std::vector<std::pair<uint32_t, uint32_t>> &pairs = overlaps[batch].Pairs;
-						std::vector<uint32_t> &moving = overlaps[batch].Moving;
-						pairs.clear();
+						std::vector<uint32_t> &moving = overlaps[batch];
 						moving.clear();
 						const size_t begin = batch * CONTINUOUS_GATHER_BATCH;
 						const size_t end = std::min(begin + CONTINUOUS_GATHER_BATCH, bodyCount);
@@ -872,9 +880,7 @@ namespace engine::physics {
 									moving.push_back(static_cast<uint32_t>(other));
 								if (other == body || (other < body && reaches[other] > 0.0f)) continue;
 								if (reaches[other] > 0.0f || named[other] != 0 || roams(body))
-									pairs.emplace_back(
-										static_cast<uint32_t>(body), static_cast<uint32_t>(other)
-									);
+									join(static_cast<uint32_t>(body), static_cast<uint32_t>(other));
 							}
 							listCount[body] = static_cast<uint32_t>(moving.size()) - listStart[body];
 						}
@@ -882,9 +888,6 @@ namespace engine::physics {
 				},
 				2
 			);
-			for (size_t batch = 0; batch < overlapBatches; batch++)
-				for (const auto &[first, second] : overlaps[batch].Pairs)
-					join(first, second);
 			listedNeighbours = true;
 		}
 
@@ -1066,8 +1069,8 @@ namespace engine::physics {
 						// The walk below filters by the frozen body's mask before
 						// anything else; the kept hits carry every layer.
 						const spatial::LayerMask mask = records[fixedIndex].Mask;
-						const uint32_t *list = overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].Moving.data() +
-											   listStart[fixedIndex];
+						const uint32_t *list =
+							overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].data() + listStart[fixedIndex];
 						for (uint32_t at = 0; at < listCount[fixedIndex]; at++) {
 							const uint32_t movingIndexValue = list[at];
 							if (proxies[movingIndexValue].Layers.Overlaps(mask) && !resweep(movingIndexValue))
@@ -1230,13 +1233,12 @@ namespace engine::physics {
 		// writes only its own Transform. The pass runs even when nothing was
 		// swept: visiting the column mutably escapes it, as the serial walk did,
 		// and replication reads that escape.
-		uint64_t swept = 0;
+		static thread_local std::vector<uint32_t> ownerHalted;
+		std::vector<uint32_t> &halted = ownerHalted;
+		halted.clear();
 		for (size_t body = 0; body < bodyCount; body++)
-			swept += fractions[body] < 1.0f ? 1 : 0;
-		// Each stopped row writes its owner into its packed slot; the slots are
-		// compacted and sorted after the walk.
-		std::vector<StoppedBody> &stopped = PipelineInternals::ContinuousStopped(*world);
-		stopped.assign(swept > 0 ? bodyCount : 0, StoppedBody{});
+			if (fractions[body] < 1.0f) halted.push_back(static_cast<uint32_t>(body));
+		const uint64_t swept = halted.size();
 		Scoped(
 			store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
 				.With<scene::Simulated>()
@@ -1246,14 +1248,13 @@ namespace engine::physics {
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,
-					const ecs::Entity *entities,
+					const ecs::Entity *,
 					scene::Transform *transforms,
 					const scene::Motion *,
 					const scene::Collider *) {
 					for (size_t row = 0; row < rows; row++) {
 						const uint32_t body = slots[first + row];
 						if (body == PARKED || fractions[body] >= 1.0f) continue;
-						stopped[body] = StoppedBody{entities[row], fractions[body], stopNormals[body]};
 						transforms[row].Frame = Advanced(
 							shapes[body].Shape.Frame,
 							shapes[body].LinearVelocity,
@@ -1265,7 +1266,10 @@ namespace engine::physics {
 				CONTINUOUS_ROW_GRAIN
 			);
 
-		std::erase_if(stopped, [](const StoppedBody &body) { return body.Owner == ecs::NULL_ENTITY; });
+		std::vector<StoppedBody> &stopped = PipelineInternals::ContinuousStopped(*world);
+		for (const uint32_t body : halted)
+			if (body < movingCount)
+				stopped.push_back(StoppedBody{records[body].Owner, fractions[body], stopNormals[body]});
 		std::sort(stopped.begin(), stopped.end(), [](const StoppedBody &a, const StoppedBody &b) {
 			return a.Owner.Id < b.Owner.Id;
 		});
@@ -1279,8 +1283,7 @@ namespace engine::physics {
 		}
 		// A stopped body turns too: the solver takes its speed before the tick
 		// is over.
-		for (size_t body = 0; swept > 0 && body < bodyCount; body++) {
-			if (fractions[body] >= 1.0f) continue;
+		for (const uint32_t body : halted) {
 			const PlacedCollider &shape = shapes[body];
 			const float moved = delta * fractions[body];
 			turns.push_back(
