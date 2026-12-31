@@ -1560,14 +1560,12 @@ namespace engine::ecs {
 			return false;
 		}
 
-		const std::span<const ComponentId> ids = table.Set().Ids();
-		const auto at = std::lower_bound(ids.begin(), ids.end(), id);
-		if (at == ids.end() || *at != id) {
+		const uint16_t position = table.PlaceOf(id);
+		if (position == Archetype::NO_COLUMN) {
 			return false;
 		}
 
-		return static_cast<const DirtyBits *>(bits->At(location->Row))
-			->Test(static_cast<size_t>(at - ids.begin()));
+		return static_cast<const DirtyBits *>(bits->At(location->Row))->Test(position);
 	}
 
 	void Store::VisitChanged(ComponentId subject, const std::function<void(Entity, void *)> &body) {

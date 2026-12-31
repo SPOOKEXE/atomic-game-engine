@@ -146,9 +146,8 @@ namespace engine::ecs {
 				return;
 			}
 
-			const std::span<const ComponentId> ids = archetype.Set().Ids();
-			const auto at = std::lower_bound(ids.begin(), ids.end(), id);
-			if (at == ids.end() || *at != id) {
+			const uint16_t position = archetype.PlaceOf(id);
+			if (position == Archetype::NO_COLUMN) {
 				return;
 			}
 
@@ -157,7 +156,6 @@ namespace engine::ecs {
 			// somebody did, so its next real write would not be listed and
 			// `EachChanged` would never report it.
 			if (id.Index < state.ComponentChanges.size() && state.ComponentChanges[id.Index] != 0) {
-				const size_t position = static_cast<size_t>(at - ids.begin());
 				auto *dirty = static_cast<DirtyBits *>(bits->At(row));
 				const bool firstWrite = !dirty->Test(position);
 				dirty->Mark(position);
@@ -631,7 +629,7 @@ namespace engine::ecs {
 		if (location->Archetype == EntityLocation::NO_ARCHETYPE) {
 			return false;
 		}
-		return state.Tables[location->Archetype].Set().Contains(id);
+		return state.Tables[location->Archetype].PlaceOf(id) != Archetype::NO_COLUMN;
 	}
 
 	const void *GetComponent(const StoreState &state, Entity entity, ComponentId id) {

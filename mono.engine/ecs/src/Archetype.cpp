@@ -39,8 +39,8 @@ namespace engine::ecs {
 	Column *Archetype::Find(ComponentId id) {
 		// Every read and write of a component comes through here, so the place is
 		// looked up by id and not searched for in the set.
-		if (id.Index >= Places.size() || Places[id.Index] == NO_COLUMN) return nullptr;
-		return &Columns[Places[id.Index]];
+		const uint16_t place = PlaceOf(id);
+		return place == NO_COLUMN ? nullptr : &Columns[place];
 	}
 
 	const Column *Archetype::Find(ComponentId id) const {
