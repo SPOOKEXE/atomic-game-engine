@@ -432,40 +432,42 @@ vec4 FallNoise(float across, float seconds, float rate, uint salt) {
 // from side to side.
 //
 // @param left When this water left the lip.
-float FallStrands(float beside, float left, float pace, float pixel) {
-	return FallNoise(beside * 1.3, left, 2.0 * pace, 200u).x * 0.18 +
-		   FallNoise(beside * 5.3, left, 3.4 * pace, 201u).y * 0.36 +
-		   mix(0.5, FallNoise(beside * 15.0, left, 10.0 * pace, 202u).z,
-			   1.0 - smoothstep(0.025, 0.07, pixel)) * 0.46;
+// @return How dense it is there, and how far it stands out: threads whiten a strand and hardly raise it.
+vec2 FallStrands(float beside, float left, float pace, float pixel) {
+	float body_ = FallNoise(beside * 1.3, left, 2.0 * pace, 200u).x, strand = FallNoise(beside * 5.3, left, 3.4 * pace, 201u).y;
+	float thread = mix(0.5, FallNoise(beside * 15.0, left, 10.0 * pace, 202u).z, 1.0 - smoothstep(0.025, 0.07, pixel));
+	return vec2(body_ * 0.18 + strand * 0.36 + thread * 0.46, smoothstep(0.25, 0.75, body_ * 0.33 + strand * 0.52 + thread * 0.15));
 }
 
 // Metres from the strands that stand furthest out of a fall to its back, the steps in which sight goes
 // through that, and metres between two places that say how a strand curves.
-const float FALL_DEEP = 0.4;
+const float FALL_DEEP = 0.5;
 const int FALL_STEPS = 6;
 const float FALL_CURVE = 0.05;
 
-// Strands as round bodies: the denser one is, the further it stands out. Sight goes into the fall until
-// it meets one, so near strands move before far ones and hide them.
+// Strands as round bodies. Sight goes into the fall until it meets one, so near strands move before far
+// ones and hide them.
 //
 // @param deep  Metres from the front to the back.
 // @param slant Metres sight goes across and down for each it goes in.
 // @param falling Metres a second the water falls there.
-// @return The strands where sight ends, and how much further out they stand beside it, in metres a metre.
-vec2 FallMet(float beside, float left, float pace, float pixel, float deep, vec2 slant, float falling) {
-	vec2 way = vec2(slant.x, -slant.y / max(falling, 0.5)) * deep, last = vec2(0.0), at = vec2(beside, left);
-	float strands = FallStrands(at.x, at.y, pace, pixel), stood = smoothstep(0.25, 0.75, strands) - 1.0;
-	for (int step_ = 1; step_ <= FALL_STEPS && stood < 0.0; step_++) {
+// @return How dense it is where sight ends, how much further it stands out beside that, in metres a metre,
+//         and how far in it is, 0 at the front to 1.
+vec3 FallMet(float beside, float left, float pace, float pixel, float deep, vec2 slant, float falling) {
+	vec2 way = vec2(slant.x, -slant.y / max(falling, 0.5)) * deep, at = vec2(beside, left);
+	vec2 met = FallStrands(at.x, at.y, pace, pixel);
+	float under = met.y - 1.0;
+	for (int step_ = 1; step_ <= FALL_STEPS && under < 0.0; step_++) {
 		float inside = float(step_) / float(FALL_STEPS);
 		vec2 next = vec2(beside, left) + way * inside;
-		float here = FallStrands(next.x, next.y, pace, pixel), over = smoothstep(0.25, 0.75, here) - 1.0 + inside;
-		float share = over > 0.0 ? stood / min(stood - over, -1e-4) : 1.0;
+		vec2 here = FallStrands(next.x, next.y, pace, pixel);
+		float over = here.y - 1.0 + inside, share = over > 0.0 ? under / min(under - over, -1e-4) : 1.0;
 		at = mix(at, next, share);
-		strands = mix(strands, here, share);
-		stood = over;
+		met = mix(met, here, share);
+		under = over;
 	}
-	float next = FallStrands(at.x + FALL_CURVE, at.y, pace, pixel);
-	return vec2(strands, (smoothstep(0.25, 0.75, next) - smoothstep(0.25, 0.75, strands)) * deep / FALL_CURVE);
+	float next = FallStrands(at.x + FALL_CURVE, at.y, pace, pixel).y;
+	return vec3(met.x, (next - met.y) * deep / FALL_CURVE, 1.0 - met.y);
 }
 
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
@@ -519,14 +521,15 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	if (deep > 0.01) {
 		vec3 down = flow.xyz / max(speed, 1e-3), right = normalize(cross(down, normal));
 		float inward = max(abs(dot(eye, normal)), 0.25);
-		vec2 met = FallMet(beside, left, pace, pixel, deep, -vec2(dot(eye, right), dot(eye, down)) / inward, falling);
+		// Sight that only grazes the fall sees many strands in one pixel.
+		vec3 met = FallMet(beside, left, pace, pixel / inward, deep, -vec2(dot(eye, right), dot(eye, down)) / inward, falling);
 		strands = met.x;
-		// The side of it that is turned to the sun is light and the other dark.
+		// The side of it that is turned to the sun is light and the other dark, and so is it deep between others.
 		vec3 toSun = -normalize(view.Row.Sun.xyz), outward = normal * (dot(eye, normal) < 0.0 ? -1.0 : 1.0);
 		vec3 curved = normalize(outward - right * clamp(met.y, -2.0, 2.0));
-		sheet.Round = 1.0 + clamp(dot(curved - outward, toSun), -0.7, 0.7) * 0.75;
+		sheet.Round = clamp(1.0 + 0.9 * dot(curved - outward, toSun), 0.45, 1.3) * mix(1.1, 0.5, met.z * met.z);
 	} else {
-		strands = FallStrands(beside, left, pace, pixel);
+		strands = FallStrands(beside, left, pace, pixel).x;
 	}
 	// Near by the threads fall apart into drops.
 	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
