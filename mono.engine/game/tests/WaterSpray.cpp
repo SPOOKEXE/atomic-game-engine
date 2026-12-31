@@ -414,8 +414,8 @@ TEST_CASE("many falls at once share one limit, and the nearest go first", "[game
 	);
 	CHECK(game::WaterSpraySources(world.Store) > 20);
 	// Full, so that the limit is what held it, and never over.
-	CHECK(most > 3500);
-	CHECK(most <= 4096);
+	CHECK(most > 7000);
+	CHECK(most <= 8192);
 	CHECK(near * 4 > far * 5);
 }
 
