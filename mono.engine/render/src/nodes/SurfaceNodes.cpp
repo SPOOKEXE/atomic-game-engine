@@ -2,6 +2,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "nodes/EyeTint.hpp"
 #include "pipeline/RenderCounters.hpp"
@@ -12,6 +13,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
@@ -27,6 +29,43 @@ namespace engine::render {
 		struct CaptureImages {
 			RendererAccess::Impl::NamedTexture Colour;
 			RendererAccess::Impl::NamedTexture Depth;
+		};
+
+		// What a capture draws of the scene's slots, found before any pass is open.
+		struct CaptureWork {
+			// Opaque panes that show no picture of their own and look the same but for their
+			// places, or plain geometry in pane slots, which has the capture's own lighting.
+			struct Panes {
+				uint32_t First = 0;
+				uint32_t Count = 0;
+				float Effect = 0.0f;
+				bool Plain = false;
+				bool operator==(const Panes &) const = default;
+			};
+			// The world's own slots, then those of each group of `Groups`, each in slot order,
+			// with their resident rows beside them.
+			std::vector<uint32_t> Slots;
+			std::vector<uint32_t> Rows;
+			uint32_t World = 0;
+			// Ranges of `Slots`.
+			std::vector<Panes> Groups;
+			// The slots of the opaque panes that show a capture of their own.
+			std::vector<uint16_t> Nested;
+			// Where its rows start among those of all captures.
+			uint32_t FirstRow = 0;
+			uint32_t Probes = 0;
+		};
+
+		// What `surface-capture` works in, kept for its memory. Workers read it through references,
+		// since a name of a `thread_local` means their own.
+		struct CaptureScratch {
+			std::vector<uint8_t> Unseen;
+			CaptureSlotBounds World, Panes;
+			std::vector<uint16_t> PaneSlots, Drawn;
+			std::vector<uint8_t> PanePlain;
+			std::vector<core::Vector3> PaneHull;
+			std::vector<std::pair<uint32_t, uint32_t>> PaneHullRange;
+			std::vector<CaptureWork> Works;
 		};
 	}
 
@@ -126,7 +165,9 @@ namespace engine::render {
 		// shades no pixel either. A pane whose instances might draw outside
 		// their boxes (a level of detail, an authored shader, a skin or a
 		// deformed mesh) is kept.
-		static thread_local std::vector<uint8_t> unseen;
+		static thread_local CaptureScratch kept;
+		CaptureScratch &scratch = kept;
+		std::vector<uint8_t> &unseen = scratch.Unseen;
 		unseen.assign(captures.Entries.size(), 0u);
 		if (!(State->MeshDeform && State->MeshDeform->HasDeformed())) {
 			ENGINE_PROFILE_CAT("find unseen captures", core::ProfileCategory::Portals);
@@ -251,24 +292,22 @@ namespace engine::render {
 		};
 		// Every capture draws the world through its own narrow frustum, so the
 		// world's slot boxes are bounded once and each capture skips the slots it
-		// cannot see. By the first one that draws: most frames have none.
-		static thread_local CaptureSlotBounds worldBounds;
-		static thread_local std::vector<uint8_t> worldMask;
-		std::optional<bool> cullWorld;
+		// cannot see.
+		CaptureSlotBounds &worldBounds = scratch.World;
 		// The panes likewise: each one's rectangle bounded once, so a capture
 		// tests blocks of panes instead of every pane in the world. A slot with
 		// instances but no pane description this frame (a one-sided mirror
 		// seen from behind, say) is bounded by its instances' boxes and drawn
 		// as plain geometry.
-		static thread_local CaptureSlotBounds paneBounds;
-		static thread_local std::vector<uint16_t> paneSlots;
-		static thread_local std::vector<uint8_t> panePlain;
+		CaptureSlotBounds &paneBounds = scratch.Panes;
+		std::vector<uint16_t> &paneSlots = scratch.PaneSlots;
+		std::vector<uint8_t> &panePlain = scratch.PanePlain;
 		// Each pane's drawn vertices in world space, where its meshes keep a CPU
 		// copy. A capture skips a pane whose every vertex lies outside one of its
 		// frustum planes: nothing of it can reach a pixel, which the pane's
 		// rectangle cannot show for a cell whose rectangle overhangs its shape.
-		static thread_local std::vector<core::Vector3> paneHull;
-		static thread_local std::vector<std::pair<uint32_t, uint32_t>> paneHullRange;
+		std::vector<core::Vector3> &paneHull = scratch.PaneHull;
+		std::vector<std::pair<uint32_t, uint32_t>> &paneHullRange = scratch.PaneHullRange;
 		constexpr uint32_t UNBOUNDED_HULL = UINT32_MAX;
 		constexpr uint32_t MAX_HULL_VERTICES = 64;
 		paneBounds.Clear();
@@ -370,6 +409,147 @@ namespace engine::render {
 			}
 			return false;
 		};
+		// A pane inside a capture shows its own capture, unless nothing of that can be seen.
+		const auto childOf = [&](const SurfaceCaptureEntry &entry, size_t slot) {
+			const uint16_t child = captures.ChildOf(entry, slot);
+			return child != NO_SURFACE_CAPTURE && unseen[child] == 0u ? child : NO_SURFACE_CAPTURE;
+		};
+		// A bounding-sphere test first, which rejects most panes for a
+		// fraction of the exact clip's cost.
+		const auto seesPane =
+			[](const SurfaceCaptureEntry &entry, const graph::Frustum &frustum, const SurfaceView &pane) {
+				const float radius =
+					std::sqrt(pane.PaneFirst.Dot(pane.PaneFirst) + pane.PaneSecond.Dot(pane.PaneSecond));
+				return frustum.Intersects(pane.PaneCentre, radius) &&
+					   graph::VisiblePane(
+						   entry.Matrices.ViewProjection, pane.PaneCentre, pane.PaneFirst, pane.PaneSecond
+					   );
+			};
+		// **Which slots each capture draws, for all of them at once and before a pass is open.** The
+		// rows then go to the device in one copy, and slots left out between two that look alike
+		// end no run: a capture of a room of alike parts is one draw and not one for each gap. Each
+		// is found from the frame alone, so the workers share them.
+		std::vector<CaptureWork> &works = scratch.Works;
+		if (works.size() < captures.Entries.size()) works.resize(captures.Entries.size());
+		const std::vector<uint32_t> &residents = State->SlotAt(State->ActiveSlot).InstanceIndices;
+		const auto sceneSlots = uint32_t(std::min(State->SceneOrder.size(), residents.size()));
+		const auto findWork = [&](size_t index, bool culled) {
+			const SurfaceCaptureEntry &entry = captures.Entries[index];
+			CaptureWork &work = works[index];
+			work.Slots.clear();
+			work.Groups.clear();
+			work.Nested.clear();
+			work.Probes = 0;
+			const CaptureSight sight =
+				CaptureSight::Of(entry.Matrices.ViewProjection, entry.Width, entry.Height);
+			static thread_local std::vector<uint8_t> mask;
+			if (culled)
+				CullCaptureSlots(worldBounds, sight, mask);
+			else
+				mask.assign(Prepared.SceneReflected, 1u);
+			HidePartPicture(index, mask);
+			const auto reflected = std::min({uint32_t(mask.size()), Prepared.SceneReflected, sceneSlots});
+			for (uint32_t slot = 0; slot < reflected; ++slot)
+				if (mask[slot] != 0u) work.Slots.push_back(slot);
+			work.World = uint32_t(work.Slots.size());
+
+			const graph::Frustum &frustum = sight.Frustum;
+			static thread_local std::vector<CaptureWork::Panes> panes;
+			panes.clear();
+			for (size_t block = 0; block < paneBounds.Blocks.size(); ++block) {
+				if (!frustum.Intersects(paneBounds.Blocks[block])) continue;
+				const size_t begin = block * CaptureSlotBounds::BLOCK;
+				const size_t end = std::min(begin + CaptureSlotBounds::BLOCK, paneSlots.size());
+				for (size_t at = begin; at < end; ++at) {
+					const uint16_t slot = paneSlots[at];
+					if (int16_t(slot) == entry.Arrival || !frustum.Intersects(paneBounds.Slots[at]) ||
+						hullOutside(at, frustum))
+						continue;
+					const auto &run = Prepared.Plan.Runs[slot];
+					if (panePlain[at] != 0u) {
+						panes.push_back({run.OpaqueFirst, run.OpaqueCount, 0.0f, true});
+						continue;
+					}
+					++work.Probes;
+					const SurfaceView &surface = *surfaceOf[slot];
+					if (!seesPane(entry, frustum, surface)) continue;
+					if (childOf(entry, slot) != NO_SURFACE_CAPTURE)
+						work.Nested.push_back(slot);
+					else
+						panes.push_back({run.OpaqueFirst, run.OpaqueCount, float(surface.Effect)});
+				}
+			}
+			std::ranges::sort(panes, [](const auto &left, const auto &right) {
+				if (left.Plain != right.Plain) return left.Plain;
+				return left.Effect != right.Effect ? left.Effect < right.Effect : left.First < right.First;
+			});
+			for (const CaptureWork::Panes &pane : panes) {
+				if (work.Groups.empty() || work.Groups.back().Plain != pane.Plain ||
+					work.Groups.back().Effect != pane.Effect)
+					work.Groups.push_back({uint32_t(work.Slots.size()), 0, pane.Effect, pane.Plain});
+				for (uint32_t slot = pane.First; slot < std::min(pane.First + pane.Count, sceneSlots); ++slot)
+					work.Slots.push_back(slot);
+				work.Groups.back().Count = uint32_t(work.Slots.size()) - work.Groups.back().First;
+			}
+			work.Rows.resize(work.Slots.size());
+			for (size_t at = 0; at < work.Slots.size(); ++at)
+				work.Rows[at] = residents[work.Slots[at]];
+		};
+		SDL_GPUBuffer *captureRows = nullptr;
+		{
+			std::vector<uint16_t> &drawn = scratch.Drawn;
+			drawn.clear();
+			for (const uint16_t index : captures.Postorder)
+				if (refresh[captures.Entries[index].RootSlot] && unseen[index] == 0u) drawn.push_back(index);
+			if (!drawn.empty()) {
+				ENGINE_PROFILE_CAT("find what captures draw", core::ProfileCategory::Portals);
+				const bool culled =
+					worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+				// A capture is some 5 us of work.
+				parallel::Jobs::For(
+					drawn.size(),
+					8,
+					[&](size_t begin, size_t end) {
+						for (size_t at = begin; at < end; ++at)
+							findWork(drawn[at], culled);
+					},
+					32
+				);
+				std::vector<uint32_t> &rows = State->GatheredRows;
+				rows.clear();
+				for (const uint16_t index : drawn) {
+					works[index].FirstRow = uint32_t(rows.size());
+					rows.insert(rows.end(), works[index].Rows.begin(), works[index].Rows.end());
+					surfaceLookupProbes += works[index].Probes;
+				}
+				if (!rows.empty()) {
+					captureRows = State->CaptureRows.Send(State->Device, Live.Command, rows);
+					if (captureRows == nullptr) return false;
+				}
+			}
+		}
+		// Has the next draws take the slots `first` to `first + count` of a capture's work, until
+		// `drawByScene`. What primes a pass meanwhile binds their rows.
+		SlotPicks picks;
+		picks.Indices = captureRows;
+		picks.End = sceneSlots;
+		picks.Eye = uint8_t(State->Groups ? State->Groups->SceneEye : GroupEye::All);
+		const auto drawByWork = [&](const SurfaceCaptureEntry &entry, uint32_t first, uint32_t count) {
+			const CaptureWork &work = works[size_t(&entry - captures.Entries.data())];
+			picks.Slots = std::span(work.Slots).subspan(first, count);
+			picks.First = work.FirstRow + first;
+			State->SecondarySlotPicks = captureRows != nullptr ? &picks : nullptr;
+		};
+		const auto drawByScene = [&](SDL_GPURenderPass *pass) {
+			if (std::exchange(State->SecondarySlotPicks, nullptr) != nullptr)
+				State->BindInstanceBuffers(pass);
+		};
+		struct PicksEnd {
+			Impl &State;
+			~PicksEnd() {
+				State.SecondarySlotPicks = nullptr;
+			}
+		} const picksEnd{*State};
 		// Captures that see projected decals leave their pass to paint them and come
 		// back to it, so the pass has to keep its depth.
 		const bool decals = ShowsDecals();
@@ -409,43 +589,22 @@ namespace engine::render {
 			const graph::Frustum &frustum = sight.Frustum;
 			KeepSeen(State->SceneInstances, sight, bank.CaptureBlendOrder);
 			const size_t place = size_t(&entry - captures.Entries.data());
-			if (!cullWorld)
-				cullWorld =
-					worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
-			if (*cullWorld)
-				CullCaptureSlots(worldBounds, sight, worldMask);
-			else
-				worldMask.clear();
-			HidePartPicture(place, worldMask);
-			State->SecondarySlotMask = worldMask;
-			DrawWorldInto(pass, lighting, filter);
-			State->SecondarySlotMask = {};
+			const CaptureWork &work = works[place];
+			if (work.World > 0) DrawWorldInto(pass, lighting, filter);
 			DrawTerrainPicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			DrawFoliagePicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			DrawPartPicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			const auto shadow = ShadowBindings();
-			// Terminal mirror panes share every uniform but their effect, and plain
-			// geometry in pane slots shares the capture's own, so the opaque
-			// compose collects both and draws each set in one masked call rather
-			// than one call per pane.
-			struct TerminalPane {
-				uint32_t First = 0;
-				uint32_t Count = 0;
-				float Effect = 0;
-				// Plain geometry in a pane slot, drawn with the capture's lighting.
-				bool Plain = false;
-			};
-			static thread_local std::vector<TerminalPane> terminalPanes;
-			static thread_local std::vector<uint8_t> paneMask;
-			terminalPanes.clear();
-			const auto drawPane = [&](size_t slot, uint32_t firstSlot, uint32_t count, bool batch) {
+			// The picture of a pane in this capture, or of plain geometry in a pane's slot.
+			// @param seen Whether the pane is known to be in view.
+			const auto drawPane = [&](size_t slot, uint32_t firstSlot, uint32_t count, bool seen) {
 				if (int16_t(slot) == entry.Arrival) {
 					return;
 				}
 				if (count == 0) {
 					return;
 				}
-				++surfaceLookupProbes;
+				if (!seen) ++surfaceLookupProbes;
 				const SurfaceView *surface = surfaceOf[slot];
 				if (surface == nullptr) {
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
@@ -468,23 +627,8 @@ namespace engine::render {
 					);
 					return;
 				}
-				const auto centre = surface->PaneCentre;
-				const auto first = surface->PaneFirst;
-				const auto second = surface->PaneSecond;
-				// A bounding-sphere test first, which rejects most panes for a
-				// fraction of the exact clip's cost.
-				const float radius = std::sqrt(first.Dot(first) + second.Dot(second));
-				if (!frustum.Intersects(centre, radius) ||
-					!graph::VisiblePane(entry.Matrices.ViewProjection, centre, first, second)) {
-					return;
-				}
-				const uint16_t child = captures.ChildOf(entry, slot);
-				const uint16_t childIndex =
-					child != NO_SURFACE_CAPTURE && unseen[child] == 0u ? child : NO_SURFACE_CAPTURE;
-				if (batch && childIndex == NO_SURFACE_CAPTURE) {
-					terminalPanes.push_back({firstSlot, count, float(surface->Effect)});
-					return;
-				}
+				if (!seen && !seesPane(entry, frustum, *surface)) return;
+				const uint16_t childIndex = childOf(entry, slot);
 				auto paneLighting = lighting;
 				auto paneFrame = frame;
 				SDL_GPUTexture *texture = nullptr;
@@ -523,64 +667,31 @@ namespace engine::render {
 			};
 			{
 				ENGINE_PROFILE_CAT("compose capture opaque panes", core::ProfileCategory::Portals);
-				for (size_t block = 0; block < paneBounds.Blocks.size(); ++block) {
-					if (!frustum.Intersects(paneBounds.Blocks[block])) {
-						continue;
-					}
-					const size_t begin = block * CaptureSlotBounds::BLOCK;
-					const size_t end = std::min(begin + CaptureSlotBounds::BLOCK, paneSlots.size());
-					for (size_t at = begin; at < end; ++at) {
-						if (frustum.Intersects(paneBounds.Slots[at]) && !hullOutside(at, frustum)) {
-							const uint16_t slot = paneSlots[at];
-							const auto &run = Prepared.Plan.Runs[slot];
-							if (panePlain[at] != 0u) {
-								if (int16_t(slot) != entry.Arrival) {
-									terminalPanes.push_back({run.OpaqueFirst, run.OpaqueCount, 0.0f, true});
-								}
-							} else {
-								drawPane(slot, run.OpaqueFirst, run.OpaqueCount, true);
-							}
-						}
-					}
+				if (!work.Nested.empty()) drawByScene(pass);
+				for (const uint16_t slot : work.Nested) {
+					const auto &run = Prepared.Plan.Runs[slot];
+					drawPane(slot, run.OpaqueFirst, run.OpaqueCount, true);
 				}
-				std::sort(
-					terminalPanes.begin(), terminalPanes.end(), [](const auto &left, const auto &right) {
-						if (left.Plain != right.Plain) return left.Plain;
-						return left.Effect != right.Effect ? left.Effect < right.Effect
-														   : left.First < right.First;
-					}
-				);
-				for (size_t begin = 0; begin < terminalPanes.size();) {
-					size_t end = begin;
-					uint32_t last = 0;
-					while (end < terminalPanes.size() &&
-						   terminalPanes[end].Plain == terminalPanes[begin].Plain &&
-						   terminalPanes[end].Effect == terminalPanes[begin].Effect) {
-						last = std::max(last, terminalPanes[end].First + terminalPanes[end].Count);
-						++end;
-					}
-					if (paneMask.size() < last) {
-						paneMask.resize(last, 0u);
-					}
-					for (size_t at = begin; at < end; ++at) {
-						std::fill_n(
-							paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{1}
-						);
-					}
+				// Terminal mirror panes share every uniform but their effect, and plain
+				// geometry in pane slots shares the capture's own, so each set is one call.
+				for (const CaptureWork::Panes &group : work.Groups) {
 					auto paneLighting = lighting;
-					if (!terminalPanes[begin].Plain) {
+					if (!group.Plain) {
 						paneLighting.Flags.z = 3;
-						paneLighting.Mirror.x = terminalPanes[begin].Effect;
+						paneLighting.Mirror.x = group.Effect;
 						paneLighting.Mirror.z = 0;
 					}
+					if (group.Count == 0) continue;
+					const bool bound = State->SecondarySlotPicks != nullptr;
+					drawByWork(entry, group.First, group.Count);
+					if (!bound) State->BindInstanceBuffers(pass);
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
-					State->SecondarySlotMask = paneMask;
-					const uint32_t first = terminalPanes[begin].First;
+					const uint32_t first = picks.Slots.front();
 					Result.DrawCalls += State->DrawSlots(
 						Live.Command,
 						pass,
 						first,
-						last - first,
+						picks.Slots.back() + 1 - first,
 						&paneLighting,
 						shadow.Texture,
 						shadow.Sampler,
@@ -593,15 +704,9 @@ namespace engine::render {
 						Impl::VisibilityPass::Secondary,
 						Prepared.Pipeline->Name
 					);
-					State->SecondarySlotMask = {};
-					for (size_t at = begin; at < end; ++at) {
-						std::fill_n(
-							paneMask.begin() + terminalPanes[at].First, terminalPanes[at].Count, uint8_t{0}
-						);
-					}
-					begin = end;
 				}
 			}
+			State->SecondarySlotPicks = nullptr;
 			const ForwardPicture picture{
 				.Rows =
 					{.Depth = target.Depth,
@@ -656,6 +761,7 @@ namespace engine::render {
 			};
 			drawInterface(false);
 			if (!bank.CaptureBlendOrder.empty()) {
+				State->BindInstanceBuffers(pass);
 				State->BindPipeline(
 					pass,
 					State->HdrTransparentPipeline,
@@ -782,6 +888,7 @@ namespace engine::render {
 			const SDL_Rect scissor{int(x), int(y), int(entry.Width), int(entry.Height)};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
+			drawByWork(entry, 0, works[size_t(&entry - captures.Entries.data())].World);
 			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
 			if (!drawCapture(entry, pass, target, x, y, ribbonFirst)) {
 				return false;
@@ -871,6 +978,7 @@ namespace engine::render {
 				depth = mirror->Depth;
 			}
 			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
+			drawByWork(entry, 0, works[size_t(&entry - captures.Entries.data())].World);
 			auto *pass = OpenScenePass(
 				colour,
 				depth,

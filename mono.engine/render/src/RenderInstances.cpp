@@ -1523,8 +1523,7 @@ namespace engine::render {
 		};
 		// Coated parts are gathered on the way and drawn when all plain ones are. Blended ones have
 		// to stay in their order.
-		const bool gathers =
-			layered && !blended && picks == nullptr && indirect == nullptr && DrawPacketCapture == nullptr;
+		const bool gathers = layered && !blended && indirect == nullptr && DrawPacketCapture == nullptr;
 		Coats.Clear();
 		CoatedLooks.clear();
 		CoatedLookOf.clear();
@@ -1788,8 +1787,17 @@ namespace engine::render {
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 			const bool plainShadow = simpleShadow && base == ShadowPipeline && indirect == nullptr &&
 									 !shader.IsValid() && (finest || SlotLod[slot] == NO_LOD_DRAW);
-			if (picks == nullptr && mask.empty() && tagFilter == 0 && !plainShadow) {
-				run = SlotsAlikeFrom(slot, count - (slot - first), lighting == nullptr, simpleShadow);
+			if (mask.empty() && tagFilter == 0 && !plainShadow) {
+				if (picks == nullptr)
+					run = SlotsAlikeFrom(slot, count - (slot - first), lighting == nullptr, simpleShadow);
+				else
+					run = LastPickAlike(
+							  picks->Slots.subspan(picksBefore(slot)),
+							  first + count,
+							  lighting == nullptr,
+							  simpleShadow
+						  ) -
+						  slot + 1;
 				previous = slot + run - 1;
 			}
 			while (slot + run < first + count) {
@@ -1842,7 +1850,8 @@ namespace engine::render {
 				const CoatedLook &coated = CoatedLooks[look];
 				const glm::vec3 eye(lighting->Eye);
 				for (uint32_t part = slot; part < slot + run; ++part)
-					Coats.Add(look, part, CoatSeenOf(coated.Coat, part, eye, coated.Pointed));
+					if (rowsOf(part, 1) != 0)
+						Coats.Add(look, part, CoatSeenOf(coated.Coat, part, eye, coated.Pointed));
 				if (visibilityPass == VisibilityPass::MainCamera) noteShown(slot, run);
 				slotRun++;
 				slot += run;

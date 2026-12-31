@@ -70,6 +70,8 @@ namespace studio {
 			{"editable collision", "Finds the meshes built by scripts whose collision shape is out of date."},
 			{"entity nodes", "Culls, filters and orders the draw list for each pass that asks for it."},
 			{"execute graph", "Records every pass of the view's render graph, one after another."},
+			{"find what captures draw",
+			 "Finds which parts and panes each picture of a mirror or doorway has to draw."},
 			{"fit sun shadow", "Fits the sun's shadow maps to what the view shows and what casts into it."},
 			{"foliage draws", "Decides which plants each view draws, and lists their draw calls."},
 			{"foliage pipelines", "Builds shaders of plants, the first time a scene needs them."},

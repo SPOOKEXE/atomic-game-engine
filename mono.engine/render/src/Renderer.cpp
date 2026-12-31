@@ -1213,6 +1213,7 @@ namespace engine::render {
 		if (State->PieceShapes) State->PieceShapes->Release(device);
 		State->CoatRows.Release();
 		State->LodRows.Release();
+		State->CaptureRows.Release();
 		for (auto &[key, strand] : State->Strands)
 			if (strand.Texture != nullptr) gpu::ReleaseTexture(device, strand.Texture);
 		if (State->OverlayTexture) {

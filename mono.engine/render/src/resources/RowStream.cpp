@@ -37,23 +37,37 @@ namespace engine::render {
 		return false;
 	}
 
-	SDL_GPUBuffer *RowStream::Send(SDL_GPUDevice *device, std::span<const uint32_t> rows) {
-		if (rows.empty() || !Reserve(device, uint32_t(rows.size()))) return nullptr;
+	bool RowStream::Fill(SDL_GPUDevice *device, std::span<const uint32_t> rows) {
+		if (rows.empty() || !Reserve(device, uint32_t(rows.size()))) return false;
 		void *const mapped = SDL_MapGPUTransferBuffer(Device, Transfer, true);
-		if (mapped == nullptr) return nullptr;
+		if (mapped == nullptr) return false;
 		std::memcpy(mapped, rows.data(), rows.size_bytes());
 		SDL_UnmapGPUTransferBuffer(Device, Transfer);
+		return true;
+	}
+
+	bool RowStream::Copy(SDL_GPUCommandBuffer *command, std::span<const uint32_t> rows) {
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		const SDL_GPUTransferBufferLocation from{Transfer, 0};
+		const SDL_GPUBufferRegion to{Buffer, 0, uint32_t(rows.size_bytes())};
+		gpu::UploadBuffer(copy, &from, &to, true, "row stream");
+		SDL_EndGPUCopyPass(copy);
+		return true;
+	}
+
+	SDL_GPUBuffer *RowStream::Send(SDL_GPUDevice *device, std::span<const uint32_t> rows) {
+		if (!Fill(device, rows)) return nullptr;
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(Device);
 		if (command == nullptr) return nullptr;
 		SubmissionRange timing(Device, command, "gpu row upload");
-		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-		if (copy != nullptr) {
-			const SDL_GPUTransferBufferLocation from{Transfer, 0};
-			const SDL_GPUBufferRegion to{Buffer, 0, uint32_t(rows.size_bytes())};
-			gpu::UploadBuffer(copy, &from, &to, true, "row stream");
-			SDL_EndGPUCopyPass(copy);
-		}
+		const bool copied = Copy(command, rows);
 		timing.End();
-		return SDL_SubmitGPUCommandBuffer(command) && copy != nullptr ? Buffer : nullptr;
+		return SDL_SubmitGPUCommandBuffer(command) && copied ? Buffer : nullptr;
+	}
+
+	SDL_GPUBuffer *
+	RowStream::Send(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, std::span<const uint32_t> rows) {
+		return Fill(device, rows) && Copy(command, rows) ? Buffer : nullptr;
 	}
 }

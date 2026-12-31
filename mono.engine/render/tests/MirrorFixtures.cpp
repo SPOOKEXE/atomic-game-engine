@@ -25,6 +25,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <glm/packing.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -305,6 +306,55 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		CHECK(std::to_integer<uint8_t>(centre[2]) > 128);
 		CHECK(std::to_integer<uint8_t>(centre[0]) < 32);
 		CHECK(std::to_integer<uint8_t>(centre[1]) < 32);
+	}
+
+	SECTION("parts a mirror cannot see split no draw of those it can") {
+		constexpr int SEEN = 12;
+		renderer.SetSurfaceBounces(1);
+		const auto picture = [&](bool unseen) {
+			std::vector<scene::DrawInstance> rows{instances[0]};
+			for (int index = 0; index < SEEN; ++index)
+				for (int hidden = 0; hidden < (unseen ? 2 : 1); ++hidden) {
+					auto &row = rows.emplace_back(instances[1]);
+					row.Source = uint32_t(rows.size());
+					row.HalfExtent = {.2f, 1, .01f};
+					row.Frame.Position = {
+						(float(index) - SEEN / 2) * .5f + float(hidden) * .25f, float(hidden) * 60, 2
+					};
+				}
+			view.Instances = rows;
+			BuildSurfaces(renderer, view);
+			render::OverlayImage overlay;
+			const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(frame.SurfacePasses == 1);
+			return std::pair(
+				frame.DrawCalls,
+				render::test::CaptureResource(
+					renderer,
+					core::Name("scene-image"),
+					view.Slot,
+					target.Width,
+					target.Height,
+					render::test::ImageFormat::Bgra8Unorm
+				)
+			);
+		};
+		const auto [alone, expected] = picture(false);
+		const auto [among, image] = picture(true);
+		CHECK(among == alone);
+		CHECK(image.Bytes == expected.Bytes);
+		// The red of a part shows, and the gaps beside it.
+		const auto red = [&](uint32_t x) {
+			const size_t row = size_t(target.Height / 2) * expected.RowStrideBytes;
+			return std::to_integer<uint8_t>(expected.Bytes[row + size_t(x) * 4 + 2]);
+		};
+		uint8_t least = 255, most = 0;
+		for (uint32_t x = 0; x < target.Width; ++x) {
+			least = std::min(least, red(x));
+			most = std::max(most, red(x));
+		}
+		CHECK(most > 128);
+		CHECK(least < 64);
 	}
 
 	SECTION("wide mirror slots preserve the reflected screen image") {

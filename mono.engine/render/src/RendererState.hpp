@@ -2637,6 +2637,25 @@ namespace engine::render {
 			return run;
 		}
 
+		// The same among picked slots, where those between them draw nothing and end no run.
+		//
+		// @param picked From the slot on that starts the run, in their order.
+		// @param end    The first slot that is not to be drawn.
+		// @return The last one that shares its run by its run number.
+		uint32_t LastPickAlike(std::span<const uint32_t> picked, uint32_t end, bool shadow, bool &simple) {
+			const uint32_t slot = picked.front();
+			end = std::min(end, uint32_t(std::min(SlotJoins.size(), SlotMesh.size())));
+			if (!SlotWetness.empty() || !LodFrame.Draws.empty() || slot >= end) return slot;
+			const uint32_t number = SlotRunOf(slot);
+			uint32_t last = slot;
+			for (const uint32_t next : picked.subspan(1)) {
+				if (next >= end || SlotRunOf(next) != number) break;
+				if (shadow && simple) simple = SlotShadowDetail[next] == 0;
+				last = next;
+			}
+			return last;
+		}
+
 		// The run number of a scene slot, which is the first slot of its run, or that of an
 		// earlier run found to look the same. Counted on from the last one known.
 		uint32_t SlotRunOf(size_t sceneSlot) {
@@ -4908,6 +4927,8 @@ namespace engine::render {
 		// The run of each part, and its row in `Lod.Instances`.
 		std::vector<std::array<uint32_t, 2>> LodParts;
 		RowStream LodRows;
+		// The rows of all pictures that `surface-capture` draws, one after another.
+		RowStream CaptureRows;
 		// Scratch: where each run starts, and the rows about to be sent.
 		std::vector<uint32_t> LodStarts, GatheredRows;
 		void GatherLod(uint32_t slot, const LodDrawLevel &level, bool simpleShadow);
@@ -4942,10 +4963,9 @@ namespace engine::render {
 		enum class VisibilityPass : uint8_t { Secondary, MainCamera };
 
 		// One byte per packed slot: zero skips the slot in `DrawSlots`, and a
-		// slot past its end is drawn. Empty draws every slot. A surface capture
-		// sets it around its world draw, to drop what its frustum cannot see,
-		// and around its batched terminal panes; indirect phases ignore it,
-		// because their argument buffers count every slot.
+		// slot past its end is drawn. Empty draws every slot. Indirect phases ignore
+		// it, because their argument buffers count every slot. A slot it skips ends a
+		// run, so a pass that knows its slots before it opens uses `SecondarySlotPicks`.
 		std::span<const uint8_t> SecondarySlotMask;
 		// The slots the next `DrawSlots` draw, or null for all. Unlike the mask it
 		// leaves runs whole; it must cover every slot asked for. Also what
