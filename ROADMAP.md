@@ -218,6 +218,21 @@ LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans
 - [_] Game feel: springs in batches, a time for each thing, hit stop, feel profiles, comfort settings and a flash limit ([plan](docs/system-plans/game-feel.md)).
 - [_] Game feel: late and early jumps, soft camera follow and shake, painted followers, and a crowd of 10,000 fighters built to measure it.
 
+LOCAL TIME AND SIMULATION ON THE CARD ([plan](docs/system-plans/card-simulation.md)). A beam of light can slow, stop or start time for all it touches, and work that is only seen leaves the processor where that makes the whole frame shorter. Judged on one stress world and one landscape each time:
+- [_] Particle field: step and store only the rows that can be drawn, and draw each once.
+- [_] `TimeVolume`: a rate from 0 to 4 for a ball, box, cone or the whole world, read by particles, trails, device bodies and device cloth.
+- [_] Local time for gameplay bodies, joints and sweeps: a thing at rate r steps by r times the step and weighs 1/r to what it touches.
+- [_] Local time for characters, vehicles, owned bodies and prediction.
+- [_] Local time for cloth, soft bodies and strands.
+- [_] Local time for waves, wind, floating and server water: a clock for each volume.
+- [_] Cloth, soft body and strand pictures made on the card from positions sent once.
+- [_] Debris on the card with textures and floating, particles that bounce off the world, trails turned in the vertex shader.
+- [_] Fire and smoke as a real gas in a bounded grid, with the light it throws.
+- [_] Prints of feet, wheels and bodies in sand.
+- [_] Moving parts blended between ticks on the card, after the card scene.
+- [_] Free water where a wave breaks, about 500,000 particles. First to move to v0.30 if the version is full.
+- [_] A beach demo where time runs only in a flashlight, and three rounds of speed.
+
 PHYSICS:
 - [_] improve physics to real-time (look at arxiv papers?)
 - [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).

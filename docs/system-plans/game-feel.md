@@ -39,7 +39,8 @@ Real uses: four demos wrote their own shake or springs (K14). Reference: "25 wor
 | D3 | camera follow with a delay on by default? | no: the default camera stays rigid. One number turns it on | every existing game's camera changes |
 | D4 | may a game turn off the limit of three large flashes a second? | no, a player can only make it stricter | games can harm people with photosensitive epilepsy |
 
-Assumed, say if wrong: a stop leaves sound and music as they are. A rigid body is never slowed.
+Assumed, say if wrong: a stop leaves sound and music as they are. A shown stop never slows a rigid body; a scale and a
+deciding stop do, since 2026-12-31, by the rule of [local time](card-simulation.md).
 
 ## Known
 
@@ -105,7 +106,8 @@ so a tier that steps every 8 ticks loses nothing. A stronger stop replaces a wea
 - *Shown* (default) holds the **drawn** pose, effects and springs, and changes nothing that a game reads. The pose stage keeps the last drawn joints and limb frames, and blends them into the live ones during the ease. Tracks, markers, root motion and the step run on beneath, also where one process is both sides. The body is drawn at most 0.3 m behind.
 - *Deciding* is a server row. The character step is skipped and tracks hold. **The server ends it by its own ticks**, whatever inputs come. The row says how many seconds are left after the last input applied, which only places the stop in a client's replay. A client may predict a stop that it caused in the same input. The server never takes one from a client.
 
-A stop on a rigid body is shown only, and says so once: touching bodies with two clocks have no common step.
+A shown stop on a rigid body stays shown only. A deciding one, or a scale, slows the body itself: at rate r it steps by r times the
+step and weighs 1/r to what it touches ([local time](card-simulation.md), slice S3). Before S3 lands it is shown only, and says so once.
 
 **Land on a replica.** `Landed` may never be seen. So: the last row seen was `Freefall` or `Jumping`, and the new one is
 `Landed`, `Running` or `Idle`, or is in the air again with a `Revision` at least 2 higher. The strength is the fall speed of the
@@ -246,7 +248,7 @@ again; raise the crowd to 10,000 and walk from 5 m to 120 m away.
 
 ## Not doing
 
-- Rollback of a whole match, time that runs backwards, a deciding stop for rigid bodies, water or cloth.
+- Rollback of a whole match, time that runs backwards. A deciding stop for rigid bodies, water or cloth is slices S3 to S6 of [local time](card-simulation.md).
 - A node graph for answers: it is a table.
 
 ## Tried and rejected
