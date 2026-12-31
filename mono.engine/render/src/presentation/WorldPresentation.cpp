@@ -2163,20 +2163,6 @@ namespace engine::render {
 			static thread_local std::vector<OrderedView> ordered;
 			return ordered;
 		}
-
-		// A camera entity id and the position of the first record naming it,
-		// sorted so the first record for a camera is found by binary search.
-		using CameraRecord = std::pair<uint64_t, uint32_t>;
-
-		void IndexByCamera(std::vector<CameraRecord> &index) {
-			std::sort(index.begin(), index.end());
-		}
-
-		// The position of the first record naming `camera`, or UINT32_MAX.
-		uint32_t FirstForCamera(const std::vector<CameraRecord> &index, uint64_t camera) {
-			const auto found = std::lower_bound(index.begin(), index.end(), CameraRecord{camera, 0u});
-			return found != index.end() && found->first == camera ? found->second : UINT32_MAX;
-		}
 	}
 	void ApplySurfaceSlots(
 		std::span<scene::DrawInstance> instances, std::span<const scene::SurfaceSlot> slots, core::Name world
@@ -2230,46 +2216,22 @@ namespace engine::render {
 			slots = requestSlots;
 		}
 
-		// The slot and the pane of each camera, looked up by entity: a mirror
-		// ball has a thousand of each, and the first match in list order wins.
-		static thread_local std::vector<CameraRecord> slotOf;
-		static thread_local std::vector<CameraRecord> paneOf;
-		slotOf.clear();
-		paneOf.clear();
-		if (viewer != nullptr) {
-			for (size_t at = 0; at < slots.size(); ++at)
-				slotOf.push_back({slots[at].Camera.Id, uint32_t(at)});
-			IndexByCamera(slotOf);
-		}
-		for (size_t at = 0; at < panes.size(); ++at)
-			paneOf.push_back({panes[at].Camera.Id, uint32_t(at)});
-		IndexByCamera(paneOf);
-
-		store.Each<const scene::SurfaceCamera, const scene::Camera, const scene::Transform>(
+		// The query of `GatherSurfacePanes`, so the cameras come in the order of the panes and each
+		// pane is the next one: a mirror ball has a thousand to find. A surface camera in storage
+		// renders nothing; see `scene/WorldMembership.hpp`.
+		size_t nextPane = 0;
+		auto cameras = store.Query<const scene::SurfaceCamera, const scene::Camera, const scene::Transform>()
+						   .Without<scene::OutsideWorld>();
+		cameras.Each(
 			// `panes` needs no capture: it has static storage duration, for the
 			// reason every other scratch buffer in this file does - a per-frame
 			// allocation in a walk that runs once per world per frame.
-			[&store, &views, viewer, slots](
+			[&store, &views, &nextPane, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
 				const scene::Camera &,
 				const scene::Transform &placement
 			) {
-				// A surface camera in storage renders nothing; see
-				// `scene/WorldMembership.hpp`.
-				if (store.Has<scene::OutsideWorld>(entity)) {
-					return;
-				}
-				int16_t index = target.Surface;
-				if (viewer != nullptr) {
-					if (const uint32_t slot = FirstForCamera(slotOf, entity.Id); slot != UINT32_MAX) {
-						index = slots[slot].Index;
-					}
-				}
-				if (index < 0) {
-					return;
-				}
-
 				// **A camera with no pane draws nothing**: parented to the world
 				// rather than to a part, it has no face to reflect through.
 				//
@@ -2277,11 +2239,24 @@ namespace engine::render {
 				// is a scene mistake the renderer resolves by keeping the first,
 				// and matching on the number here would hand the survivor the
 				// loser's rectangle.
-				const uint32_t at = FirstForCamera(paneOf, entity.Id);
-				if (at == UINT32_MAX) {
+				if (nextPane == panes.size() || panes[nextPane].Camera != entity) {
 					return;
 				}
-				const scene::SurfacePane &pane = panes[at];
+				const scene::SurfacePane &pane = panes[nextPane++];
+
+				int16_t index = target.Surface;
+				if (viewer != nullptr) {
+					const auto slot =
+						std::ranges::lower_bound(slots, entity.Id, {}, [](const scene::SurfaceSlot &held) {
+							return held.Camera.Id;
+						});
+					if (slot != slots.end() && slot->Camera == entity) {
+						index = slot->Index;
+					}
+				}
+				if (index < 0) {
+					return;
+				}
 
 				// Where its camera is: placed for the viewer when there is one,
 				// and where `AimSurfaceCameras` left it otherwise. A pane the

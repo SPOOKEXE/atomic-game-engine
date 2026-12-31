@@ -2138,14 +2138,20 @@ TEST_CASE(
 	ecs::Store store("request-mirrors");
 	const auto workspace = scene::InstallServices(store);
 	store.RemoveResource<scene::ActiveCamera>();
+	const auto cameraClass = ecs::Classes::Find(Name("SurfaceCamera"));
+	// One that shows nothing before the first mirror and one between the two: it has no face.
+	const auto faceless = [&] {
+		REQUIRE(store.SetParent(store.CreateInstance(cameraClass, "Faceless"), workspace));
+	};
 	std::array<ecs::Entity, 2> cameras, panes;
 	for (size_t index = 0; index < cameras.size(); ++index) {
+		faceless();
 		scene::PartDesc part;
 		part.Frame.Position = {float(index) * 4, 0, -4};
 		part.Size = {2, 2, .1f};
 		panes[index] = scene::MakePart(store, part);
 		REQUIRE(store.SetParent(panes[index], workspace));
-		cameras[index] = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mirror");
+		cameras[index] = store.CreateInstance(cameraClass, "Mirror");
 		REQUIRE(store.SetParent(cameras[index], panes[index]));
 		auto surface = *store.Get<scene::SurfaceCamera>(cameras[index]);
 		surface.Surface = -1;
@@ -2158,6 +2164,8 @@ TEST_CASE(
 	REQUIRE(render::CollectSurfaceViews(store, surfaces, &viewer) == 2);
 	CHECK(surfaces[0].Index == 0);
 	CHECK(surfaces[1].Index == 1);
+	CHECK(surfaces[0].PaneCentre.X == 0.0f);
+	CHECK(surfaces[1].PaneCentre.X == 4.0f);
 	const std::array<core::CFrame, 2> lockedFrames{surfaces[0].Frame, surfaces[1].Frame};
 	CHECK(viewer.CameraFrame.Position == core::Vector3{0, 0, 2});
 
