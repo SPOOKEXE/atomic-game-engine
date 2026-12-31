@@ -94,6 +94,8 @@ TEST_CASE("the screens an emitter covers are told from its settings", "[render][
 		CHECK(told <= counted * factor);
 		CHECK(told >= counted / factor);
 		CHECK(told <= view.MostOf(1.0f, cloud.Area, cloud.Density) * 1.001f);
+		const core::AABB box{cloud.Place + cloud.Box.Minimum, cloud.Place + cloud.Box.Maximum};
+		CHECK(told <= view.MostOf(1.0f, cloud.Area, cloud.Density, box) * 1.001f);
 		return told;
 	};
 	const Vector3 none;
@@ -239,4 +241,54 @@ TEST_CASE("only what covers the most is thinned out, and smoothly", "[render][pa
 	CHECK(render::ThinMeshParticles(meshes, SOLID, screens, scratch) == 38);
 	CHECK(meshes[0].Gone == 0.0f);
 	CHECK(render::ThinnedCount(meshes[1].Count, meshes[1].Gone) == 38);
+}
+
+TEST_CASE("what a crowd covers at most is told from the box about it", "[render][particles][cover]") {
+	std::mt19937 random(7);
+	const auto any = [&](float low, float high) {
+		return std::uniform_real_distribution<float>(low, high)(random);
+	};
+	size_t nearer = 0;
+	for (int crowd = 0; crowd < 2000; crowd++) {
+		const Vector3 eye{any(-60, 60), any(-10, 10), any(-60, 60)};
+		// A lens from a spyglass to one that sees nearly half of everything.
+		const CoverView view(
+			glm::perspective(any(0.05f, 2.6f), any(0.5f, 2.0f), 0.1f, 2000.0f) *
+			glm::lookAt(
+				glm::vec3{eye.X, eye.Y, eye.Z},
+				glm::vec3{any(-5, 5), any(-5, 5), any(-5, 5)},
+				glm::vec3{0, 1, 0}
+			)
+		);
+		float screens = 0.0f, count = 0.0f, area = 0.0f, density = 0.0f;
+		core::AABB box;
+		for (int at = 0; at < 8; at++) {
+			Emitter emitter = Burst(
+				{any(-20, 20), any(-5, 5), any(-20, 20)},
+				100,
+				any(0.05f, 3.0f),
+				any(0.0f, 12.0f),
+				any(0.2f, 4.0f)
+			);
+			emitter.Block.Acceleration = {0, any(-9, 9), 0};
+			const ParticleCloud cloud = emitter.Cloud();
+			REQUIRE(cloud.Known);
+			const Vector3 low = cloud.Place + cloud.Box.Minimum, high = cloud.Place + cloud.Box.Maximum;
+			box = at == 0 ? core::AABB{low, high} : core::AABB{box.Minimum.Min(low), box.Maximum.Max(high)};
+			count += float(emitter.Count);
+			area += cloud.Area * float(emitter.Count);
+			density += cloud.Density * float(emitter.Count);
+			// Each way it is told: from its balls, and roughly for one that covers little.
+			screens += std::max(
+				view.ScreensOf(cloud, emitter.Count, 0.0f), view.ScreensOf(cloud, emitter.Count, 1.0e9f)
+			);
+		}
+		const float anywhere = view.MostOf(count, area, density),
+					here = view.MostOf(count, area, density, box);
+		INFO("crowd " << crowd << ": " << screens << " screens, told at most " << here);
+		REQUIRE(screens <= here * 1.001f);
+		REQUIRE(here <= anywhere);
+		nearer += here < 0.5f * anywhere;
+	}
+	CHECK(nearer > 500);
 }

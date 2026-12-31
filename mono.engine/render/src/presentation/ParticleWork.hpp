@@ -74,6 +74,7 @@ namespace engine::render {
 		//@{
 		ParticleCloud Cloud;
 		double ElsewhereUntil = 0.0;
+		ParticleSizes Sizes;
 		//@}
 
 		// Its cloud, or null while that says nothing.
@@ -126,8 +127,16 @@ namespace engine::render {
 	};
 
 	ParticleDrawBounds BoundsForParticleDraw(
-		const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn, float zOffset = 0.0f
+		const effects::EmitterBlock &block,
+		const effects::EmitterSpawnState &spawn,
+		const ParticleSizes &sizes,
+		float zOffset = 0.0f
 	);
+	inline ParticleDrawBounds BoundsForParticleDraw(
+		const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn, float zOffset = 0.0f
+	) {
+		return BoundsForParticleDraw(block, spawn, ParticleSizes::Of(block), zOffset);
+	}
 
 	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum);
 

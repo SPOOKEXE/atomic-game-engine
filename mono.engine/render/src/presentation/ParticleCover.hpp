@@ -6,6 +6,7 @@
 // Counted in whole screens and not in pixels, so that a scene keeps the same particles at
 // every resolution.
 
+#include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/graph/Frustum.hpp>
@@ -32,11 +33,33 @@ namespace engine::render {
 	inline constexpr float MAXIMUM_PARTICLE_SCREENS = 256.0f;
 	//@}
 
+	// How big the particles of one emitter are over their lives. Its curves alone say so, and
+	// reading them is most of the work of placing an emitter, so one that only moved keeps this.
+	struct ParticleSizes {
+		static constexpr size_t AGES = 4;
+		// Square metres of one particle, the mean of each quarter of its life.
+		std::array<float, AGES> Areas{};
+		// From its middle to its farthest corner at its widest. No number for sizes that are none.
+		float Reach = 0.0f;
+		// What the curves were read with.
+		//@{
+		float Widened = 0.0f;
+		bool Solid = false;
+		//@}
+
+		static ParticleSizes Of(const effects::EmitterBlock &block);
+
+		// Whether they hold for a block whose curves are still the same.
+		bool Stand(const effects::EmitterBlock &block) const {
+			return Widened == block.Widened && Solid == block.Solid;
+		}
+	};
+
 	// Where the particles of one emitter are, told from its settings: a ball for each
 	// quarter of their lives. It does not follow the clock, so nothing that is decided from
 	// it flickers.
 	struct ParticleCloud {
-		static constexpr size_t AGES = 4;
+		static constexpr size_t AGES = ParticleSizes::AGES;
 		struct Ball {
 			// From the emitter.
 			core::Vector3 Middle;
@@ -55,11 +78,21 @@ namespace engine::render {
 		float Area = 0.0f;
 		float Density = 0.0f;
 		//@}
+		// The box about all balls, from `Place`.
+		core::AABB Box;
 		// Whether the settings are numbers one can reckon with. If not, it covers nothing.
 		bool Known = false;
 	};
 
-	ParticleCloud CloudOf(const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn);
+	ParticleCloud CloudOf(
+		const effects::EmitterBlock &block,
+		const effects::EmitterSpawnState &spawn,
+		const ParticleSizes &sizes
+	);
+	inline ParticleCloud
+	CloudOf(const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn) {
+		return CloudOf(block, spawn, ParticleSizes::Of(block));
+	}
 
 	// The share of its square that a mesh with a box of these half extents covers, seen from all
 	// sides: a splinter counts for much less than a cube.
@@ -80,6 +113,8 @@ namespace engine::render {
 		// The screens that particles cover at most, wherever they are: `count` of them, with
 		// the areas and the densities of their clouds summed over all of them.
 		float MostOf(float count, float area, float density) const;
+		// The same for clouds whose boxes all lie in `within`, which tells how near they come.
+		float MostOf(float count, float area, float density, const core::AABB &within) const;
 
 	  private:
 		std::array<graph::Plane, 4> Sides;

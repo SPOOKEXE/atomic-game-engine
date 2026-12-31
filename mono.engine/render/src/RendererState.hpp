@@ -2975,6 +2975,12 @@ namespace engine::render {
 			// the eye, while adjacent visible spans still collapse into one draw.
 			uint32_t FirstSpan = 0;
 			uint32_t SpanCount = 0;
+
+			// Its spans, `ParticleStretch::SPANS` at a time.
+			//@{
+			uint32_t FirstStretch = 0;
+			uint32_t StretchCount = 0;
+			//@}
 		};
 
 		struct ParticleCullSpan {
@@ -2989,6 +2995,33 @@ namespace engine::render {
 			float Area = 0.0f;
 			float Density = 0.0f;
 			//@}
+			// Where its cloud is, if it has one.
+			core::AABB Cloud;
+			uint32_t Stretch = 0;
+		};
+
+		// Spans of one group that lie one after another, folded. A picture asks these first, and
+		// only the spans of one at its edge for themselves.
+		struct ParticleStretch {
+			static constexpr uint32_t SPANS = 16;
+			uint32_t FirstSpan = 0;
+			uint32_t SpanCount = 0;
+			// How many particles there are.
+			uint32_t Count = 0;
+			// Whether all of them can be told to be out of sight, from when on, and by which box.
+			//@{
+			bool Cullable = false;
+			double CullableAfter = 0.0;
+			core::AABB Bounds;
+			//@}
+			// For `CoverView::MostOf`.
+			//@{
+			float Area = 0.0f;
+			float Density = 0.0f;
+			core::AABB Clouds;
+			//@}
+			// Whether one of its spans was settled anew.
+			bool Touched = false;
 		};
 
 		struct ParticleDrawRun {
@@ -3226,6 +3259,7 @@ namespace engine::render {
 			std::vector<ParticleBatch> PreparedBatches;
 			std::vector<ParticleGroup> PreparedGroups;
 			std::vector<ParticleCullSpan> PreparedSpans;
+			std::vector<ParticleStretch> PreparedStretches;
 			std::vector<uint32_t> PreparedOrder;
 			std::vector<ParticleWorkBlock> PreparedWorkBlocks;
 			// The span of each batch, or `NO_SPAN` for one that is not drawn.

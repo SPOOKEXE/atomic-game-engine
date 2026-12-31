@@ -137,3 +137,86 @@ TEST_CASE("emitters that stand are not read again beside one that moves", "[rend
 	CHECK(moved(false));
 	CHECK_FALSE(moved(true));
 }
+
+TEST_CASE("folded emitters are in sight when each of them is", "[render][gpu][particles]") {
+	using namespace engine;
+	using namespace engine::render;
+	test::FixtureDevice device;
+	device.Initialise();
+	if (!device.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	const SceneTarget target{64, 64};
+
+	// All about the eye, row after row, so that some folds lie in sight, some out of it and some
+	// across its edge.
+	ecs::Store store("particle-folds");
+	effects::RegisterEffectClasses();
+	effects::InstallParticles(store, 65536, 4096);
+	store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = true;
+	std::vector<ecs::Entity> parts;
+	for (int at = 0; at < 900; ++at) {
+		scene::PartDesc description;
+		description.Simulated = false;
+		description.Frame.Position = {
+			float(at % 30 - 15) * 3.0f, float(at % 7 - 3), float(at / 30 - 15) * 3.0f
+		};
+		parts.push_back(scene::MakePart(store, description));
+		const ecs::Entity emitter = store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter")));
+		REQUIRE(store.SetParent(emitter, parts.back()));
+		auto *settings = store.GetMutable<effects::ParticleEmitter>(emitter);
+		settings->Rate = 4;
+		settings->Lifetime = core::NumberRange{0.5f, 1.0f};
+		settings->Speed = core::NumberRange{0, 1};
+		settings->Size = core::NumberSequence{0.1f};
+		settings->LightInfluence = 0;
+		settings->Additive = at % 3 == 0;
+	}
+
+	ParticleFrame particles;
+	uint32_t fewest = UINT32_MAX, most = 0;
+	for (int frame = 0; frame < 48; ++frame) {
+		// A few go somewhere else and are drawn wherever one looks until their particles are gone.
+		if (frame == 16)
+			for (int at = 100; at < 900; at += 37)
+				store.GetMutable<scene::Transform>(parts[at])->Frame.Position.Y += 40;
+		scene::ResolveAttachments(store);
+		effects::RefreshEmitters(store);
+		(void)effects::StepParticles(store, 1.0f / 15.0f);
+		store.ClearChanges();
+		CollectParticleBatches(store, particles);
+		// Alone in its group, each is asked for itself.
+		std::vector<ParticleBatch> alone = particles.Batches;
+		for (size_t at = 0; at < alone.size(); at++)
+			alone[at].LightInfluence = float(at) * 1.0e-6f;
+		const auto drawn = [&](std::span<const ParticleBatch> batches, uint64_t world) {
+			View view;
+			view.World = world;
+			view.WorldName = core::Name(world == 1 ? "particle-folds.folded" : "particle-folds.alone");
+			view.Target = &target;
+			view.CameraFrame = core::CFrame::Angles(0.0f, float(frame) * 0.39f, 0.0f);
+			view.Camera.FieldOfViewRadians = 0.9f;
+			view.Camera.FarPlane = frame % 2 == 0 ? 100.0f : 20.0f;
+			view.Particles = batches;
+			view.ParticleRevision = particles.Revision;
+			view.ParticleBirths = particles.Births;
+			view.ParticleLayoutRevision = particles.LayoutRevision;
+			view.ParticleResidentRevision = particles.ResidentRevision;
+			view.ParticleBlocks = particles.BlockCount;
+			view.ParticlePool = particles.Pool;
+			view.ParticleOrigin = particles.Origin;
+			view.ParticleDelta = 1.0f / 15.0f;
+			view.Damage.Scene = true;
+			OverlayImage overlay;
+			const auto result = device.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(result.Submitted);
+			return result.ParticlesDrawn;
+		};
+		const uint32_t folded = drawn(particles.Batches, 1);
+		INFO("frame " << frame);
+		REQUIRE(folded == drawn(alone, 2));
+		fewest = std::min(fewest, folded);
+		most = std::max(most, folded);
+	}
+	CHECK(fewest > 0);
+	CHECK(most > fewest);
+	CHECK(most < 900 * 5 / 2);
+}

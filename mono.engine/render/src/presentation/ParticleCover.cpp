@@ -33,7 +33,40 @@ namespace engine::render {
 		}
 	}
 
-	ParticleCloud CloudOf(const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn) {
+	ParticleSizes ParticleSizes::Of(const effects::EmitterBlock &block) {
+		ParticleSizes sizes{.Widened = block.Widened, .Solid = block.Solid};
+		constexpr size_t EACH = effects::CURVE_SAMPLES / AGES;
+		bool numbers = true;
+		for (size_t sample = 0; sample < effects::CURVE_SAMPLES; sample++) {
+			const float width = block.Curves.Size[sample], squash = block.Curves.Squash[sample];
+			numbers = numbers && std::isfinite(width) && std::isfinite(squash);
+			const float narrow = std::clamp(
+				width * (squash < 0.0f ? 1.0f - squash : 1.0f / (1.0f + squash)),
+				0.0f,
+				effects::MAX_PARTICLE_SIZE
+			);
+			const float tall = std::clamp(
+				width * (squash > 0.0f ? 1.0f + squash : 1.0f / (1.0f - squash)),
+				0.0f,
+				effects::MAX_PARTICLE_SIZE
+			);
+			sizes.Areas[sample / EACH] +=
+				narrow * tall * block.Widened * block.Widened / static_cast<float>(EACH);
+			// A mesh is as deep as it is wide.
+			sizes.Reach = std::max(
+				sizes.Reach,
+				std::hypot(narrow, tall, block.Solid ? narrow : 0.0f) * 0.5f + block.Curves.SizeSpread[sample]
+			);
+		}
+		sizes.Reach = numbers ? sizes.Reach * block.Widened : std::numeric_limits<float>::quiet_NaN();
+		return sizes;
+	}
+
+	ParticleCloud CloudOf(
+		const effects::EmitterBlock &block,
+		const effects::EmitterSpawnState &spawn,
+		const ParticleSizes &sizes
+	) {
 		ParticleCloud cloud;
 		const float life = 0.5f * (spawn.Lifetime.Minimum + spawn.Lifetime.Maximum);
 		float slow = std::min(spawn.Speed.Minimum, spawn.Speed.Maximum),
@@ -63,23 +96,9 @@ namespace engine::render {
 		const float speed = 0.5f * (slow + fast);
 
 		cloud.Place = block.Frame.Position;
-		constexpr size_t EACH = effects::CURVE_SAMPLES / ParticleCloud::AGES;
 		for (size_t age = 0; age < ParticleCloud::AGES; age++) {
 			ParticleCloud::Ball &ball = cloud.Balls[age];
-			for (size_t sample = age * EACH; sample < (age + 1) * EACH; sample++) {
-				const float width = block.Curves.Size[sample], squash = block.Curves.Squash[sample];
-				const float narrow = std::clamp(
-					width * (squash < 0.0f ? 1.0f - squash : 1.0f / (1.0f + squash)),
-					0.0f,
-					effects::MAX_PARTICLE_SIZE
-				);
-				const float tall = std::clamp(
-					width * (squash > 0.0f ? 1.0f + squash : 1.0f / (1.0f - squash)),
-					0.0f,
-					effects::MAX_PARTICLE_SIZE
-				);
-				ball.Area += narrow * tall * block.Widened * block.Widened / static_cast<float>(EACH);
-			}
+			ball.Area = sizes.Areas[age];
 			if (!std::isfinite(ball.Area)) return cloud;
 
 			const float seconds = life * (static_cast<float>(age) + 0.5f) / ParticleCloud::AGES;
@@ -92,6 +111,10 @@ namespace engine::render {
 			ball.Radius = born + aside * std::abs(speed) * slowed + 0.5f * (fast - slow) * slowed +
 						  jostle * pushed + 0.5f * std::sqrt(ball.Area) + 1.0e-3f;
 			if (!std::isfinite(ball.Radius) || !Finite(ball.Middle)) return cloud;
+			const Vector3 reach{ball.Radius, ball.Radius, ball.Radius};
+			const Vector3 low = ball.Middle - reach, high = ball.Middle + reach;
+			cloud.Box = age == 0 ? core::AABB{low, high}
+								 : core::AABB{cloud.Box.Minimum.Min(low), cloud.Box.Maximum.Max(high)};
 			cloud.Middle = cloud.Middle + ball.Middle * (1.0f / ParticleCloud::AGES);
 			cloud.Radius += ball.Radius / ParticleCloud::AGES;
 			cloud.Area += ball.Area / ParticleCloud::AGES;
@@ -226,6 +249,16 @@ namespace engine::render {
 
 	float CoverView::MostOf(float count, float area, float density) const {
 		return std::min(count, PerArea * (Flat ? area : 3.0f * density));
+	}
+
+	float CoverView::MostOf(float count, float area, float density, const core::AABB &within) const {
+		const float anywhere = MostOf(count, area, density);
+		if (Flat) return anywhere;
+		const float away = (within.Minimum - Eye).Max(Eye - within.Maximum).Max({}).MagnitudeSquared();
+		// From outside a ball `MeanInverseSquare` is 1.17 over the squared distance at most, and a
+		// sight through it crosses two radii of four thirds of pi of them cubed.
+		const float near = area * std::max(1.2f * PerArea, 0.48f);
+		return away * anywhere > near ? near / away : anywhere;
 	}
 
 	float CoverCeiling(std::span<const float> screens, float limit, std::vector<float> &scratch) {

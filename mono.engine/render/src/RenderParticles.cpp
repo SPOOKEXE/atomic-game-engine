@@ -59,6 +59,10 @@ namespace engine::render {
 			if (activeCount <= 15'000'000) return 128'000;
 			return 160'000;
 		}
+		core::AABB Around(const core::AABB &one, const core::AABB &other) {
+			return {one.Minimum.Min(other.Minimum), one.Maximum.Max(other.Maximum)};
+		}
+
 		bool Finite(const core::Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
@@ -76,37 +80,16 @@ namespace engine::render {
 	}
 
 	ParticleDrawBounds BoundsForParticleDraw(
-		const effects::EmitterBlock &block, const effects::EmitterSpawnState &spawn, float zOffset
+		const effects::EmitterBlock &block,
+		const effects::EmitterSpawnState &spawn,
+		const ParticleSizes &sizes,
+		float zOffset
 	) {
 		const float lifetime = std::max({0.0001f, spawn.Lifetime.Minimum, spawn.Lifetime.Maximum});
 		const float initialSpeed = std::max(std::abs(spawn.Speed.Minimum), std::abs(spawn.Speed.Maximum)) +
 								   spawn.Inherited.Magnitude();
 		const float proceduralForce = std::abs(block.RadialAcceleration) +
 									  std::abs(block.TangentialAcceleration) + std::abs(block.NoiseStrength);
-
-		float billboard = 0.0f;
-		for (uint32_t sample = 0; sample < effects::CURVE_SAMPLES; sample++) {
-			const float width = block.Curves.Size[sample];
-			const float squash = block.Curves.Squash[sample];
-			if (!std::isfinite(width) || !std::isfinite(squash)) {
-				return {};
-			}
-			const float x = std::clamp(
-				width * (squash < 0.0f ? 1.0f - squash : 1.0f / (1.0f + squash)),
-				0.0f,
-				effects::MAX_PARTICLE_SIZE
-			);
-			const float y = std::clamp(
-				width * (squash > 0.0f ? 1.0f + squash : 1.0f / (1.0f - squash)),
-				0.0f,
-				effects::MAX_PARTICLE_SIZE
-			);
-			// A mesh is as deep as it is wide.
-			billboard = std::max(
-				billboard, std::hypot(x, y, block.Solid ? x : 0.0f) * 0.5f + block.Curves.SizeSpread[sample]
-			);
-		}
-		billboard *= block.Widened;
 
 		if (!Finite(block.Frame.Position) || !Finite(block.Acceleration) || !Finite(spawn.Half) ||
 			!Finite(spawn.Inherited) || !std::isfinite(lifetime) || !std::isfinite(initialSpeed) ||
@@ -119,7 +102,7 @@ namespace engine::render {
 		const float symmetricTravel = block.MaxSpeed > 0.0f
 										  ? block.MaxSpeed * lifetime
 										  : initialSpeed * lifetime + proceduralForce * lifetimeSquared;
-		const float symmetric = spawn.Half.Magnitude() + symmetricTravel + billboard + std::abs(zOffset);
+		const float symmetric = spawn.Half.Magnitude() + symmetricTravel + sizes.Reach + std::abs(zOffset);
 		if (!std::isfinite(symmetric)) {
 			return {};
 		}
@@ -173,7 +156,7 @@ namespace engine::render {
 	) {
 		// They are born anywhere the source's can be. The box about their own emitter says how
 		// far from there they get, and they take some of the speed along.
-		const ParticleDrawBounds own = BoundsForParticleDraw(block, spawn, 0.0f);
+		const ParticleDrawBounds own = BoundsForParticleDraw(block, spawn, Sizes);
 		const float life = std::max(spawn.Lifetime.Minimum, spawn.Lifetime.Maximum);
 		const float taken = std::abs(spawn.VelocityInheritance) * source.Speed * std::max(life, 0.0f);
 		const core::Vector3 beyond{taken, taken, taken};
@@ -1463,6 +1446,7 @@ namespace engine::render {
 		);
 		auto &ParticleGroups = ActiveParticleWorld->PreparedGroups;
 		auto &ParticleSpans = ActiveParticleWorld->PreparedSpans;
+		auto &Stretches = ActiveParticleWorld->PreparedStretches;
 		auto &ParticleOrder = ActiveParticleWorld->PreparedOrder;
 		if (ActiveParticleWorld->PreparedFrame == FrameCounter) {
 			return {ActiveParticleWorld->PreparedCount, 0};
@@ -1491,6 +1475,7 @@ namespace engine::render {
 			ActiveParticleWorld->VariableTimeline = false;
 			ActiveParticleWorld->PreparedGroups.clear();
 			ActiveParticleWorld->PreparedSpans.clear();
+			ActiveParticleWorld->PreparedStretches.clear();
 			ActiveParticleWorld->PreparedOrder.clear();
 			ActiveParticleWorld->DrawPlanStamp.Valid = false;
 			return {};
@@ -1556,6 +1541,7 @@ namespace engine::render {
 		if (rebuildLayout) {
 			ParticleGroups.clear();
 			ParticleSpans.clear();
+			Stretches.clear();
 			Particles.WorkItems = 0;
 			Particles.EmitWorkItems = 0;
 		}
@@ -1718,6 +1704,7 @@ namespace engine::render {
 		if (rebuildLayout) {
 			ParticleGroups.clear();
 			ParticleSpans.clear();
+			Stretches.clear();
 		}
 
 		// Which batches may have become others since their rows were read. While they are few,
@@ -1825,8 +1812,11 @@ namespace engine::render {
 				const effects::EmitterBlock &block = *batch.Block;
 				auto &record = Particles.CullRecords[batch.Index];
 				if (rebuildLayout || !record.Matches(block.Generation, block.Revision, block.CurveRevision)) {
+					if (record.Generation != block.Generation ||
+						record.CurveRevision != block.CurveRevision || !record.Sizes.Stand(block))
+						record.Sizes = ParticleSizes::Of(block);
 					const ParticleDrawBounds bounds =
-						BoundsForParticleDraw(block, *batch.Spawn, batch.ZOffset);
+						BoundsForParticleDraw(block, *batch.Spawn, record.Sizes, batch.ZOffset);
 					record.Observe(
 						bounds,
 						block.Generation,
@@ -1835,7 +1825,7 @@ namespace engine::render {
 						batch.Spawn->Lifetime.Maximum,
 						Particles.SimulatedSeconds
 					);
-					record.Cloud = CloudOf(block, *batch.Spawn);
+					record.Cloud = CloudOf(block, *batch.Spawn, record.Sizes);
 					// The bounds are the emitter's, and these are not born there.
 					for (const effects::ParticleBirths &burst : view.ParticleBirths)
 						if (burst.Resolved && burst.Block == batch.Index &&
@@ -1875,6 +1865,7 @@ namespace engine::render {
 						group.Batch = index;
 						group.First = written;
 						group.FirstSpan = static_cast<uint32_t>(ParticleSpans.size());
+						group.FirstStretch = static_cast<uint32_t>(Stretches.size());
 						ParticleGroups.push_back(group);
 					}
 					ParticleSpans.push_back(
@@ -1894,8 +1885,16 @@ namespace engine::render {
 					}
 
 					written += block.Capacity;
-					ParticleGroups.back().Count += block.Capacity;
-					ParticleGroups.back().SpanCount++;
+					ParticleGroup &group = ParticleGroups.back();
+					if (group.SpanCount % ParticleStretch::SPANS == 0) {
+						Stretches.push_back({.FirstSpan = group.FirstSpan + group.SpanCount});
+						group.StretchCount++;
+					}
+					Stretches.back().SpanCount++;
+					Stretches.back().Count += block.Capacity;
+					ParticleSpans.back().Stretch = static_cast<uint32_t>(Stretches.size() - 1);
+					group.Count += block.Capacity;
+					group.SpanCount++;
 				}
 			}
 		}
@@ -1910,47 +1909,58 @@ namespace engine::render {
 				span.Area = record.Cloud.Known ? record.Cloud.Area * static_cast<float>(span.Count) : 0.0f;
 				span.Density =
 					record.Cloud.Known ? record.Cloud.Density * static_cast<float>(span.Count) : 0.0f;
+				span.Cloud = {
+					record.Cloud.Place + record.Cloud.Box.Minimum,
+					record.Cloud.Place + record.Cloud.Box.Maximum
+				};
+			};
+			const auto settleStretch = [&](ParticleStretch &stretch) {
+				stretch.Touched = false;
+				stretch.Cullable = true;
+				stretch.CullableAfter = 0.0;
+				stretch.Area = stretch.Density = 0.0f;
+				bool clouded = false;
+				for (uint32_t offset = 0; offset < stretch.SpanCount; offset++) {
+					const ParticleCullSpan &span = ParticleSpans[stretch.FirstSpan + offset];
+					stretch.Cullable = stretch.Cullable && span.Cullable;
+					stretch.CullableAfter = std::max(stretch.CullableAfter, span.CullableAfter);
+					stretch.Bounds = offset == 0 ? span.Bounds : Around(stretch.Bounds, span.Bounds);
+					if (span.Area <= 0.0f) continue;
+					stretch.Area += span.Area;
+					stretch.Density += span.Density;
+					stretch.Clouds = clouded ? Around(stretch.Clouds, span.Cloud) : span.Cloud;
+					clouded = true;
+				}
 			};
 			const auto settleGroup = [&](ParticleGroup &group) {
-				group.HasBounds = false;
-				group.Cullable = true;
+				group.HasBounds = group.Cullable = true;
 				group.CullableAfter = 0.0;
 				group.Area = group.Density = 0.0f;
-				for (uint32_t offset = 0; offset < group.SpanCount; offset++) {
-					const ParticleCullSpan &span = ParticleSpans[group.FirstSpan + offset];
-					group.Area += span.Area;
-					group.Density += span.Density;
-					if (!span.Cullable) {
-						group.Cullable = false;
-						continue;
-					}
-					group.CullableAfter = std::max(group.CullableAfter, span.CullableAfter);
-					if (!group.HasBounds) {
-						group.Bounds = span.Bounds;
-						group.HasBounds = true;
-					} else {
-						group.Bounds.Minimum = group.Bounds.Minimum.Min(span.Bounds.Minimum);
-						group.Bounds.Maximum = group.Bounds.Maximum.Max(span.Bounds.Maximum);
-					}
+				for (uint32_t offset = 0; offset < group.StretchCount; offset++) {
+					const ParticleStretch &stretch = Stretches[group.FirstStretch + offset];
+					group.Area += stretch.Area;
+					group.Density += stretch.Density;
+					group.Cullable = group.Cullable && stretch.Cullable;
+					group.CullableAfter = std::max(group.CullableAfter, stretch.CullableAfter);
+					group.Bounds = offset == 0 ? stretch.Bounds : Around(group.Bounds, stretch.Bounds);
 				}
 			};
 			if (narrow) {
-				static thread_local std::vector<uint32_t> spans;
-				spans.clear();
 				for (const uint32_t index : touched)
-					if (const uint32_t span = ActiveParticleWorld->PreparedSpanOf[index];
-						span != ParticleWorld::NO_SPAN) {
-						settleSpan(ParticleSpans[span]);
-						spans.push_back(span);
+					if (const uint32_t at = ActiveParticleWorld->PreparedSpanOf[index];
+						at != ParticleWorld::NO_SPAN) {
+						settleSpan(ParticleSpans[at]);
+						Stretches[ParticleSpans[at].Stretch].Touched = true;
 					}
-				std::ranges::sort(spans);
-				// The groups own the spans one after another.
-				size_t next = 0;
 				for (ParticleGroup &group : ParticleGroups) {
-					const size_t first = next;
-					while (next < spans.size() && spans[next] < group.FirstSpan + group.SpanCount)
-						next++;
-					if (next != first) settleGroup(group);
+					bool some = false;
+					for (uint32_t offset = 0; offset < group.StretchCount; offset++)
+						if (ParticleStretch &stretch = Stretches[group.FirstStretch + offset];
+							stretch.Touched) {
+							settleStretch(stretch);
+							some = true;
+						}
+					if (some) settleGroup(group);
 				}
 			} else {
 				Particles.Trails = false;
@@ -1967,6 +1977,8 @@ namespace engine::render {
 				}
 				for (ParticleCullSpan &span : ParticleSpans)
 					settleSpan(span);
+				for (ParticleStretch &stretch : Stretches)
+					settleStretch(stretch);
 				for (ParticleGroup &group : ParticleGroups)
 					settleGroup(group);
 			}
@@ -2218,10 +2230,27 @@ namespace engine::render {
 			// Only a picture that could have too many particles over each other is counted,
 			// emitter by emitter.
 			const CoverView cover(viewProjection);
+			enum class Sight : uint8_t { None, Part, Whole };
+			static thread_local std::vector<Sight> sights;
+			sights.clear();
 			float most = 0.0f;
-			for (const ParticleGroup &group : ParticleGroups)
-				if (!batches[group.Batch].Solid())
-					most += cover.MostOf(static_cast<float>(group.Count), group.Area, group.Density);
+			for (const ParticleGroup &group : ParticleGroups) {
+				const bool flat = !batches[group.Batch].Solid();
+				for (uint32_t offset = 0; offset < group.StretchCount; offset++) {
+					const ParticleStretch &stretch =
+						particleWorld.PreparedStretches[group.FirstStretch + offset];
+					Sight sight = Sight::Part;
+					if (stretch.Cullable && simulatedSeconds >= stretch.CullableAfter)
+						sight = !frustum.Intersects(stretch.Bounds) ? Sight::None
+								: frustum.Contains(stretch.Bounds)	? Sight::Whole
+																	: Sight::Part;
+					sights.push_back(sight);
+					if (flat && sight != Sight::None)
+						most += cover.MostOf(
+							static_cast<float>(stretch.Count), stretch.Area, stretch.Density, stretch.Clouds
+						);
+				}
+			}
 			const bool counted = most > MAXIMUM_PARTICLE_SCREENS;
 
 			for (size_t groupIndex = 0; groupIndex < ParticleGroups.size(); groupIndex++) {
@@ -2253,17 +2282,17 @@ namespace engine::render {
 						runCount = 0;
 					}
 				};
-				for (uint32_t offset = 0; offset < group.SpanCount; offset++) {
-					const ParticleCullSpan &span = ParticleSpans[group.FirstSpan + offset];
+				const auto addSpan = [&](const ParticleCullSpan &span, bool shown) {
 					if (span.Cullable && simulatedSeconds < span.CullableAfter) {
 						rebuildAfter = std::min(rebuildAfter, span.CullableAfter);
 					}
-					if (!ParticleDrawVisible(
+					if (!shown &&
+						!ParticleDrawVisible(
 							span.Bounds, span.Cullable && simulatedSeconds >= span.CullableAfter, frustum
 						)) {
 						flushRun();
 						plan.Culled += span.Count;
-						continue;
+						return;
 					}
 					if (counted) {
 						const ParticleCullRecord &record =
@@ -2277,7 +2306,7 @@ namespace engine::render {
 							cloud != nullptr ? cover.ScreensOf(*cloud, span.Count, MAXIMUM_PARTICLE_SCREENS)
 											 : 0.0f
 						);
-						continue;
+						return;
 					}
 					if (runCount == 0) {
 						runFirst = span.First;
@@ -2286,6 +2315,24 @@ namespace engine::render {
 						runFirst = span.First;
 					}
 					runCount += span.Count;
+				};
+				for (uint32_t at = group.FirstStretch; at < group.FirstStretch + group.StretchCount; at++) {
+					const ParticleStretch &stretch = particleWorld.PreparedStretches[at];
+					if (sights[at] == Sight::None) {
+						flushRun();
+						plan.Culled += stretch.Count;
+						continue;
+					}
+					// Its spans lie one behind the other, so all of them are one run.
+					if (sights[at] == Sight::Whole && !counted) {
+						const uint32_t first = ParticleSpans[stretch.FirstSpan].First;
+						if (runFirst + runCount != first) flushRun();
+						if (runCount == 0) runFirst = first;
+						runCount += stretch.Count;
+						continue;
+					}
+					for (uint32_t offset = 0; offset < stretch.SpanCount; offset++)
+						addSpan(ParticleSpans[stretch.FirstSpan + offset], sights[at] == Sight::Whole);
 				}
 				flushRun();
 				if (group.SpanCount == 0) {
