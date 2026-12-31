@@ -126,6 +126,10 @@ namespace engine::scene {
 			return CompoundOwnerList;
 		}
 
+		// Adds the listed colliders whose shape is one of `geometry`: all that name an editable
+		// mesh, and all compounds.
+		void OwnersOf(std::span<const core::Name> geometry, std::vector<ecs::Entity> &owners) const;
+
 		// Brings the lists up to date. The whole world is read the first time,
 		// after a load, and in a world where nobody observes `Collider` and
 		// `EditableMesh`.

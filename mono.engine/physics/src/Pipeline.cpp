@@ -34,6 +34,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
@@ -43,6 +44,7 @@
 #include <limits>
 #include <span>
 #include <stdexcept>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::physics {
@@ -355,16 +357,51 @@ namespace engine::physics {
 		store.Observe<scene::EditableMeshFit>();
 	}
 
+	namespace {
+		// Has every static index look again at these colliders, whose shape is another though
+		// nobody wrote them.
+		void ListReshaped(ecs::Store &store, std::span<const ecs::Entity> owners) {
+			if (owners.empty()) return;
+			const auto list = [&](PhysicsWorld &world) {
+				std::vector<ecs::Entity> &reshaped = PipelineInternals::Reshaped(world);
+				reshaped.insert(reshaped.end(), owners.begin(), owners.end());
+			};
+			if (PhysicsWorld *world = PreparedWorldMutable(store)) list(*world);
+			// The kept roots share the shapes.
+			if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return;
+			if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
+				for (auto &[id, state] : roots->Roots)
+					list(state.World);
+		}
+
+		// What `ListReshaped` does, for the shapes set or forgotten since the table had this
+		// edition. A shape stays where it is in memory when others come and go, so ground that
+		// streams in is no reason to look at everything that stands.
+		void ListReshapedSince(ecs::Store &store, uint64_t edition) {
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			std::vector<core::Name> names;
+			if (shapes == nullptr || !shapes->ChangedSince(edition, names))
+				return MarkCollisionShapesChanged(store);
+			std::vector<ecs::Entity> owners;
+			scene::ShapedCollidersOf(store).OwnersOf(names, owners);
+			ListReshaped(store, owners);
+		}
+	}
+
 	void SyncMeshCollision(ecs::Store &store) {
 		// Big static mesh colliders collide through cells cut here.
 		const bool split = scene::SyncSplitCollision(store);
 		const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
-		// A bake moves the shape table, and static colliders hold pointers
-		// into it, so the static index re-resolves them. Dynamic shapes are
-		// resolved again every tick.
+		const scene::CollisionShapes *const shapes = scene::CollisionShapesOf(store);
+		const uint64_t edition = shapes != nullptr ? shapes->Edition() : 0;
+		// Static colliders hold pointers to the shapes, so the static index asks again for
+		// those that were baked. Dynamic shapes are asked for again every tick.
 		const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
 							 scene::RefreshCompoundShapes(store, deferred);
-		if (baked != 0 || split) MarkCollisionShapesChanged(store);
+		if (split)
+			MarkCollisionShapesChanged(store);
+		else if (baked != 0)
+			ListReshapedSince(store, edition);
 		// Outside a tick everything is fitted at once. In one, what the bakes left
 		// of their share, and never none.
 		uint64_t left = std::numeric_limits<uint64_t>::max();
@@ -405,17 +442,7 @@ namespace engine::physics {
 		const scene::FittedShapes &fitted = scene::RefreshFittedShapes(store, limit);
 		const std::span<const ecs::Entity> moved = fitted.Moved();
 		const uint64_t placed = fitted.Placed();
-		if (moved.empty()) return placed;
-		const auto list = [&](PhysicsWorld &world) {
-			std::vector<ecs::Entity> &reshaped = PipelineInternals::Reshaped(world);
-			reshaped.insert(reshaped.end(), moved.begin(), moved.end());
-		};
-		if (PhysicsWorld *world = PreparedWorldMutable(store)) list(*world);
-		// The kept roots share the copies.
-		if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return placed;
-		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
-			for (auto &[id, state] : roots->Roots)
-				list(state.World);
+		ListReshaped(store, moved);
 		return placed;
 	}
 
@@ -427,6 +454,21 @@ namespace engine::physics {
 		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
 			for (auto &[id, state] : roots->Roots)
 				state.World.MarkStaticDirty();
+	}
+
+	void MarkCollisionShapesChanged(ecs::Store &store, uint64_t edition) {
+		if (!HasPhysicsWorld(store)) return;
+		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		std::vector<core::Name> names;
+		if (shapes == nullptr || !shapes->ChangedSince(edition, names))
+			return MarkCollisionShapesChanged(store);
+		if (names.empty()) return;
+		const std::unordered_set<core::Name> asked(names.begin(), names.end());
+		std::vector<ecs::Entity> owners;
+		store.Query<const scene::Collider>().Each([&](ecs::Entity entity, const scene::Collider &collider) {
+			if (collider.Geometry.IsValid() && asked.contains(collider.Geometry)) owners.push_back(entity);
+		});
+		ListReshaped(store, owners);
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {

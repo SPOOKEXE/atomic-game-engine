@@ -98,6 +98,13 @@ namespace engine::physics {
 	// @since v0.27
 	void MarkCollisionShapesChanged(ecs::Store &store);
 
+	// The same for a caller that says since when: only the colliders are looked at again
+	// that name a shape set or forgotten since then, and none for a mesh that nothing names.
+	//
+	// @param edition `scene::CollisionShapes::Edition` from before the change.
+	// @since v0.28
+	void MarkCollisionShapesChanged(ecs::Store &store, uint64_t edition);
+
 	// Adds the physics steps to a world's scheduler.
 	//
 	// Two systems: `physics.simulation` in `Phase::Simulation`, which

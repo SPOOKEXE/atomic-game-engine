@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <unordered_set>
 #include <utility>
 
 namespace engine::scene {
@@ -214,6 +215,13 @@ namespace engine::scene {
 	const ShapedColliders::Wish *ShapedColliders::WishOf(uint64_t mesh) const {
 		const auto found = Wishes.find(mesh);
 		return found != Wishes.end() ? &found->second : nullptr;
+	}
+
+	void
+	ShapedColliders::OwnersOf(std::span<const core::Name> geometry, std::vector<ecs::Entity> &owners) const {
+		const std::unordered_set<core::Name> asked(geometry.begin(), geometry.end());
+		for (const Row &row : Rows)
+			if (row.Owner != ecs::NULL_ENTITY && asked.contains(row.Geometry)) owners.push_back(row.Owner);
 	}
 
 	void ShapedColliders::Settle(std::vector<uint64_t> still, uint64_t shapes) {

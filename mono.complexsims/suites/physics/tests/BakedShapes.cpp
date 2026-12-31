@@ -2,6 +2,7 @@
 
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -19,6 +20,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -27,6 +29,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -313,6 +316,104 @@ TEST_CASE("a raycast hits a mesh at its surface", "[bakedshapes]") {
 	// winding says which way it was modelled and a caller raycasting terrain
 	// wants the surface it hit.
 	CHECK(hit->Normal.Y == Approx(1.0f).margin(1e-2f));
+}
+
+// Ground that streams in comes a mesh at a time. The colliders that stand already are not
+// all looked at again for it, and still each shape is the one that a ray meets.
+TEST_CASE("a mesh that arrives has only its own colliders looked at", "[bakedshapes]") {
+	const std::unique_ptr<Store> store = World();
+	for (int at = 0; at < 40; ++at)
+		Box(*store, Vector3{100.0f + float(at) * 3.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}, true);
+
+	const auto shape = [&](Entity owner, float height) {
+		engine::scene::EditableMesh made;
+		made.Positions = {{-1, height, -1}, {1, height, -1}, {1, height, 1}, {-1, height, 1}};
+		made.Indices = {0, 2, 1, 0, 3, 2};
+		if (const auto *was = store->Get<engine::scene::EditableMesh>(owner))
+			made.Revision = was->Revision + 1;
+		store->Set(owner, std::move(made));
+	};
+	const auto collides = [&](Entity part, Entity mesh, float x) {
+		Collider collider;
+		collider.Shape = ShapeKind::Mesh;
+		collider.Geometry = engine::scene::EditableMeshContentName(*store, mesh);
+		collider.Extent = Vector3{1.0f, 1.0f, 1.0f};
+		store->Set(part, Transform{CFrame{Vector3{x, 0.0f, 0.0f}}});
+		store->Set(part, collider);
+	};
+	// The height a ray from above meets, or -9 for none.
+	const auto met = [&](float x) {
+		const std::optional<ColliderHit> hit =
+			Raycast(*store, engine::core::Ray{Vector3{x, 5.0f, 0.2f}, Vector3{0.0f, -1.0f, 0.0f}}, 10.0f);
+		return hit ? hit->Position.Y : -9.0f;
+	};
+	// How often every still collider was gathered for one tick of the collision.
+	const auto gathers = [&](const std::function<void()> &change) {
+		change();
+		engine::core::DeltaProfile::Reset();
+		engine::core::DeltaProfile::SetEnabled(true);
+		engine::physics::SyncMeshCollision(*store);
+		SyncBroadphase(*store);
+		engine::core::DeltaProfile::EndFrame();
+		engine::core::DeltaProfile::SetEnabled(false);
+		engine::core::DeltaSample sample;
+		engine::core::DeltaProfile::Read(sample);
+		uint64_t times = 0;
+		for (const engine::core::DeltaSource &source : sample.Sources)
+			if (source.Name == "physics.broadphase.still.gather") times = source.Shown.Hits;
+		return times;
+	};
+
+	const Entity first = store->Create();
+	CHECK(gathers([&] {
+			  shape(first, 0.25f);
+			  collides(first, first, 0.0f);
+		  }) == 1);
+	CHECK(met(0.0f) == Approx(0.25f));
+
+	// Another mesh, with two colliders.
+	const Entity second = store->Create();
+	const Entity twin = store->Create();
+	CHECK(gathers([&] {
+			  shape(second, 0.5f);
+			  collides(second, second, 10.0f);
+			  collides(twin, second, 20.0f);
+		  }) == 0);
+	CHECK(met(0.0f) == Approx(0.25f));
+	CHECK(met(10.0f) == Approx(0.5f));
+	CHECK(met(20.0f) == Approx(0.5f));
+
+	// An edit where it stands: nothing writes the colliders.
+	CHECK(gathers([&] { shape(second, -0.5f); }) == 0);
+	CHECK(met(10.0f) == Approx(-0.5f));
+	CHECK(met(20.0f) == Approx(-0.5f));
+	CHECK(met(0.0f) == Approx(0.25f));
+
+	// Content that arrives says since when. A part that stood there before its mesh gets it,
+	// and a mesh that nothing names has nobody looked at.
+	const auto arrives = [&](Name name, float half) {
+		CollisionShapes &table = *store->ResourceMutable<CollisionShapes>();
+		const uint64_t before = table.Edition();
+		table.SetMesh(name, Ground(half));
+		engine::physics::MarkCollisionShapesChanged(*store, before);
+	};
+	CHECK(gathers([&] {
+			  Baked(*store, ShapeKind::Mesh, Name("rock"), Vector3{30.0f, 0.0f, 0.0f}, true);
+		  }) == 0);
+	CHECK(met(30.0f) > 0.1f);
+	CHECK(gathers([&] { arrives(Name("rock"), 1.0f); }) == 0);
+	CHECK(met(30.0f) == Approx(0.0f).margin(1e-4f));
+	CHECK(gathers([&] { arrives(Name("nobody's"), 1.0f); }) == 0);
+
+	// A mesh that is gone leaves the bound of the collider that still names it, as in a world
+	// that is gathered afresh.
+	CHECK(gathers([&] { store->Destroy(second); }) == 0);
+	const float left = met(20.0f);
+	engine::physics::MarkCollisionShapesChanged(*store);
+	SyncBroadphase(*store);
+	CHECK(met(20.0f) == left);
+	CHECK(met(10.0f) == -9.0f);
+	CHECK(met(0.0f) == Approx(0.25f));
 }
 
 TEST_CASE("a shape table replaces a name rather than shadowing it", "[bakedshapes]") {

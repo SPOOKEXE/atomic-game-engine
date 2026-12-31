@@ -332,7 +332,7 @@ namespace engine::game {
 		// Physics lets go of what was replaced once its index was built again.
 		if (!physics::HasPhysicsWorld(store)) held.ReleaseReplaced();
 		// A static part that was there before its mesh stands in the index as its box.
-		physics::MarkCollisionShapesChanged(store);
+		physics::MarkCollisionShapesChanged(store, before);
 	}
 
 	ArrivingCollision::ArrivingCollision()
