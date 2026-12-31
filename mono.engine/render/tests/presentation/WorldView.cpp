@@ -753,6 +753,18 @@ TEST_CASE(
 	CHECK(store.Get<scene::Transform>(active)->Frame.Position == activeFrame.Position);
 	CHECK(store.Get<scene::Transform>(active)->Frame.Rotation() == activeFrame.Rotation());
 
+	// The commands are taken once for each list, which a mark on the held ones shows.
+	unlocked.SpatialCommands.Commands[0].TextSize = 77.0f;
+	render::CollectWorldCamera(store, eye, {200, 200}, unlocked);
+	REQUIRE_FALSE(unlocked.SpatialCommands.Commands.empty());
+	CHECK(unlocked.SpatialCommands.Commands[0].TextSize == 77.0f);
+	store.Each<gui::Background>([](ecs::Entity, gui::Background &fill) { fill.Transparency = 0.25f; });
+	render::CollectWorldCamera(store, eye, {200, 200}, unlocked);
+	REQUIRE_FALSE(unlocked.SpatialCommands.Commands.empty());
+	CHECK(unlocked.SpatialCommands.Commands[0].Transparency == 0.25f);
+	CHECK(unlocked.SpatialCommands.Commands[0].TextSize != 77.0f);
+	CHECK(unlocked.SpatialCommands.Commands[0].Collector == billboard);
+
 	const char *configuredFrames = std::getenv("MONO_LIGHT_SELECTION_STRESS_FRAMES");
 	if (configuredFrames == nullptr) return;
 	const unsigned long requested = std::strtoul(configuredFrames, nullptr, 10);

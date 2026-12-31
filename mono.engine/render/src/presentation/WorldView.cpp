@@ -814,11 +814,13 @@ namespace engine::render {
 		compile.Display = screen;
 		compile.Seconds = store.Time().Elapsed;
 		compile.Fonts = fonts;
-		frame.Compiled.Rebuild(*guiStore, compile);
-		frame.SpatialCommands = frame.Compiled.Commands();
-		std::erase_if(frame.SpatialCommands.Commands, [&](const gui::DrawCommand &command) {
-			return guiStore->Get<gui::SpatialCanvas>(command.Collector) == nullptr;
-		});
+		// The commands own their text and glyphs, so they are taken once for each list.
+		if (frame.Compiled.Rebuild(*guiStore, compile)) {
+			frame.SpatialCommands = frame.Compiled.Commands();
+			std::erase_if(frame.SpatialCommands.Commands, [&](const gui::DrawCommand &command) {
+				return guiStore->Get<gui::SpatialCanvas>(command.Collector) == nullptr;
+			});
+		}
 		frame.SpatialCollectors.clear();
 		guiStore->Each<const gui::SpatialCanvas>([&](ecs::Entity collector,
 													 const gui::SpatialCanvas &canvas) {
