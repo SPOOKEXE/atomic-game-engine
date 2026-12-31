@@ -107,6 +107,10 @@ and no spot light.
 The waves follow from these settings, the `Seed` and the server's clock, so a player who joins late sees the sea all others
 see. The foam of a splash goes by that clock too.
 
+What moves through the water leaves foam along the way it came. The foam stays where it is and fades, so a body that turns
+draws a bent wake, and one that stops or leaves the water has it fade behind it. A wide body has a long wake: a wader's is
+about 4 metres long, and that of a boat 6 metres wide about 24.
+
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 
 ## Shores
@@ -124,9 +128,16 @@ no trough lays the sand bare and no crest throws a sheet on dry land. What float
 - On a gentle beach a thin sheet runs up and back, and a steep one is climbed higher, as measured on natural beaches
   ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
   the face of it.
+- Before a cliff the long waves turn to face it, whichever way the wind blows. Each strikes a whole stretch of it within a
+  second or so, is thrown back, and runs out through the next one, so the water there beats in time. A few waves in a row are
+  higher, then a few are lower. This begins about two lengths of the longest wave off the cliff, and it takes land at least
+  12 metres wide that is steep under the water and over it. A narrower rock before it does not turn the waves. They strike its
+  side to the sea first, run round it, and are lower behind it. A rock that stands alone in the open sea, far from any cliff,
+  is struck by the waves as they come.
 - Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
 - Where a wave runs into steep ground with at least a metre of water in front, it throws spray up and back: once for each
-  wave, and more for a higher one. A beach has none. The shore's map has to show the rock, so it must be two cells wide.
+  wave, and higher for one that rises faster. The water at the wall turns white as it rises, and the foam runs out as it
+  falls again. A beach has none. The shore's map has to show the rock, so it must be two cells wide.
 - A wave leaves things behind that outlast it. Foam drifts with the water and thins out in a few seconds, water runs off
   rocks and down the sand, and wet ground is darker and mirrors the sun and the sky, until it has dried from the top down
   in `ShoreDryTime`. The shine follows the ripples of the ground's own material, so a low sun breaks up into glints on it,
@@ -422,7 +433,8 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | parts that make waves in one simulated body | 64, the largest first. The rest still float. |
 | sources feeding one simulated body | 16 |
 | oceans with `ShoreWaves` in one world | 2, with one box each |
-| falls and rocks that throw spray at a time, on one machine | 32, the nearest and strongest first, within 150 m |
+| bodies with a wake, on one machine | 14, the widest and fastest first |
+| falls and rocks that throw spray at a time, on one machine | 48, the nearest and strongest first, within 150 m |
 | cells along one side of a shore's box | 512 |
 
 A surface has one height over any place, so waves do not curl over. Blocks of water and painted water may hang over each other

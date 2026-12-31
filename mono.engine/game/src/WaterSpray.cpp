@@ -50,10 +50,10 @@ namespace engine::game {
 		// Metres a second a strike throws water up at least, for each one the water rose at, and at
 		// most. A metre of swell on a cliff rises at about one.
 		//@{
-		constexpr float STRIKE_LIFT = 2.0f, STRIKE_LIFTS = 11.0f, STRIKE_LIFTS_MOST = 17.0f;
+		constexpr float STRIKE_LIFT = 4.0f, STRIKE_LIFTS = 11.0f, STRIKE_LIFTS_MOST = 17.0f;
 		//@}
 		// Metres from the eye at which a strike is thrown with half as many particles.
-		constexpr float STRIKE_HALF_AT = 50.0f;
+		constexpr float STRIKE_HALF_AT = 70.0f;
 		// Particles alive at a time for everything one machine shows, whatever sprays. The
 		// nearest sources take of it first. A wave strikes a cliff along all of it.
 		constexpr uint32_t MOST_PARTICLES = 8192;
@@ -157,9 +157,9 @@ namespace engine::game {
 			white.Colour = core::ColorSequence{colour};
 			SplashOf(white);
 			// Of all sizes, the largest three times the smallest.
-			white.Size.Keypoints[0] = {0.0f, 0.6f, 0.3f};
-			white.Size.Keypoints[1] = {0.4f, 1.35f, 0.65f};
-			white.Size.Keypoints[2] = {1.0f, 2.1f, 0.9f};
+			white.Size.Keypoints[0] = {0.0f, 0.75f, 0.4f};
+			white.Size.Keypoints[1] = {0.4f, 1.7f, 0.85f};
+			white.Size.Keypoints[2] = {1.0f, 2.6f, 1.2f};
 			white.Size.Count = 3;
 			white.Squash.Keypoints[0] = {0.0f, 1.3f};
 			white.Squash.Keypoints[1] = {0.5f, 0.9f};

@@ -84,6 +84,13 @@ guide.
   blended before the surface is worked out once. Refuse a blend of two surfaces: between two
   phases it lies flat, and a boat drops into it.
 - With `ShoreWaves` off nothing of this runs, and `At` is what it was.
+- `ShoreMap::Walls` holds one more part of the bake, after the headings: near broad steep land the
+  long waves come square off its line and are thrown back. Height, splash and foam all read the
+  water at the wall, so they keep one phase. Refuse a splash or a foam with a clock of its own.
+- Walls share one phase over the world, `Wave::FacedPhase`, and no direction of the wind. Refuse
+  the phase of the open sea there: its waves cross a cliff, and each metre is struck by itself.
+- The highest waves carry the energy of all long ones at a wall. Refuse equal shares: waves of
+  nearly one length cancel for many seconds, and nothing strikes.
 
 ## Rivers
 

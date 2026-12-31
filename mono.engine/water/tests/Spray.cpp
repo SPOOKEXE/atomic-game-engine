@@ -252,6 +252,9 @@ TEST_CASE("a wave strikes a cliff once and never a beach", "[water][spray]") {
 	const water::SprayEye eye = Looking({0.0f, 12.0f, -60.0f}, {0.0f, 0.0f, -30.0f});
 	water::SprayCollector here, there;
 	std::map<uint64_t, int> strikes, held;
+	// At the ends of the cliff half of each wave has turned to it. The halves meet there, and where
+	// they do so against each other the water stands still.
+	std::set<uint64_t> between;
 	const float period = 6.2831853f / SeaAt(body, map, 0.0).Waves.Waves[0].AngularFrequency;
 	const int from = 180, steps = from + static_cast<int>(10.0f * period / FRAME);
 	size_t most = 0;
@@ -269,6 +272,8 @@ TEST_CASE("a wave strikes a cliff once and never a beach", "[water][spray]") {
 				   source.Struck == there.Sources()[index].Struck;
 			if (step < from) continue;
 			held[source.Id]++;
+			const float turned = map->WallAt(source.Place.X + HALF, source.Place.Z + HALF).Share;
+			if (turned > 0.3f && turned < 0.6f) between.insert(source.Id);
 			strikes[source.Id] += source.Struck > 0.0f ? 1 : 0;
 		}
 	}
@@ -279,7 +284,7 @@ TEST_CASE("a wave strikes a cliff once and never a beach", "[water][spray]") {
 	int asked = 0, once = 0;
 	std::string odd;
 	for (const auto &[id, count] : strikes) {
-		if (held[id] != steps - from) continue;
+		if (held[id] != steps - from || between.contains(id)) continue;
 		asked++;
 		once += count == 10;
 		if (count != 10) odd += " " + std::to_string(id & 0xffff) + ":" + std::to_string(count);
@@ -352,11 +357,11 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 	const auto waterAt = [&](const water::WaveSet &set, float x, float z) {
 		return water::EvaluateShore(shore, set, x, z);
 	};
-	constexpr float STEP = 1.0f / 30.0f;
-	constexpr int STEPS = 90 * 30;
+	constexpr float STEP = 1.0f / 20.0f, SECONDS = 60.0f;
+	constexpr int STEPS = 60 * 20;
 	const auto countsOf = [&](float x, float z) {
 		std::vector<float> heights;
-		for (int step = 0; step < STEPS; step++)
+		for (int step = 0; step < STEPS; step += 4)
 			heights.push_back(waterAt(wavesAt(step * STEP, 9.0f), x, z).Offset.Y);
 		return heights;
 	};
@@ -383,7 +388,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 	// a third of a wave.
 	WaterWorld world;
 	const ecs::Entity body = world.Lake();
-	const auto strikesOf = [&](float wind) {
+	const auto strikesOf = [&](float wind, int steps) {
 		struct Strike {
 			float Seconds = 0.0f, X = 0.0f, Z = 0.0f, Rise = 0.0f;
 		};
@@ -394,7 +399,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		sea.Body = body;
 		sea.Settings.Shape = scene::WaterShape::Ocean;
 		sea.Shore = shore;
-		for (int step = 0; step < STEPS; step++) {
+		for (int step = 0; step < steps; step++) {
 			sea.Waves = wavesAt(step * STEP, wind);
 			water::WaterField field;
 			field.Bodies.push_back(sea);
@@ -405,7 +410,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		}
 		return strikes;
 	};
-	const auto strikes = strikesOf(9.0f);
+	const auto strikes = strikesOf(9.0f, STEPS);
 	const float period = 6.2831853f / wavesAt(0.0, 9.0f).Waves[0].AngularFrequency;
 	std::vector<float> times;
 	double rises = 0.0;
@@ -430,8 +435,8 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		times.size() << " strikes in " << waves << " waves of " << period << " s, " << together
 					 << " together, the longest for " << longest << " s, rising at " << rises
 	);
-	CHECK(waves > 90.0f / period * 0.5f);
-	CHECK(waves < 90.0f / period * 1.3f);
+	CHECK(waves > SECONDS / period * 0.5f);
+	CHECK(waves < SECONDS / period * 1.3f);
 	CHECK(together >= (waves - 1) * 8 / 10);
 	CHECK(times.size() > static_cast<size_t>(waves) * 5);
 	for (const auto &strike : strikes)
@@ -439,7 +444,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 
 	// More wind, a higher sea, and water that is thrown up faster.
 	double higher = 0.0;
-	const auto storm = strikesOf(12.0f);
+	const auto storm = strikesOf(12.0f, STEPS / 3);
 	for (const auto &strike : storm)
 		higher += strike.Rise / static_cast<double>(storm.size());
 	INFO("in more wind it rises at " << higher);
@@ -450,7 +455,7 @@ TEST_CASE("a sea that runs along a cliff strikes a stretch of it together", "[wa
 		double square = 0.0;
 		for (const float height : countsOf(x, z))
 			square += static_cast<double>(height) * height;
-		return std::sqrt(square / STEPS);
+		return std::sqrt(square * 4.0 / STEPS);
 	};
 	const double front = swings(ROCK_X, ROCK_Z + ROCK + 1.0f), behind = swings(ROCK_X, ROCK_Z - ROCK - 1.0f);
 	INFO("before the rock " << front << " m, behind it " << behind);

@@ -41,7 +41,7 @@ namespace engine::water {
 
 		// Share of the long waves at a place that come square to the wall, see `ShoreWall`, from which
 		// on every wave there is one that strikes.
-		constexpr float FACES_FROM = 0.5f;
+		constexpr float FACES_FROM = 0.25f;
 
 		// Watts for each metre of a fall's width, from the least that throws spray to all of
 		// it. A step in a creek brings less than one kilowatt, and the falls of a generated
@@ -54,6 +54,8 @@ namespace engine::water {
 		// Faces whose waves are followed at a time, the nearest first. Every other one is
 		// asked in a step, as a wave takes seconds to come in.
 		constexpr size_t MOST_FACES = 64;
+		// Metres from an eye at which a face needs waves twice as strong for a place.
+		constexpr float NEARS = 25.0f;
 		// Rows of blocks looked through in a step for the strike points of a new map.
 		constexpr int32_t ROWS_A_STEP = 8;
 		// Metres from the eye from which on spray gets less, to nothing at `SPRAY_REACH`.
@@ -366,7 +368,7 @@ namespace engine::water {
 					 .Struck = struck * far * amount,
 					 .Rise = face.Rise},
 					near.Away,
-					std::max(face.Vigour, 0.02f) * far
+					std::max(face.Vigour, 0.02f) * far * NEARS / (NEARS + near.Away)
 				);
 			}
 		}

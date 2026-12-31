@@ -193,7 +193,7 @@ TEST_CASE("a map has the same bits on every machine", "[water][shore]") {
 	water::ShoreSea sea = SWELL;
 	sea.Direction = 37.0f;
 	const auto swell = MapOf(GroundOf(150, 150, 2.0f, Island), sea);
-	CHECK(swell->Signature() == 0xf15e78a0ec5283aeull);
+	CHECK(swell->Signature() == 0xcafada8d61c37096ull);
 
 	SECTION("four headings are four maps") {
 		sea.Headings = water::SHORE_HEADINGS;
