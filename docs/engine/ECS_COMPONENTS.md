@@ -286,6 +286,7 @@ state until v0.19.
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
 | `scene.ClothStrand` | 836 | 4 | yes | . | . | . | . | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime. |
 | `scene.CloudCompute` | 32 | 4 | yes | . | . | . | . | The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal detail, deterministic seed, generator shader and bounded ray-march quality for the resident environment texture. |
+| `scene.CloudRain` | 8 | 4 | yes | . | . | . | . | What the clouds round a planet drop: whether they rain and snow, and how much. Added when a rain property of a `CloudCompute` is written; without it they rain at a strength of one. |
 | `scene.CloudShadows` | 24 | 4 | yes | . | . | . | . | A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow. |
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
 | `scene.Clouds` | 36 | 4 | yes | yes | . | . | . | The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how much sky it covers and how opaque that is, the speed and heading it drifts at, and its one `Enabled` switch. Presentation only. |
@@ -320,7 +321,7 @@ state until v0.19.
 | `scene.FaceSpeech` | 40 | 8 | yes | . | . | . | . | The line a `FaceController` is saying: timed mouth shapes from a tick. |
 | `scene.FallHeight` | 4 | 4 | yes | yes | . | . | yes | Resource: the height below which moving bodies are removed and characters die. Set through the `workspace.FallenPartsDestroyHeight` property. |
 | `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
-| `scene.FarWoodsShown` | 32 | 8 | yes | . | . | . | yes | Resource: how the woods of round ground go on past the last tree that stands, from the layer of plants that reaches furthest. Never saved or sent. |
+| `scene.FarWoodsShown` | 48 | 8 | yes | . | . | . | yes | Resource: how the woods of round ground go on past the last tree that stands, from the layer of plants that reaches furthest. Never saved or sent. |
 | `scene.FittedShapes` | 352 | 8 | yes | . | . | . | yes | Resource: the baked collision geometry of each part that draws its mesh centred or stretched, placed the same way. Derived from the colliders, the parts and `CollisionShapes`. Never saved or sent. |
 | `scene.FogEffect` | 28 | 4 | yes | . | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour, the start and end distances of its linear fade, and the distance of the haze that can take its place. |
 | `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
@@ -687,4 +688,4 @@ state until v0.19.
 
 ---
 
-583 components registered by the engine, 0 without a description.
+584 components registered by the engine, 0 without a description.

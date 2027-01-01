@@ -1286,6 +1286,14 @@
 					"description": "Base of the cloud shell, 0 to 1.",
 					"default": "0.28"
 				},
+				"RainEnabled": {
+					"description": "Whether the clouds round a planet rain and snow. A flat world's clouds never do: that takes a WeatherCompute.",
+					"default": "true"
+				},
+				"RainStrength": {
+					"description": "How much the clouds round a planet rain and snow, 0 to 4; 1 is up to 60 mm an hour.",
+					"default": "1"
+				},
 				"Scattering": {
 					"description": "How far light spreads through the cloud, 0 to 1: thin edges glow toward the sun, lamps light the body around them and the thick middle turns dark.",
 					"default": "0"

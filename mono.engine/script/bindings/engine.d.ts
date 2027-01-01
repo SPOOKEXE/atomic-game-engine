@@ -3587,6 +3587,8 @@ declare interface CloudCompute extends Instance {
 	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	Height: number;
+	RainEnabled: boolean;
+	RainStrength: number;
 	Scattering: number;
 	Seed: number;
 	Shader: Enum.CloudComputeShader;
@@ -6429,6 +6431,7 @@ declare interface TerrainPlanet extends Instance {
 	GetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: number } | null;
 	// The biomes of the ground there by name, whose shares add up to one. Null likewise.
 	GetBiomeAt(position: Vector3): Record<string, number> | null;
+	GetWeatherAt(position: Vector3): { Cloud: number; LiquidMillimetresPerHour: number; SnowMillimetresPerHour: number } | null;
 }
 
 declare interface TerrainRegion extends Instance {

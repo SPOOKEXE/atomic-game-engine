@@ -3930,6 +3930,8 @@ declare extern type CloudCompute extends Instance with
 	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Height: number
+	RainEnabled: boolean
+	RainStrength: number
 	Scattering: number
 	Seed: number
 	Shader: Enum_CloudComputeShader
@@ -6915,6 +6917,7 @@ declare extern type TerrainPlanet extends Instance with
 	function GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: number, Rock: number }?
 	-- The biomes of the ground there by name, whose shares add up to one. Nil likewise.
 	function GetBiomeAt(self, position: Vector3): { [string]: number }?
+	function GetWeatherAt(self, position: Vector3): { Cloud: number, LiquidMillimetresPerHour: number, SnowMillimetresPerHour: number }?
 end
 
 declare extern type TerrainRegion extends Instance with

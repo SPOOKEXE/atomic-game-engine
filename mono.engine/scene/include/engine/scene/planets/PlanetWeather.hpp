@@ -139,6 +139,8 @@ namespace engine::scene {
 		Texel CoverAt(uint32_t face, int32_t column, int32_t row) const;
 
 		std::shared_ptr<const PlanetGround> Land;
+		// arch-waiver ecs-copy: of one moment, as the rest here that was worked out from it. A later row
+		// makes another weather.
 		TerrainPlanet Planet;
 		PlanetCloudHeights Heights;
 		std::array<double, 4> Tiles{};

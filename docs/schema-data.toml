@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 574
+components = 575
 classes = 277
-properties = 5991
+properties = 5995
 enums = 158
-functions = 360
+functions = 361
 
 services = 30
 service_methods = 350
@@ -2540,6 +2540,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.CloudRain"]
+name = "scene.CloudRain"
+kind = "Data"
+size = 8
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.CloudShadows"]
 name = "scene.CloudShadows"
 kind = "Data"
@@ -2951,7 +2963,7 @@ described = false
 ["components"."scene.FarWoodsShown"]
 name = "scene.FarWoodsShown"
 kind = "Data"
-size = 32
+size = 48
 alignment = 8
 trivial = false
 serialisable = true
@@ -14957,7 +14969,7 @@ name = "CloudCompute"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Clouds", "scene.CloudCompute", "scene.CloudSource"]
-property_count = 28
+property_count = 30
 
 ["classes"."CloudCompute"."properties"."Parent"]
 name = "Parent"
@@ -15271,6 +15283,30 @@ scriptable = true
 nullable = false
 reads = ["scene.CloudShadows"]
 writes = ["scene.CloudShadows"]
+
+["classes"."CloudCompute"."properties"."RainEnabled"]
+name = "RainEnabled"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudRain"]
+writes = ["scene.CloudRain"]
+
+["classes"."CloudCompute"."properties"."RainStrength"]
+name = "RainStrength"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudRain"]
+writes = ["scene.CloudRain"]
 
 ["classes"."CloudCompute"."properties"."Effect"]
 name = "Effect"
@@ -76706,7 +76742,7 @@ name = "WeatherCompute"
 creatable = true
 inherits = "CloudCompute"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Clouds", "scene.CloudCompute", "scene.CloudSource", "scene.WeatherCompute"]
-property_count = 107
+property_count = 109
 
 ["classes"."WeatherCompute"."properties"."Parent"]
 name = "Parent"
@@ -77020,6 +77056,30 @@ scriptable = true
 nullable = false
 reads = ["scene.WeatherCompute"]
 writes = ["scene.WeatherCompute"]
+
+["classes"."WeatherCompute"."properties"."RainEnabled"]
+name = "RainEnabled"
+type = "Bool"
+value_size = 1
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudRain"]
+writes = ["scene.CloudRain"]
+
+["classes"."WeatherCompute"."properties"."RainStrength"]
+name = "RainStrength"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.CloudRain"]
+writes = ["scene.CloudRain"]
 
 ["classes"."WeatherCompute"."properties"."Effect"]
 name = "Effect"
@@ -82788,6 +82848,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetWaterContact"]
 name = "GetWaterContact"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetWeatherAt"]
+name = "GetWeatherAt"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
