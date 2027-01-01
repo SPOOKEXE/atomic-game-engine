@@ -96,6 +96,14 @@ tags = ["big"]
 covers = "Down from space to a planet, along its ground and out again"
 
 [[entry]]
+id = "demo.planet.fall"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Fall", "client.shader-edits-behind" = "true" }
+seconds = 45
+tags = ["big"]
+covers = "Falls on three woods of a planet and flies along them. Its longest frame says how a wood comes"
+
+[[entry]]
 id = "demo.planet.forest"
 base = "demo.planet"
 flags = { "demo.attributes" = "View=Temperate Forest,Eye=2" }

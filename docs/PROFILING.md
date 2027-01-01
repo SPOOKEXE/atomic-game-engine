@@ -127,7 +127,7 @@ after ten seconds that are left out, a big world for 30 seconds: no window, 2560
   the main thread stood ready without one.
 - Nothing is presented without a window, so the cost of that is not in the numbers.
 - The longest frame is given twice: `longest_ms`, and `longest_own_ms` without the time the main thread stood ready
-  and got no core. Judge a hitch by the second.
+  and got no core. Judge a hitch by the second. `demo.planet.fall` is the entry for how a wood arrives.
 
 A demo and a suite have an id by being there. To add a server, a link, a tag or a second implementation to set beside
 the first, write an entry in `scripts/bench/entries.toml`. Its first lines explain the keys.

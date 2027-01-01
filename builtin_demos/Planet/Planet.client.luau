@@ -10,8 +10,9 @@
 -- opens the map of all bodies.
 --
 -- Attributes: `View` is "Flight", a side such as "NE", or a biome such as "Rain Forest". `Second` is where the flight
--- begins, and `Held` true stops it there. A name of `PlanetSea.Dives` is a place under water. `Sea` set to false leaves
--- the waters empty. "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
+-- begins, and `Held` true stops it there. "Fall" falls on one wood after another until a key is
+-- pressed. A name of `PlanetSea.Dives` is a place under water. `Sea` set to false leaves the waters empty.
+-- "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
 -- is how many metres over the ground a biome is seen from. `Labels` set to false hides the lines of text.
 -- `Animals` set to false leaves the planet without them. `Animal` true, or the name of a kind, looks at the nearest ones of the
 -- biome that `View` names, from as many metres off as `From` says; "6 25 80" goes from one to the next. `LifeSecond`
@@ -24,6 +25,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local PlanetBiomes = require((script :: any).PlanetBiomes)
+local PlanetFall = require((script :: any).PlanetFall)
 local PlanetFlight = require((script :: any).PlanetFlight)
 local PlanetFree = require((script :: any).PlanetFree)
 local PlanetLife = require((script :: any).PlanetLife)
@@ -277,8 +279,11 @@ local function degreesOn(body: TerrainPlanet, eye: Vector3): (number, number, Ve
 	return math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z)), way
 end
 
+-- What presses the keys instead of a person, see `PlanetFall`.
+local fall: any = nil
+
 local function flyFree()
-	mode, held = "Free", false
+	mode, held, fall = "Free", false, nil
 	takeCamera(60)
 	free:Begin()
 end
@@ -424,7 +429,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 	elseif input.KeyCode == Enum.KeyCode.V then
 		stepOff()
 		showDive(nextDive)
-	elseif mode ~= "On foot" and mode ~= "Free" and (PlanetFree.Keys[input.KeyCode] ~= nil or input.UserInputType == Enum.UserInputType.MouseButton2) then
+	elseif mode ~= "On foot" and (mode ~= "Free" or fall ~= nil) and (PlanetFree.Keys[input.KeyCode] ~= nil or input.UserInputType == Enum.UserInputType.MouseButton2) then
 		flyFree()
 	else
 		for _, side in SIDES do
@@ -495,6 +500,14 @@ RunService.Heartbeat:Connect(function(delta: number)
 	elseif mode == "Free" then
 		if map ~= nil and map.Open then
 			speed = free:Step(delta, Vector3.zero, Vector2.zero)
+		elseif fall ~= nil then
+			local wood = fall:Step(delta)
+			if wood ~= nil then
+				sunOver(wood.Latitude, wood.Longitude, wood.Heading)
+				free:Begin()
+			end
+			free.Wish = fall.Wish
+			speed = free:Step(delta, fall.Keys, Vector2.zero)
 		else
 			free:Wheel(InputActionService:GetActionValue("ZoomStep") :: number)
 			local turns = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
@@ -680,6 +693,13 @@ if view == "Flight" then
 	held = script:GetAttribute("Held") == true
 	local from = script:GetAttribute("Second")
 	fly(if type(from) == "number" then from else 0)
+end
+if view == "Fall" then
+	while aurelia:GetClimateAt(aurelia:PointAt(0, 0, 0)) == nil do
+		task.wait()
+	end
+	flyFree()
+	fall = PlanetFall.new(camera, aurelia, heightAt)
 end
 for index, place in PlanetBiomes.Places do
 	if place.Name == view then
