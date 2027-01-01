@@ -9,7 +9,7 @@ Choose by what the script is for, not by its language or by who wrote it.
 
 | Folder | What goes in it |
 |---|---|
-| `toolchain/` | Fetching, building and cleaning: pinned tools, the build profile, the Luau version |
+| `toolchain/` | Fetching, building and cleaning: pinned tools, the build profile, the Luau version, MSVC under Wine |
 | `release/` | Archives and AppImages from a built preset |
 | `checks/` | One check of the engine or a program, or of a page written from the code |
 | `load/` | Many clients, many servers, bad networks |

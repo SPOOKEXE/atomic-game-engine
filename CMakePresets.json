@@ -197,6 +197,19 @@
       }
     },
     {
+      "name": "windows-msvc",
+      "inherits": "release",
+      "displayName": "windows-msvc: release, compiled by MSVC under wine on Linux",
+      "toolchainFile": "${sourceDir}/mono.build/Toolchain-msvc-wine.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MONO_HEAP_PROFILE": "OFF",
+        "MONO_CCACHE": "OFF",
+        "MONO_VENDORED_GLSLC": "OFF",
+        "MONO_GLSLC": "${sourceDir}/.cache/build/release/mono.vendor/shaderc/glslc/glslc"
+      }
+    },
+    {
       "name": "browser",
       "inherits": "base",
       "displayName": "browser: the client as WebAssembly, for the page in mono.browserclient",
@@ -286,6 +299,10 @@
     {
       "name": "windows-cross",
       "configurePreset": "windows-cross"
+    },
+    {
+      "name": "windows-msvc",
+      "configurePreset": "windows-msvc"
     },
     {
       "name": "browser",

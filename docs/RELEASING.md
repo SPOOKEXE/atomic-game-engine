@@ -224,6 +224,10 @@ Linux release. Drop `optional: true` when a person has run one and it works.
 
 ### Building for Windows from Linux
 
+The `windows-msvc` preset (`mono.build/Toolchain-msvc-wine.cmake`) runs the compiler
+of the Windows job under Wine and finds the errors that job would. RUNNING.md has its
+two commands. Run it before you start the workflow.
+
 The `windows-cross` preset (`mono.build/Toolchain-mingw64.cmake`) cross-compiles
 every program with mingw-w64. It is not the supported path, but it is the
 way to find out on Linux whether a change compiles and links for Windows.

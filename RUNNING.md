@@ -121,7 +121,8 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | `sims` | Physics, deform and the modules they link, with their suites. Optimized, with asserts and test hooks, and no program. |
 | `bench-o0`, `bench-o1`, `bench-o2`, `bench-o3` | Benchmark compiler-optimization comparisons. |
 | `dist-dev` | Development distribution build. |
-| `windows-cross` | Windows cross-build. |
+| `windows-cross` | Windows cross-build with MinGW. |
+| `windows-msvc` | Windows build with Microsoft's compiler under Wine. Build it through `scripts/toolchain/msvc-wine.sh`. |
 | `browser` | The client as WebAssembly. Use `just browser-page`, which builds what it needs first. |
 
 Configure or build a preset directly:
@@ -139,6 +140,14 @@ For `windows-cross` from Linux, install MinGW and Wine with
 `just preset=release configure` and `just preset=release build glslc_exe`.
 Then run `just preset=windows-cross configure` and
 `just preset=windows-cross build`.
+
+MinGW takes code that MSVC, the supported Windows compiler, refuses. To ask MSVC
+itself on Linux, unpack it as `mono.build/Toolchain-msvc-wine.cmake` says, then:
+
+```sh
+scripts/toolchain/msvc-wine.sh configure
+scripts/toolchain/msvc-wine.sh --target client studio server cdn launcher installer -- -k 0
+```
 
 On Windows, build on a Dev Drive, or exclude the checkout and the compiler cache from
 Defender's real-time scan: it reads every object and header a build touches.
