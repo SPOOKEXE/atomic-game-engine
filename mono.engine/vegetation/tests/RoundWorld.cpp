@@ -1792,6 +1792,78 @@ TEST_CASE("ground of a planet says where its low plants have not come yet, also 
 	CHECK((shown == nullptr || (shown->Woods == nullptr && shown->Bare == nullptr)));
 }
 
+TEST_CASE(
+	"whoever draws the woods of a planet from afar is told what was cleared wide, wherever the origin is"
+) {
+	VegetationLayer layer = Ball::Near();
+	layer.FarDistance = 200.0f;
+	Ball ball(layer);
+	const PlanetPlace home = Unit({0.2, 0.3, 1.0}), beside = Unit({0.21, 0.3, 1.0});
+	ball.LookAt(home);
+	ball.AwaitWoods();
+	const auto told = [&] {
+		for (int tick = 0; tick < 3; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		const auto *const shown = ball.World.Resource<scene::FarWoodsShown>();
+		REQUIRE(shown != nullptr);
+		return shown->Cleared != nullptr ? *shown->Cleared : std::vector<scene::ClearedPlace>{};
+	};
+	const Vector3 here = ball.World.Get<scene::Transform>(ball.Eye)->Frame.Position;
+	const world::WorldPoint stood = world::WorldPointOf(ball.World, here);
+	const PlanetPlace foot{stood.X, stood.Y, stood.Z};
+	const Vector3 up{float(home[0]), float(home[1]), float(home[2])};
+	const Vector3 right = up.Cross({0.0f, 1.0f, 0.0f}).Unit(), on = right.Cross(up);
+	CHECK(told().empty());
+	// A tree here and there is not seen from so far.
+	REQUIRE(ClearVegetation(ball.World, ball.Layer, here + right * 300.0f, 1.5f));
+	REQUIRE(ClearVegetation(ball.World, ball.Layer, here + right * 340.0f, 1.5f));
+	REQUIRE(ClearVegetation(ball.World, ball.Layer, here + right * 320.0f + on * 40.0f, 6.0f));
+	CHECK(told().empty());
+	REQUIRE(ClearVegetation(ball.World, ball.Layer, here, 20.0f));
+	std::vector<scene::ClearedPlace> places = told();
+	REQUIRE(places.size() == 1);
+	CHECK(places[0].Radius == 20.0f);
+	CHECK(std::sqrt(SquaredBetween(places[0].Middle, foot)) < 0.05);
+	// The origin goes and the place stays, before anybody asks and after.
+	ball.LookAt(beside);
+	places = told();
+	REQUIRE(places.size() == 1);
+	CHECK(std::sqrt(SquaredBetween(places[0].Middle, foot)) < 0.05);
+
+	// A field where one tree after the other was felled is told by places that cover it and little else.
+	constexpr float WIDE = 60.0f, LONG = 25.0f, APART = 5.0f;
+	const Vector3 field = ball.World.Get<scene::Transform>(ball.Eye)->Frame.Position;
+	for (float x = -WIDE; x <= WIDE; x += APART)
+		for (float y = -LONG; y <= LONG; y += APART) {
+			const float odd = std::fmod(x * 0.37f + y * 0.61f, 1.0f);
+			REQUIRE(
+				ClearVegetation(ball.World, ball.Layer, field + right * (x + odd) + on * (y - odd), 1.5f)
+			);
+		}
+	places = told();
+	CHECK(places.size() > 2);
+	CHECK(places.size() < 20);
+	int inside = 0, covered = 0, outside = 0;
+	for (float x = -WIDE - 40.0f; x <= WIDE + 40.0f; x += 2.0f)
+		for (float y = -LONG - 40.0f; y <= LONG + 40.0f; y += 2.0f) {
+			const world::WorldPoint at = world::WorldPointOf(ball.World, field + right * x + on * y);
+			const bool open = std::ranges::any_of(places, [&](const scene::ClearedPlace &place) {
+				return SquaredBetween(place.Middle, {at.X, at.Y, at.Z}) < double(place.Radius * place.Radius);
+			});
+			const float past = std::max(std::abs(x) - WIDE, std::abs(y) - LONG);
+			inside += past < 0.0f ? 1 : 0;
+			covered += past < 0.0f && open ? 1 : 0;
+			outside += past > 8.0f && open ? 1 : 0;
+		}
+	INFO(covered << " of " << inside << " places of the field are open, in " << places.size() << " rounds");
+	CHECK(double(covered) > 0.6 * double(inside));
+	CHECK(outside == 0);
+
+	// All of them stand again.
+	RestoreVegetation(ball.World, ball.Layer);
+	CHECK(told().empty());
+}
+
 TEST_CASE("each planet has its own woods and shrubs from afar, and no tick has to make them") {
 	VegetationLayer layer = Ball::Near();
 	layer.FarDistance = 200.0f;

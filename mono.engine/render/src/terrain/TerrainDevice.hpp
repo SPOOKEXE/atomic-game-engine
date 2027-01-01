@@ -779,6 +779,12 @@ namespace engine::render {
 		//@{
 		std::shared_ptr<const scene::FarWoods> WoodsFrom;
 		std::shared_ptr<const scene::RoundGround> WoodsOn;
+		// The places that somebody cleared there, and what `Rules` measures places from, in metres from the
+		// world's zero.
+		//@{
+		std::shared_ptr<const std::vector<scene::ClearedPlace>> Cleared;
+		scene::PlanetPlace ClearedFrom{};
+		//@}
 		TerrainGrowth Growth;
 		//@}
 		// Of the pictures prepared last, or null without any.

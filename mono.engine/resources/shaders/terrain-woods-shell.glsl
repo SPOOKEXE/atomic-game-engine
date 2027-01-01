@@ -33,7 +33,7 @@ struct WoodShell {
 // Discards what no crown covers, and writes the depth of the others.
 WoodShell WoodShellSeen() {
 	TerrainOnBodyOf(inPlace);
-	// What somebody painted is no wood.
+	// Where somebody painted or dug is no wood.
 	if (inPainted > 0.02 || inShore < 0.0) discard;
 	vec3 up = TerrainUp(inPlace), normal = normalize(inNormal);
 	float width = sqrt(length(dFdx(inPlace)) * length(dFdy(inPlace))) * terrainColours.Kind.y;

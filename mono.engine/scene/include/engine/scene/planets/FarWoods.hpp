@@ -134,10 +134,21 @@ namespace engine::scene {
 		bool operator==(const BareSquare &) const = default;
 	};
 
+	// Ground whose plants somebody took away, and which is wide enough to be seen from past the last tree.
+	struct ClearedPlace {
+		// Metres from the world's zero.
+		PlanetPlace Middle{};
+		float Radius = 0.0f;
+
+		bool operator==(const ClearedPlace &) const = default;
+	};
+
 	// The resource. Empty where no plants reach far, or the ground is flat.
 	struct FarWoodsShown {
 		std::shared_ptr<const FarWoods> Woods;
 		// Null while nothing is missing.
 		std::shared_ptr<const std::vector<BareSquare>> Bare;
+		// Null where nothing so wide was cleared.
+		std::shared_ptr<const std::vector<ClearedPlace>> Cleared;
 	};
 }

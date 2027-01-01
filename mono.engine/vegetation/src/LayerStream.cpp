@@ -1,5 +1,6 @@
 #include "LayerStream.hpp"
 
+#include "FarClearings.hpp"
 #include "FarWoodsTable.hpp"
 #include "GrownPlants.hpp"
 #include "RoundPlacement.hpp"
@@ -393,6 +394,7 @@ namespace engine::vegetation {
 		}
 		for (VegetationClearing &clearing : Clearings.Spheres)
 			clearing.Centre = clearing.Centre + delta;
+		ClearedStale = !Clearings.Spheres.empty();
 		Paint.Shift(delta);
 		for (Vector3 &viewer : RingSeen)
 			viewer = viewer + delta;
@@ -426,6 +428,26 @@ namespace engine::vegetation {
 			square.Half = float(Now->Cells->Extent(place.Key, 0) * 0.5);
 			out.push_back(square);
 		}
+	}
+
+	const std::vector<scene::ClearedPlace> &LayerStream::ClearedPlaces() {
+		if (!ClearedStale || FarOff == nullptr || Now->Cells == nullptr) return Cleared;
+		ClearedStale = false;
+		Cleared.clear();
+		const world::WorldPoint &zero = Now->Settings.Zero;
+		AppendClearedPlaces(
+			Clearings.Spheres,
+			[&](const Vector3 &at) {
+				const PlanetPlace up = Now->Cells->Ground().UpAt(
+					{zero.X + double(at.X), zero.Y + double(at.Y), zero.Z + double(at.Z)}
+				);
+				return Vector3{float(up[0]), float(up[1]), float(up[2])};
+			},
+			Cleared
+		);
+		for (scene::ClearedPlace &place : Cleared)
+			place.Middle = {place.Middle[0] + zero.X, place.Middle[1] + zero.Y, place.Middle[2] + zero.Z};
+		return Cleared;
 	}
 
 	VegetationStats LayerStream::Stats() const {
@@ -824,7 +846,7 @@ namespace engine::vegetation {
 		mark(Clearings.Spheres, now.Spheres, VegetationEvent::Kind::Restored);
 		mark(now.Spheres, Clearings.Spheres, VegetationEvent::Kind::Cleared);
 		Clearings = now;
-		Met = true;
+		ClearedStale = Met = true;
 		Dirty = true;
 		// It is grown again once the hole is made, however quickly that is.
 		Settled = false;

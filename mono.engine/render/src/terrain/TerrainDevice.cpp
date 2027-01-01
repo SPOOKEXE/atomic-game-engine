@@ -1265,17 +1265,21 @@ namespace engine::render {
 			Rules = TerrainRulesFor(ground.Layers, eye, round, bound.Side);
 			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye, round);
 			Turf = Turfs ? TerrainTurfFor(ground.Layers, frame.FocalPixels) : TerrainTurfUniforms{};
-			Woods = WoodedSurface != nullptr && WoodedSeen != nullptr && WoodsSurface != nullptr
-						? TerrainWoodsFor(
-							  ground.Woods.get(),
-							  ground.Bare != nullptr ? std::span(*ground.Bare)
-													 : std::span<const scene::BareSquare>{},
-							  round,
-							  eye,
-							  frame.FocalPixels,
-							  state.Sun
-						  )
-						: TerrainWoodsUniforms{};
+			Cleared = ground.Cleared;
+			ClearedFrom = eye;
+			Woods =
+				WoodedSurface != nullptr && WoodedSeen != nullptr && WoodsSurface != nullptr
+					? TerrainWoodsFor(
+						  ground.Woods.get(),
+						  ground.Bare != nullptr ? std::span(*ground.Bare)
+												 : std::span<const scene::BareSquare>{},
+						  Cleared != nullptr ? std::span(*Cleared) : std::span<const scene::ClearedPlace>{},
+						  round,
+						  eye,
+						  frame.FocalPixels,
+						  state.Sun
+					  )
+					: TerrainWoodsUniforms{};
 			WoodTable =
 				Woods.Eye.y > 0.0f ? WoodPages.Get(state.Device, command, *ground.Woods, Serial) : nullptr;
 			if (WoodTable == nullptr) Woods = {};
@@ -1908,6 +1912,10 @@ namespace engine::render {
 		TerrainWoodedUniforms far{
 			Rules, {Woods, Inner->WoodsOf[picture].x, Inner->Drawn.Looks[picture].View}
 		};
+		if (Cleared != nullptr)
+			far.Woods.Low.w = float(PickCleared(
+				*Cleared, ClearedFrom, EyeOf(Inner->Looks[picture]), far.Woods.Eye.x, 0.0f, far.Woods.Cleared
+			));
 		turfed.Colours.Eye = glm::vec4(EyeOf(Inner->Looks[picture]), 0.0f);
 		const bool wooded = Inner->WoodsOf[picture].y > 0.0f &&
 							std::ranges::any_of(Inner->Drawn.RunsOf(picture), &Run::Grown);

@@ -285,8 +285,12 @@ behind the last tree, see [Smooth terrain](SMOOTH_TERRAIN.md).
   at the edge of the sea alone.
 - Land steeper than 33 degrees has fewer trees and from 55 degrees on none. From 40 degrees on a far wood has the
   colours of the few kinds that hold on there. Grass and shrubs end between 25 and 40 degrees.
-- It follows from the climate and the shape of the ground alone. A tree that somebody felled is back once you
-  are past the last real one. Painted ground has none of it.
+- It follows from the climate and the shape of the ground, and from what was done to them. Painted ground has none of
+  it, nor has ground that was dug or heaped up by more than 0.35 metres, or from afar by more than a quarter of the
+  width of the triangles there.
+- What `Clear` took away stays away from afar where it is 8 metres in radius or wider, and so does a field of that size
+  whose trees were felled one after the other. A single felled tree is back once you are past the last real one. One
+  view shows the 16 places that look widest from its eye, and a mirror or a doorway as many of its own.
 - Mirrors, doorways and wormholes show it as the eye would see it from there. Rays do not see it. A
   doorway that fills 2560 by 1440 pixels takes 3.5 to 4 ms more on an RTX 4090 with woods or shrubs in it, 1.5 ms more
   over snow with some moss, and nothing more where nothing grows.

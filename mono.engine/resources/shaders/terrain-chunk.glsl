@@ -33,6 +33,9 @@ layout(set = 1, binding = TERRAIN_BLOCK) uniform Terrain {
 	vec4 Round;
 } terrain;
 
+// Of the materials: ground as it grew, and `render::TERRAIN_MOVED`.
+const int TERRAIN_NATURAL = 255, TERRAIN_MOVED = 254;
+
 vec3 TerrainNormal(vec2 packed) {
 	vec3 normal = vec3(packed.x, 1.0 - abs(packed.x) - abs(packed.y), packed.y);
 	if (normal.y < 0.0)

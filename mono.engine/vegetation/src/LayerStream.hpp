@@ -274,6 +274,9 @@ namespace engine::vegetation {
 		// Adds the squares of round ground that wait for plants which `Woods` leaves to this layer.
 		void AppendBare(uint64_t tick, std::vector<scene::BareSquare> &out) const;
 
+		// What was cleared on round ground, as `AppendClearedPlaces` has it.
+		const std::vector<scene::ClearedPlace> &ClearedPlaces();
+
 		// Painted surfaces whose plants are down because they move.
 		std::span<const ecs::Entity> Moving() const {
 			return Paint.Moving();
@@ -618,6 +621,9 @@ namespace engine::vegetation {
 		// arch-waiver ecs-copy: the clearings standing chunks already obey, compared
 		// the same way.
 		VegetationClearings Clearings;
+		// What `ClearedPlaces` made of them last, and whether they changed since.
+		std::vector<scene::ClearedPlace> Cleared;
+		bool ClearedStale = false;
 		uint64_t Species = 0;
 		uint64_t GroundSignature = 0;
 		std::shared_ptr<const Generation> Now;

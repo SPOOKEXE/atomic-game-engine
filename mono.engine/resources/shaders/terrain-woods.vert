@@ -19,7 +19,7 @@ layout(location = 4) in vec4 inSlice;
 layout(location = 0) out vec3 outNormal;
 // On the ground under the shell.
 layout(location = 1) out vec3 outPlace;
-// How much of the place somebody painted.
+// How much of the place somebody painted, dug or heaped up.
 layout(location = 2) out float outPainted;
 layout(location = 3) out float outShore;
 layout(location = 4) out float outAbove;
@@ -28,7 +28,7 @@ void main() {
 	TerrainVertex vertex = LoadTerrainVertex();
 	outNormal = vertex.Normal;
 	outPlace = vertex.Place;
-	outPainted = vertex.Material < 16 ? 1.0 : 0.0;
+	outPainted = vertex.Material != TERRAIN_NATURAL ? 1.0 : 0.0;
 	outShore = vertex.Shore;
 	// Told by the place alone, so that chunks meet.
 	int body = TerrainBodyAt(vertex.Place);

@@ -224,7 +224,7 @@ namespace engine::vegetation {
 		// Says how the woods of the layer that reaches furthest go on past its last tree.
 		void TellWoods(ecs::Store &store) const {
 			std::shared_ptr<const scene::FarWoods> woods;
-			const LayerStream *from = nullptr;
+			LayerStream *from = nullptr;
 			for (const auto &[entity, layer] : Layers)
 				if (const auto &own = layer->Woods();
 					own != nullptr && (woods == nullptr || own->From > woods->From)) {
@@ -233,12 +233,21 @@ namespace engine::vegetation {
 				}
 			std::vector<scene::BareSquare> bare;
 			if (from != nullptr) from->AppendBare(store.Time().Tick, bare);
+			static const std::vector<scene::ClearedPlace> NONE;
+			const std::vector<scene::ClearedPlace> &cleared = from != nullptr ? from->ClearedPlaces() : NONE;
 			const auto *const told = store.Resource<scene::FarWoodsShown>();
-			const bool same = told != nullptr && told->Bare != nullptr ? *told->Bare == bare : bare.empty();
-			if ((told != nullptr ? told->Woods : nullptr) == woods && same) return;
-			scene::FarWoodsShown shown{std::move(woods), nullptr};
+			static const scene::FarWoodsShown NOTHING;
+			const scene::FarWoodsShown &was = told != nullptr ? *told : NOTHING;
+			const bool sameBare = was.Bare != nullptr ? *was.Bare == bare : bare.empty();
+			const bool sameCleared = was.Cleared != nullptr ? *was.Cleared == cleared : cleared.empty();
+			if (was.Woods == woods && sameBare && sameCleared) return;
+			scene::FarWoodsShown shown{std::move(woods), nullptr, was.Cleared};
 			if (!bare.empty())
 				shown.Bare = std::make_shared<const std::vector<scene::BareSquare>>(std::move(bare));
+			if (!sameCleared)
+				shown.Cleared = cleared.empty()
+									? nullptr
+									: std::make_shared<const std::vector<scene::ClearedPlace>>(cleared);
 			store.SetResource(std::move(shown));
 		}
 

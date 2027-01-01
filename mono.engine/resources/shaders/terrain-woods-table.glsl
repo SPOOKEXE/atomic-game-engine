@@ -20,7 +20,7 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	// xyz: towards the sun. w: `CrownShade` of the plants.
 	vec4 Sun;
 	// xy: metres from the eye at which the last ground cover and the last shrub stand. z: 1 where some of
-	// them have not come yet.
+	// them have not come yet. w: how many places were cleared.
 	vec4 Low;
 	// The axes of the cells around the eye that say where, and in w one over the metres of one.
 	vec4 Across;
@@ -31,6 +31,8 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	// 32 rows of 32 cells, a byte each: how much of the ground cover is missing in the low half of it, and
 	// of the shrubs in the high.
 	uvec4 Bare[64];
+	// Where the plants were taken away, `scene::ClearedPlace`: xyz from where places are measured, w the radius.
+	vec4 Cleared[16];
 } terrainWoods;
 #endif
 

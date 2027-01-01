@@ -115,6 +115,7 @@ namespace engine::render {
 	TerrainWoodsUniforms TerrainWoodsFor(
 		const FarWoods *woods,
 		std::span<const scene::BareSquare> bare,
+		std::span<const scene::ClearedPlace> cleared,
 		const scene::RoundGround *round,
 		const scene::PlanetPlace &eye,
 		float focalPixels,
@@ -150,7 +151,45 @@ namespace engine::render {
 		out.Sun = glm::vec4(sun, woods->Shade);
 		out.Low = {woods->GrassTo, woods->ShrubsTo, 0.0f, 0.0f};
 		if (!bare.empty()) LayBare(out, bare, round->UpAt(eye), eye);
+		out.Low.w = float(PickCleared(cleared, eye, {}, focalPixels, woods->From * GROWS, out.Cleared));
 		return out;
+	}
+
+	size_t PickCleared(
+		std::span<const scene::ClearedPlace> cleared,
+		const scene::PlanetPlace &anchor,
+		const glm::vec3 &eye,
+		float focalPixels,
+		float nearest,
+		std::span<glm::vec4> out
+	) {
+		size_t count = 0;
+		const auto wideness = [&](const glm::vec4 &place) {
+			return place.w / std::max(glm::length(glm::vec3(place) - eye), 1.0f);
+		};
+		for (const scene::ClearedPlace &place : cleared) {
+			const glm::vec4 here(
+				float(place.Middle[0] - anchor[0]),
+				float(place.Middle[1] - anchor[1]),
+				float(place.Middle[2] - anchor[2]),
+				place.Radius
+			);
+			const float wide = wideness(here);
+			// Narrower than a pixel, or among the real trees.
+			if (wide * focalPixels < 0.5f || glm::length(glm::vec3(here) - eye) + here.w < nearest) continue;
+			size_t at = count;
+			while (at > 0 && wideness(out[at - 1]) < wide)
+				--at;
+			if (at == out.size()) continue;
+			count = std::min(count + 1, out.size());
+			std::move_backward(
+				out.begin() + ptrdiff_t(at),
+				out.begin() + ptrdiff_t(count) - 1,
+				out.begin() + ptrdiff_t(count)
+			);
+			out[at] = here;
+		}
+		return count;
 	}
 
 	TerrainPictureWoods::TerrainPictureWoods(

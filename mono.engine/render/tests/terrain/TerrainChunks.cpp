@@ -796,3 +796,111 @@ TEST_CASE("a planet seen from far away has each vertex in one place", "[render][
 	CHECK(apart == 0);
 	CHECK(moved == 0);
 }
+
+TEST_CASE("chunks of a planet tell where the ground was dug or heaped up", "[render][terrain][planet]") {
+	Workers workers;
+	scene::RegisterSceneClasses();
+	ecs::Store store{"terrain-chunks-dug"};
+	scene::InstallServices(store);
+	const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+	scene::SmoothTerrain &ground = *store.GetMutable<scene::SmoothTerrain>(terrain);
+	ground.Smooth = true;
+	ground.VoxelSize = 1.0f;
+	const ecs::Entity body = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+	scene::TerrainPlanet planet;
+	planet.Radius = 200'000.0f;
+	planet.Relief = 400.0f;
+	store.Set(body, planet);
+	REQUIRE(store.SetParent(body, terrain));
+	const scene::RoundGround::Body ball = scene::TerrainSnapshotOf(store).Round->Bodies().front();
+	const scene::PlanetPlace way{0.0, 0.6, 0.8}, beside{1.0, 0.0, 0.0};
+	const auto over = [&](double height, double aside) {
+		scene::PlanetPlace at{};
+		const double land = ball.Radius + ball.Land->HeightAt(way);
+		for (size_t axis = 0; axis < 3; ++axis)
+			at[axis] = ball.Middle[axis] + way[axis] * (land + height) + beside[axis] * aside;
+		return at;
+	};
+	// A flat hole, a heap and a wide patch of paint, each 80 m from the next.
+	constexpr double WIDE = 20.0;
+	const std::array works{
+		std::pair{scene::TerrainEditKind::Subtract, over(0.0, -80.0)},
+		std::pair{scene::TerrainEditKind::Add, over(0.0, 0.0)},
+		std::pair{scene::TerrainEditKind::Paint, over(0.0, 80.0)}
+	};
+	const scene::TerrainSnapshot grown = scene::TerrainSnapshotOf(store);
+	for (const auto &[kind, middle] : works)
+		REQUIRE(
+			scene::EditTerrain(
+				store,
+				{.Kind = kind,
+				 .Centre = middle,
+				 .Extent = {float(WIDE), float(WIDE), float(WIDE)},
+				 .Material = kind == scene::TerrainEditKind::Paint ? uint8_t(3) : scene::TERRAIN_NATURAL}
+			)
+		);
+	const scene::TerrainSnapshot worked = scene::TerrainSnapshotOf(store);
+	for (const uint8_t level : {uint8_t(0), uint8_t(1), uint8_t(2)}) {
+		std::array<size_t, 3> told{}, held{};
+		size_t strayed = 0, before = 0;
+		const double cell = double(1u << level), side = scene::TERRAIN_CHUNK_CELLS * cell;
+		std::set<scene::TerrainChunkKey> keys;
+		for (double aside = -120.0; aside <= 120.0; aside += 8.0)
+			for (double along = -40.0; along <= 40.0; along += 8.0)
+				for (double height = -40.0; height <= 40.0; height += 8.0) {
+					scene::PlanetPlace at = over(height, aside);
+					// Along the ground, square to `beside` and to the way up.
+					at[1] += 0.8 * along, at[2] -= 0.6 * along;
+					keys.insert(
+						{int32_t(std::floor(at[0] / side)),
+						 int32_t(std::floor(at[1] / side)),
+						 int32_t(std::floor(at[2] / side)),
+						 level}
+					);
+				}
+		for (const scene::TerrainChunkKey &key : keys) {
+			scene::TerrainChunkSurface bare = scene::MeshTerrainChunk(grown.Field(), key, {});
+			const auto were = bare.Vertices;
+			TellMovedGround(grown.Field(), key, bare);
+			before += bare.Vertices == were ? 0 : 1;
+			scene::TerrainChunkSurface surface = scene::MeshTerrainChunk(worked.Field(), key, {});
+			TellMovedGround(worked.Field(), key, surface);
+			for (const scene::TerrainVertex &vertex : surface.Vertices) {
+				const std::array<int32_t, 3> low{key.X, key.Y, key.Z};
+				double nearest = 1e9;
+				size_t which = 0;
+				for (size_t work = 0; work < works.size(); ++work) {
+					double squared = 0.0;
+					for (size_t axis = 0; axis < 3; ++axis) {
+						const double at = low[axis] * side + vertex.Position[axis] / 256.0 * cell;
+						squared += std::pow(at - works[work].second[axis], 2.0);
+					}
+					if (squared < nearest) nearest = squared, which = work;
+				}
+				nearest = std::sqrt(nearest);
+				const bool moved = vertex.Material == TERRAIN_MOVED;
+				if (nearest > WIDE + 3.0 * cell) strayed += moved ? 1 : 0;
+				// The surface of the hole and of the heap lies that far from their middles. Close to their
+				// rims it is hardly under or over what was there.
+				if (std::abs(nearest - WIDE) < cell && which < 2) {
+					++held[which];
+					told[which] += moved ? 1 : 0;
+				} else if (nearest < WIDE - 2.0 * cell && which == 2) {
+					++held[2];
+					told[2] += vertex.Material == 3 ? 1 : 0;
+				}
+			}
+		}
+		INFO("level " << int(level) << ": of " << held[0] << ", " << held[1] << " and " << held[2]);
+		INFO(
+			told[0] << ", " << told[1] << " and " << told[2] << " are told, " << strayed
+					<< " where nothing was done"
+		);
+		for (size_t work = 0; work < works.size(); ++work) {
+			CHECK(held[work] > 20);
+			CHECK(double(told[work]) > 0.7 * double(held[work]));
+		}
+		CHECK(strayed == 0);
+		CHECK(before == 0);
+	}
+}

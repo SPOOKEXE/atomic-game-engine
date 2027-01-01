@@ -106,6 +106,8 @@ guide for someone using it.
   plants to the bit. A new thing one plant asks about another has to be in the reach of `StandReader::Around`, or it
   hangs on which chunk was grown first. `KeptPatches` holds each patch once, however many workers want it, and
   forgets the oldest: too small a limit costs more than having none.
+- What the far woods are told was cleared is `LayerStream::ClearedPlaces`, few and wide. The renderer shows the 16
+  that look widest, and marks dug ground by itself (`TellMovedGround`).
 - A viewer's step measures only the chunks near it (`SurveyNear`). Chunks come and go in
   `Survey`, every `FAR_STEP`. Whatever trunks or cover are decided by must lie in the
   first `Close` places of `Order`.

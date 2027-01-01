@@ -52,6 +52,7 @@ struct TerrainPictureWoods {
 	// xyz: how the depth of the picture before its division grows along each axis. w: above zero where the front of
 	// a triangle is its front there too, which a mirror swaps.
 	vec4 Deep;
+	vec4 Cleared[16];
 };
 #endif
 

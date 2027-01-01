@@ -35,6 +35,19 @@
 #include <vector>
 
 namespace engine::render {
+	// The material of a vertex whose ground was dug or heaped up and not painted: it looks as it grew, and
+	// nothing stands on it.
+	inline constexpr uint8_t TERRAIN_MOVED = scene::TERRAIN_NATURAL - 1;
+
+	// Finds those vertices of a chunk of round ground.
+	//
+	// @threadsafe
+	void TellMovedGround(
+		const scene::TerrainField &field,
+		const scene::TerrainChunkKey &key,
+		scene::TerrainChunkSurface &surface
+	);
+
 	// What the edits near each chunk come to, brought up to date from what changed.
 	struct TerrainEditSums;
 

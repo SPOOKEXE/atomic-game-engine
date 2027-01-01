@@ -9,6 +9,7 @@ layout(location = 3) in vec4 inPainted1;
 layout(location = 4) in vec4 inPainted2;
 layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
+layout(location = 7) in float inMoved;
 
 // @param metres Where the place lies on its tile's plane.
 TerrainSurface WoodedGround(out vec2 metres) {
@@ -21,12 +22,13 @@ TerrainSurface WoodedGround(out vec2 metres) {
 	TerrainTiles tiles = CoverTiles(inPlace);
 	CoverOn(tiles.First, inPlace);
 	metres = CoverMetres(inPlace);
-	WoodSeen wood = WoodSeenOn(inPlace, metres, normal, min(sum.x + sum.y + sum.z + sum.w, 1.0), inShore, width);
+	float taken = min(sum.x + sum.y + sum.z + sum.w + inMoved, 1.0);
+	WoodSeen wood = WoodSeenOn(inPlace, metres, normal, taken, inShore, width);
 	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.9, normal, 1.0, 0.0, SCATTER_NONE);
 	// The layers are the dear part, and nothing shows of them under a closed wood or thick low plants.
 	if (wood.Hides < 0.97) {
 		terrainGlade = wood.Glade;
-		float free = (1.0 - min(sum.x + sum.y + sum.z + sum.w, 1.0)) * smoothstep(-0.5, 1.0, inShore);
+		float free = (1.0 - taken) * smoothstep(-0.5, 1.0, inShore);
 		LowSeen low = LowSeenOn(
 			inPlace, metres, CoverTo(normalize(WOOD_SIGHT(inPlace))), CoverTo(normal), CoverTo(terrainWoods.Sun.xyz), wood.Hides, free, width
 		);

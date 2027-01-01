@@ -105,6 +105,7 @@ namespace engine::render {
 		const bool wooded = woods != nullptr && view->Ground.Round != nullptr;
 		view->Woods = wooded ? woods->Woods : nullptr;
 		view->Bare = wooded ? woods->Bare : nullptr;
+		view->Cleared = wooded ? woods->Cleared : nullptr;
 		view->Rivers.reset();
 		// Those of a round body are there without anybody who speaks for them.
 		if (view->Ground.Round != nullptr) view->Rivers = scene::WaterAppearance{};

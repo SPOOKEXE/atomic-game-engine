@@ -315,6 +315,7 @@ TEST_CASE(
 		return glm::normalize(glm::dvec3(spread(random), spread(random), spread(random)));
 	};
 	// Square pieces of ground on one of the bodies, from straight above, some 200 m high.
+	std::vector<scene::ClearedPlace> felled;
 	const auto seen = [&](size_t body,
 						  std::span<const Told> told,
 						  float pixel,
@@ -334,10 +335,14 @@ TEST_CASE(
 							 on = glm::cross(side, up);
 			const double radius = double(of.Planet.Radius);
 			const glm::dvec3 eye = middle + up * (radius + over + 200.0);
+			const glm::dvec3 under = middle + up * (radius + over);
+			for (scene::ClearedPlace &place : felled)
+				place.Middle = {under.x, under.y, under.z};
 			const TerrainRulesUniforms rules =
 				TerrainRulesFor({}, {eye.x, eye.y, eye.z}, round.get(), bound.Side);
-			const TerrainWoodsUniforms uniforms =
-				TerrainWoodsFor(&woods, {}, round.get(), {eye.x, eye.y, eye.z}, 600.0f, {0.4f, 0.8f, 0.3f});
+			const TerrainWoodsUniforms uniforms = TerrainWoodsFor(
+				&woods, {}, felled, round.get(), {eye.x, eye.y, eye.z}, 600.0f, {0.4f, 0.8f, 0.3f}
+			);
 			constexpr double APART = 2.7;
 			const std::vector<ProbeRow> rows = Probe(
 				device,
@@ -482,10 +487,72 @@ TEST_CASE(
 		CHECK(wooded[bare] == 0.0);
 	}
 
+	// Where somebody cleared them neither trees nor low plants are left, and round it all of them.
+	std::vector<glm::vec2> whole;
+	const auto grown = [](const ProbeRow &row) { return glm::vec2(row.Pattern.w, row.Low.x); };
+	const auto samePlaces = [&] {
+		random.seed(77);
+		spread.reset();
+	};
+	samePlaces();
+	seen(0, std::array{two[0], two[0]}, 0.3f, 4, [&](const auto &, const ProbeRow &row, const auto &) {
+		whole.push_back(grown(row));
+	});
+	felled = {{{}, 60.0f}};
+	samePlaces();
+	size_t index = 0, open = 0, left = 0, changed = 0, beside = 0;
+	seen(0, std::array{two[0], two[0]}, 0.3f, 4, [&](const auto &, const ProbeRow &row, const auto &) {
+		const size_t place = index++ % PLACES;
+		const double away = glm::length((glm::dvec2(place % 64, place / 64) - 31.5) * 2.7);
+		const glm::vec2 now = grown(row);
+		if (away < 57.0) {
+			++open;
+			left += now != glm::vec2(0.0f) ? 1 : 0;
+		} else if (away > 63.0) {
+			++beside;
+			changed += now != whole[index - 1] ? 1 : 0;
+		}
+	});
+	INFO(
+		left << " of " << open << " cleared places have plants, " << changed << " of " << beside
+			 << " round them others than before"
+	);
+	CHECK(open > PLACES);
+	CHECK(left == 0);
+	CHECK(beside > PLACES);
+	CHECK(changed == 0);
+
 	pages.Release(device);
 	climates.Release(device);
 	SDL_ReleaseGPUSampler(device, sampler);
 	SDL_ReleaseGPUComputePipeline(device, pipeline);
+}
+
+TEST_CASE("an eye is told of the cleared places that look widest from it", "[render][terrain][planet]") {
+	std::vector<scene::ClearedPlace> cleared;
+	// Every fourth is wide, and all lie in a row that goes away from the eye.
+	for (int place = 0; place < 80; ++place)
+		cleared.push_back({{1.0e6, 2.0e6, 3.0e6 + 100.0 * place}, place % 4 == 0 ? 80.0f : 3.0f});
+	std::array<glm::vec4, 16> out{};
+	const scene::PlanetPlace anchor{1.0e6, 2.0e6, 3.0e6};
+	REQUIRE(PickCleared(cleared, anchor, {}, 600.0f, 500.0f, out) == out.size());
+	float last = 1e9f;
+	for (const glm::vec4 &place : out) {
+		const float away = glm::length(glm::vec3(place));
+		CHECK(place.w == 80.0f);
+		// The trees themselves tell it nearer by.
+		CHECK(away + place.w >= 500.0f);
+		CHECK(place.w / away <= last);
+		last = place.w / away;
+	}
+	CHECK(out[0].z == 800.0f);
+	// Another eye has others next to it, told from the same anchor.
+	REQUIRE(PickCleared(cleared, anchor, {0.0f, 0.0f, 7900.0f}, 600.0f, 0.0f, out) == out.size());
+	CHECK(out[0].z == 7900.0f);
+	// None is so small that nobody sees it, and there may be room for all.
+	CHECK(PickCleared(cleared, anchor, {0.0f, 0.0f, -2.0e6f}, 600.0f, 0.0f, out) == 0);
+	CHECK(PickCleared(std::span(cleared).first(2), anchor, {}, 600.0f, 0.0f, out) == 2);
+	CHECK(PickCleared({}, anchor, {}, 600.0f, 0.0f, out) == 0);
 }
 
 TEST_CASE("no plant is told of where ground is said to grow none", "[render][terrain][planet]") {
@@ -597,7 +664,7 @@ TEST_CASE("a mirror shows the woods that the eye would see there", "[render][gpu
 			Table(std::array{Told{.Part = 1.0f, .Crowns = crowns, .Green = true}}, signature);
 		woods.From = 120.0f;
 		world.Store.SetResource(
-			scene::FarWoodsShown{std::make_shared<const scene::FarWoods>(std::move(woods)), nullptr}
+			scene::FarWoodsShown{std::make_shared<const scene::FarWoods>(std::move(woods)), nullptr, nullptr}
 		);
 	};
 	const std::shared_ptr<const scene::RoundGround> round = scene::TerrainSnapshotOf(world.Store).Round;

@@ -13,6 +13,8 @@ layout(location = 4) out vec4 outPainted2;
 layout(location = 5) out vec4 outPainted3;
 // Metres from the edge of the nearest river, below zero in it.
 layout(location = 6) out float outShore;
+// How much of the place was dug or heaped up. Only ground with woods asks.
+layout(location = 7) out float outMoved;
 
 void main() {
 	TerrainVertex vertex = LoadTerrainVertex();
@@ -24,5 +26,6 @@ void main() {
 	outPainted2 = vec4(equal(layer, ivec4(8, 9, 10, 11)));
 	outPainted3 = vec4(equal(layer, ivec4(12, 13, 14, 15)));
 	outShore = vertex.Shore;
+	outMoved = vertex.Material == TERRAIN_MOVED ? 1.0 : 0.0;
 	gl_Position = terrain.ViewProjection * vec4(vertex.Place, 1.0);
 }

@@ -190,6 +190,23 @@ vec3 WoodLeaves(vec4 kind) {
 	return kind.rgb * kind.rgb * mix(WOOD_LEAVES, WOOD_NEEDLES, kind.w);
 }
 
+// How much is left of the plants round the places that somebody cleared. One that is narrower than a pixel takes no more
+// of it than its share.
+//
+// @param place From the anchor, on the ground or over it.
+float WoodLeft(vec3 place, vec3 up, float width) {
+	float left = 1.0;
+	for (int index = 0; index < int(terrainWoods.Low.w); ++index) {
+		vec4 cleared = terrainWoods.Cleared[index];
+		vec3 off = place - cleared.xyz;
+		// Over the ground, for that is not level, and not on the other side of the body.
+		off -= up * clamp(dot(off, up), -64.0, 64.0);
+		float edge = 1.5 + 0.7 * width;
+		left *= smoothstep(cleared.w - edge, cleared.w + edge, length(off));
+	}
+	return left;
+}
+
 // @param level As `TerrainLevel` gives it.
 // @param way   From the eye, for who asks from `shell` metres over the ground: then it is the place where the way comes
 //              down to the crowns. Who asks from below zero is told of glades alone.
@@ -216,11 +233,13 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	}
 	woodDry = sea ? smoothstep(0.2, 1.0, over) : 1.0;
 	woodEdge = sea ? smoothstep(WOOD_REEDS.x, WOOD_REEDS.y, over) * (1.0 - smoothstep(WOOD_REEDS.z, WOOD_REEDS.w, over)) : 0.0;
-	woodRooted = LowRoots(level);
+	vec3 up = TerrainUp(at);
+	float left = WoodLeft(at, up, width);
+	woodRooted = LowRoots(level) * left;
 	roots *= woodDry;
 	if (stands.x < 0.004 || roots <= 0.0) return WOOD_NONE;
 	vec4 looks = WoodPage(seek, 1.0);
-	vec3 up = TerrainUp(at), foot = woodFoot;
+	vec3 foot = woodFoot;
 	float falls = max(-dot(way, up), 0.04);
 	vec3 on = (way + up * falls) / falls, wide = WoodWide(at);
 	float tall = shell > 0.0 ? WOOD_TALLEST * stands.w : 0.0;
@@ -244,6 +263,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	float alone = clamp((1.0 - wooded + wooded * stands.y / stands.x) * open / max(wood.Cover, 1e-3), 0.0, 1.0);
 	wood.Airy = mix(0.65 - 0.65 * smoothstep(0.3, 0.6, stands.x), 1.0 - 0.5 * smoothstep(0.15, 0.6, stands.x) * stands.y / stands.x, alone);
 	vec2 grouped = WoodGrouped(stands.x * terrainWoods.Table.w, foot + on * max(shell - 0.5 * tall, 0.0), width);
+	roots *= shell > 0.0 ? WoodLeft(at + on * max(shell - 0.5 * tall, 0.0), up, width) : left;
 	wood.Cover = roots * woodStrand * (open * grouped.x + wooded * (stands.x - open) * grouped.y);
 	wood.Height = stands.w * WOOD_TALLEST;
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
@@ -482,7 +502,8 @@ float WoodShadow(vec3 at, WoodStand wood, float level, float width) {
 	vec3 aside = (sun - up * over) / over;
 	aside *= min(1.0, LONGEST / max(length(aside), 1e-3));
 	vec3 foot = TerrainPlaceOf(at) - up * TerrainHeight(at) + aside * (0.5 * wood.Height);
-	return DARKEST * smoothstep(0.0, 0.25, over) * WoodedAt(part, foot, WoodWide(at), width) * WoodRoots(level);
+	return DARKEST * smoothstep(0.0, 0.25, over) * WoodedAt(part, foot, WoodWide(at), width) * WoodRoots(level) *
+		WoodLeft(at + aside * (0.5 * wood.Height), up, width);
 }
 
 // The woods of a place on the ground: whole where no crowns stand in the shell, and the shade
@@ -498,7 +519,7 @@ struct WoodSeen {
 };
 
 // @param on      Metres on the tile's plane.
-// @param painted The share of the place that somebody painted, where no wood stands.
+// @param painted The share of the place that somebody painted, dug or heaped up, where no wood stands.
 WoodSeen WoodSeenOn(vec3 place, vec2 on, vec3 normal, float painted, float shore, float width) {
 	WoodSeen seen = WoodSeen(0.0, 1.0, vec3(0.0), normal, 0.0);
 	vec3 sight = WOOD_SIGHT(place);

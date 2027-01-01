@@ -48,6 +48,8 @@ namespace engine::render {
 		std::shared_ptr<const scene::FarWoods> Woods;
 		// Where its low plants have not come yet, or null.
 		std::shared_ptr<const std::vector<scene::BareSquare>> Bare;
+		// Where its trees were felled, or null.
+		std::shared_ptr<const std::vector<scene::ClearedPlace>> Cleared;
 		// Signatures of the layers and of the edits. Never zero.
 		//@{
 		uint64_t LayersKey = 0;

@@ -504,6 +504,7 @@ namespace engine::render {
 						round ? scene::MeshTerrainChunk(field, wish.Key, wish.Around)
 							  : scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
 					);
+					if (round) TellMovedGround(field, wish.Key, mesh.Surface);
 					mesh.Indices = uint32_t(mesh.Surface.Indices.size());
 					for (const scene::TerrainVertex &vertex : mesh.Surface.Vertices)
 						if (vertex.Material < scene::MAXIMUM_TERRAIN_LAYERS)
@@ -516,6 +517,37 @@ namespace engine::render {
 				return made;
 			}
 		));
+	}
+
+	void TellMovedGround(
+		const scene::TerrainField &field,
+		const scene::TerrainChunkKey &key,
+		scene::TerrainChunkSurface &surface
+	) {
+		if (field.Volume == nullptr || field.Volume->Empty()) return;
+		// `MOVED` of the vegetation, and what a mesh of wider cells is off by itself.
+		constexpr double MOVED = 0.35, MISSED = 0.25;
+		const double step = double(int64_t{1} << key.Level), cell = step * field.VoxelSize;
+		const std::array<int64_t, 3> low{
+			int64_t(key.X) * scene::TERRAIN_CHUNK_CELLS,
+			int64_t(key.Y) * scene::TERRAIN_CHUNK_CELLS,
+			int64_t(key.Z) * scene::TERRAIN_CHUNK_CELLS
+		};
+		for (scene::TerrainVertex &vertex : surface.Vertices) {
+			if (vertex.Material != scene::TERRAIN_NATURAL) continue;
+			std::array<double, 3> place{};
+			std::array<int32_t, 3> corner{};
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const double at =
+					double(low[axis]) + double(vertex.Position[axis]) / scene::TERRAIN_VERTEX_STEPS;
+				place[axis] = at * cell;
+				corner[axis] = int32_t(std::floor(at * step + 0.5));
+			}
+			if (field.Volume->Find(scene::TerrainBrickOf(corner[0], corner[1], corner[2])) == nullptr)
+				continue;
+			if (std::abs(field.Round->DistanceAt(place)) > MOVED + MISSED * cell)
+				vertex.Material = TERRAIN_MOVED;
+		}
 	}
 
 	std::vector<uint16_t> TerrainParentIndices(const scene::TerrainChunkSurface &surface) {
