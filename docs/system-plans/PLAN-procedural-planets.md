@@ -9,15 +9,16 @@ the processor meanwhile, so the bench calls the runs void and a quiet machine st
 There was one round of optimisation and not three, since the frames fit: ground that looks once for its body, 3.9 to 3.0 ms from orbit. `just check-pr` as a
 whole does not pass, for formatting, source and type checks in files of other work; the suites of this plan do.
 
-The first view of a mountain at 2 m is whole after 3.4 to 4.1 s on a busy machine, where it took 6.2 to 7.7 before eight heights were
-worked out at a time (goal 6) `[M]`; the ground within 200 m is there after 1.9 to 2.3 s.
+The first view of a mountain at 2 m is whole after 2.4 s on a quiet machine, and the ground within 200 m after 1.4 (goal 6) `[M]`. On a busy
+one it takes 3.4 to 4.1 s, where it took 6.2 to 7.7 before eight heights were worked out at a time. More ground tasks at once than 64, or more
+than 4 MiB sent to the card in a frame, gain nothing.
 
 A single height on a map's mountain costs about 0.7 µs and one of eight together 0.2 to 0.3 (goal 1) `[M]`.
 
-Missed `[M]`: the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
+Missed `[M]`: a picture full of open sea costs 1.97 ms at 2560x1440 and a shallow sea from 12 m 2.39 (goal 1.5, which a shore holds with 0.87). Sending edits
 costs 0.63 to 0.77 ms a tick on average with 64 players who walk and 1.1 to 1.5 at p95 (goal 1). If all of them jump at once the longest tick takes 2.7 ms, 4.3
 once, the last has the edits near it after 1 s, and their colliders can still take one tick 265 ms. A ball of 4 m dug on a mountain takes 0.5 ms of the tick at p95 and its
-colliders 1.3 (goal 2); one of 100 m by a script lands in 1.2 ms ten ticks later, its colliders over some 40 ticks more, and with three workers it holds the tick up for as much as 38 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
+colliders 1.3 (goal 2); one of 100 m by a script lands in 1.2 ms ten ticks later, its colliders over some 40 ticks more, and with three workers it holds the tick up for as much as 38 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and a brown one fills the picture for 1.56 ms. One place on the map still hangs 14.8 m over its land.
 Biomes differ by up to 0.23 over 100 m beside lakes (goal 0.05, which 99 % of the places there hold and 99.9 % of all land), and a look up of biomes takes 1.0 to
 1.2 µs, 4.1 with the height (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
 machine and not on six threads, which keep up at 15. Mirrors, doorways and wormholes show no woods from afar, and clouds drop no
@@ -45,7 +46,7 @@ what players change is kept.
 | frame on the ground | 16.7 ms | 2 m up, forest and shore, the same | 6.7 ms in the forest, 4.6 on the shore `[M]`; reference: 43 to 63 ms |
 | descent | no hole, and never more than 2 levels coarser than wanted for over 1 s | 240 km to 2 m in 60 s, the same | reference: 154 to 525 patches missing on the way |
 | bake | 180 s, 4 GB | faces of 2048 cells, 24 threads | 47 to 85 s, 1.4 GB `[M]` |
-| first view | 6 s | from nothing to all ground shown at 2 m, coarse ground first | 3.4 to 4.1 s on a mountain `[M]` |
+| first view | 6 s | from nothing to all ground shown at 2 m, coarse ground first | 2.4 s on a mountain, quiet machine `[M]` |
 | ground on the device | 320 MB | standing on a planet of Earth's size | at most 200 MiB `[M]`, U4 |
 | planet file | 60 MB | the same map, packed | 45.6 MB `[M]`, U5 |
 
