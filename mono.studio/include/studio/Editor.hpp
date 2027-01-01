@@ -1159,6 +1159,7 @@ namespace studio {
 		friend struct RobloxImportProbe;
 		friend struct ViewportGuiControlsProbe;
 		friend struct ThumbnailProbe;
+		friend struct WebDashboardProbe;
 
 		// --- the frame ------------------------------------------------------
 
@@ -1221,8 +1222,14 @@ namespace studio {
 		void SampleMemoryGraphs();
 		// What the CPU Memory Graph shows that no heap tag tells.
 		void AddCpuMemory(std::vector<engine::core::MemoryRow> &rows);
-		// Hands the page of `--dashboard` the worlds, the links and the memory.
+		// Hands the dashboard in the browser the worlds, the links and the memory.
 		void SampleDashboard();
+		// Opens the dashboard on a loopback port, 0 for any free one.
+		//
+		// @return False when the port is taken. The panel then says so.
+		bool StartDashboard(uint16_t port);
+		// The "Web Dashboard" panel: starts and stops the page, and says where it is.
+		void DrawDashboard();
 		//@}
 
 		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each

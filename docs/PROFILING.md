@@ -273,6 +273,10 @@ The log says the address. Each program has a port of its own, so all three run a
 
 `--dashboard-port PORT` takes another one, and `0` a free one.
 
+Studio needs no flag: Windows > Engine > Web Dashboard has a button that starts and stops the page, the
+port, the address and a button that opens it in the browser. Studio keeps the port for the next time, but
+the page is off at every start. Stopping it drops what it had recorded.
+
 | Tab | What it shows |
 |---|---|
 | `live` | Time of a frame or tick, frames a second, card, memory, processor and draw calls over the last minutes, and the worlds |

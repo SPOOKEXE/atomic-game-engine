@@ -1,3 +1,4 @@
+#include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 
 #include <engine/core/Log.hpp>
@@ -431,6 +432,7 @@ namespace studio {
 			}
 		}
 		ControlPort = Integer(document, "controlPort", ControlPort);
+		DashboardPort = Integer(document, "dashboardPort", DashboardPort);
 		if (const auto lifecycle = document.find("worldLifecycle");
 			lifecycle != document.end() && lifecycle->is_object()) {
 			AutoManageWorlds = Flag(*lifecycle, "automatic", AutoManageWorlds);
@@ -607,6 +609,7 @@ namespace studio {
 						   : DEFAULT_VIEW_DISTANCE;
 		SnapDegrees = std::max(0.001f, SnapDegrees);
 		ControlPort = std::clamp(ControlPort, 0, 65535);
+		DashboardPort = std::clamp(DashboardPort, 0, 65535);
 
 		// **Clamped rather than refused.** 361 means "this one imposes no
 		// ceiling"; a negative is not, and a file with one in it is a typo rather
@@ -714,6 +717,7 @@ namespace studio {
 			{"dragAligns", DragAligns},
 			{"showFacing", ShowFacing},
 			{"controlPort", ControlPort},
+			{"dashboardPort", DashboardPort},
 			{"worldLifecycle",
 			 json{
 				 {"automatic", AutoManageWorlds},
@@ -848,6 +852,7 @@ namespace studio {
 		FrameGraphState.Triggers = Prefs.FrameGraphRules;
 		engine::core::FrameGraph::SetTriggers(FrameGraphState.Triggers);
 		ControlPortField = Prefs.ControlPort;
+		State->WebPort = Prefs.DashboardPort;
 		SnapEnabled = Prefs.SnapEnabled;
 		SnapDistance = Prefs.SnapDistance;
 		SnapDegrees = Prefs.SnapDegrees;
@@ -920,6 +925,7 @@ namespace studio {
 		Prefs.DirectionLocked = DirectionLocked;
 		Prefs.FrameGraphRules = FrameGraphState.Triggers;
 		Prefs.ControlPort = ControlPortField;
+		Prefs.DashboardPort = State->WebPort;
 		Prefs.SnapEnabled = SnapEnabled;
 		Prefs.SnapDistance = SnapDistance;
 		Prefs.SnapDegrees = SnapDegrees;

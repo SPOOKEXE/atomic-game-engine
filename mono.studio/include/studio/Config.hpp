@@ -48,6 +48,7 @@
 
 #include <engine/control/Server.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/datastore/Backend.hpp>
 #include <engine/datastore/Provider.hpp>
 #include <engine/scene/environment/UpscaleOptions.hpp>
@@ -449,6 +450,10 @@ namespace studio {
 		// port `--mcp-port`'s help, `.mcp.json` and `RUNNING.md` all disagreed
 		// with, and somebody who pressed Start got a bridge talking to nothing.
 		int ControlPort = engine::control::DEFAULT_PORT;
+
+		// The port the Web Dashboard panel offers. Whether the page runs is not kept either,
+		// and `--dashboard` does not read this.
+		int DashboardPort = engine::dashboard::DEFAULT_STUDIO_PORT;
 
 		// The frame graph's auto-pause rules, armed at start-up.
 		//

@@ -23,6 +23,7 @@ runtime. The `control` module serves the Model Context Protocol (MCP) from Studi
 | Localization, Input Actions, Virtual Devices | String tables, the action map with live values, software controllers. |
 | DataStore Config, DataStore Editor, Physics Settings | Stores, stored values, collision groups and contact feel. |
 | Network, Bus, Changes, Team Create, Team Chat, Control (MCP) | Content traffic, cross-world messages, diff, shared editing, the MCP server. |
+| Web Dashboard | Starts and stops the profilers as a page in a browser, as `--dashboard` does. |
 | CPU and GPU Memory Graph | Who holds how much memory, by system. `precise breakdown` shows what is inside each. |
 | CPU and GPU FrameGraph, CPU and GPU Heap, GPU Traffic, Statistics | Time and memory. |
 | Updates | What was updated in each frame, by the place that did it, with the rows it looked at and how many were new. Finds work that is done again although nothing changed. |

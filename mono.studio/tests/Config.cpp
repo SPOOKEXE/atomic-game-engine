@@ -316,6 +316,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		written.SnapDegrees = 45.0f;
 		written.PivotEditing = true;
 		written.ControlPort = 9001;
+		written.DashboardPort = 9002;
 		written.Sides = studio::ScaleSide::BothHalf;
 		written.Uncapped = true;
 		written.InterfaceActiveHz = 144.0f;
@@ -356,6 +357,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		CHECK(read.SnapDegrees == 45.0f);
 		CHECK(read.PivotEditing);
 		CHECK(read.ControlPort == 9001);
+		CHECK(read.DashboardPort == 9002);
 		CHECK(read.Uncapped);
 		CHECK(read.InterfaceActiveHz == 144.0f);
 		CHECK(read.InterfaceIdleHz == 24.0f);
@@ -463,7 +465,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		// somebody edit. A scale of zero is a window nobody can read.
 		scratch.Write(
 			"preferences.json",
-			R"({"scale": 0.0, "gridStep": -4.0, "rotationStep": -1.0, "controlPort": 99999, "lod1Distance": 90.0, "lod2Distance": 60.0, "lod3Distance": -1.0})"
+			R"({"scale": 0.0, "gridStep": -4.0, "rotationStep": -1.0, "controlPort": 99999, "dashboardPort": -5, "lod1Distance": 90.0, "lod2Distance": 60.0, "lod3Distance": -1.0})"
 		);
 
 		Preferences preferences;
@@ -475,6 +477,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		CHECK(preferences.SnapDistance > 0.0f);
 		CHECK(preferences.SnapDegrees > 0.0f);
 		CHECK(preferences.ControlPort == 65535);
+		CHECK(preferences.DashboardPort == 0);
 		CHECK(preferences.LOD1Distance == 30.0f);
 		CHECK(preferences.LOD2Distance == 60.0f);
 		CHECK(preferences.LOD3Distance == 120.0f);

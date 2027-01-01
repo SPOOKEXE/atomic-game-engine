@@ -437,7 +437,8 @@ In a running client they are in the `Updates` tab of F9 and in the report that F
 running client or server answers them to the control tool `update_counts`.
 
 `--dashboard` shows the frame graphs, the memory, the worlds and the counters of a running client,
-server or Studio in a browser. [PROFILING.md](docs/PROFILING.md#the-dashboard-in-a-browser) has the
+server or Studio in a browser. In a running Studio, Windows > Engine > Web Dashboard starts and
+stops it. [PROFILING.md](docs/PROFILING.md#the-dashboard-in-a-browser) has the
 addresses.
 
 ```sh

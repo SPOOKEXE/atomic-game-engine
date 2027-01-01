@@ -142,6 +142,7 @@ namespace studio {
 			{"Team Create", PluginDock::Right},
 			{"Team Chat", PluginDock::Right},
 			{"Control (MCP)", PluginDock::Bottom},
+			{"Web Dashboard", PluginDock::Bottom},
 			{"Plugins", PluginDock::Right},
 			{TOOLBAR_EDITOR, PluginDock::Bottom},
 			{DOCK_WIDGET_EDITOR, PluginDock::Right},
@@ -661,6 +662,7 @@ namespace studio {
 			Skinned("Team Create", [&] { DrawTeamCreate(); });
 			Skinned("Team Chat", [&] { DrawTeamChat(); });
 			Skinned("Control (MCP)", [&] { DrawControl(); });
+			Skinned("Web Dashboard", [&] { DrawDashboard(); });
 			Skinned("Plugins", [&] { DrawPlugins(); });
 			Skinned(TOOLBAR_EDITOR, [&] { DrawToolbarEditor(); });
 			Skinned(DOCK_WIDGET_EDITOR, [&] { DrawDockWidgetEditor(); });
@@ -1813,6 +1815,7 @@ namespace studio {
 			{"planet", "Planet", &ShowPlanet},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
+			{"webDashboard", "Web Dashboard", &State->ShowWeb},
 			{"teamCreate", "Team Create", &ShowTeamCreate},
 			{"teamChat", "Team Chat", &ShowTeamChat},
 			{"commandBar", "Command Bar", &ShowCommandBar},

@@ -382,6 +382,7 @@ namespace studio {
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
 		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);
 		toggle("Windows", "Engine", "Control (MCP)", &ShowControl);
+		toggle("Windows", "Engine", "Web Dashboard", &State->ShowWeb);
 		toggle("Windows", "Engine", "Bus", &ShowBus);
 		toggle("Windows", "Engine", "Changes", &ShowDiff);
 

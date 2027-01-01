@@ -413,7 +413,14 @@ namespace studio {
 		size_t FlownViewport = NO_VIEWPORT;
 		UpdatesPanel Updates;
 		MemoryGraphs Memory;
-		// The page of `--dashboard`. Runs from the start to the end of the editor or not at all.
+		// The profilers as a page in a browser, and the panel that starts and stops it.
+		//@{
 		engine::dashboard::Dashboard Web;
+		bool ShowWeb = false;
+		// The port the panel's button opens. The one that is open is `Web.Port()`.
+		int WebPort = engine::dashboard::DEFAULT_STUDIO_PORT;
+		// Why the last start or the last try to open a browser failed, or empty.
+		std::string WebFailure;
+		//@}
 	};
 }

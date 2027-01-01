@@ -1202,13 +1202,7 @@ namespace studio {
 		// **After the game is loaded**, so the first thing a client can ask
 		// about is a universe that has its worlds rather than an empty one.
 		if (!StartControl() && Settings.DataFactory) return false;
-		if (Settings.DashboardPort >= 0)
-			State->Web.Start({
-				.Port = static_cast<uint16_t>(Settings.DashboardPort),
-				.Program = "studio",
-				.Unit = "frame",
-				.BudgetMilliseconds = 1000.0f / 60.0f,
-			});
+		if (Settings.DashboardPort >= 0) StartDashboard(static_cast<uint16_t>(Settings.DashboardPort));
 		if (Settings.DeviceBridgePort >= 0) {
 			std::string failure;
 			if (PlayedInput->Devices.Start(
@@ -2598,7 +2592,7 @@ namespace studio {
 		// not a hidden dock tab), enabled and not paused.** Off, the renderer writes no timestamps at all.
 		// The pipeline profile panel's own timing choice raises that while the panel is on screen, and
 		// the render pipeline editor keeps full timing for its pass times.
-		// The page of `--dashboard` reads it as long as it runs.
+		// The dashboard in the browser reads it as long as it runs.
 		const bool gpuGraph = State->Web.IsRunning() ||
 							  (GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused);
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);

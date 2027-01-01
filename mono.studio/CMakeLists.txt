@@ -60,7 +60,7 @@ mono_add_library(studio
 		# handshake and the tools any program with worlds can answer. This
 		# module adds the editor's own on top.
 		Engine::control
-		# The profilers as a page in a browser, behind `--dashboard`.
+		# The profilers as a page in a browser, behind `--dashboard` and the Web Dashboard panel.
 		Engine::dashboard
 
 		# L10, `shared`. What a game file is. The studio writes one and the
