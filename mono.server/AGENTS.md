@@ -55,6 +55,9 @@ because `replication` may not link `scene`. The rules live in `scene`; this is p
   sends a position or a hit result, and shots are cast against the server's current state with no lag compensation.
 - Two limits can turn a player away: `Options::MaximumClients` when it asks for a player and `Players.MaxPlayers` in the
   world. Keep the warning on the second, or somebody sits connected to a world they can never enter.
+- `AdmitFresh` numbers a player by the key its client proved (`game::UserIdOf`). Games save under that number, so never
+  give two live players the same one. Somebody back on a new connection waits in `Returning` until the old one is
+  settled.
 - The transport holds `MaximumClients + MaximumViewers`. A viewer is a client with no player, looking in through a
   wormhole in another world, and must never take a player's place.
 - A client that says `Approach` first is sent what is near the wormholes to other worlds and no more: `ViewerRegion` in a

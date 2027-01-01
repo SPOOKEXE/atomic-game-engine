@@ -3364,7 +3364,7 @@ namespace engine::scene {
 		 "and the possession revision moves are stamped with. It backs `Player.Character` and the roster "
 		 "methods."},
 		{"scene.PlayerIdentity",
-		 "On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead "
+		 "On a `Player`: the `UserId` a game keys saved data by, the display name shown instead "
 		 "of the instance name, and this player's own respawn delay."},
 		{"scene.PlayerLocale",
 		 "On a `Player`: the locale that person's client reported, checked by the server. Other clients "

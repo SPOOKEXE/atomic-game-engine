@@ -5,6 +5,7 @@
 #include "DisplayedSceneView.hpp"
 #include "FrameObservation.hpp"
 #include "NamedCaptureView.hpp"
+#include "PlayKey.hpp"
 #include "PortalReadiness.hpp"
 #include "PresentationFrameMetadata.hpp"
 #include "PresentationPacing.hpp"
@@ -2271,9 +2272,10 @@ namespace client {
 		if (!ClientIdentity) {
 			std::array<std::byte, engine::assets::SigningKey::SEED_BYTES> seed{};
 			if (Settings.PlayKey.empty()) {
-				const auto ephemeral = network::SessionKey::Draw();
-				if (!ephemeral) return false;
-				seed = ephemeral->Tag({});
+				PlayKey key;
+				if (!TakePlayKey(Settings.PlayKeyFolder, key)) return false;
+				seed = key.Seed;
+				ClientSeat = std::move(key.Seat);
 			} else if (!ParseHex(Settings.PlayKey, seed)) {
 				ENGINE_ERROR("client: --play-key is not {} hex characters", seed.size() * 2);
 				return false;

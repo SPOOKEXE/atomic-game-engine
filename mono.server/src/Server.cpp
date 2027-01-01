@@ -36,6 +36,7 @@
 #include <engine/game/LimbPose.hpp>
 #include <engine/game/PlanetContent.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/PlayerAccount.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/game/RootMotion.hpp>
@@ -257,6 +258,12 @@ namespace server {
 
 		// How long a join waits for its client to ask for a player.
 		constexpr double PLAYER_WAIT_SECONDS = 1.0;
+
+		// How long somebody who is here already has to be silent before a new
+		// connection with the same key takes their place, and the packets that may
+		// still be under way from the old one. A live client sends several a tick.
+		constexpr double RETURNING_SECONDS = 1.0;
+		constexpr uint64_t RETURNING_STRAYS = 4;
 
 		// The session a relay's own grant is issued under.
 		//
@@ -2429,7 +2436,7 @@ namespace server {
 
 		// Transport admission alone creates no player. Repeated fresh requests
 		// return the assigned player without spawning another character.
-		const auto admitFresh = [this](engine::replication::ClientId client, uint64_t attempt) {
+		AdmitFresh = [this](engine::replication::ClientId client, uint64_t attempt) {
 			engine::game::PortalSessionMessage response;
 			response.Kind = engine::game::PortalSessionKind::Refused;
 			response.Attempt = attempt;
@@ -2441,7 +2448,9 @@ namespace server {
 				ReplyToAdmission(client, engine::game::EncodePortalSession(response));
 				return;
 			}
-			Worlds().Enter(PrimaryWorld, [this, client, &response](engine::ecs::Store &store) {
+			const auto key = Replication->IdentityOf(client);
+			if (WaitForReturning(client, attempt)) return;
+			Worlds().Enter(PrimaryWorld, [this, client, &response, &key](engine::ecs::Store &store) {
 				const auto assigned = Players.find(client.Index);
 				if (assigned != Players.end()) {
 					if (assigned->second.Generation == client.Generation &&
@@ -2467,7 +2476,8 @@ namespace server {
 				// A name a client chose is a field of an inbound message, and
 				// this one ends up in the world tree where scripts index by it.
 				const std::string name = "Player" + std::to_string(client.Index + 1);
-				const engine::ecs::Entity player = engine::scene::AddPlayer(store, name);
+				const engine::ecs::Entity player =
+					engine::scene::AddPlayer(store, name, false, key ? engine::game::UserIdOf(*key) : 0);
 				if (player == engine::ecs::NULL_ENTITY) {
 					// **A world at `Players.MaxPlayers` is the case worth
 					// saying out loud.** The transport admitted the socket -
@@ -2534,7 +2544,7 @@ namespace server {
 			ReplyToAdmission(client, engine::game::EncodePortalSession(response));
 		};
 
-		Replication->OnUserMessage([this, admitFresh](
+		Replication->OnUserMessage([this](
 									   engine::replication::ClientId client,
 									   std::span<const std::byte> payload
 								   ) {
@@ -2558,7 +2568,7 @@ namespace server {
 			engine::game::PortalSessionMessage admission;
 			if (engine::game::DecodePortalSession(payload, admission)) {
 				if (admission.Kind == engine::game::PortalSessionKind::Fresh) {
-					admitFresh(client, admission.Attempt);
+					AdmitFresh(client, admission.Attempt);
 				} else if (admission.Kind == engine::game::PortalSessionKind::Proceed ||
 						   admission.Kind == engine::game::PortalSessionKind::Refused) {
 					ProceedThroughPortal(client, admission);
@@ -3458,6 +3468,55 @@ namespace server {
 		AdmissionReplies.insert_or_assign(client.Index, AdmissionReply{client, std::move(bytes)});
 	}
 
+	uint64_t Server::PacketsHeardFrom(engine::replication::ClientId client) const {
+		for (const auto &link : Replication->Links())
+			if (link.Client == client) return link.Link.PacketsReceived;
+		return 0;
+	}
+
+	bool Server::WaitForReturning(engine::replication::ClientId client, uint64_t attempt) {
+		const auto waiting = std::ranges::find(Returning, client, &ReturningPlayer::Client);
+		// The second time round it is settled.
+		if (waiting != Returning.end()) return PollNow < waiting->Until;
+		const auto key = Replication->IdentityOf(client);
+		if (!key || Players.contains(client.Index)) return false;
+		const auto before = std::ranges::find_if(Players, [&](const auto &entry) {
+			return Replication->IdentityOf({entry.first, entry.second.Generation}) == key;
+		});
+		if (before == Players.end()) return false;
+		const engine::replication::ClientId held{before->first, before->second.Generation};
+		const double until = PollNow + RETURNING_SECONDS;
+		Returning.push_back({held, client, attempt, PacketsHeardFrom(held), until});
+		// Its world waits for its player, as at any join.
+		AwaitingPlayer.insert_or_assign(
+			client.Index, PlayerWait{client.Generation, until + PLAYER_WAIT_SECONDS}
+		);
+		return true;
+	}
+
+	void Server::SettleReturning(double nowSeconds) {
+		for (ReturningPlayer &returning : Returning) {
+			const auto held = Players.find(returning.Before.Index);
+			const bool gone = held == Players.end() || held->second.Generation != returning.Before.Generation;
+			if (!gone && nowSeconds < returning.Until) continue;
+			if (!gone && PacketsHeardFrom(returning.Before) <= returning.Heard + RETURNING_STRAYS) {
+				ENGINE_INFO(
+					"server: client {} is back as client {}", returning.Before.Index, returning.Client.Index
+				);
+				// Its player leaves, and a game saves it, before the new one arrives.
+				Replication->Disconnect(returning.Before, nowSeconds);
+			}
+			returning.Until = 0.0;
+			// It may have given up as well.
+			if (Replication->IdentityOf(returning.Client)) AdmitFresh(returning.Client, returning.Attempt);
+			AwaitingPlayer.insert_or_assign(
+				returning.Client.Index, PlayerWait{returning.Client.Generation, 0.0}
+			);
+			returning.Client = {};
+		}
+		std::erase_if(Returning, [](const ReturningPlayer &returning) { return returning.Until == 0.0; });
+	}
+
 	void Server::ResumePortalSession(
 		engine::replication::ClientId client, const engine::game::PortalSessionMessage &request
 	) {
@@ -4228,6 +4287,7 @@ namespace server {
 		// Inbound first, so an acknowledgement that arrived this tick is counted
 		// before this tick's delta is built against it.
 		Replication->Poll(nowSeconds);
+		SettleReturning(nowSeconds);
 
 		// Retain refused bytes without requiring the client to repeat an already
 		// delivered request. Ahead of the publish, so a client knows its player

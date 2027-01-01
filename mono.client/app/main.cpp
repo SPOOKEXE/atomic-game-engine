@@ -398,13 +398,16 @@ int main(int argc, char **argv) {
 		}
 	}
 	// A run without a window, or of a set length, has nobody to change a control and
-	// must play the same on every machine.
+	// must play the same on every machine. It is nobody a server should know again either.
+	const bool somebodyPlays = !arguments.Has("headless") && !arguments.Has("data-factory") &&
+							   !arguments.Has("frames") && !arguments.Has("profile-seconds");
+	const std::filesystem::path ownFolder = engine::assets::DefaultLocalPaths().Root.parent_path();
 	if (auto profiles = arguments.Get("input-profiles")) {
 		if (*profiles != "none") options.InputProfiles = *profiles;
-	} else if (!arguments.Has("headless") && !arguments.Has("data-factory") && !arguments.Has("frames") &&
-			   !arguments.Has("profile-seconds")) {
-		options.InputProfiles = engine::assets::DefaultLocalPaths().Root.parent_path() / "input";
+	} else if (somebodyPlays) {
+		options.InputProfiles = ownFolder / "input";
 	}
+	if (somebodyPlays) options.PlayKeyFolder = ownFolder / "identity";
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;
 	if (arguments.Has("presentation-session")) {
 		const auto session = arguments.GetInteger("presentation-session", 0);

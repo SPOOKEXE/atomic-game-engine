@@ -38,6 +38,7 @@
 #include <engine/input/Translate.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/parallel/FileLock.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/ScriptDataCaptureBridge.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
@@ -1128,6 +1129,8 @@ namespace client {
 		std::unique_ptr<engine::net::Transport> Socket;
 		// The connector borrows this move-only secret for the session lifetime.
 		std::optional<engine::assets::SigningKey> ClientIdentity;
+		// Keeps a second client of this person off the same key.
+		std::optional<engine::parallel::FileLock> ClientSeat;
 		std::unique_ptr<engine::replication::Connector> Connection;
 		engine::net::Endpoint ConnectedServer;
 		engine::game::ShardFollower Shards;

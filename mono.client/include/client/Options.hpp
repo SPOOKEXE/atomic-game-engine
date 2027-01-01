@@ -530,6 +530,11 @@ namespace client {
 		// transcript and sends only the public half and signature.
 		std::string PlayKey;
 
+		// The folder this person's own key is kept in, for when `PlayKey` is
+		// empty, or empty to draw one that ends with the run. Servers tell a
+		// person by this key, so losing the folder loses their saved games.
+		std::filesystem::path PlayKeyFolder;
+
 		// Run with no window at all.
 		//
 		// **What makes a shipped client drivable by something that is not a

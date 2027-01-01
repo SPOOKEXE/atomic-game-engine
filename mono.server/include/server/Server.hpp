@@ -1253,6 +1253,31 @@ namespace server {
 		// cannot take, and drops arrivals nobody claimed in time.
 		void PumpTeleportHandoffs(double nowSeconds);
 
+		// Gives a client that came in by the front door a player. Set by `Listen`.
+		std::function<void(engine::replication::ClientId, uint64_t)> AdmitFresh;
+
+		// Somebody who asks for a player while another connection with their key has
+		// one. Either the old connection broke and nobody has noticed yet, so the new
+		// one takes its place, or it goes on talking: then two programs share a key,
+		// and the new one plays as a guest.
+		struct ReturningPlayer {
+			engine::replication::ClientId Before;
+			engine::replication::ClientId Client;
+			uint64_t Attempt = 0;
+			// Packets from the old connection when the new one asked.
+			uint64_t Heard = 0;
+			double Until = 0.0;
+		};
+		std::vector<ReturningPlayer> Returning;
+
+		// Holds a request back while that is open.
+		//
+		// @return Whether the request waits. `SettleReturning` answers it then.
+		bool WaitForReturning(engine::replication::ClientId client, uint64_t attempt);
+		// After the poll, because it drops connections.
+		void SettleReturning(double nowSeconds);
+		uint64_t PacketsHeardFrom(engine::replication::ClientId client) const;
+
 		// Hands a reserved arrival to the client that presented its token, or
 		// refuses with the same `PortalSession` reply a fresh admission uses.
 		void ClaimTeleport(engine::replication::ClientId client, const engine::game::TeleportClaim &claim);

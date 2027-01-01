@@ -16,6 +16,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/PlayerAccount.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Components.hpp>
@@ -282,6 +283,12 @@ TEST_CASE(
 				pump();
 			CHECK(carried());
 			CHECK(scene::PlayerCount(arrived.Replica) == 1);
+			// The same person on both servers.
+			std::array<std::byte, assets::SigningKey::SEED_BYTES> seed{};
+			seed.fill(std::byte{53});
+			const auto *person = arrived.Replica.template Get<scene::PlayerIdentity>(claimed.Player);
+			REQUIRE(person != nullptr);
+			CHECK(person->UserId == game::UserIdOf(assets::SigningKey::FromSeed(seed)->Public()));
 			for (int tick = 0; tick < 600 && arrived.Log.size() < 20; ++tick)
 				pump();
 			told.clear();

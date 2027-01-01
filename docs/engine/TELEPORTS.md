@@ -73,12 +73,27 @@ A redial is a fresh join too. The server removes a player as soon as the connect
 Teleport data goes with the envelope, and the destination reads it with `Player:GetJoinData`. A loading screen
 (`SetTeleportGui`) and teleport settings stay on the client. Keep large or lasting state in a DataStore.
 
-A `UserId` is given by each world, in the order people join. It changes with a teleport and with a new run. Do not use
-it to find a person's saved data again.
+## Who a person is
+
+A client proves on every join that it holds a key, and the server makes `Player.UserId` from that key
+(`game::UserIdOf`). So a person has the same number on every server, after a restart and after a teleport. Use it as the
+key of their saved data.
+
+- A number from 2^52 (4,503,599,627,370,496) up is such a person. A smaller one is a guest: the world counted it out,
+  and the next run gives it to somebody else. Single-player, Studio's Play and a client with no key give guests.
+- The client keeps its key in `~/Documents/atomic-game-engine/identity`, in files only that user may read. Copy the
+  folder to be the same person on another machine. Without it a person is a stranger and their saves stay behind.
+- A second client on the same machine takes the second key, so two clients are two people. `--play-key` names a key and
+  reads no file. A run with `--headless`, `--frames` or `--profile-seconds` keeps none.
+- A page in a browser has no place to keep a key yet. Its number lasts as long as the page.
+- Somebody whose client died may join again at once. If their old connection stays silent for a second it is dropped,
+  and `PlayerRemoving` runs for the old player before `PlayerAdded` for the new one. If it still talks, two programs
+  share one key, and the new one plays as a guest.
+- Every server sees the same public key. It proves who holds it and not who they are in the world outside.
 
 ## Left out on purpose
 
-- `GetPlayerPlaceInstanceAsync`: a `UserId` belongs to one world.
+- `GetPlayerPlaceInstanceAsync`: no server keeps a list of who is where.
 - `PromptExperienceDetailsAsync`: there is no catalogue to show.
 
 [What is planned](../system-plans/session-and-social.md): accounts, tickets, parties, and a place kept for a player who

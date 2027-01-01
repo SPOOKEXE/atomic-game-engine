@@ -301,6 +301,12 @@ namespace engine::scene {
 		TouchMovementMode DevTouchMovementMode = TouchMovementMode::UserChoice;
 	};
 
+	// Where the numbers of people a host knows begin, 2^52.
+	//
+	// They end before 2^53, where a script's numbers stop being exact. What a
+	// world counts out stays below, on every shard. `game::UserIdOf` makes one.
+	inline constexpr int64_t FIRST_PROVED_USER_ID = int64_t{1} << 52;
+
 	// Who one occupant is, held on the `Player`.
 	//
 	// **Separate from `PlayerCharacters` because the two have different
@@ -311,7 +317,11 @@ namespace engine::scene {
 	//
 	// @since v0.17
 	struct PlayerIdentity {
-		// The stable number a game keys saved data by.
+		// The number a game keys saved data by.
+		//
+		// From `FIRST_PROVED_USER_ID` up it belongs to one person for good. Below,
+		// it is a guest's: the world counted it out, and the next run gives it to
+		// somebody else.
 		//
 		// **Widest first**, so the object representation a snapshot writes holds
 		// no padding between this and the two fields below it.
@@ -555,9 +565,10 @@ namespace engine::scene {
 	// @param local  Whether this host is looking through them, which is what
 	//        makes `Players.LocalPlayer` answer. At most one player per world
 	//        should be marked local; the last one marked wins.
-	// @param userId The stable number a game keys saved data by. Zero takes the
-	//        next one the world has not handed out, which is what a host with no
-	//        account system behind it wants.
+	// @param userId The number a game keys saved data by, for somebody the host
+	//        knows. Zero makes a guest, with the next number the world has not
+	//        handed out. So does a number another player here holds: two people
+	//        never share saves.
 	// @return The player instance, or `NULL_ENTITY` when there is no `Players`
 	//         or the world is full.
 	ecs::Entity AddPlayer(ecs::Store &store, std::string_view name, bool local = false, int64_t userId = 0);

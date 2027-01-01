@@ -39,6 +39,7 @@
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/UpscaleOptions.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -1232,7 +1233,9 @@ namespace engine::scene {
 			 "Read-only: this player's PlayerScripts, filled from StarterPlayerScripts on join."},
 			{"Backpack", "Read-only: this player's Backpack, refilled from StarterGear on every respawn."},
 			{"StarterGear", "Read-only: tools copied into Backpack on every respawn."},
-			{"UserId", "Read-only: the stable number a game keys saved data by."},
+			{"UserId",
+			 "Read-only: the number a game keys saved data by. From 2^52 up it is the same person on every "
+			 "server and after a restart; a smaller one is a guest's and only lasts for this run."},
 			{"DisplayName", "Name shown for this player instead of Name."},
 			{"RespawnTime", "Seconds this player waits for a new character after losing one."},
 			{"LocalSimulatedNetworkLatency",
@@ -2556,6 +2559,19 @@ namespace engine::scene {
 		return found;
 	}
 
+	namespace {
+		// Whether a player of this world has a number. The copy a neighbouring
+		// shard sent does not count: its person may be on the way here.
+		bool HoldsUserId(const Store &store, Entity players, int64_t userId) {
+			bool held = false;
+			store.EachChild(players, [&](Entity child) {
+				const PlayerIdentity *identity = store.Get<PlayerIdentity>(child);
+				held = held || (identity != nullptr && identity->UserId == userId && IsHere(store, child));
+			});
+			return held;
+		}
+	}
+
 	Entity AddPlayer(Store &store, std::string_view name, bool local, int64_t userId) {
 		const Entity players = PlayersOf(store);
 		if (players == NULL_ENTITY) {
@@ -2596,9 +2612,12 @@ namespace engine::scene {
 		identity.RespawnTime = settings != nullptr ? settings->RespawnTime : 5.0f;
 
 		// **Zero means "take the next one", and the counter is on the world.**
-		// A host with an account system behind it passes the real number; one
-		// without gets identities that are stable across two runs of the same
-		// recording, which a clock or a random draw would not be.
+		// That is the same in two runs of one recording, which a clock or a
+		// random draw would not be.
+		if (userId != 0 && HoldsUserId(store, players, userId)) {
+			ENGINE_WARN("player '{}' is a guest: somebody here has user id {} already", name, userId);
+			userId = 0;
+		}
 		if (userId != 0) {
 			identity.UserId = userId;
 		} else if (settings != nullptr) {

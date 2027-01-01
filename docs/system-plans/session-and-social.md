@@ -1,8 +1,8 @@
 # Sessions, identity and social play: what is left
 
 **Status: no version set. Finding and joining a server, teleports, reserved servers, redial, text channels and Discord
-presence are built. Open: who a person is, tickets, refusal codes, a kept place after a lost link, and everything a
-hosted service does. Checked against 5c03d76bb on 2027-01-02.**
+presence are built, and so is a lasting `UserId` from the client's key. Open: accounts, tickets, refusal codes, a kept
+place after a lost link, and everything a hosted service does. Checked against 5c03d76bb on 2027-01-02.**
 
 How it works today: [teleports and reserved servers](../engine/TELEPORTS.md), [split worlds](../engine/SPLIT_WORLDS.md),
 `skills/atomic-multiplayer/SKILL.md`, and `mono.network/AGENTS.md` for discovery.
@@ -39,11 +39,6 @@ nor hide them.
 
 ## Bad code to mend first
 
-- **`UserId` is not a person.** `mono.server/src/Server.cpp:2470` adds a player with no id, so
-  `mono.engine/scene/src/Services.cpp:2605` gives `NextUserId++`: the order of joining in this run.
-  `mono.engine/scene/include/engine/scene/Services.hpp:314` calls it "the stable number a game keys saved data by".
-  With `--datastore-root` the next run hands one person's saved data to whoever joins at the same turn. A teleport gives
-  a new number too (`mono.engine/script/src/Teleport.cpp:248`). P0 mends it.
 - **A refused join is an English sentence** (`PortalSessionMessage.Diagnostic`). A client cannot translate it or act on
   it. P1 mends it.
 - **Discord join secrets lead nowhere.** `mono.discord` has `Activity::JoinSecret` and `Link::Joined`, and no program
@@ -54,8 +49,11 @@ nor hide them.
 Three kinds: `HostedAccount` (proved by an issuer), `LocalProfile` (known to one host) and `Guest` (one visit). Each has
 issuer, subject as text, display name and kind. Lasting records use issuer plus subject.
 
-- `Player.UserId` is derived from that, stable and checked for clashes. It is never proof.
-- A client's key proves that it holds the key, not an account. It is enough for a `LocalProfile`.
+- `Player.UserId` is derived from that, stable and checked for clashes. It is never proof. For a `LocalProfile` that is
+  [built](../engine/TELEPORTS.md#who-a-person-is): the client's key is the profile. An account has to keep the number
+  its person already has, or their saves are lost.
+- Open for a `LocalProfile`: a browser page keeps no key, and two shards of one world do not notice two clients with the
+  same key.
 - Scripts never set identity.
 - Rights are named capabilities, grouped in roles: join, invite, speak, mute, kick, ban, read reports, drain a server.
   A game cannot hand out a right that the host withheld.
@@ -177,8 +175,6 @@ force a full server, a drain, a stale revision, a double answer and an outage.
 
 ## Phases
 
-- **P0**: A stable id for a `LocalProfile` from the client's key, and the same id after a teleport. Gate: Two runs
-  with one DataStore give each person their own data, in any join order.
 - **P1**: Local tickets, refusal codes, one admission path. Gate: Direct, LAN, rendezvous, full, wrong build, bad and
   used ticket, and anonymous joins, each with its code.
 - **P2**: Registry, leases, drain, hosted tickets. Gate: A killed server expires, an old epoch cannot revive it,
@@ -194,7 +190,7 @@ force a full server, a drain, a stale revision, a double answer and an outage.
 - **P8**: Operator tools, metrics, load and recovery drills, security and privacy review. Gate: Measured limits are
   written down before a public launch.
 
-P0 and P1 need no service and no decision below.
+P1 needs no service and no decision below.
 
 ## Open decisions
 

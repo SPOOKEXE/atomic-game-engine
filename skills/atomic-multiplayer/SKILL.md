@@ -20,6 +20,7 @@ the state of bodies they own. Most of the script API looks like Roblox and diffe
 | Off the subnet | `--rendezvous HOST:PORT` on both | Punches through both routers. There is no relay. |
 | Private session | `--session-key SECRET` on both | 64 hex characters or a passphrase. The name stays visible. |
 | Pin the server | `server --identity-key HEX`, `client --server-key HEX` | Without it a relay in the path can read everything. `--admit-key` and `--play-key` admit known clients. |
+| Know a person again | `Player.UserId`, from the key the client keeps | From 2^52 up it is the same person on every server and after a restart. A smaller one is a guest's and lasts for the run. See [TELEPORTS.md](../../docs/engine/TELEPORTS.md#who-a-person-is). |
 | Several machines | `--accept-hosts`, `--join`, `--remote-world` | See [RUNNING.md](../../RUNNING.md#run-one-game-on-several-machines). |
 
 ## Replication
@@ -67,7 +68,7 @@ Each call yields and returns `(value, status, version)`. Check `status`: `Ok`, `
 
 | You want | Use | Facts |
 |---|---|---|
-| Saved data | `DataStoreService:GetAsync`, `SetAsync`, `RemoveAsync` | One store, no `GetDataStore`. Values up to 64 KiB. |
+| Saved data | `DataStoreService:GetAsync`, `SetAsync`, `RemoveAsync` | Key it by `Player.UserId`. One store, no `GetDataStore`. Values up to 64 KiB. |
 | Persist it | `server --datastore-root DIR` | `--datastore-environment live` (default) or `mock` use separate files. |
 | Fast shared state | `MemoryStoreService:GetAsync`, `SetAsync`, `UpdateAsync(key, version, value)` | `UpdateAsync` writes only if `version` matches. No queues or sorted maps. |
 | Tell other worlds | `MessagingService:PublishAsync`, `SubscribeAsync` | Never delivered to the publishing world. |

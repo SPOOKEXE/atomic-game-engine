@@ -245,7 +245,15 @@ namespace engine::script {
 			if (refusal.empty()) {
 				for (const ScriptValue &member : group->Items) {
 					const std::string_view name = TextEntry(member, "Name");
-					admitted.push_back(scene::AddPlayer(store, name.empty() ? "Player" : name));
+					const ScriptValue *known = Entry(member, "UserId", ValueTag::Number);
+					admitted.push_back(
+						scene::AddPlayer(
+							store,
+							name.empty() ? "Player" : name,
+							false,
+							known == nullptr ? 0 : static_cast<int64_t>(known->Number)
+						)
+					);
 				}
 			}
 
@@ -552,6 +560,10 @@ namespace engine::script {
 			const core::Name name = store.InstanceNameOf(players[index]);
 			ScriptValue member{ValueTag::Map};
 			member.Entries.emplace_back("Name", TextValue(name.IsValid() ? name.Text() : "Player"));
+			// A guest's number means nothing to another world, which has its own.
+			if (const auto *identity = store.Get<scene::PlayerIdentity>(players[index]);
+				identity != nullptr && identity->UserId >= scene::FIRST_PROVED_USER_ID)
+				member.Entries.emplace_back("UserId", NumberValue(static_cast<double>(identity->UserId)));
 			if (handoffs != nullptr) {
 				tokens[index] = DrawTeleportSecret();
 				member.Entries.emplace_back("Token", TextValue(tokens[index]));

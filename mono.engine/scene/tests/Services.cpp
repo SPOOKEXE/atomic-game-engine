@@ -1185,6 +1185,13 @@ TEST_CASE("a player has an identity and the world is bounded", "[scene][services
 	CHECK(engine::scene::PlayerByUserId(store, 1) == first);
 	CHECK(engine::scene::PlayerByUserId(store, 4242) == second);
 	CHECK(engine::scene::PlayerByUserId(store, 7) == NULL_ENTITY);
+
+	// Nobody gets a number somebody here has.
+	store.DestroyInstance(first);
+	const Entity again = engine::scene::AddPlayer(store, "Again", false, 4242);
+	REQUIRE(again != NULL_ENTITY);
+	CHECK(store.Get<engine::scene::PlayerIdentity>(again)->UserId == 2);
+	CHECK(engine::scene::PlayerByUserId(store, 4242) == second);
 }
 
 TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {

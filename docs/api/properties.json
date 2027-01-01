@@ -5151,7 +5151,7 @@
 					"description": "The team this player is on, or nil; decides which SpawnLocation they respawn at."
 				},
 				"UserId": {
-					"description": "Read-only: the stable number a game keys saved data by.",
+					"description": "Read-only: the number a game keys saved data by. From 2^52 up it is the same person on every server and after a restart; a smaller one is a guest's and only lasts for this run.",
 					"default": "0"
 				}
 			}
