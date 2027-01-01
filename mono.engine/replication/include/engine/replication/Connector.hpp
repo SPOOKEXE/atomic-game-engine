@@ -456,6 +456,11 @@ namespace engine::replication {
 		void Begin(net::WireKind wire, double nowSeconds);
 		bool Fallback(double nowSeconds, const char *why);
 		void Reconsider(double nowSeconds);
+		// Starts the attempt afresh when this end did not poll for so long that the server has
+		// given up on it. Its old answers may still come, and would pass for an admission.
+		//
+		// @return Whether it did.
+		bool Redial(double nowSeconds);
 		void Landed();
 
 		void Settle(double nowSeconds);

@@ -177,6 +177,24 @@ namespace engine::replication {
 		}
 	}
 
+	bool Connector::Redial(double nowSeconds) {
+		if (Phase == Stage::Admitted || Phase == Stage::Refused) return false;
+		const double deadline = Attempting == net::WireKind::Quic
+									? double(net::quic::ConnectionSettings::HANDSHAKE_TIMEOUT_SECONDS)
+									: Settings.Session.Link.HandshakeTimeoutSeconds;
+		const double slept = nowSeconds - ListenedAt;
+		if (slept < deadline) return false;
+
+		ENGINE_INFO(
+			"replication: this end was busy for {:.0f} s while it connected - starting the attempt again.",
+			slept
+		);
+		// The freeze says nothing about the server, so the attempt is not counted.
+		Tried--;
+		Begin(Attempting, nowSeconds);
+		return true;
+	}
+
 	void Connector::Landed() {
 		ENGINE_INFO(
 			"replication: connected over {} on attempt {} of {}",
@@ -447,6 +465,10 @@ namespace engine::replication {
 			return;
 		}
 
+		// What lies in the socket then answers the attempt that was given up, and is dropped below.
+		const bool redialled = Redial(nowSeconds);
+		if (Port == nullptr) return;
+
 		for (size_t taken = 0; taken < net::Transport::MAXIMUM_DATAGRAMS_PER_POLL; ++taken) {
 			const net::Transport::Inbound inbound = Transport_->Receive(Datagram);
 			if (inbound.Status != net::TransportStatus::Ok) {
@@ -460,7 +482,7 @@ namespace engine::replication {
 				continue;
 			}
 
-			if (!(inbound.From == Server)) {
+			if (redialled || !(inbound.From == Server)) {
 				Stats_.Refused++;
 				continue;
 			}

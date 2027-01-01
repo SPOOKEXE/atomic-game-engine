@@ -394,19 +394,29 @@ TEST_CASE("a silent server costs two attempts and no more", "[replication][negot
 // --- over a link that loses things ------------------------------------------
 
 TEST_CASE("a client that freezes while it dials still gets in", "[replication][negotiation]") {
-	// Four seconds without a poll, after each step of the dial in turn. The answer is in
-	// the client's socket by then, and it is longer than an attempt may stay silent.
+	// Without a poll after each step of the dial in turn. After four seconds the answer is in
+	// the client's socket, and that is longer than an attempt may stay silent. After thirty the
+	// server has given up on the dial, so an answer that still lies there leads nowhere. A
+	// first start that compiles its shaders freezes that long.
 	const auto mode = GENERATE(WireMode::Datagram, WireMode::Quic);
 	const int before = GENERATE(0, 1, 2);
-	CAPTURE(static_cast<int>(mode), before);
+	const double freeze = GENERATE(4.0, 30.0);
+	CAPTURE(static_cast<int>(mode), before, freeze);
 	Field field(mode);
 	field.Connect({});
 	for (int tick = 1; tick <= before; tick++)
 		field.Tick(static_cast<uint64_t>(tick));
 	field.Server->Poll(field.Now);
 	field.Server->Advance(field.Now);
-	field.Now += 4.0;
+	// Then nothing was left to dial, and what ends such a silence is the idle timeout.
+	if (field.Client->Admitted()) return;
+	for (double slept = 0.0; slept < freeze; slept += 0.5) {
+		field.Now += 0.5;
+		field.Server->Poll(field.Now);
+		field.Server->Advance(field.Now);
+	}
 	CHECK(field.Admit());
+	CHECK(field.Server->Count() == 1);
 	CHECK(field.Client->Wire() == (mode == WireMode::Quic ? WireKind::Quic : WireKind::Datagram));
 }
 

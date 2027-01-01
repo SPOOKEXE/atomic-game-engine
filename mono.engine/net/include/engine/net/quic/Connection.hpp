@@ -156,6 +156,9 @@ namespace engine::net::quic {
 		// cannot hold a slot open by asking for a longer one.
 		uint64_t IdleTimeoutMilliseconds = 20000;
 
+		// How long an unfinished handshake lives on either end.
+		static constexpr uint64_t HANDSHAKE_TIMEOUT_SECONDS = 10;
+
 		// Whether unreliable messages are offered at all.
 		//
 		// Off means no `max_datagram_frame_size` in the transport parameters,

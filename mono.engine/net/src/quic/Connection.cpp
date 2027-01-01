@@ -1098,7 +1098,7 @@ namespace engine::net::quic {
 			// The library otherwise stays at 1200 bytes until it has probed for more, and a wrapped
 			// datagram is larger. Browsers open at this size too.
 			options.no_tx_udp_payload_size_shaping = settings.RawStreams ? 1 : 0;
-			options.handshake_timeout = 10 * NGTCP2_SECONDS;
+			options.handshake_timeout = ConnectionSettings::HANDSHAKE_TIMEOUT_SECONDS * NGTCP2_SECONDS;
 			// BBR rather than the default Cubic: a loss-based window reads random
 			// loss as congestion and collapses on a lossy player link. See AGENTS.md.
 			options.cc_algo = NGTCP2_CC_ALGO_BBR;
