@@ -77,10 +77,15 @@ if token then
 end
 ```
 
-- `AcquireDriver` takes `"Script"`, `"Bot"` or `"Replay"`, and returns nil while another kind drives. **A second caller
-  with the same kind gets the lease**, and the first one's token goes stale.
+- `AcquireDriver` takes `"Script"`, `"Bot"` or `"Replay"` in the name of the calling script, and returns nil while
+  anybody else drives, another script's bot too. The script that holds the lease may ask again: it gets a new token and
+  the old one goes stale. A script that is destroyed holds nothing.
+- `UpdateCadenceService` steers in the name of the character itself, so it waits for a script's bot and a script's bot
+  for it.
 - `SetIntent` returns false for a stale token. `ReleaseDriver` makes the intent neutral and gives the lease back.
 - `Humanoid:Move` and `Humanoid.Jump` on the server take a script lease by themselves when nobody drives.
+  All scripts share that one. `Move` does nothing while another script holds a lease of its own. `Jump` is a property
+  write, which does not know its script, and goes through.
 - Only possession grants a `Player` lease.
 - A player's intent goes neutral 0.25 s after the last input, so a lost connection walks nobody off a ledge. Intent of
   scripts, bots and replays stands until it is written again.

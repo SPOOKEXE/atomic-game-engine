@@ -29,9 +29,13 @@ namespace engine::scene {
 		return intent.Generation;
 	}
 
-	// Whether `kind` and `holder` may take the lease: nobody holds it, or they do.
-	template <class Row> bool LeaseOpen(const Row &intent, DriverKind kind, ecs::Entity holder) {
-		return intent.Kind == DriverKind::None || (intent.Kind == kind && intent.Holder == holder);
+	// Whether `kind` and `holder` may take the lease: nobody holds it, they do, or
+	// whoever held it is gone. A lease of their kind with no holder is open too.
+	template <class Row>
+	bool LeaseOpen(const ecs::Store &store, const Row &intent, DriverKind kind, ecs::Entity holder) {
+		if (intent.Kind == DriverKind::None) return true;
+		if (intent.Holder != ecs::NULL_ENTITY && !store.Alive(intent.Holder)) return true;
+		return intent.Kind == kind && (intent.Holder == holder || intent.Holder == ecs::NULL_ENTITY);
 	}
 
 	// Whether a player wrote the row so long ago that they are no longer there to

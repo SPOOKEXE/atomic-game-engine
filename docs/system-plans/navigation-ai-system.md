@@ -30,11 +30,6 @@ round things. Destruction waits for it too: characters find no way through a new
 | node graphs | `ang`, `angview` | the behaviour editor |
 | click-to-move | `ControlModule:MoveTo` | walks straight today |
 
-**Bad code to fix with slice 0.**
-
-- Two bots can hold one body without noticing. See [characters](characters.md#weak-code-seen-while-checking). A
-  `BotController` would be the third kind of bot.
-
 ## Rules
 
 1. Navigation and AI never hold a `Player`. A bot needs no fake player.

@@ -73,7 +73,15 @@ TEST_CASE("NPC cadence commits complete perception and movement at the fixed tic
 	REQUIRE(behaviour.Due);
 	CHECK_FALSE(CommitNpcBehaviour(store, 17, actor, behaviour.Token, 1, {2, 0, 0}, true));
 	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{});
+	// A script's bot keeps the service out, and the decision is still open after.
+	const Entity script = store.Create();
+	const uint32_t bot = engine::scene::AcquireDriver(store, actor, engine::scene::DriverKind::Bot, script);
+	REQUIRE(bot != 0);
+	CHECK_FALSE(CommitNpcBehaviour(store, 17, actor, behaviour.Token, 1, {0, 0, 1}, true));
+	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{});
+	REQUIRE(engine::scene::ReleaseDriver(store, actor, bot));
 	REQUIRE(CommitNpcBehaviour(store, 17, actor, behaviour.Token, 1, {0, 0, 1}, true));
+	CHECK(engine::scene::AcquireDriver(store, actor, engine::scene::DriverKind::Bot, script) == 0);
 	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{0, 0, 1});
 	CHECK(engine::scene::DriverOf(store, actor) == engine::scene::DriverKind::Bot);
 	CHECK_FALSE(NpcCombatReady(store, actor, 1));

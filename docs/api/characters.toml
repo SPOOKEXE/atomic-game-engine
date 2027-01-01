@@ -59,7 +59,7 @@ end)
 '''
 guides = ["skills/atomic-characters-animation/SKILL.md"]
 [classes.CharacterService.members]
-AcquireDriver = "Takes the driver lease of a character and returns its token. Returns nil when another driver holds it. A second call with the same kind makes the old token stale. Server only."
+AcquireDriver = "Takes the driver lease of a character and returns its token. Returns nil when anybody else holds it, another script too. A second call by the same script makes the old token stale. Server only."
 CreateCharacter = "Builds a character model in the Workspace, or under `Parent`, and returns it. Raises on an unknown option or outfit. Server only."
 GetDriver = "Returns who holds the lease: `None`, `Player`, `Script`, `Bot` or `Replay`."
 GetFidelity = "Returns the character's simulation tier, the reason for it and the number of ticks between its steps."

@@ -94,7 +94,7 @@ namespace engine::script {
 			// Roblox turns the direction by the camera's heading. A world with
 			// no active camera (a dedicated server) leaves it as given.
 			if (call.OptionalBoolean(1, false)) direction = scene::CameraRelative(store, direction);
-			const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject());
+			const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject(), call.Source());
 			(void)scene::WriteIntent(store, call.Subject(), lease, direction, false);
 		}
 
@@ -118,7 +118,7 @@ namespace engine::script {
 			if (rig == nullptr) return;
 			if (relative) direction = scene::CameraRelative(store, direction);
 			uint32_t lease = scene::PlayerDriverOf(store, rig->Humanoid, call.Subject());
-			if (lease == 0) lease = scene::ImplicitScriptDriver(store, rig->Humanoid);
+			if (lease == 0) lease = scene::ImplicitScriptDriver(store, rig->Humanoid, call.Source());
 			(void)scene::WriteIntent(store, rig->Humanoid, lease, direction, false);
 		}
 	}
@@ -240,7 +240,7 @@ namespace engine::script {
 		if (!kind || *kind == scene::DriverKind::None || *kind == scene::DriverKind::Player) {
 			call.Raise("AcquireDriver: kind must be \"Script\", \"Bot\" or \"Replay\"");
 		}
-		const uint32_t token = scene::AcquireDriver(call.World(), humanoid, *kind, ecs::NULL_ENTITY);
+		const uint32_t token = scene::AcquireDriver(call.World(), humanoid, *kind, call.Source());
 		if (token == 0) {
 			call.ReturnNil();
 			return;

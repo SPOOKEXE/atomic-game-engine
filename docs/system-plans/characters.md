@@ -21,13 +21,6 @@ Forgiving jumps, hit pauses and local time are in [game feel](camera-and-feel.md
 
 ## Weak code seen while checking
 
-- **Two bots can hold one body without noticing.** `CharacterService:AcquireDriver` always passes a null holder
-  (`mono.engine/script/src/CharacterMethods.cpp:243`), and a lease is open to the same kind and holder (`LeaseOpen` in
-  `mono.engine/scene/src/characters/IntentLease.hpp`). So a second script that asks for `"Bot"` takes the body from the
-  first, whose token goes stale. `CommitNpcBehaviour` goes further: it finds any bot lease with a null holder and
-  writes with its generation (`mono.engine/script/src/UpdateCadenceService.cpp:375`), so it and a script's bot both
-  write and the last one wins. The lease promises one driver. Give each holder an identity (the script, the service,
-  the `BotController`) before the navigation plan adds a third kind of bot.
 - **NPCs with one name pose on the same tick.** `CharacterPoseCadence` phases by the model's name
   (`mono.engine/scene/src/characters/Fidelity.cpp:257`), and every `CreateCharacter` without a `Name` is called
   `Character`. A far crowd of them is then sampled all at once every 2nd, 4th or 8th tick, and not spread over the

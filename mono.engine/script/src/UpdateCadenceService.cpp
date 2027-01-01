@@ -370,14 +370,15 @@ namespace engine::script {
 		if (humanoid == ecs::NULL_ENTITY || !store.Has<NpcBehaviour>(actor) ||
 			!store.Has<scene::UpdateCadenceState>(actor) || !store.Has<NpcCadencePending>(actor))
 			return false;
-		// Steered through a `Bot` lease: taken when nobody drives the NPC,
-		// kept while this service holds it, refused while another driver does.
+		// Steered through a `Bot` lease in the NPC's own name: taken when nobody
+		// drives it, kept while this service holds it, refused while another driver
+		// does, a script's bot among them.
 		uint32_t lease = 0;
 		if (const auto *held = store.Get<scene::CharacterIntent>(humanoid);
-			held != nullptr && held->Kind == scene::DriverKind::Bot && held->Holder == ecs::NULL_ENTITY)
+			held != nullptr && held->Kind == scene::DriverKind::Bot && held->Holder == actor)
 			lease = held->Generation;
 		else
-			lease = scene::AcquireDriver(store, humanoid, scene::DriverKind::Bot, ecs::NULL_ENTITY);
+			lease = scene::AcquireDriver(store, humanoid, scene::DriverKind::Bot, actor);
 		auto *state = store.GetMutable<scene::UpdateCadenceState>(actor);
 		auto *pending = store.GetMutable<NpcCadencePending>(actor);
 		if (lease == 0 || state == nullptr || pending == nullptr) return false;
