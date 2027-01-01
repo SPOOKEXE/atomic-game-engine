@@ -2357,6 +2357,7 @@ hooks-release-check preset="release":
 [doc("Write `docs/schema.toml` and `docs/schema-data.toml`.")]
 schema-dump: (build "schemadump")
     ./{{build}}/tools/schemadump --schema docs/schema.toml --data docs/schema-data.toml
+    python3 -c 'import tomllib; [tomllib.load(open(f"docs/{name}.toml", "rb")) for name in ("schema", "schema-data")]'
 
 # Advisory scan for the dispatch smells in docs/CODE_BAD_PRACTICES.md:
 # string-comparison chains, integer case labels and QuickJS magic numbers.

@@ -13,7 +13,7 @@ components = 575
 classes = 277
 properties = 5995
 enums = 158
-functions = 361
+functions = 357
 
 services = 30
 service_methods = 350
@@ -82629,20 +82629,6 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
-["classes"."Instance"."functions"."GetPoints"]
-name = "GetPoints"
-owner = "Instance"
-kind = "Method"
-source = "neutral"
-scriptable = true
-
-["classes"."Instance"."functions"."GetPoints"]
-name = "GetPoints"
-owner = "Instance"
-kind = "Method"
-source = "neutral"
-scriptable = true
-
 ["classes"."Instance"."functions"."GetPortalTransit"]
 name = "GetPortalTransit"
 owner = "Instance"
@@ -83597,20 +83583,6 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SetNetworkOwner"]
 name = "SetNetworkOwner"
-owner = "Instance"
-kind = "Method"
-source = "neutral"
-scriptable = true
-
-["classes"."Instance"."functions"."SetPoints"]
-name = "SetPoints"
-owner = "Instance"
-kind = "Method"
-source = "neutral"
-scriptable = true
-
-["classes"."Instance"."functions"."SetPoints"]
-name = "SetPoints"
 owner = "Instance"
 kind = "Method"
 source = "neutral"

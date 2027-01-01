@@ -345,9 +345,18 @@ namespace {
 			 engine::script::EcsInstanceMethods()) {
 			functions.emplace_back(method.Name, "ecs");
 		}
-		std::sort(functions.begin(), functions.end(), [](const auto &left, const auto &right) {
+		std::stable_sort(functions.begin(), functions.end(), [](const auto &left, const auto &right) {
 			return left.first < right.first;
 		});
+		// Several classes may each have a method of one name, and TOML takes a key once.
+		functions.erase(
+			std::unique(
+				functions.begin(),
+				functions.end(),
+				[](const auto &left, const auto &right) { return left.first == right.first; }
+			),
+			functions.end()
+		);
 
 		std::vector<const engine::script::ServiceRow *> services;
 		for (const ServiceAvailability phase : {ServiceAvailability::Always, ServiceAvailability::Studio}) {
