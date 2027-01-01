@@ -400,6 +400,10 @@ namespace engine::render {
 		TargetPipeline Surface;
 		// The same for the seas and lakes of round bodies.
 		TargetPipeline RoundSurface;
+		// For those with a mouth of a river on the picture.
+		TargetPipeline RoundMouths;
+		// For lakes with one that a river leaves by.
+		TargetPipeline RoundLeave;
 		// The plainer surface of a mirror's or a doorway's picture, in the two steps
 		// `water-picture-main.glsl` tells of.
 		std::array<TargetPipeline, 2> Picture;

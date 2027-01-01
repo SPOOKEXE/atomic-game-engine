@@ -49,6 +49,9 @@ namespace engine::render {
 	// Whether a mouth in view is still worked out, so that a picture nothing moves in is drawn again.
 	bool MouthsArrive(const RoundSeas &seas);
 
+	// Whether a river runs out of the lake at one of them.
+	bool HasRiverLeaving(const SeaMouthRows &rows);
+
 	// How much of `rows` there is to push: all but the mouths nobody put there.
 	uint32_t BytesOf(const RoundWaterRows &rows);
 

@@ -181,6 +181,22 @@ vec3 SkyBehind(vec2 seen, vec3 way) {
 	return SkyAlong(way) * exp(-TakesAt(seen));
 }
 
+#if defined(WATER_ROUND) && !defined(WATER_ROUND_RIVER)
+// How much of what is behind this pixel is a river painted on its bed, 0 to 1. The bed of a low one is
+// under the level of the sea for kilometres up the land, and the paint is its water: no sea lies over that.
+//
+// @param over Metres from here to that bed.
+float WaterRiverPainted(float over) {
+	// A lake keeps off rivers by itself. Nearer than that none is paint, and none is deeper.
+	if (rows.Rows.Reach.z > 0.5 || over > 12.0 || view.Row.Wind.w <= 0.0 || distance(inWorld, view.Row.Eye.xyz) < 300.0)
+		return 0.0;
+	ivec2 texel = ivec2(gl_FragCoord.xy * view.Row.Wind.w);
+	if (texelFetch(normalImage, texel, 0).a < 0.5) return 0.0;
+	// No land out there is as smooth as `TerrainRivered` makes it. The rim of the paint shows some of its bank.
+	return 1.0 - smoothstep(0.16, 0.36, texelFetch(materialImage, texel, 0).r);
+}
+#endif
+
 // How much an eye is close under the surface: 1 to two metres down, and 0 from six on, where the surface keeps its dark.
 float WaterCloseUnder() {
 	return 1.0 - smoothstep(2.0, 6.0, max(inWater.z - view.Row.Eye.y, 0.0));
@@ -193,7 +209,7 @@ float WaterCloseUnder() {
 vec3 WaterSentUp(vec3 way) {
 	float lifts = 3.0;
 #ifdef WATER_ROUND_RIVER
-	// As `AddSiltWithin` has it.
+	// As `AddMouthWithin` has it.
 	lifts = mix(3.0, 1.0, smoothstep(0.0, 0.4, inCarries.x));
 #endif
 	float down = max(inWater.z - view.Row.Eye.y, 0.0);
@@ -279,13 +295,25 @@ void main() {
 #ifdef WATER_ROUND
 	gl_FragDepth = WaterGoRound();
 	// Most of the ground of a planet lies over its sea, and hides it.
-	float clears = WaterClearsGround(texelFetch(groundDepth, ivec2(gl_FragCoord.xy), 0).r, AxialDepth(inWorld));
+	float ground = texelFetch(groundDepth, ivec2(gl_FragCoord.xy), 0).r, before = AxialDepth(inWorld);
+	float clears = WaterClearsGround(ground, before);
 	if (clears <= 0.0) discard;
+#ifdef WATER_MOUTHS_LEAVE
+	clears *= 1.0 - lakeGone;
+	// The river that runs out falls away under the lake, and has to be seen over it.
+	if (lakeUnder) {
+		vec4 clip = view.Row.ViewProjection * vec4(mix(view.Row.Eye.xyz, inWorld, mix(1.0, ground / max(before, 1e-3), 0.6)), 1.0);
+		gl_FragDepth = clamp(clip.z / clip.w, 0.0, 1.0);
+	}
+#endif
 #endif
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
 #ifdef WATER_ROUND
 	shown *= clears;
+#ifndef WATER_ROUND_RIVER
+	shown *= 1.0 - WaterRiverPainted((ground - before) / max(before, 1e-3) * abs(inWorld.y - view.Row.Eye.y));
+#endif
 #endif
 	// What a fall beat up goes on over the lake it falls into: there the river gives way to the
 	// lake, and its foam alone is left. The banks and the last of it fade.

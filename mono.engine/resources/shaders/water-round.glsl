@@ -52,7 +52,7 @@ float lostHere = 0.0;
 #include "water-lake-mask.glsl"
 #ifdef WATER_ROUND_RIVER
 #include "river-silt.glsl"
-#else
+#elif defined(WATER_ROUND_MOUTHS)
 #include "water-mouth.glsl"
 #endif
 
@@ -210,6 +210,16 @@ float WaterNetNear() {
 	return 1.0 - smoothstep(20.0, 60.0, distance(view.Row.Eye.xyz, inWorld));
 }
 
+#ifdef WATER_ROUND_MOUTHS
+// How much the water still is that of a river which has just come into it.
+float mouthNear = 0.0;
+#endif
+#ifdef WATER_MOUTHS_LEAVE
+// What `WaterMouths` says of a lake.
+float lakeGone = 0.0;
+bool lakeUnder = false;
+#endif
+
 // @return The depth to write.
 #ifdef WATER_ROUND_RIVER
 float WaterGoRound() {
@@ -230,6 +240,7 @@ float WaterGoRound() {
 	vec3 from = meshWorld - viewThere.Row.Eye.xyz;
 	float far = length(from), near = rows.Rows.Reach.x;
 	waterBall = smoothstep(near, 2.0 * near, far);
+	bool bent = false;
 	if (waterBall > 0.0) {
 		vec3 met;
 		if (!WaterOnBall(from / far, met) && waterBall > 0.5) discard;
@@ -239,25 +250,46 @@ float WaterGoRound() {
 	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, rows.Rows.Ball.x);
 	float share = WaterLakeShare(place.Up);
 	if (share < LAKE_LEAST) discard;
-	WaterFrameAt(rest, rows.Rows.Ball.y, place,
-		mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up)));
+	float level = rows.Rows.Ball.y;
+	mat3 turn = mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up));
+#ifdef WATER_MOUTHS_LEAVE
+	if (rows.Rows.Reach.z > 0.5 && rows.Rows.MouthLook.w > 0.0) {
+		vec3 onward = transpose(turn) * (at - viewThere.Row.Eye.xyz);
+		float further = WaterMouthsBend(rest, onward.xz, -onward.y);
+		if (further < 0.0) discard;
+		if (further > 0.0) {
+			at += (at - viewThere.Row.Eye.xyz) * further;
+			rest += onward.xz * further;
+			level += onward.y * further;
+			place = RoundPlaceAt(rest - rows.Rows.Ball.zw, rows.Rows.Ball.x);
+			bent = true;
+		}
+	}
+#endif
+	WaterFrameAt(rest, level, place, turn);
 	inWorld = transpose(mat3(waterThere)) * (at - waterThere[3].xyz);
 	body.Row.Drying.w *= WaterNetNear();
 	inRest = rest;
 	inFlow.xyz = body.Row.Flow.xyz;
-	inWater = vec3(WaterLakeCalm(share), body.Row.Place.w, rows.Rows.Ball.y);
+	inWater = vec3(WaterLakeCalm(share), body.Row.Place.w, level);
+#ifdef WATER_ROUND_MOUTHS
 	if (rows.Rows.MouthLook.w > 0.0) {
 		WaterMouths mouths = WaterMouthsAt(rest, viewThere.Row.Eye.w);
+#ifdef WATER_MOUTHS_LEAVE
+		if (mouths.Gone > 0.99) discard;
+		lakeGone = mouths.Gone;
+		lakeUnder = mouths.Under;
+#endif
+		inChannel = vec4(mouths.Foam.xy, 0.0, mouths.Foam.z);
 		inWater.x *= mouths.Waves;
 		inFlow.xz += mouths.Flow;
-		if (mouths.Foam.w > 0.0) {
-			inChannel = vec4(mouths.Foam.xy, 0.0, mouths.Foam.w);
-			// Below zero, for no ground is painted with it.
-			inWidth = -mouths.Foam.z;
-		}
 		if (mouths.Own > 0.0) WaterMouthLook(body.Row, mouths.Own, mouths.Silt);
+		// Or the two would mirror other parts of the sky, and a pale river end in a dark sea.
+		mouthNear = mouths.Own * (1.0 - mouths.Out);
+		body.Row.Wind.xy *= mix(1.0, rows.Rows.MouthAbsorption.w, mouthNear);
 	}
-	if (waterBall <= 0.0) return gl_FragCoord.z;
+#endif
+	if (waterBall <= 0.0 && !bent) return gl_FragCoord.z;
 	vec4 clip = viewThere.Row.ViewProjection * vec4(at, 1.0);
 	return clamp(clip.z / clip.w, 0.0, 1.0);
 }

@@ -304,7 +304,7 @@ namespace engine::water {
 		}
 
 		// Between those points the curve of `RiverChannels` is another one than that of the bed, so it
-		// gets three more between each two, and the places where others come in.
+		// gets more between each two, and the places where others come in.
 		std::vector<ChannelPoint> all;
 		std::vector<float> ways;
 		std::vector<RiverStretch> stretches;
@@ -339,7 +339,9 @@ namespace engine::water {
 				};
 				finer.push_back(points[at]);
 				if (lines) continue;
-				std::vector<double> shares{0.25, 0.5, 0.75};
+				std::vector<double> shares;
+				for (uint32_t part = 1; part < RIVER_PARTS; ++part)
+					shares.push_back(double(part) / RIVER_PARTS);
 				for (const auto &[node, meets] : chain.Meets) {
 					const double share = meets - points[at].At;
 					const bool known = std::ranges::any_of(shares, [&](double other) {
@@ -379,7 +381,10 @@ namespace engine::water {
 					laid.Shape.Depth = float(point.Depth);
 					laid.Shape.Speed = float(point.Speed);
 					laid.Silt = float(point.Silt);
-					laid.Over = float(point.Over);
+					// A lake ends right where a river runs out of it. All of the way to the next point is for
+					// the one to go over into the other, `RiverMouth::Leaves`.
+					const bool left = to > 0 && finer[to - 1].Still();
+					laid.Over = float(left ? std::min(point.Over, RIVER_HIDES) : point.Over);
 					all.push_back(laid);
 					ways.push_back(float(point.Way));
 				}

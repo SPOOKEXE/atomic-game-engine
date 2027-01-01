@@ -16,7 +16,8 @@ struct WaterMouth {
 	// xy the way its X goes along there, z metres at which the waves are whole, w metres a second.
 	vec4 Axis;
 	// x metres of its plume, y how much there is of all this, z what its rags are drawn by, w how white
-	// the river comes down.
+	// the river comes down. For one that runs out of a lake w is below zero, the metres in which it
+	// takes over, and z how much it falls a metre.
 	vec4 More;
 	// `MouthCourse::Points`: xy the place, z metres aside, w how much is the river's.
 	vec4 Points[MOUTH_POINTS];
@@ -66,7 +67,8 @@ struct WaterRoundRows {
 	vec4 CloudMiddle;
 	//@}
 	// What the water of rivers looks like without earth: `Colour`, `Absorption` and `Look` of
-	// `WaterBodyRow`. The last w is how many mouths there are. The rest is not there.
+	// `WaterBodyRow`. The last w is how many mouths there are, and the one before how much of the
+	// wind over this water there is over rivers. Further mouths are not there.
 	//@{
 	vec4 MouthColour;
 	vec4 MouthAbsorption;

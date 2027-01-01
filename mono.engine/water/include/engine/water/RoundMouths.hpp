@@ -48,6 +48,10 @@ namespace engine::water {
 		// How white it comes down there, `RapidsOf`.
 		float Rapids = 0.0f;
 		//@}
+		// Metres down a river that runs out of a lake in which it takes over from that. 0 for others.
+		float Leaves = 0.0f;
+		// How much that one falls a metre there.
+		float Falls = 0.0f;
 		// Metres that its plume goes out from the coast.
 		float Plume = 0.0f;
 		// 0 to 1, so that no two plumes are torn the same way.
@@ -82,9 +86,6 @@ namespace engine::water {
 	struct MouthWater {
 		// How much of it came down a river, 0 to 1, and how much earth that carries.
 		float Own = 0.0f, Silt = 0.0f;
-		// How much that river covers it or did a moment ago, 0 to 1. Where it does, what others bring
-		// counts for nothing.
-		float Covered = 0.0f;
 		// The share of their height its waves have.
 		float Waves = 1.0f;
 		// Metres a second over X and Z.

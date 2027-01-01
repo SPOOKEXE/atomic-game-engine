@@ -77,6 +77,8 @@ namespace engine::water {
 	// How much of a river is seen so many metres over still water, 0 to 1. `RiverOverStill` of
 	// `water-round.glsl`.
 	[[nodiscard]] float RiverShown(float over);
+	// So many parts are laid of the way between two points of a river.
+	inline constexpr uint32_t RIVER_PARTS = 4;
 	// How much of what is round a place has to be a lake for its water to cover the middle of a river.
 	inline constexpr float RIVER_IN_LAKE = 0.3f;
 	// Metres that a river at some place lies over the still water there, below zero under it, and no more

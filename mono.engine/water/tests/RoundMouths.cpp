@@ -230,3 +230,37 @@ TEST_CASE("Earth goes out from a brown river and not from a clear one", "[water]
 	CHECK(ashore * 20 < afloat);
 	CHECK(right > 3 * left);
 }
+
+TEST_CASE("A river takes over little by little from the lake it runs out of", "[water][planets][rivers]") {
+	const RoundWater round = PlanetSea();
+	const RoundWater::Ball &ball = round.Balls.front();
+	REQUIRE(ball.Mouths != nullptr);
+	constexpr float STEP = 0.25f;
+	size_t looked = 0;
+	for (const RiverMouth &mouth : ball.Mouths->All()) {
+		CHECK((mouth.Leaves > 0.0f) == (mouth.Speed < 0.0f));
+		if (mouth.Speed >= 0.0f) continue;
+		const RiverWindow frame = FrameOf(mouth);
+		const RiverWindow laid = LayRivers(ball, mouth.Way, 500.0, RiverDetail::Channels, nullptr);
+		REQUIRE(laid.Channels != nullptr);
+		float before = 0.0f, most = 0.0f, last = 0.0f;
+		for (float off = 0.0f; off < mouth.Leaves + 3.0f; off += STEP) {
+			// It bends away from the axis of its mouth.
+			std::optional<RiverSpot> river;
+			for (double aside = 0.0; !river && aside < 100.0; aside = aside > 0.0 ? -aside : 1.0 - aside) {
+				const auto at = laid.To(frame.WayAt(double(-off), aside));
+				river = laid.Channels->At(float(at[0]), float(at[1]));
+			}
+			CAPTURE(mouth.Node, mouth.Leaves, off);
+			REQUIRE(river);
+			last = RiverShown(river->Over);
+			most = std::max(most, last - before), before = last;
+		}
+		CAPTURE(mouth.Node, mouth.Leaves, most);
+		CHECK(last > 0.95f);
+		// Twice as steep as a line, for the two ease into each other, and the bed is a bow.
+		CHECK(most < 3.0f * STEP / mouth.Leaves + 0.02f);
+		++looked;
+	}
+	CHECK(looked > 3);
+}

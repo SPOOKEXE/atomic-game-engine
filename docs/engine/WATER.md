@@ -287,14 +287,17 @@ do nothing there. `Level` goes on top of `SeaLevel`.
   the bed shows in clear water within 60 m, and no two copies of its tile lie the same way.
 - Where a river comes to the sea or to a lake, the two are one water. The waves die down on the way into the mouth, over 30 m
   for a creek and 220 m for a wide river. The current goes on past the coast, wider and slower. Swimmers and
-  boats feel no step there.
+  boats feel no step there. Close to a mouth the sea has the ripples of the river, whatever wind its own body has.
+- Where a river runs out of a lake, the lake bends down along it and ends within a few hundred metres, and the river takes
+  over little by little. Such a river leaves no plume.
 - The earth of a river goes out with it as a plume: brown first, then green and milky, with torn sides that move slowly. The more
   water and earth a river brings, the longer its plume, up to 9 km or 0.03 of the radius. A clear river has next to
   none. The plume bends along the coast, to the right on the northern half and to the left on the southern half, and stays off
   the land. A diver sees as far in it as an eye above it does. A view shows the eleven largest mouths of each sea or
   lake on its picture. Smaller ones fade.
 - Within 4 km of the eye a river is water. The narrow ones change to paint on the ground sooner, and past 50 km from the
-  eye, or 0.18 of the radius on a small planet, none is drawn.
+  eye, or 0.18 of the radius on a small planet, none is drawn. The sea does not show in the bed of a painted one, so a low
+  river keeps its colour from afar.
 - Streams that the `Map` is too coarse for are not there. A `Map` of 2048 cells a side knows more of them than one of 1024.
 
 ## Levels

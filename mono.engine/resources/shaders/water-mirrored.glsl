@@ -207,7 +207,12 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 #else
 		float share = index == 0 ? -1.15 : index == 1 ? -0.32 : index == 2 ? 0.32 : 1.15;
 #endif
-		vec3 ray = normalize(mirror + mirrorsUp * (share * spread * 2.0));
+		float turns = share * spread * 2.0;
+#ifdef WATER_ROUND_MOUTHS
+		// Near a river it stops at the horizon as that of the river does.
+		if (index == 0) turns = mix(turns, -min(-turns, max(dot(mirror, mirrorsUp), 0.0)), mouthNear);
+#endif
+		vec3 ray = normalize(mirror + mirrorsUp * turns);
 		total += ReflectedAlong(from, ray, distance, toSun, shade, seen);
 	}
 	seen *= 1.0 / float(RAYS);

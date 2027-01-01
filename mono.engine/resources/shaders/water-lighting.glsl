@@ -672,13 +672,23 @@ vec4 WaterFoam(
 	crest = 0.0;
 #endif
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz, footprint)) * body.Row.Absorption.a;
+#ifdef WATER_ROUND_MOUTHS
+	// What a steep river beat up floats on in one piece. The two layers of `BeatenFoam` would cost all of the sea.
+	float beats = channel.w > 0.0 ? WaterLace(channel.xy, clamp(0.2 + 0.9 * channel.w, 0.0, 1.0), footprint) *
+										smoothstep(0.0, 0.1, channel.w) * min(body.Row.Absorption.a, 1.0)
+								  : 0.0;
+#endif
 	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(WATER_PATTERN(world).xz, flow.xz, 2.2)) : 0.0;
 #ifdef WATER_ROUND
 	foam = max(foam, cap);
 #endif
+#ifdef WATER_ROUND_MOUTHS
+	foam = max(foam, beats);
+#endif
 	vec3 facing = waveNormal;
 	float open = 1.0, heaped = 1.0;
 	float riffle = int(body.Row.Extent.w) == WATER_RIVER && max(flow.w, channel.w) > 0.0 ? RiffleShare(channel.xy) : 1.0;
+#ifndef WATER_ROUND_MOUTHS
 	if (channel.w > 0.0 && sheet.Share < 1.0) {
 		// The white of a rapid below a fall is its own.
 		// It boils a few metres far, here further and there less.
@@ -715,6 +725,7 @@ vec4 WaterFoam(
 			heaped = mix(mix(1.0, beaten.y, smoothstep(0.0, 0.3, beaten.x)), 1.0, max(sheet.Share, sheet.Bent));
 		}
 	}
+#endif
 	if (broken > 0.01) {
 		foam = max(foam, WaterLace(left.yz, clamp(broken * body.Row.Absorption.a, 0.0, 1.0), footprint, heaped));
 		// A front that tumbles is all lumps, and dark at its foot, under the lip.

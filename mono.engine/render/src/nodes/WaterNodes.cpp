@@ -737,6 +737,7 @@ namespace engine::render {
 		// but for the images of the shore behind the first `ownImages`.
 		//
 		// @param smooth For the masks of lakes.
+		// @param before Called with each of them, to set another pipeline for some.
 		void DrawRoundSurfaces(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
@@ -746,7 +747,8 @@ namespace engine::render {
 			SDL_GPUSampler *nearest,
 			SDL_GPUSampler *smooth,
 			uint32_t ownImages,
-			FrameResult &result
+			FrameResult &result,
+			auto &&before
 		) {
 			const std::array<SDL_GPUBuffer *, 2> none{water.NoRows, water.NoRows};
 			SDL_BindGPUVertexStorageBuffers(pass, 0, none.data(), uint32_t(none.size()));
@@ -756,6 +758,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(command, 0, &round.View->View, sizeof(WaterViewRow));
 			uint64_t triangles = 0;
 			for (const RoundSurface &surface : round.Surfaces) {
+				before(surface);
 				WaterBodyRow row = surface.Row;
 				BindShore(pass, water, set, ecs::NULL_ENTITY, nearest, ownImages, true, row);
 				if (surface.Mask != nullptr) {
@@ -852,6 +855,18 @@ namespace engine::render {
 			info,
 			round,
 			shader("water-surface-round.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1)
+		);
+		Build.AddPipeline(
+			Made.RoundMouths,
+			info,
+			round,
+			shader("water-surface-mouth.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1)
+		);
+		Build.AddPipeline(
+			Made.RoundLeave,
+			info,
+			round,
+			shader("water-surface-leave.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1)
 		);
 		SDL_GPUGraphicsPipelineCreateInfo chunks = info;
 		TerrainDevice::DescribeVertices(chunks);
@@ -1599,7 +1614,17 @@ namespace engine::render {
 						nearest,
 						State->SurfaceSampler,
 						uint32_t(samplers.size()),
-						Result
+						Result,
+						[&, bound = static_cast<const TargetPipeline *>(&water.RoundSurface)](
+							const RoundSurface &surface
+						) mutable {
+							const SeaMouthRows &mouths = surface.Rows.Mouths;
+							const TargetPipeline *wanted = &water.RoundSurface;
+							if (mouths.Look.w > 0.0f)
+								wanted = HasRiverLeaving(mouths) ? &water.RoundLeave : &water.RoundMouths;
+							if (*wanted == nullptr) wanted = &water.RoundSurface;
+							if (std::exchange(bound, wanted) != wanted) bind(*wanted);
+						}
 					);
 				if (rivers) {
 					bind(water.RoundRiver);
@@ -1851,7 +1876,8 @@ namespace engine::render {
 					State->Textures.PixelSampler(),
 					State->SurfaceSampler,
 					1,
-					Result
+					Result,
+					[](const RoundSurface &) {}
 				);
 				State->Graphics.Bind(pass, water.Motion, PackTargetFormats(drawn));
 			}
@@ -2028,7 +2054,8 @@ namespace engine::render {
 				State->Textures.PixelSampler(),
 				State->SurfaceSampler,
 				static_cast<uint32_t>(samplers.size()),
-				Result
+				Result,
+				[](const RoundSurface &) {}
 			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		}

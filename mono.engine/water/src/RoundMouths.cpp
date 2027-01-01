@@ -38,8 +38,6 @@ namespace engine::water {
 		constexpr std::array<std::array<double, 2>, 3> MOUTH_FADES{{{0.12, 0.88}, {0.42, 0.45}, {1.0, 0.0}}};
 		// Metres of water that a plume wants under it.
 		constexpr double MOUTH_AFLOAT = 0.3;
-		// How much more a river counts where it covers the water than others that come by there.
-		constexpr float MOUTH_COVERS = 30.0f;
 		constexpr uint32_t NOWHERE = PlanetRivers::NOWHERE;
 
 		double MouthDot(const PlanetPlace &a, const PlanetPlace &b) {
@@ -236,7 +234,6 @@ namespace engine::water {
 			onward += own * along;
 		}
 		out.Waves = MouthSmooth(0.2f * course.Calms, course.Calms, away) * (1.0f - covered);
-		out.Covered = covered;
 		if (sum > 0.0f) {
 			out.FlowX = speed * flowX / sum, out.FlowZ = speed * flowZ / sum;
 			out.Out = onward / sum * (1.0f - covered);
@@ -317,10 +314,17 @@ namespace engine::water {
 							(before - RIVER_STILL) / std::max(std::abs(before - over), 1.0e-6), -1.0, 1.0
 						) *
 						(drains ? -1.0 : 1.0);
+					// The river is a curve through its points. Where it leaves a lake the water ends across
+					// that.
+					const uint32_t above = nodes[at].Main;
+					const PlanetRivers::Point past = point > 1 ? points[point - 2]
+													 : above != NOWHERE && nodes[above].Into == NOWHERE
+														 ? rivers.PointsFrom(above)[PlanetRivers::POINTS - 1]
+														 : from;
 					PlanetPlace way, along;
 					for (size_t axis = 0; axis < 3; ++axis) {
 						way[axis] = from.Way[axis] + (to.Way[axis] - from.Way[axis]) * t;
-						along[axis] = (to.Way[axis] - from.Way[axis]) * (drains ? -1.0 : 1.0);
+						along[axis] = drains ? past.Way[axis] - to.Way[axis] : to.Way[axis] - from.Way[axis];
 					}
 					mouth.Way = MouthUnit(way);
 					mouth.AxisZ = MouthUnit(MouthCross(along, mouth.Way));
@@ -357,8 +361,19 @@ namespace engine::water {
 						std::min(MOUTH_LONGEST, 0.03 * radius)
 					));
 					// The lake feels no more of it than that it goes there.
-					if (drains)
-						mouth.Speed = -std::max(mouth.Speed, 1.0e-3f), mouth.Plume = 3.0f * mouth.Width;
+					if (drains) {
+						mouth.Speed = -std::max(mouth.Speed, 1.0e-3f), mouth.Plume = 7.0f * mouth.Width;
+						const double part = t * RIVER_PARTS;
+						mouth.Leaves = float(
+							std::max((std::floor(part) + 1.0 - part) / RIVER_PARTS, 0.1 / RIVER_PARTS) *
+							(ways[point] - ways[point - 1])
+						);
+						mouth.Falls = float(std::clamp(
+							(from.Level - to.Level) / std::max(ways[point] - ways[point - 1], 0.1), 0.0, 1.0
+						));
+						// Its `More` in the shader has the fall there.
+						mouth.Luck = 0.0f;
+					}
 					break;
 				}
 				if (mouth.Width > 0.0f) {
@@ -577,7 +592,8 @@ namespace engine::water {
 			out.Near = true;
 			out.Waves = std::min(out.Waves, here.Waves);
 			none *= 1.0f - here.Own;
-			const float over = 1.0f + MOUTH_COVERS * here.Covered, weight = here.Own * over * over;
+			// Where all of the water is one's own, what others bring there counts for nothing.
+			const float weight = here.Own / (1.01f - here.Own);
 			weighs += weight, silt += weight * here.Silt, onward += weight * here.Out;
 			for (size_t axis = 0; axis < 3; ++axis) {
 				float &flow = axis == 0 ? out.Flow.X : axis == 1 ? out.Flow.Y : out.Flow.Z;

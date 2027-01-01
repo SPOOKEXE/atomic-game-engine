@@ -16,6 +16,8 @@ namespace engine::render {
 	namespace {
 		// Pixels that a mouth has to be wide to be told of.
 		constexpr double MOUTH_LEAST_PIXELS = 6.0;
+		// Pixels a steep river is wide where its foam comes in, and where there is all of it.
+		constexpr double FOAM_GONE = 4.0, FOAM_WHOLE = 12.0;
 		// Two levels are one within so many metres: `RoundMouths` rounds that of a sea.
 		constexpr double MOUTH_LEVEL = 0.06;
 
@@ -46,6 +48,8 @@ namespace engine::render {
 		struct Seen {
 			uint32_t Mouth = 0;
 			double Pixels = 0.0;
+			// How many of them the river itself is wide.
+			double Stream = 0.0;
 		};
 		std::vector<Seen> found;
 		// Most of a ball's thousands go here, without a cosine of their own.
@@ -73,7 +77,8 @@ namespace engine::render {
 				float(glm::dot(from, anchor.AxisZ))
 			};
 			const core::Vector3 half{mouth.Reach, mouth.Reach, mouth.Reach};
-			if (sides.Intersects(core::AABB{middle - half, middle + half})) found.push_back({index, pixels});
+			if (sides.Intersects(core::AABB{middle - half, middle + half}))
+				found.push_back({index, pixels, double(mouth.Width) / (pixel * away)});
 		}
 		if (found.empty()) return;
 		std::ranges::sort(found, [](const Seen &a, const Seen &b) {
@@ -109,14 +114,16 @@ namespace engine::render {
 					anchor.To(glm::normalize(way + MouthPlace(mouth.AxisX) * 1.0e-5), ball.Radius) - at
 				);
 				SeaMouthRow &row = rows.Row[put++];
+				const float rapids =
+					mouth.Rapids * float(glm::smoothstep(FOAM_GONE, FOAM_WHOLE, seen.Stream));
 				const glm::vec2 place(at + anchor.Pattern);
 				row.Place = {place, mouth.Reach, mouth.Silt};
 				row.Axis = {glm::vec2(along), course->Calms, mouth.Speed};
 				row.More = {
 					mouth.Plume,
 					float(glm::smoothstep(least, 1.5 * least, seen.Pixels)),
-					mouth.Luck,
-					mouth.Rapids
+					mouth.Leaves > 0.0f ? mouth.Falls : mouth.Luck,
+					mouth.Leaves > 0.0f ? -mouth.Leaves : rapids
 				};
 				for (size_t point = 0; point < row.Points.size(); ++point) {
 					const water::MouthCourse::Point &here = course->Points[point];
@@ -125,7 +132,11 @@ namespace engine::render {
 			}
 			if (put == 0) continue;
 			rows.Colour = river.Colour;
-			rows.Absorption = river.Absorption;
+			const float blows = surface.Rows.Wind.w;
+			rows.Absorption = glm::vec4(
+				glm::vec3(river.Absorption),
+				blows > 0.0f ? std::min(glm::length(seas.Looks[ball.LakeDress].Wind) / blows, 4.0f) : 1.0f
+			);
 			rows.Look = {glm::vec3(river.Look), float(put)};
 		}
 	}
@@ -134,6 +145,13 @@ namespace engine::render {
 		return std::ranges::any_of(seas.Water->Balls, [](const water::RoundWater::Ball &ball) {
 			return ball.Mouths != nullptr && ball.Mouths->Arriving();
 		});
+	}
+
+	bool HasRiverLeaving(const SeaMouthRows &rows) {
+		return std::ranges::any_of(
+			std::span(rows.Row).first(size_t(rows.Look.w)),
+			[](const SeaMouthRow &row) { return row.More.w < 0.0f; }
+		);
 	}
 
 	uint32_t BytesOf(const RoundWaterRows &rows) {
@@ -153,7 +171,7 @@ namespace engine::render {
 		AddSilt(row, held);
 		// `MOUTH_THIN` there.
 		const float thin =
-			glm::smoothstep(0.0f, 0.1f, held) * (1.0f - glm::smoothstep(0.2f, 0.7f, held)) * (1.0f - own);
+			glm::smoothstep(0.0f, 0.3f, held) * (1.0f - glm::smoothstep(0.2f, 0.7f, held)) * (1.0f - own);
 		row.Colour =
 			glm::vec4(glm::mix(glm::vec3(row.Colour), glm::vec3(0.028f, 0.092f, 0.082f), thin), row.Colour.a);
 		row.Colour.a += more;
