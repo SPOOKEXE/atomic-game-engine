@@ -25,6 +25,7 @@
 #include <engine/water/Buoyancy.hpp>
 #include <engine/water/RoundWater.hpp>
 #include <engine/water/WaterStep.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -421,9 +422,26 @@ namespace engine::water {
 		return store.ResourceMutable<WaterState>();
 	}
 
+	namespace {
+		// The zero of the world moved within a tick: whoever asks for water before the next step must not be
+		// told of the place that had those numbers before.
+		void ShiftWater(ecs::Store &store, const Vector3 &delta) {
+			if (!store.HasResource<WaterState>()) return;
+			WaterState *state = store.ResourceMutable<WaterState>();
+			state->Ready = false;
+			const RoundWater *round = state->Field.Round.get();
+			for (WetBody &wet : state->Wet) {
+				wet.Position = wet.Position + delta;
+				// Over a planet it counts from the zero height of the ball, which went along.
+				if (round == nullptr || round->Of(wet.Body) == nullptr) wet.SurfaceY += delta.Y;
+			}
+		}
+	}
+
 	void RegisterWaterTypes() {
 		RegisterRegionTypes();
 		RegisterShoreTypes();
+		(void)world::RegisterOriginShift("water", ShiftWater);
 		ecs::Components::Register<WaterState>(
 			STATE_COMPONENT,
 			[](core::ByteWriter &, const void *, size_t) {},

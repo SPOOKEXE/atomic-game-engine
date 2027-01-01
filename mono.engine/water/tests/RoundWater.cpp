@@ -15,6 +15,7 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/water/RoundLakes.hpp>
 #include <engine/water/RoundWater.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -469,6 +470,39 @@ TEST_CASE("Rivers of a map run in their beds and carry a boat to the next one", 
 	REQUIRE(under);
 	const double high = scene::LocalPlanetsOf(near.Store).AltitudeAt({went.X, went.Y, went.Z});
 	CHECK(std::abs(high - double(under->Height)) < 0.4);
+}
+
+TEST_CASE("Water is where it was when the world's zero moves within a tick", "[water][planets]") {
+	SeaWorld world({0.0f, 0.0f, 0.0f}, nullptr);
+	const double step = world::WorldOriginOf(world.Store).Step;
+	const int64_t steps = std::llround(double(RADIUS) / step);
+	const PlanetPlace east{1, 0, 0}, down{0, -1, 0};
+	const ecs::Entity boat = world.Box(At({}, down, double(RADIUS)), {1.0f, 0.5f, 1.0f}, 300.0f);
+	// Flat water beside the planet, whose surface is told by its Y.
+	const ecs::Entity lake = world.Lake();
+	world.Store.Set(lake, scene::Transform{CFrame{Vector3{0.0f, RADIUS * 2.0f, 0.0f}}});
+	const ecs::Entity raft = world.Box({0.0f, RADIUS * 2.0f, 0.0f}, {1.0f, 0.5f, 1.0f}, 300.0f);
+	world.Run(water::testing::TICK);
+	// Asked before, so that there is an answer to keep.
+	REQUIRE(CurrentWater(world.Store).At(At({}, east, double(RADIUS) - 5.0)));
+	REQUIRE(WetBodyOf(world.Store, boat) != nullptr);
+	REQUIRE(WetBodyOf(world.Store, raft) != nullptr);
+	const float boatSurface = WetBodyOf(world.Store, boat)->SurfaceY;
+	const float raftSurface = WetBodyOf(world.Store, raft)->SurfaceY;
+	const Vector3 crossed = WetBodyOf(world.Store, raft)->Position;
+
+	REQUIRE(world::ShiftWorldOrigin(world.Store, {steps, -steps, 0}));
+	const float moved = float(double(steps) * step);
+	const Vector3 place = At({}, east, double(RADIUS) - 5.0) + Vector3{-moved, moved, 0.0f};
+	const auto after = CurrentWater(world.Store).At(place);
+	REQUIRE(after);
+	CHECK(std::abs(after->RestHeight) < 0.1f);
+	// The old numbers of the place are at a pole.
+	CHECK(after->Up.X > 0.999f);
+	// Of the planet the height over its zero, of flat water the Y.
+	CHECK(WetBodyOf(world.Store, boat)->SurfaceY == boatSurface);
+	CHECK(WetBodyOf(world.Store, raft)->SurfaceY == raftSurface + moved);
+	CHECK(WetBodyOf(world.Store, raft)->Position == crossed + Vector3{-moved, moved, 0.0f});
 }
 
 TEST_CASE("The water of a planet is there from the moment its land is", "[water][planets]") {
