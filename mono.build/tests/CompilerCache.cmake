@@ -155,6 +155,48 @@ if(NOT compiler)
 	return()
 endif()
 
+# A program carries the files it was last packed with, also when its object was compiled before
+# through the cache: `.incbin` names an archive that no dependency file mentions.
+find_program(ninja NAMES ninja)
+if(ninja)
+	set(bundleRoot "${testRoot}/bundle")
+	file(REMOVE_RECURSE "${bundleRoot}")
+	set(ENV{CCACHE_DIR} "${bundleRoot}/cache")
+	set(ENV{CCACHE_STATSLOG} "${bundleRoot}/stats.log")
+	foreach(notice IN ITEMS LICENSE docs/THIRD_PARTY_NOTICES.md mono.vendor/THIRD_PARTY_NOTICES.md)
+		file(WRITE "${bundleRoot}/${notice}" "")
+	endforeach()
+	file(WRITE "${bundleRoot}/main.cpp" "#include <cstdio>
+extern \"C\" const char atomic_bundle_files[], atomic_bundle_files_end[];
+int main() { std::fwrite(atomic_bundle_files, 1, size_t(atomic_bundle_files_end - atomic_bundle_files), stdout); }\n")
+	file(WRITE "${bundleRoot}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)
+project(Probe CXX)
+set(MONO_SINGLE_FILE ON)
+set(CMAKE_CXX_COMPILER_LAUNCHER \"${CMAKE_COMMAND}\" -P \"${sourceRoot}/mono.build/CompilerCache.cmake\"
+	\"${cache}\" \"${bundleRoot}\" --)
+include(\"${sourceRoot}/mono.build/Bundle.cmake\")
+add_executable(probe main.cpp)
+mono_bundle_file(\"${bundleRoot}/shader.frag\" shaders/shader.frag)
+mono_bundle_program(probe)
+mono_finish_bundle()\n")
+	foreach(content IN ITEMS first second)
+		file(WRITE "${bundleRoot}/shader.frag" "${content}\n")
+		execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1)
+		execute_process(COMMAND "${CMAKE_COMMAND}" -G Ninja "-DCMAKE_MAKE_PROGRAM=${ninja}"
+			"-DCMAKE_CXX_COMPILER=${compiler}" -S "${bundleRoot}" -B "${bundleRoot}/build"
+			OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+		execute_process(COMMAND "${ninja}" -C "${bundleRoot}/build" OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+		execute_process(COMMAND "${bundleRoot}/build/probe" OUTPUT_FILE "${bundleRoot}/carried.zip"
+			COMMAND_ERROR_IS_FATAL ANY)
+		file(SHA256 "${bundleRoot}/carried.zip" carried)
+		file(SHA256 "${bundleRoot}/build/bundle/files.zip" packed)
+		if(NOT carried STREQUAL packed)
+			message(FATAL_ERROR "A program kept the files of an earlier build: the cache gave back its old object")
+		endif()
+	endforeach()
+	message(STATUS "compiler-cache-check: a changed file reaches the program that carries it")
+endif()
+
 # No PCH: identical sources in two checkouts share one entry, because
 # `-ffile-prefix-map` (as CMakeLists.txt passes it) leaves no absolute path in
 # the object. Two presets in one checkout share it too.

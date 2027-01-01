@@ -37,7 +37,12 @@ if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
 			list(APPEND archives "demos=${MONO_BUNDLE_DEMOS}")
 		endif()
 
+		# Before 4.14 ccache does not see what `.incbin` reads, and would give back the
+		# object that holds the old archive.
 		set(text "")
+		if(NOT WIN32 AND NOT APPLE)
+			set(text "// ccache:disable\n")
+		endif()
 		set(paths "")
 		foreach(archive IN LISTS archives)
 			string(REGEX MATCH "^([a-z]+)=(.*)$" archive "${archive}")
