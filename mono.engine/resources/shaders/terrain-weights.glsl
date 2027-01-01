@@ -14,6 +14,14 @@
 // number or a moved origin.
 #include "engine-round.glsl"
 
+// Whether the ground is flat. A program that draws the ground of round bodies and no other defines TERRAIN_ONLY_ROUND
+// and has no code for flat ground, whose copies in each noise cost all of its pixels registers.
+#ifdef TERRAIN_ONLY_ROUND
+#define TERRAIN_IS_FLAT false
+#else
+#define TERRAIN_IS_FLAT (TERRAIN_ROUND.w <= 0.0)
+#endif
+
 struct TerrainRule {
 	// Least and most degrees from level, how wide the ends are, and one when the
 	// layer grows by itself, two when it is also a closed wood.
@@ -104,7 +112,7 @@ int terrainOnBody = -1;
 int TerrainBodyAt(vec3 at) {
 	if (terrainOnBody >= 0) return terrainOnBody;
 	int nearest = 0, count = int(TERRAIN_PLACE.w);
-	if (TERRAIN_ROUND.w <= 0.0 || count < 2) return 0;
+	if (TERRAIN_IS_FLAT || count < 2) return 0;
 	float least = 1e30;
 	for (int index = 0; index < count; ++index) {
 		vec4 body = TERRAIN_BODY(index);
@@ -124,19 +132,19 @@ void TerrainOnBodyOf(vec3 at) {
 // The way up at a place, and how high it lies. Only by the first body is the eye near enough
 // for metres to count.
 vec3 TerrainUp(vec3 at) {
-	if (TERRAIN_ROUND.w <= 0.0) return vec3(0.0, 1.0, 0.0);
+	if (TERRAIN_IS_FLAT) return vec3(0.0, 1.0, 0.0);
 	int body = TerrainBodyAt(at);
 	return body == 0 ? UpBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, at) : normalize(at - TERRAIN_BODY(body).xyz);
 }
 float TerrainHeight(vec3 at) {
-	if (TERRAIN_ROUND.w <= 0.0) return at.y + TERRAIN_ANCHOR.y;
+	if (TERRAIN_IS_FLAT) return at.y + TERRAIN_ANCHOR.y;
 	int body = TerrainBodyAt(at);
 	return body == 0 ? TERRAIN_ANCHOR.y + AltitudeBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, 0.0, at)
 		: distance(at, TERRAIN_BODY(body).xyz) - TERRAIN_BODY(body).w;
 }
 // The sine of how level ground lies.
 float TerrainLevel(vec3 normal, vec3 at) {
-	return TERRAIN_ROUND.w <= 0.0 ? normal.y : dot(normal, TerrainUp(at));
+	return TERRAIN_IS_FLAT ? normal.y : dot(normal, TerrainUp(at));
 }
 #endif
 
@@ -173,7 +181,7 @@ vec3 TerrainPlaceOf(vec3 at) {
 }
 #else
 float TerrainNoise(vec3 place, float metres, float width) {
-	if (TERRAIN_ROUND.w <= 0.0) return TerrainNoise(place.xz, metres, width);
+	if (TERRAIN_IS_FLAT) return TerrainNoise(place.xz, metres, width);
 	float shown = 1.0 - smoothstep(0.25, 0.75, width / metres);
 	if (shown <= 0.0) return 0.5;
 	vec3 at = place / metres, whole = floor(at), part = at - whole;
@@ -198,7 +206,7 @@ float TerrainNoise(vec3 place, float metres, float width) {
 
 // Where a place lies in the noise.
 vec3 TerrainPlaceOf(vec3 at) {
-	return at + (TERRAIN_ROUND.w <= 0.0 ? vec3(TERRAIN_ANCHOR.x, 0.0, TERRAIN_ANCHOR.z) : TERRAIN_PLACE.xyz);
+	return at + (TERRAIN_IS_FLAT ? vec3(TERRAIN_ANCHOR.x, 0.0, TERRAIN_ANCHOR.z) : TERRAIN_PLACE.xyz);
 }
 #endif
 
@@ -275,7 +283,7 @@ vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width) {
 // What wide patches do to the colour of the ground. `lean` is that for land, warm here and cold there. The dust of
 // a body without air is one grey: old lava is dark, and what a young crater threw out is pale.
 vec3 TerrainDust(vec3 at, float width, vec3 lean) {
-	if (TERRAIN_ROUND.w <= 0.0) return lean;
+	if (TERRAIN_IS_FLAT) return lean;
 	int body = TerrainBodyAt(at);
 	vec4 air = TERRAIN_AIR(body);
 	if (air.z < -1.5) return vec3(1.0);
@@ -286,7 +294,7 @@ vec3 TerrainDust(vec3 at, float width, vec3 lean) {
 // one goes over into the other. `placeX` and `placeY` are how far the ground goes to the next pixels.
 const float TERRAIN_STEEPEST = 0.75; // `PLANET_PICTURE_STEEPEST`
 vec3 TerrainRelief(vec3 at, vec3 normal, vec3 placeX, vec3 placeY) {
-	if (TERRAIN_ROUND.w <= 0.0) return normal;
+	if (TERRAIN_IS_FLAT) return normal;
 	int body = TerrainBodyAt(at);
 	vec4 air = TERRAIN_AIR(body);
 	if (air.w >= 0.0 || air.z < 0.0) return normal;

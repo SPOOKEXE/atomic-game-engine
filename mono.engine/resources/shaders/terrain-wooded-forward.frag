@@ -5,6 +5,8 @@
 // without woods.
 #define CROWN_ROWS_BINDING 8
 #include "crown-sky.glsl"
+#define TERRAIN_ONLY_ROUND
+#define GROUND_SMALL
 #define TERRAIN_RULES 0
 #define TERRAIN_CLIMATES 4
 #define TERRAIN_WOODS_WITHIN

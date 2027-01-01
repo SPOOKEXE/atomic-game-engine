@@ -5,6 +5,8 @@
 // program, which pays nothing for them.
 #define CROWN_ROWS_BINDING 5
 #include "crown-sky.glsl"
+#define TERRAIN_ONLY_ROUND
+#define GROUND_SMALL
 #define TERRAIN_RULES 0
 #define TERRAIN_CLIMATES 3
 #define TERRAIN_WOODS 3

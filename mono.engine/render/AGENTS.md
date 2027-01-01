@@ -199,6 +199,9 @@ find what breaks them. What is there to use:
   `terrain-wooded-ground.glsl` and `terrain-woods-shell.glsl` with the view. They have no block of their own, so what
   they read of the woods is `TerrainPictureWoods`, behind the rules. `TerrainGrowth` says which chunks have next to
   no plants and are drawn without looking for any: a new share of the ground in `scene::FarWoods` has to be known there.
+- `terrain-wooded.frag` and its picture run out of registers, and then every pixel pays, also one where nothing grows.
+  So they define `TERRAIN_ONLY_ROUND`, which leaves out all code for flat ground, and `GROUND_SMALL`, which reads the
+  sides of the ground in a loop. Ask `TERRAIN_IS_FLAT` and not `TERRAIN_ROUND.w` in code they share with flat ground.
 - Dug or heaped ground of a body is told by its chunks: `TellMovedGround` gives those vertices the material
   `TERRAIN_MOVED`, which the far woods read as painted and everything else as grown. What was cleared comes from the
   vegetation as `scene::ClearedPlace`, and `PickCleared` keeps the 16 widest for each eye.

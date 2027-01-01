@@ -11,9 +11,11 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -758,4 +760,83 @@ TEST_CASE("a mirror shows the woods that the eye would see there", "[render][gpu
 	);
 	CHECK(std::abs(level - 1.0) < 0.05);
 	CHECK(light < 0.9 * level);
+}
+
+// The ground of a planet with far woods has a program of its own, which reads the sides of what is steep in
+// turn and knows no flat ground.
+TEST_CASE("ground looks the same in a world with woods where none grow", "[render][gpu][terrain][planet]") {
+	constexpr int WIDE = 480, HIGH = 240;
+	test::GroundWorld world(WIDE, HIGH);
+	const core::Name tiles("far_forest.tiles");
+	scene::RecordMaterial(
+		world.Store,
+		tiles,
+		{.Colour = core::Name("far_forest.colour"), .Normal = core::Name("far_forest.normal")}
+	);
+	const auto upload = [&](const char *name, assets::TextureFormat format, auto &&texel) {
+		assets::TextureData image;
+		image.Width = image.Height = 64;
+		image.Format = format;
+		for (int y = 0; y < 64; ++y)
+			for (int x = 0; x < 64; ++x)
+				for (const int part : std::array<int, 4>(texel(x, y)))
+					image.Pixels.push_back(std::byte(part));
+		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
+	};
+	// No two corners of it are alike, so a side that is read the wrong way round shows.
+	upload("far_forest.colour", assets::TextureFormat::RGBA8, [](int x, int y) {
+		return std::array{40 + 3 * x, 40 + 3 * y, x < 20 && y < 32 ? 220 : 30, 255};
+	});
+	upload("far_forest.normal", assets::TextureFormat::RGBA8_LINEAR, [](int x, int y) {
+		return std::array{x % 16 < 8 ? 90 : 166, y % 8 < 4 ? 100 : 156, 220, 255};
+	});
+	world.AddLayer("Ground", {.Material = tiles, .TileSize = 6.0f, .Index = 0});
+	const ecs::Entity ball =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+	world.Store.Set(
+		ball,
+		scene::TerrainPlanet{
+			.Position = {0.0f, -20'000.0f, 0.0f},
+			.Radius = 20'000.0f,
+			.Relief = 60.0f,
+			.HasSea = false,
+			.HasAir = false
+		}
+	);
+	REQUIRE(world.Store.SetParent(ball, scene::TerrainInstanceOf(world.Store)));
+	world.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(world.Store);
+	world.Seen.Camera.FarPlane = 50'000.0f;
+	const std::shared_ptr<const scene::RoundGround> round = scene::TerrainSnapshotOf(world.Store).Round;
+	REQUIRE(round != nullptr);
+	const float land = float(round->Bodies()[0].Land->HeightAt({0.0, 1.0, 0.0}));
+	// Two walls that face the eye, each another way.
+	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
+		REQUIRE(
+			scene::EditTerrain(
+				world.Store, {.Shape = scene::TerrainBrushShape::Box, .Centre = centre, .Extent = half}
+			)
+		);
+	};
+	box({0.0, double(land), -30.0}, {40.0f, 14.0f, 6.0f});
+	box({-26.0, double(land), 0.0}, {6.0f, 14.0f, 40.0f});
+	const core::Vector3 eye{14.0f, land + 9.0f, 14.0f};
+	world.Seen.CameraFrame = core::CFrame::LookAt(eye, {-12.0f, land + 2.0f, -16.0f});
+
+	const auto picture = [&](std::shared_ptr<const scene::FarWoods> woods, const char *name) {
+		world.Store.SetResource(scene::FarWoodsShown{std::move(woods), nullptr, nullptr});
+		world.Settle();
+		return world.Take(name);
+	};
+	const auto without = picture(nullptr, "far-wood-never.bmp");
+	scene::FarWoods none = Table(std::array{Told{.Part = 1.0f, .Crowns = 0.0f}}, 81);
+	none.From = 120.0f;
+	const auto with = picture(std::make_shared<const scene::FarWoods>(std::move(none)), "far-wood-none.bmp");
+	REQUIRE(without.size() == with.size());
+	size_t other = 0,
+		   blue = test::Count(without, [](int r, int g, int b) { return b > r + 20 && b > g + 20; });
+	for (size_t at = 0; at < with.size(); ++at)
+		other += std::abs(int(with[at]) - int(without[at])) > 1 ? 1 : 0;
+	INFO(other << " of " << with.size() << " values are others, " << blue << " pixels are blue");
+	CHECK(blue > 500);
+	CHECK(other * 1000 < with.size());
 }

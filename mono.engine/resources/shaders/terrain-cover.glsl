@@ -75,6 +75,11 @@ TerrainTile coverTile = TerrainTile(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), ve
 vec3 coverFrom = vec3(0.0);
 // Which of `Tiles` it is, or below zero.
 int coverHeld = -1;
+#ifdef TERRAIN_ONLY_ROUND
+#define COVER_IS_FLAT false
+#else
+#define COVER_IS_FLAT (coverTile.Index < 0)
+#endif
 
 #define GROUND_COLOURS terrainColourMaps
 #define GROUND_RELIEFS terrainReliefMaps
@@ -83,7 +88,7 @@ int coverHeld = -1;
 
 // Where the eye is in repeats of a layer's maps, on the plane that is being read.
 vec3 CoverPlace(uint id) {
-	if (coverTile.Index < 0) return terrainColours.Places[id].xyz;
+	if (COVER_IS_FLAT) return terrainColours.Places[id].xyz;
 	if (coverHeld >= 0) return terrainColours.TilePlaces[coverHeld * 16 + int(id)].xyz;
 	vec3 at = coverFrom / terrainColours.Places[id].w;
 	return at - float(GROUND_WRAP) * floor(at / float(GROUND_WRAP));
@@ -98,21 +103,21 @@ uint GroundSliceOf(uint id) {
 }
 
 vec3 GroundWrapsOf(uint id) {
-	if (coverTile.Index < 0) return terrainColours.Wraps[id].xyz;
+	if (COVER_IS_FLAT) return terrainColours.Wraps[id].xyz;
 	if (coverHeld >= 0) return terrainColours.TileWraps[coverHeld * 16 + int(id)].xyz;
 	return mod(floor(coverFrom / (terrainColours.Places[id].w * float(GROUND_WRAP))), 32768.0);
 }
 
 // The tiles a place shows. On flat ground there is one, and its axes are the world's.
 TerrainTiles CoverTiles(vec3 place) {
-	if (TERRAIN_ROUND.w <= 0.0) return TerrainTiles(coverTile, coverTile, 0.0);
+	if (TERRAIN_IS_FLAT) return TerrainTiles(coverTile, coverTile, 0.0);
 	return TilesAt(TerrainUp(place));
 }
 
 // From here on the maps and the patterns are read on the plane of a tile.
 void CoverOn(TerrainTile tile, vec3 place) {
 	coverTile = tile;
-	if (tile.Index < 0) return;
+	if (COVER_IS_FLAT) return;
 	int body = TerrainBodyAt(place);
 	coverFrom = TileTo(tile, body == 0 ? TERRAIN_ROUND.xyz * TERRAIN_ROUND.w : -TERRAIN_BODY(body).xyz);
 	coverHeld = -1;
@@ -120,14 +125,14 @@ void CoverOn(TerrainTile tile, vec3 place) {
 		if (terrainColours.Tiles[near] == tile.Index) coverHeld = near;
 }
 vec3 CoverTo(vec3 way) {
-	return coverTile.Index < 0 ? way : TileTo(coverTile, way);
+	return COVER_IS_FLAT ? way : TileTo(coverTile, way);
 }
 vec3 CoverBack(vec3 way) {
-	return coverTile.Index < 0 ? way : TileFrom(coverTile, way);
+	return COVER_IS_FLAT ? way : TileFrom(coverTile, way);
 }
 // Metres on that plane, which repeat as the noise does.
 vec2 CoverMetres(vec3 place) {
-	if (coverTile.Index < 0) return place.xz + TERRAIN_ANCHOR.xz;
+	if (COVER_IS_FLAT) return place.xz + TERRAIN_ANCHOR.xz;
 	if (coverHeld >= 0) return CoverTo(place).xz + terrainColours.TileMetres[coverHeld].xz;
 	vec2 at = coverFrom.xz + CoverTo(place).xz;
 	return at - 65536.0 * floor(at / 65536.0);

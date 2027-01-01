@@ -11,6 +11,9 @@
 // program then also defines `GroundWrapsOf`, `GroundAlikeOf`
 // and `GroundSliceOf`.
 //
+// With GROUND_SMALL defined, one copy of the code reads all sides in turn. That is quicker for a program that does
+// much besides, whose pixels run out of registers, and slower for any other.
+//
 // Places are metres from an anchor the caller picks: the eye, a tile's corner, a ray's start. It
 // reads no derivatives, camera or light of its own, so any stage can call it.
 
@@ -216,6 +219,22 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 		vec3 place = at * scale + row.Offset, placeX = atX * scale, placeY = atY * scale;
 		vec4 colour = vec4(0.0), relief = vec4(0.0), sideColour, sideRelief;
 		vec3 lean = vec3(0.0);
+#ifdef GROUND_SMALL
+		for (int step = 0; step < 3; ++step) {
+			// The axis the plane stands across, then the two along it.
+			ivec3 axes = step == 0 ? ivec3(1, 0, 2) : step == 1 ? ivec3(0, 2, 1) : ivec3(2, 0, 1);
+			float shows = sides[axes.x];
+			if (shows <= 0.0) continue;
+			GroundSide(
+				slice, step == 0, vec2(place[axes.y], place[axes.z]), vec2(wraps[axes.y], wraps[axes.z]),
+				vec2(placeX[axes.y], placeX[axes.z]), vec2(placeY[axes.y], placeY[axes.z]), blur, sideColour, sideRelief
+			);
+			colour += sideColour * shows;
+			relief += sideRelief * shows;
+			lean[axes.y] += sideRelief.x * shows;
+			lean[axes.z] += sideRelief.y * shows;
+		}
+#else
 		if (sides.y > 0.0) {
 			GroundSide(slice, true, place.xz, wraps.xz, placeX.xz, placeY.xz, blur, sideColour, sideRelief);
 			colour += sideColour * sides.y;
@@ -235,6 +254,7 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 			relief += sideRelief * sides.z;
 			lean.xy += sideRelief.xy * sides.z;
 		}
+#endif
 #endif
 		colours[index] = colour.rgb * row.Colour;
 		leans[index] = lean;
