@@ -77,8 +77,8 @@ local function ramp(low: number, high: number, x: number): number
 	return t * t * (3 - 2 * t)
 end
 
--- `level` is 1 near by to 3 far off.
-function Body.New(species: Kinds.Species, level: number, variant: number)
+-- `level` is 1 near by to 3 far off. `rest` is called every few points and may yield.
+function Body.New(species: Kinds.Species, level: number, variant: number, rest: (() -> ())?)
 	local points, order = buffer.create(2048 * STRIDE), buffer.create(12288 * 4)
 	local count, corners = 0, 0
 	local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
@@ -112,6 +112,9 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	end
 
 	local function point(at: Vector3, normal: Vector3, skin: number, part: string, a: { number }): number
+		if rest ~= nil and count % 16 == 0 then
+			rest()
+		end
 		if (count + 1) * STRIDE > buffer.len(points) then
 			local larger = buffer.create(buffer.len(points) * 2)
 			buffer.copy(larger, 0, points)
@@ -740,9 +743,9 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	return self
 end
 
--- Builds one level of a kind.
-function Body.Make(species: Kinds.Species, level: number, variant: number): Built
-	local body = Body.New(species, level, variant)
+-- Builds one level of a kind. For `rest` see `Body.New`.
+function Body.Make(species: Kinds.Species, level: number, variant: number, rest: (() -> ())?): Built
+	local body = Body.New(species, level, variant, rest)
 	species.Build(body, level, variant)
 	return body.Finish()
 end

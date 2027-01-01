@@ -296,16 +296,22 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		return made
 	end
 
-	-- Builds one mesh that is still wanted: a few milliseconds, so one a frame.
+	-- The mesh that is being built, and when it has to wait for the next frame.
+	local making: thread? = nil
+	local pause = 0
+	local function rest()
+		if os.clock() > pause then
+			coroutine.yield()
+		end
+	end
+
+	-- Builds one mesh that is still wanted.
 	local function buildOne()
 		local stock = waiting[1]
-		if stock == nil then
-			return
-		end
 		local level = 3 - stock.Built // stock.Looks
 		local look = stock.Built % stock.Looks + 1
 		local species = stock.Species
-		local good, built = pcall(Body.Make, species, level, look)
+		local good, built = pcall(Body.Make, species, level, look, rest)
 		if good then
 			local made = built :: Body.Built
 			local part = PlanetLife.Part(`{species.Name} {look}.{level}`, made, stock.Material)
@@ -322,6 +328,23 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		stock.Built += 1
 		if stock.Built == stock.Looks * 3 then
 			table.remove(waiting, 1)
+		end
+	end
+
+	-- Goes on with it for so many seconds. Some take 11 ms, and many are wanted where the biome changes.
+	local function build(seconds: number)
+		if making == nil and #waiting > 0 then
+			making = coroutine.create(buildOne)
+		end
+		if making ~= nil then
+			pause = os.clock() + seconds
+			local good, fault = coroutine.resume(making)
+			if not good then
+				warn(`PlanetLife: {fault}`)
+			end
+			if coroutine.status(making) == "dead" then
+				making = nil
+			end
 		end
 	end
 
@@ -685,7 +708,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			scan(eyeX, eyeZ, eye)
 		end
 		layOut(eyeX, eyeZ, limit)
-		buildOne()
+		build(0.002)
 
 		ticks += 1
 		for _, herd in herds do
@@ -852,7 +875,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			step(clock, 0, eye, 100000)
 		end
 		while #waiting > 0 do
-			buildOne()
+			build(math.huge)
 		end
 		step(clock, 0, eye, 100000)
 	end
