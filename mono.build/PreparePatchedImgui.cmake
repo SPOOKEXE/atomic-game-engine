@@ -21,6 +21,10 @@ function(mono_prepare_patched_imgui output)
 	endforeach()
 	set(git_environment ${git})
 	list(APPEND git "${GIT_EXECUTABLE}")
+	# For the copy and the patches: LF line ends on Windows too. ImGui marks its
+	# files as text, so `core.eol` counts there and not only `core.autocrlf`. The
+	# search for local edits keeps the settings that made the checkout.
+	set(lf_ends -c core.autocrlf=false -c core.eol=lf)
 	set(source "${CMAKE_SOURCE_DIR}/mono.vendor/imgui")
 	set(patch "${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/before-input-callback.patch")
 	if(EXISTS "${source}/.git")
@@ -131,7 +135,7 @@ function(mono_prepare_patched_imgui output)
 		file(REMOVE_RECURSE "${stage}")
 		file(MAKE_DIRECTORY "${stage}")
 		if(EXISTS "${source}/.git")
-			execute_process(COMMAND ${git} -C "${source}" archive --format=tar "--output=${archive}" "${head}"
+			execute_process(COMMAND ${git} ${lf_ends} -C "${source}" archive --format=tar "--output=${archive}" "${head}"
 				RESULT_VARIABLE result)
 			if(NOT result EQUAL 0)
 				message(FATAL_ERROR "Could not archive the pinned ImGui tree.")
@@ -162,7 +166,7 @@ function(mono_prepare_patched_imgui output)
 			# Do not let an unrelated enclosing repository change patch paths.
 			set(apply_git ${git_environment} "GIT_CEILING_DIRECTORIES=${CMAKE_SOURCE_DIR}" "${GIT_EXECUTABLE}")
 		endif()
-		execute_process(COMMAND ${apply_git} apply "--directory=${relative}.tmp" ${patches}
+		execute_process(COMMAND ${apply_git} ${lf_ends} apply "--directory=${relative}.tmp" ${patches}
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" RESULT_VARIABLE result)
 		if(NOT result EQUAL 0)
 			file(REMOVE_RECURSE "${stage}")

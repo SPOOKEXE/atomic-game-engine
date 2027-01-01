@@ -1399,7 +1399,7 @@ function(mono_prepare_mbedtls_generated output)
 		execute_process(COMMAND "${CMAKE_COMMAND}" -E env
 				--unset=GIT_DIR --unset=GIT_WORK_TREE --unset=GIT_INDEX_FILE --unset=GIT_PREFIX
 				"GIT_CEILING_DIRECTORIES=${CMAKE_SOURCE_DIR}/.cache/vendor"
-				"${GIT_EXECUTABLE}" apply --whitespace=nowarn "${MONO_MBEDTLS_PATCH}"
+				"${GIT_EXECUTABLE}" -c core.autocrlf=false apply --whitespace=nowarn "${MONO_MBEDTLS_PATCH}"
 			WORKING_DIRECTORY "${destination}.tmp" RESULT_VARIABLE result)
 		if(NOT result EQUAL 0 OR NOT EXISTS "${destination}.tmp/psa_crypto_driver_wrappers.h")
 			message(FATAL_ERROR "Could not unpack mbedTLS's generated files.")

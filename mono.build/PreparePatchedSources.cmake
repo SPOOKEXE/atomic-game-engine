@@ -48,7 +48,8 @@ function(mono_prepare_patched_sources output name)
 	endforeach()
 	foreach(patch IN LISTS patches)
 		execute_process(
-			COMMAND ${git} "GIT_CEILING_DIRECTORIES=${directory}" "${GIT_EXECUTABLE}" apply "${patch}"
+			COMMAND ${git} "GIT_CEILING_DIRECTORIES=${directory}" "${GIT_EXECUTABLE}"
+				-c core.autocrlf=false apply "${patch}"
 			WORKING_DIRECTORY "${stage}" RESULT_VARIABLE result)
 		if(NOT result EQUAL 0)
 			message(FATAL_ERROR "${patch} no longer applies to the pinned ${name}.")

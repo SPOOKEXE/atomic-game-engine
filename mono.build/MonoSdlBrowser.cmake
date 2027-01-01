@@ -43,12 +43,12 @@ function(mono_prepare_sdl_browser root output revision_output)
 	set(archive "${cache}/.browser-${key}.tar")
 	file(REMOVE_RECURSE "${staging}")
 	file(MAKE_DIRECTORY "${staging}")
-	execute_process(COMMAND ${git} -C "${source}" archive --format=tar "--output=${archive}"
+	execute_process(COMMAND ${git} -c core.autocrlf=false -C "${source}" archive --format=tar "--output=${archive}"
 		"${MONO_SDL_BROWSER_COMMIT}" COMMAND_ERROR_IS_FATAL ANY)
 	file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${staging}" TOUCH)
 	file(REMOVE "${archive}")
 	foreach(patch IN LISTS patches)
-		execute_process(COMMAND ${git} -C "${root}" apply --whitespace=nowarn
+		execute_process(COMMAND ${git} -c core.autocrlf=false -C "${root}" apply --whitespace=nowarn
 				"--directory=.cache/vendor/sdl/.browser-${key}" "${patch}"
 			RESULT_VARIABLE result ERROR_VARIABLE error)
 		if(NOT result EQUAL 0)

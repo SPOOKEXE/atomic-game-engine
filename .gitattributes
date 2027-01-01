@@ -1,8 +1,8 @@
 # Authored world containers embed external scripts and should not be line-merged.
 *.aworld binary
 
-# `MonoSdlQueues.cmake` applies these to sources with LF line ends on every system.
-mono.vendor/patches/sdl/*.patch text eol=lf
+# The build applies these to sources with LF line ends on every system.
+mono.vendor/patches/**/*.patch text eol=lf
 
 # Unified diff context markers carry spaces; git apply checks added source lines.
 mono.vendor/patches/sdl/vulkan-queues.patch -whitespace
