@@ -1552,8 +1552,10 @@ namespace studio {
 							// The pending drag belongs to the selected world and primary
 							// entity. A new selection must not inherit an old mouse-up.
 							ImGui::PushID(SelectionWorld.Index);
-							ImGui::PushID(primary->Id);
+							ImGui::PushID(static_cast<int>(primary->Id));
+							ImGui::PushID(static_cast<int>(primary->Id >> 32U));
 							wrote = DrawAutomaticLodRatio(changed.Float);
+							ImGui::PopID();
 							ImGui::PopID();
 							ImGui::PopID();
 							if (ImGui::IsItemHovered()) {

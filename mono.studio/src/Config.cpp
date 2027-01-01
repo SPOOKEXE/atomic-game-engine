@@ -100,9 +100,11 @@ namespace studio {
 		// when the key is *absent* - a key holding a string still comes back as
 		// a throw. These files are hand-editable by design, so every read has to
 		// survive somebody typing the wrong thing.
-		float JsonNumber(const json &document, const char *key, float fallback) {
+		//
+		// Reads in the type of the fallback, so a `double` setting keeps its digits.
+		template <class T> T JsonNumber(const json &document, const char *key, T fallback) {
 			const auto found = document.find(key);
-			return found != document.end() && found->is_number() ? found->get<float>() : fallback;
+			return found != document.end() && found->is_number() ? found->get<T>() : fallback;
 		}
 
 		int Integer(const json &document, const char *key, int fallback) {
