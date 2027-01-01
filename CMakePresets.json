@@ -216,7 +216,7 @@
         "MONO_ASSERTS": "OFF",
         "MONO_DEBUG_INFO": "line-tables",
         "MONO_UNITY_BUILD": "ON",
-        "MONO_CCACHE": "OFF",
+        "MONO_CCACHE": "ON",
         "MONO_SDL_VULKAN_QUEUES": "OFF",
         "MONO_VENDORED_GLSLC": "OFF"
       }

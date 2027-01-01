@@ -15,6 +15,14 @@ set(ENV{CCACHE_DEPEND} "true")
 # Hash `<header>.gch.sum`, written below, instead of the bytes of a GCC .gch.
 set(ENV{CCACHE_PCH_EXTSUM} "true")
 
+# Emscripten's compilers are short scripts that start the real one, so ccache, which looks
+# at the compiler's own file, would not see an update behind them.
+get_filename_component(compilerName "${CMAKE_ARGV${compilerIndex}}" NAME_WE)
+if(compilerName MATCHES "^(emcc|em\\+\\+)$")
+	get_filename_component(compilerFolder "${CMAKE_ARGV${compilerIndex}}" DIRECTORY)
+	set(ENV{CCACHE_EXTRAFILES} "${compilerFolder}/emscripten-version.txt")
+endif()
+
 # Lists can merge arguments containing unmatched brackets or trailing backslashes.
 # Quote each argument in the CMake call itself, preserving its exact boundary.
 function(append_argument argument)
