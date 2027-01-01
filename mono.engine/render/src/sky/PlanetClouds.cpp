@@ -57,8 +57,8 @@ namespace engine::render {
 			return scene::MixSignature(environment.CloudVolume.Seed, body.Planet.Seed);
 		}
 
-		// Of the wind round the body: the axis it turns about, and by how much in a second. Along X is
-		// east, and along Y south where the longitude is zero.
+		// Of the wind round the body: the axis `scene::PlanetWindAxis` has it turn about, and by how much
+		// in a second.
 		struct CloudWind {
 			glm::dvec3 Axis{0.0, 1.0, 0.0};
 			double Rate = 0.0;
@@ -66,10 +66,11 @@ namespace engine::render {
 		CloudWind CloudWindOf(const scene::Environment &environment, const scene::PlanetSet::Body &body) {
 			CloudWind wind;
 			const scene::Clouds &layer = environment.CloudLayer;
-			const glm::dvec3 axis{layer.WindDirection.Y, layer.WindDirection.X, 0.0};
-			const double much = glm::length(axis);
+			const double much = std::hypot(double(layer.WindDirection.X), double(layer.WindDirection.Y));
 			if (!(much > 1e-6) || !std::isfinite(much)) return wind;
-			wind.Axis = axis / much;
+			const scene::PlanetPlace axis =
+				scene::PlanetWindAxis(double(layer.WindDirection.X), double(layer.WindDirection.Y));
+			wind.Axis = {axis[0], axis[1], axis[2]};
 			wind.Rate = double(layer.WindSpeed) / double(body.Planet.Radius);
 			return wind;
 		}

@@ -14,6 +14,7 @@
 #include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/planets/Planets.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
@@ -46,6 +47,7 @@ namespace engine::render {
 			PassClip ViewProjection;
 			glm::vec4 Sun{0.0f};
 			FoliageBreeze Bent;
+			FoliageRound Round;
 			// Of `ViewProjection`. Shadow maps leave it alone.
 			PassAnchor Anchor;
 		};
@@ -2136,6 +2138,59 @@ namespace engine::render {
 		return trail.Moved;
 	}
 
+	FoliageRound
+	FoliageRound::Of(const scene::PlanetSet::Body &ball, const core::Vector3 &eye, const glm::vec2 &along) {
+		const scene::PlanetPlace turns = scene::PlanetWindAxis(double(along.x), double(along.y));
+		const glm::dvec3 axis{turns[0], turns[1], turns[2]};
+		const glm::dvec3 from =
+			glm::dvec3{eye.X, eye.Y, eye.Z} - glm::dvec3{ball.Middle[0], ball.Middle[1], ball.Middle[2]};
+		// Z is level to every such axis, so turns are counted from there.
+		const glm::dvec3 zero{0.0, 0.0, 1.0};
+		const double rise = glm::dot(from, axis);
+		glm::dvec3 out = from - axis * rise;
+		const double far = glm::length(out);
+		out = far > 1e-6 ? out / far : zero;
+		// As many whole waves of both lengths of `WindGust` go round as fit nearest, so no line down the
+		// ball has another gust on each side of it.
+		constexpr double FITS = AHEAD / (2.0 * std::numbers::pi);
+		const double radius = FITS * std::max(std::round(double(ball.Planet.Radius) / FITS), 1.0);
+		const double turned = std::atan2(glm::dot(out, glm::cross(axis, zero)), glm::dot(out, zero));
+		FoliageRound round;
+		round.Eye = {eye.X, eye.Y, eye.Z, float(radius)};
+		round.Axis = glm::vec4(axis, rise);
+		round.Out = glm::vec4(out, far);
+		round.At = {
+			float(std::remainder(radius * turned, AHEAD)),
+			float(std::remainder(-radius * std::atan2(rise, far), ACROSS)),
+			along.x,
+			along.y
+		};
+		return round;
+	}
+
+	void FoliageDevice::LayWind(const scene::PlanetSet::Body *ball, const core::Vector3 &eye) {
+		Round = {};
+		if (ball == nullptr) return;
+		// A calm keeps the way it blew last.
+		const glm::vec2 before = Now->BlewAlong;
+		if (Bent.Wind.w > 0.0f)
+			if (const glm::vec2 along{Bent.Wind.x, Bent.Wind.z}; glm::length(along) > 0.5f)
+				Now->BlewAlong = glm::normalize(along);
+		Round = FoliageRound::Of(*ball, eye, Now->BlewAlong);
+		// The field lies along the wind, all round the ball. Without this one that turns by a hair would
+		// carry other gusts over the eye by hundreds of metres.
+		glm::dvec2 &moved = Now->GustsMoved;
+		if (before != Now->BlewAlong) {
+			const FoliageRound was = FoliageRound::Of(*ball, eye, before);
+			moved += glm::dvec2(was.At) - glm::dvec2(Round.At);
+			moved = {
+				std::remainder(moved.x, FoliageRound::AHEAD), std::remainder(moved.y, FoliageRound::ACROSS)
+			};
+		}
+		Round.At.x += float(moved.x);
+		Round.At.y += float(moved.y);
+	}
+
 	void FoliageDevice::LayTreads(const core::Vector3 &up) {
 		Bent.TrailTurn = {0.0f, 0.0f, 0.0f, 1.0f};
 		scene::TrampleChart &chart = Now->TrampleGround;
@@ -2275,6 +2330,7 @@ namespace engine::render {
 		Now->Shaken = float(double(Bent.Clock.x) * ShakePace(Bent.Wind.w) + Now->ShakeGone);
 		Now->Blew = Bent.Wind.w;
 		Bent.Wind.y = float(Now->GustsGone);
+		LayWind(frame.Ball, eye);
 		for (Tables *tables : {&Now->Own, &Now->Inner})
 			for (Eye &eye : tables->Eyes) {
 				eye.Draws.clear();
@@ -2449,7 +2505,7 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)) - (impostors ? 1 : 0));
 		// The wide maps are kept from frame to frame, and a sway is less than their texels.
 		static constexpr FoliageBreeze STILL;
-		const FoliageDrawUniforms uniforms{clip, Sun, still ? STILL : Bent, anchor};
+		const FoliageDrawUniforms uniforms{clip, Sun, still ? STILL : Bent, Round, anchor};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 	}
 

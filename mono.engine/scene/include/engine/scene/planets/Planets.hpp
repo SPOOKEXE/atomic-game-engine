@@ -145,6 +145,12 @@ namespace engine::scene {
 	// and longitude counts from +Z towards +X. Its last bits differ between machines.
 	PlanetPlace PlanetWay(double latitude, double longitude);
 
+	// The axis a wind turns about round a body, of length one: what the clouds drift by and what plants
+	// lean from. A wind is told as on flat ground, over X and Z, and here X is east and Z is south where
+	// the longitude is zero. At a place whose way out is `up` it blows along `axis` times `up`, and it
+	// stands still at the two ends of the axis. No wind has the axis of one from the west.
+	PlanetPlace PlanetWindAxis(double x, double z);
+
 	// The component and the class. Called by the scene's own registration.
 	//@{
 	void RegisterTerrainPlanetComponent();

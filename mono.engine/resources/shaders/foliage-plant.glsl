@@ -1,7 +1,8 @@
 // Where a plant's vertex stands, bent by the wind and by who walks through it.
 // The colour and shadow passes share it, so a shadow sways with its plant.
 //
-// The wind is one direction and speed for the view, from the weather at its eye.
+// The wind is one direction and speed for the view, from the weather at its eye. Round a
+// ball it blows along the ground of each plant, about the axis the clouds go round.
 // `wind-sway.glsl` makes gusts of it that travel, so a forest ripples rather than
 // nodding together.
 //
@@ -41,6 +42,12 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 TrailFrom;
 	// Turns the world into the frame of `Treads` and the trails, where up is +Y. A quaternion.
 	vec4 TrailTurn;
+	// How the wind lies round a ball: `FoliageRound` in FoliageDevice.hpp. In a flat world the first's
+	// w is zero.
+	vec4 Ball;
+	vec4 BallAxis;
+	vec4 BallOut;
+	vec4 BallAt;
 	// Of `ViewProjection`.
 	PassAnchor Anchor;
 } frame;
@@ -76,9 +83,54 @@ struct FoliageVertex {
 #endif
 };
 
+// The ground a plant stands on, as the wind has it.
+struct FoliageGround {
+	// Where that is in the field of gusts, and how much of the wind blows.
+	vec2 At;
+	float Share;
+};
+
+// From the middle of the ball to a place near the eye.
+vec3 FoliageArm(vec3 root) {
+	return frame.BallAxis.xyz * frame.BallAxis.w + frame.BallOut.xyz * frame.BallOut.w + (root - frame.Ball.xyz);
+}
+
+// Turns what a flat world has, where up is +Y, to lie on the ball at `root`. It is worked out where it
+// is used, so that a flat world does not carry a turn through the whole stage.
+vec3 FoliageLaid(vec3 root, vec3 moved) {
+	vec3 arm = FoliageArm(root), up = normalize(arm), blows = cross(frame.BallAxis.xyz, arm);
+	blows /= max(length(blows), 1e-6);
+	vec2 along = frame.BallAt.zw;
+	return blows * dot(along, moved.xz) + up * moved.y + cross(blows, up) * (along.x * moved.z - along.y * moved.x);
+}
+
+FoliageGround FoliageGroundAt(vec3 root, vec4 clock) {
+	FoliageGround ground;
+	ground.At = root.xz + clock.yz;
+	ground.Share = 1.0;
+	if (frame.Ball.w <= 0.0) return ground;
+	vec3 axis = frame.BallAxis.xyz, out_ = frame.BallOut.xyz, ahead = cross(axis, out_);
+	// From the eye along each, and from the axis and the middle. The turns between the two places come
+	// from what is small, never as the difference of two large numbers.
+	vec3 from = root - frame.Ball.xyz;
+	float on = dot(from, ahead), more = dot(from, out_), rises = dot(from, axis);
+	float before = frame.BallOut.w, wide = before + more, high = frame.BallAxis.w + rises;
+	float ring = length(vec2(wide, on));
+	float wider = (more * (2.0 * before + more) + on * on) / max(ring + before, 1e-6);
+	float turned = atan(on, wide);
+	float climbed = atan(before * rises - frame.BallAxis.w * wider, before * ring + frame.BallAxis.w * high);
+	vec2 along = frame.BallAt.zw;
+	ground.At = along * (frame.BallAt.x + frame.Ball.w * turned) +
+		vec2(-along.y, along.x) * (frame.BallAt.y - frame.Ball.w * climbed);
+	// It has no way to blow at the ends of the axis, and is calm there.
+	ground.Share = smoothstep(0.0, 0.1, ring / max(length(vec2(ring, high)), 1e-6));
+	return ground;
+}
+
 // The species' own sway, for a mesh that brings none.
 vec3 FoliageOwnSway(FoliageSpecies kind, vec3 root, vec3 still, float scale, float reach) {
-	float up = clamp((still.y - root.y) / max(kind.Shape.x * scale, 0.01), 0.0, 1.3);
+	float rise = frame.Ball.w > 0.0 ? dot(still - root, normalize(FoliageArm(root))) : still.y - root.y;
+	float up = clamp(rise / max(kind.Shape.x * scale, 0.01), 0.0, 1.3);
 	return vec3(kind.Wind.x * up * up, kind.Wind.y * clamp(reach / max(kind.Shape.y, 0.01), 0.0, 1.0), 0.0);
 }
 
@@ -89,12 +141,15 @@ vec3 FoliageOwnSway(FoliageSpecies kind, vec3 root, vec3 still, float scale, flo
 // @return How far the wind moves it from there.
 //
 // `wind` and `clock` are laid out as in `Frame`, and `shaken` is as `WindSway` has it.
-vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock, float shaken) {
+vec3 FoliageLean(FoliageSpecies kind, FoliageGround ground, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock, float shaken) {
 	if (wind.w <= 0.0 || weight <= 0.0) return vec3(0.0);
-	return WindSway(
-		wind, root.xz + clock.yz, still, max(kind.Shape.x * scale, 0.01), sway.x * scale * weight,
+	bool round_ = frame.Ball.w > 0.0;
+	if (round_) sway.xy *= ground.Share;
+	vec3 moved = WindSway(
+		wind, ground.At, still, max(kind.Shape.x * scale, 0.01), sway.x * scale * weight,
 		sway.y * scale * weight, phase, sway.z, clock.x, shaken
 	);
+	return round_ ? FoliageLaid(root, moved) : moved;
 }
 
 // Metres past the feet up to which a character reaches a plant above it.
@@ -301,10 +356,11 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vec3 upright = FoliageTurn(batch.Rotation, FoliageTurn(turn, position * scale));
 	vec3 still = root + upright;
 	FoliagePaint paint = LoadFoliagePaint(uint(gl_VertexIndex));
+	FoliageGround ground = FoliageGroundAt(root, frame.Clock);
 	vec3 sway = paint.Swayed ? paint.Sway : FoliageOwnSway(kind, root, still, scale, length(position.xz));
 	vec3 middle = root + FoliageTurn(batch.Rotation, FoliageTurn(turn, kind.Centre.xyz * scale));
 	FoliageVertex vertex;
-	vec3 blown = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock, frame.TrailFrom.w);
+	vec3 blown = upright + FoliageLean(kind, ground, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock, frame.TrailFrom.w);
 	vertex.Root = root;
 	vertex.Arm = blown;
 #ifndef FOLIAGE_UPRIGHT
@@ -313,7 +369,8 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 #endif
 	vertex.World = root + vertex.Arm;
 #ifdef FOLIAGE_MOTION
-	vec3 before = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock, motion.TrailFrom.w);
+	if (frame.Ball.w <= 0.0) ground.At = root.xz + motion.Clock.yz;
+	vec3 before = upright + FoliageLean(kind, ground, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock, motion.TrailFrom.w);
 	vertex.Before = FoliageTrodden(kind, root, before, middle, scale, differ, true);
 #endif
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));

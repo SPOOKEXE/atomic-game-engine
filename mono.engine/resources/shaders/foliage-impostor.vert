@@ -41,8 +41,9 @@ void main() {
 	outLabels = uvec3(0u);
 	// The square leans as the crown does. A leaf's own shake is lost.
 	vec2 wind = unpackUnorm2x16(plant.Packed.w);
+	FoliageGround ground = FoliageGroundAt(root, frame.Clock);
 	vec3 sway = vec3(FoliageOwnSway(kind, root, still, scale, 0.0).x, 0.0, 0.0);
-	outLean = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock, 0.0);
+	outLean = FoliageLean(kind, ground, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock, 0.0);
 	vec3 world = still + outLean;
 	gl_Position = ProjectImpostorPlane(frame.ViewProjection, world);
 }

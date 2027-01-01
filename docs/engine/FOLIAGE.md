@@ -274,6 +274,12 @@ with its plant up to about 90 metres from the eye. Past that it stands still, so
 sun's wide maps can be kept from frame to frame. [Shadows of the sun](SUN_SHADOWS.md) says
 which there are and in what steps they follow the camera.
 
+On a [planet](SKY_FROM_SPACE.md) the same wind goes round the ball with the clouds: X is east, and
+Z is south at longitude zero. Each plant leans along the ground it stands on, as far as on flat land, near and far
+and in its shadow. A wind that turns about an axis has two places where it cannot blow. For one from the west they
+are the poles. Plants there stand still, and the wind rises to its full strength within 6 degrees of them. `v.Wind`
+and `Blow` know nothing of the ball: they stay as on flat land.
+
 A light wind moves leaves less far and also more slowly: at 3 m/s they shake about half as fast
 as from 10 m/s on.
 

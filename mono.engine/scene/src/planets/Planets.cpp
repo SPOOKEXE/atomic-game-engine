@@ -220,6 +220,12 @@ namespace engine::scene {
 		};
 	}
 
+	PlanetPlace PlanetWindAxis(double x, double z) {
+		const double much = std::sqrt(z * z + x * x);
+		if (!(much > 1e-6) || !std::isfinite(much)) return {0.0, 1.0, 0.0};
+		return {z / much, x / much, 0.0};
+	}
+
 	void RegisterTerrainPlanetComponent() {
 		ecs::Components::Register<TerrainPlanet>("scene.TerrainPlanet", WritePlanets, ReadPlanets);
 	}

@@ -34,6 +34,7 @@
 #include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -250,6 +251,8 @@ namespace engine::render {
 		core::Vector3 ToSun{0.0f, 1.0f, 0.0f};
 		// The way up where the camera is.
 		core::Vector3 Up{0.0f, 1.0f, 0.0f};
+		// The ball it is at, its middle told as `Looks` are, or null in a flat world.
+		const scene::PlanetSet::Body *Ball = nullptr;
 		double Seconds = 0.0;
 		// Whether far plants may be impostors, which takes the `impostors` node.
 		bool Impostors = false;
@@ -300,6 +303,28 @@ namespace engine::render {
 		// Turns the world into the frame `Treads` and trails are in, a quaternion. In a flat world
 		// they are the same.
 		glm::vec4 TrailTurn{0.0f, 0.0f, 0.0f, 1.0f};
+	};
+
+	// How the wind lies round a ball, `Ball` and on of `foliage-plant.glsl`. Every place is told from the
+	// eye, since a float cannot hold one from the middle of a planet, and what is told of a plant does
+	// not hang on where the eye is.
+	struct FoliageRound {
+		// Metres after which the gusts of `WindGust` are the same again, down the wind and across it.
+		static constexpr double AHEAD = 400.0 * std::numbers::pi, ACROSS = 2000.0 * std::numbers::pi;
+
+		// The eye, and the radius the gusts are laid by. Zero is a flat world.
+		glm::vec4 Eye{0.0f};
+		// The axis the wind turns about, and how far along it the eye is from the middle.
+		glm::vec4 Axis{0.0f, 1.0f, 0.0f, 0.0f};
+		// The way from the axis out to the eye, and how far it is.
+		glm::vec4 Out{0.0f};
+		// Where the eye is in the field of gusts, down the wind and across it, then the wind's
+		// direction over X and Z as a flat world has it.
+		glm::vec4 At{0.0f, 0.0f, 1.0f, 0.0f};
+
+		// @param along Of length one, over X and Z.
+		static FoliageRound
+		Of(const scene::PlanetSet::Body &ball, const core::Vector3 &eye, const glm::vec2 &along);
 	};
 
 	// How the plants' own motion is drawn for the `velocity` node.
@@ -824,6 +849,10 @@ namespace engine::render {
 			double GustsGone = 0.0;
 			// The same for the shake, in seconds of it, and what its clock says. See `CarryShake`.
 			double ShakeGone = 0.0;
+			// Round a ball, by how much the field of gusts was moved so that it stayed at the eye
+			// when the wind turned, and which way that blew.
+			glm::dvec2 GustsMoved{0.0};
+			glm::vec2 BlewAlong{1.0f, 0.0f};
 			float Shaken = 0.0f;
 			// The ways trodden round its eye.
 			TrampleWindow Trampled;
@@ -876,6 +905,8 @@ namespace engine::render {
 		//
 		// @return Whether a plant may stand elsewhere than last frame for them.
 		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
+		// Lays the wind of `Bent` round a ball, or over a flat world for null.
+		void LayWind(const scene::PlanetSet::Body *ball, const core::Vector3 &eye);
 		// Turns `Treads` into the frame of the ground round the eye.
 		void LayTreads(const core::Vector3 &up);
 		// Brings the ways trodden round the eye to the device.
@@ -1071,6 +1102,7 @@ namespace engine::render {
 		uint32_t StagingBytes = 0;
 		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};
 		FoliageBreeze Bent;
+		FoliageRound Round;
 		// Of `Bent.Treads`, in the world.
 		std::array<glm::vec3, MAXIMUM_FOLIAGE_TREADS> Axes{};
 		// What `FollowCharacters` answered.
