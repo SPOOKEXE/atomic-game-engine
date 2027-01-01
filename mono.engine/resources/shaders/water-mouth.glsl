@@ -90,8 +90,10 @@ WaterMouths WaterMouthAt(int mouth, vec2 at, float seconds) {
 	if (rapids > 0.0) {
 		// As white as the river at first, or that would end in a line. Thinner from there on, and furthest in the middle.
 		float on = (max(at.x, 0.0) + 0.4 * aside) / (12.0 + 1.6 * half_);
-		float left = min(1.6 * rapids, 1.0) * exp(-2.5 * on) * (1.0 - smoothstep(0.35, 0.85, on)) *
-					 (1.0 - smoothstep(0.35 * half_, 0.65 * half_, aside));
+		// It spreads on its way and ends in tongues.
+		on *= 1.0 + 0.22 * sin(0.55 * at.y + 0.2 * at.x) + 0.16 * sin(1.3 * at.y - 0.35 * at.x);
+		float left = min(1.6 * rapids, 1.0) * exp(-2.2 * on) * (1.0 - smoothstep(0.3, 1.0, on)) *
+					 (1.0 - smoothstep(0.35, 0.7, aside / (half_ * (1.0 + 0.9 * on))));
 		// It fades where the clock of the water starts over, for its pattern jumps there.
 		found.Foam = vec3(at.y, 0.7 * (at.x - WATER_MOUTH(mouth).Axis.w * seconds),
 			left * smoothstep(0.0, 2.0, seconds) * (1.0 - smoothstep(MOUTH_TIME - 2.0, MOUTH_TIME, seconds)));

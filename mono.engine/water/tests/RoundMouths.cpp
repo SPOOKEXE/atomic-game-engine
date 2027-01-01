@@ -200,6 +200,8 @@ TEST_CASE("Earth goes out from a brown river and not from a clear one", "[water]
 		if (mouth.Silt < 0.15f) {
 			++clear;
 			wrong += far > 0.0 ? 1 : 0;
+			// Nor does its clear water lie there as a spot of another colour.
+			if (mouth.Silt < 0.06f) CHECK(course.Points[MouthCourse::COAST + 1].Own < 0.4f);
 		} else if (mouth.Silt > 0.5f && mouth.Width > 20.0f) {
 			++brown;
 			wrong += far < 4.0 * double(mouth.Width) ? 1 : 0;

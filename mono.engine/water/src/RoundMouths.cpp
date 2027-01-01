@@ -540,6 +540,12 @@ namespace engine::water {
 		const double leans = MouthEase(0.0, 0.1, std::abs(mouth.Way[1])) * (mouth.Way[1] < 0.0 ? -1.0 : 1.0);
 		// X, the way up and Z are a right hand, so from X toward Z is to the right.
 		const double drifts = drains ? 0.0 : leans * 1.1 / STEPS;
+		// Clear water is lost in clear water on the way to the coast. It would lie there as a dark spot with
+		// an edge.
+		const double earth = drains ? 1.0 : MouthEase(0.05, 0.35, double(mouth.Silt)),
+					 shows = 0.1 + 0.9 * earth;
+		points[MouthCourse::COAST - 1].Own = float(0.7 + 0.3 * earth);
+		points[MouthCourse::COAST].Own = float(0.25 + 0.75 * earth);
 		size_t next = MouthCourse::COAST + 1;
 		for (int at = 1; at <= STEPS; ++at) {
 			heading += drifts;
@@ -566,7 +572,7 @@ namespace engine::water {
 				float(x),
 				float(z),
 				float(aside + MOUTH_SPREADS * std::pow(share, MOUTH_BLOOMS) * length),
-				float(own)
+				float(own * shows)
 			};
 			if (next == points.size()) break;
 		}

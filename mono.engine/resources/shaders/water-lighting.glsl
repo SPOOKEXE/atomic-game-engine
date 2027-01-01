@@ -674,19 +674,24 @@ vec4 WaterFoam(
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz, footprint)) * body.Row.Absorption.a;
 #ifdef WATER_ROUND_MOUTHS
 	// What a steep river beat up floats on in one piece. The two layers of `BeatenFoam` would cost all of the sea.
-	float beats = channel.w > 0.0 ? WaterLace(channel.xy, clamp(0.2 + 0.9 * channel.w, 0.0, 1.0), footprint) *
-										smoothstep(0.0, 0.1, channel.w) * min(body.Row.Absorption.a, 1.0)
-								  : 0.0;
+	// Finer, for two nets that lie over each other have smaller holes. The pixel is as there.
+	float thin = min(footprint, sqrt(footprint * WaterAway(distance(view.Row.Eye.xyz, world)) * view.Row.Images.z));
+	float bright = 1.0, beats = channel.w > 0.0 ? WaterLace(channel.xy * 1.6, clamp(0.2 + 0.9 * channel.w, 0.0, 1.0), 1.6 * thin, bright) *
+													  smoothstep(0.0, 0.1, channel.w) * min(body.Row.Absorption.a, 1.0)
+												: 0.0;
 #endif
 	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(WATER_PATTERN(world).xz, flow.xz, 2.2)) : 0.0;
 #ifdef WATER_ROUND
 	foam = max(foam, cap);
 #endif
 #ifdef WATER_ROUND_MOUTHS
+	float heaped = beats > foam ? mix(1.0, bright, smoothstep(0.0, 0.3, beats)) : 1.0;
 	foam = max(foam, beats);
+#else
+	float heaped = 1.0;
 #endif
 	vec3 facing = waveNormal;
-	float open = 1.0, heaped = 1.0;
+	float open = 1.0;
 	float riffle = int(body.Row.Extent.w) == WATER_RIVER && max(flow.w, channel.w) > 0.0 ? RiffleShare(channel.xy) : 1.0;
 #ifndef WATER_ROUND_MOUTHS
 	if (channel.w > 0.0 && sheet.Share < 1.0) {
