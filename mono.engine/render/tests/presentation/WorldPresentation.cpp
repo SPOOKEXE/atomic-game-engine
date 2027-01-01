@@ -123,7 +123,9 @@ TEST_CASE(
 		CHECK(view.EyeRig == rig.Root.Id);
 	}
 	SECTION("duplicate account cannot select an arbitrary rig") {
-		const auto second = scene::AddPlayer(authority, "other", false, 91);
+		// `AddPlayer` would make the second one a guest, so the same account is written by hand.
+		const auto second = scene::AddPlayer(authority, "other");
+		authority.GetMutable<scene::PlayerIdentity>(second)->UserId = 91;
 		REQUIRE(scene::LoadCharacter(authority, second) != ecs::NULL_ENTITY);
 		render::ResolveEyeBody(authority, view);
 		CHECK(view.EyeRig == 0);

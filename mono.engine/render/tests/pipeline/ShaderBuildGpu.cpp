@@ -459,8 +459,10 @@ TEST_CASE(
 		CHECK(world.State().ShaderRefusals[0].empty());
 
 		// Who drags a value gives a new text every frame and still sees it move.
+		// By the clock and not by frames: on a busy machine a build takes many more of them.
 		size_t moved = 0;
-		for (int step = 0; step < 4000 && moved < 3; ++step) {
+		const auto patience = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		for (int step = 0; moved < 3 && std::chrono::steady_clock::now() < patience; ++step) {
 			tint(from + 10 + step);
 			moved += world.Prepare();
 			std::this_thread::sleep_for(std::chrono::milliseconds(workers ? 1 : 0));
