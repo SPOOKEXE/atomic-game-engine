@@ -22,7 +22,8 @@ namespace engine::vegetation {
 		bool operator==(const PlantReach &) const = default;
 	};
 
-	// The tables for a layer on round ground, some 50 ms of work for each planet that has species of its own.
+	// The tables for a layer on round ground, some 50 ms of work for each planet that has species of its
+	// own, and 15 more for each tree, of which it grows three.
 	//
 	// @param species   Of the layer, with the biomes each belongs to on every planet, as `Generation` has
 	// them.

@@ -44,15 +44,17 @@ guide for someone using it.
 - `StandOf` thins what stands in groups, never the weights of the species: a place has a score of
   sites, and with half of them gone the ground fills up as before. What gaps take, `SpacingFor`
   gives back inside a group. The thickets are `scene::ThicketAt`, which a shader repeats.
-- The colour of leaves is `LeavesOnGround`, for plants and for whoever draws them from afar.
+- The colour of leaves is `LeavesOnGround`, for plants and for whoever draws them from afar. From afar a crown is darker
+  by its own shade: `CrownLook` tells how much for each species, and `LeaveSeen` how far high trees hide low ones. A
+  forest of a wrong colour is mended there, never by biome.
 - Trees of one kind stand in groves on a planet. `scene::GroveAt` and `scene::GroveShare` say which kinds a place
   has, by the order of `GrovePlaceOf`. The table of `MakeFarWoods` and `terrain-woods.glsl` go by the same three, so a
   grove keeps its colour where the last tree ends. Change them together.
 - `LowPlants` tells grass and shrubs from afar by the same rules as `Placement.cpp`, the damp soil by the water
   (`MoistureBy`) included. What stands only within a metre of the water has a page of its own in the table, for its
   rows are 14 m apart.
-- `MakeFarWoods` takes some 50 ms for each planet. A worker makes the tables of all of them at once and no
-  tick may make one. Each body is drawn by its own table, or without woods until that is there.
+- `MakeFarWoods` takes some 50 ms for each planet and 15 more for each kind of tree, which `CrownLook` grows. A worker
+  makes the tables of all of them at once and no tick may make one. Each body is drawn by its own table, or without woods until that is there.
 - A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much
   `Abundance` thins the whole wood: giants get a small `Abundance`.
 - Invented species follow from the planet's seed, the biome and two numbers of the layer, never from which

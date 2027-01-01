@@ -30,10 +30,10 @@ const float CROWN_MELTS = 1.2;
 // How wide a crown looks: its boughs reach further than its leaves close.
 const float CROWN_SHOWS = 0.62, CROWN_SHOWS_ALONE = 0.44;
 // How much darker a closed wood is for who looks along it, as crowns and as paint: more of what one sees are the shaded
-// sides under the tops. Cones stand far enough apart for the sun.
+// sides under the tops. Low cones stand far enough apart for the sun, and show more of it that way.
 const float CROWN_SIDES = 0.18, WOOD_SIDES = 0.15;
-// How bright the crown of a tree on open land is beside one in a wood: one sees through it into its own shade.
-const float CROWN_OPEN = 0.72, CROWN_OPEN_CONES = 0.5;
+// How bright the crown of a tree on open land is beside one in a wood.
+const float CROWN_OPEN = 1.04, CROWN_OPEN_CONES = 1.05;
 // How much of the ground whole crowns hide where boughs lie over all of it.
 const float CROWN_CLOSES = 0.53;
 // And how much more where they stand under each other in storeys.
@@ -45,9 +45,9 @@ const float CROWN_LIT = 1.75, CROWN_DARK = 1.2;
 // The light at the foot of one in a closed forest, where the others keep the sun out.
 const float CROWN_DARK_CLOSED = 0.55;
 // How bright a wood is beside an even cover of its colour, for the shade its crowns cast on each other.
-const float WOOD_SHADE = 1.15, WOOD_SHADE_CONES = 1.05;
-// How bright the crowns are beside the colour that one leaf has by itself.
-const vec3 WOOD_LEAVES = vec3(0.92, 0.87, 1.0), WOOD_NEEDLES = vec3(1.05, 0.98, 1.2);
+const float WOOD_SHADE = 1.08, WOOD_SHADE_CONES = 1.2;
+// How bright the crowns are beside the colour that the table tells, which has the shade in them already.
+const vec3 WOOD_LEAVES = vec3(1.10, 1.03, 0.88), WOOD_NEEDLES = vec3(0.47, 0.49, 0.62);
 // How bright a high wood is beside a low one, whose crowns stand less in each other's shade.
 const float WOOD_HIGH = 0.74;
 // All these were measured with a `CrownShade` of 0.45. With another a crown is darker or lighter, the more the wider it
@@ -270,7 +270,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
 	wood.Pointed = bare.w;
 	wood.Lone = wood.Airy * wood.Pointed;
-	wood.Shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * mix(1.0 - 0.2 * wood.Copse, mix(CROWN_OPEN, CROWN_OPEN_CONES, wood.Pointed), wood.Airy) *
+	wood.Shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * mix(1.0 - 0.21 * wood.Copse, mix(CROWN_OPEN, CROWN_OPEN_CONES, wood.Pointed), wood.Airy) *
 		exp(WOOD_DARKENS.x * wood.Width * (exp(-WOOD_DARKENS.y * terrainWoods.Sun.w) - WOOD_DARKENS.z));
 	wood.Colour = WoodLeaves(vec4(looks.rgb, wood.Pointed)) * wood.Shade;
 	wood.Grove = 0.5;
@@ -317,6 +317,10 @@ float WoodFlat(WoodStand wood) {
 float WoodThick(WoodStand wood) {
 	return (1.0 - wood.Copse) * smoothstep(0.3, 0.6, wood.Cover);
 }
+// How much of it is high cones, whose crowns are so deep that they hide each other's lit sides.
+float WoodDeep(WoodStand wood) {
+	return wood.Pointed * smoothstep(20.0, 35.0, wood.Height);
+}
 // Whether one looks along it more than down on it.
 float WoodAlong(float facing) {
 	return smoothstep(0.5, 0.35, facing);
@@ -331,11 +335,16 @@ vec2 WoodAgainst(vec3 way, vec3 up) {
 	return lying * vec2(1.0, 0.5 + 0.5 * dot(along, sun) / max(length(sun) * length(along), 1e-3));
 }
 
+// How much darker for who looks along the land is a round crown on open land, and against the sun a wood of high cones,
+// with what one sees there of the ground between them.
+const float WOOD_AGAINST_OPEN = 0.16, WOOD_AGAINST_DEEP = 0.32, WOOD_UNDER_DEEP = 0.5;
 // How much darker the trees of a light wood are against the sun, and cones that stand alone, which are half as dark from
 // every other side. Then how much darker such cones make the ground before them, where their shade lies.
 const vec3 WOOD_AGAINST = vec3(1.25, 2.6, 2.6);
 float WoodFacing(WoodStand wood, vec2 against) {
-	return 1.0 - min(WOOD_AGAINST.x * wood.Airy * wood.Part * against.y + WOOD_AGAINST.y * wood.Lone * 0.5 * (against.x + against.y), 0.8);
+	float dark = WOOD_AGAINST.x * wood.Airy * wood.Part * against.y + WOOD_AGAINST.y * wood.Lone * 0.5 * (against.x + against.y) +
+		WOOD_AGAINST_OPEN * wood.Airy * (1.0 - wood.Pointed) * against.x + WOOD_AGAINST_DEEP * WoodDeep(wood) * WoodThick(wood) * against.y;
+	return 1.0 - min(dark, 0.8);
 }
 
 // How many of the crowns at a place stand in the shell, and how many are left to the ground.
@@ -506,7 +515,7 @@ void WoodCrownLook(WoodCrown crown, WoodStand wood, vec2 at, vec3 way, vec3 slop
 	own = mix(wood.Colour, own * wood.Shade, crown.Alone * (1.0 - wood.Steep));
 	// One that stands for several has the gaps between them in it.
 	colour = own * bright * mix(0.93, 1.2, light) * mix(mix(0.85, 0.65, closed), 1.0, crown.Alone) *
-		(1.0 - CROWN_SIDES * (1.0 - wood.Pointed) * closed * WoodAlong(-dot(way, slope)));
+		(1.0 - CROWN_SIDES * (1.0 - 1.5 * wood.Pointed + 1.5 * WoodDeep(wood)) * closed * WoodAlong(-dot(way, slope)));
 }
 
 // The woods of a place on the ground: whole where no crowns stand in the shell, and the shade
@@ -538,11 +547,13 @@ WoodSeen WoodSeenOn(vec3 place, vec2 on, vec3 normal, float painted, float shore
 	float crowned = WoodCrowned(wood, away, -dot(way, TerrainUp(place))), stood = away < terrainWoods.Eye.y ? crowned : 1.0;
 	seen.Hides = WoodHides(wood, -dot(way, normal)) * (stood - crowned);
 	vec2 against = WoodAgainst(way, TerrainUp(place));
-	seen.Floor = 1.0 - wood.Cover * stood * (0.4 + WOOD_AGAINST.z * wood.Lone * against.y);
+	seen.Floor = 1.0 - wood.Cover * stood * (0.4 + WOOD_AGAINST.z * wood.Lone * against.y + WOOD_UNDER_DEEP * WoodDeep(wood) * against.x);
+	// What is left tells how the wood looks.
+	if (seen.Hides <= 0.0) return seen;
 	// The groves and the grain that the crowns have as well, and fade in with.
 	float grain = 0.2 * WoodGrove(on.yx + 500.0, width) + 0.5 * (TerrainNoise(on, 32.0, width) + TerrainNoise(on, 16.0, width) - 1.0);
 	seen.Colour = wood.Colour * (1.0 + grain) * WoodGreens(place, away, width) * mix(WOOD_SHADE, WOOD_SHADE_CONES, wood.Pointed) *
-		(1.0 - WOOD_SIDES * WoodThick(wood) * WoodAlong(-dot(way, normal))) * WoodFacing(wood, against);
+		(1.0 - WOOD_SIDES * (1.0 - 1.5 * wood.Pointed + 1.5 * WoodDeep(wood)) * WoodThick(wood) * WoodAlong(-dot(way, normal))) * WoodFacing(wood, against);
 	seen.Normal = normalize(normal + 0.6 * TerrainUp(place) - 0.65 * way);
 	return seen;
 }
@@ -555,7 +566,8 @@ TerrainSurface WoodOver(WoodSeen seen, TerrainSurface surface) {
 	surface.Roughness = mix(surface.Roughness, 0.9, seen.Hides);
 	surface.Normal = normalize(mix(surface.Normal, seen.Normal, seen.Hides));
 	surface.Openness = mix(surface.Openness * seen.Floor, 0.9, seen.Hides);
-	surface.Dullness *= 1.0 - seen.Hides;
+	// What lies in the shade of crowns has no sun to mirror, or a wet floor glints between them.
+	surface.Dullness = mix(surface.Dullness, 1.0, clamp(4.2 - 5.0 * seen.Floor, 0.0, 1.0)) * (1.0 - seen.Hides);
 	surface.Scatter.Bleed *= 1.0 - seen.Hides;
 	surface.Scatter.Spark *= 1.0 - seen.Hides;
 	return surface;

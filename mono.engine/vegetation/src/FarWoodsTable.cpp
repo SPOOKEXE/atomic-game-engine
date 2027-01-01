@@ -1,6 +1,7 @@
 #include "FarWoodsTable.hpp"
 
 #include "ClimateRules.hpp"
+#include "CrownLook.hpp"
 #include "LowPlants.hpp"
 #include "PlanetWoods.hpp"
 #include "RoundPlacement.hpp"
@@ -15,6 +16,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <numbers>
 
 namespace engine::vegetation {
 	namespace {
@@ -86,22 +88,27 @@ namespace engine::vegetation {
 			TreeRow(
 				std::span<const SpeciesRecipe> species,
 				std::span<const uint32_t> biomes,
-				const PlacementSettings &settings
+				const PlacementSettings &settings,
+				std::span<const Color3> looks
 			)
 				: Settings(settings) {
 				for (size_t index = 0; index < std::min(species.size(), biomes.size()); ++index)
 					if (species[index].Layer == Stratum::Canopy && species[index].Abundance > 0.0f &&
 						biomes[index] != 0)
-						Trees.push_back({&species[index], biomes[index], GrovePlaceOf(species[index])});
+						Trees.push_back(
+							{&species[index], biomes[index], GrovePlaceOf(species[index]), looks[index]}
+						);
 				std::ranges::sort(Trees, {}, &Tree::Place);
 			}
 
 			// @param woody As `PlanetWoods::WoodySharesOf` has it.
-			// @param water Metres over the water.
+			// @param water  Metres over the water.
+			// @param closed Square metres of crowns over each one of ground where trees stand.
 			Stretches
 			At(const scene::PlanetBiomeShares &woody,
 			   const scene::PlanetClimate &climate,
-			   float water) const {
+			   float water,
+			   float closed) const {
 				// What patches of `Placement.cpp` leave of a kind on average.
 				constexpr float PATCHES = 0.8f;
 				ClimateSample sample;
@@ -111,10 +118,6 @@ namespace engine::vegetation {
 					std::clamp(Settings.Climate.Fertility - (climate.Rock - 0.5f) * 0.3f, 0.0f, 1.0f);
 				sample.WaterDistance = water;
 				const Color3 ground = GroundColour(Settings.Palette, sample, 1.0f, 0.0f);
-				struct Grown {
-					float Weight, OnSteep;
-					Stretch Looks;
-				};
 				std::vector<Grown> row;
 				float whole = 0.0f;
 				// Giants are few and in no grove, so they count only where nothing else grows.
@@ -146,10 +149,14 @@ namespace engine::vegetation {
 					row.push_back(
 						{weight,
 						 weight * Suitability(recipe.Slope, FarWoods::STEEP),
-						 {MixPerceptual(LeavesOnGround(recipe, ground), recipe.AutumnColour, turned),
-						  recipe.Crown == CrownShape::Cone ? 1.0f : 0.0f}}
+						 {MixPerceptual(LeavesOnGround(recipe, ground), recipe.AutumnColour, turned) *
+							  tree.Look,
+						  recipe.Crown == CrownShape::Cone ? 1.0f : 0.0f},
+						 &recipe}
 					);
 				}
+				whole = LeaveSeen(row, closed / whole);
+				if (whole <= 0.0f) return {};
 				Stretches all;
 				float steep = 0.0f;
 				for (const Grown &tree : row)
@@ -172,10 +179,68 @@ namespace engine::vegetation {
 			}
 
 		  private:
+			struct Grown {
+				float Weight, OnSteep;
+				Stretch Looks;
+				const SpeciesRecipe *Recipe;
+			};
+			// Makes of how many trees of each kind there are how much of each an eye sees that looks down on
+			// the wood from far off: what is high and deep hides the low ones behind it.
+			//
+			// @param crowns Square metres of crowns over one of ground for each part of the weights.
+			// @return The sum of the new weights.
+			static float LeaveSeen(std::vector<Grown> &row, float crowns) {
+				// How far along the land for each metre down: the eye stands 20 degrees over the horizon.
+				constexpr float ALONG = 2.7f;
+				constexpr int LAYERS = 24;
+				float top = 0.0f, whole = 0.0f, left = 1.0f;
+				for (const Grown &tree : row)
+					top = std::max(top, tree.Recipe->Height);
+				std::vector<float> seen(row.size(), 0.0f), here(row.size());
+				for (int layer = 0; layer < LAYERS; ++layer) {
+					const float above = top * (1.0f - float(layer) / float(LAYERS)),
+								below = above - top / float(LAYERS);
+					float all = 0.0f;
+					for (size_t at = 0; at < row.size(); ++at) {
+						const SpeciesRecipe &recipe = *row[at].Recipe;
+						const float deep = std::max(recipe.Height * (1.0f - recipe.BareStem), 0.1f);
+						const bool cone = row[at].Looks.Pointed > 0.0f;
+						const auto passed = [&](float height) {
+							const float part = std::clamp((recipe.Height - height) / deep, 0.0f, 1.0f);
+							return cone ? part * part : part;
+						};
+						// The crown from above, and its side.
+						const float wide = 1.0f + ALONG * deep / std::max(recipe.Spread, 0.1f) *
+													  (cone ? 1.0f / std::numbers::pi_v<float> : 0.5f);
+						here[at] = row[at].Weight * crowns * wide * (passed(below) - passed(above));
+						all += here[at];
+					}
+					if (all <= 0.0f) continue;
+					const float hidden = left * (1.0f - std::exp(-all));
+					for (size_t at = 0; at < row.size(); ++at)
+						seen[at] += hidden * here[at] / all;
+					left -= hidden;
+				}
+				// So it is where the kinds stand mixed. In the middle of a grove of its own a low tree has
+				// only low ones before it, and about as much of a wood is that.
+				constexpr float MIXED = 0.5f;
+				float stood = 0.0f;
+				for (const Grown &tree : row)
+					stood += tree.Weight;
+				for (size_t at = 0; at < row.size(); ++at) {
+					const float weight =
+						row[at].Weight / stood * (1.0f - MIXED) + seen[at] / (1.0f - left) * MIXED;
+					row[at].OnSteep *= weight / row[at].Weight;
+					row[at].Weight = weight;
+					whole += weight;
+				}
+				return whole;
+			}
 			struct Tree {
 				const SpeciesRecipe *Recipe;
 				uint32_t Biomes;
 				uint64_t Place;
+				Color3 Look;
 			};
 			const PlacementSettings &Settings;
 			std::vector<Tree> Trees;
@@ -201,10 +266,11 @@ namespace engine::vegetation {
 			std::span<const uint32_t> biomes,
 			const PlacementSettings &settings,
 			float stands,
+			std::span<const Color3> looks,
 			std::array<uint8_t, 4> *pages
 		) {
 			const std::array<BiomeWood, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
-			const TreeRow trees(species, biomes, settings);
+			const TreeRow trees(species, biomes, settings, looks);
 			// Where the pages of the low plants begin.
 			constexpr size_t LOWS = FarWoods::PAGE * (2 + FarWoods::KINDS);
 			const LowPlants low(species, biomes, settings);
@@ -263,7 +329,8 @@ namespace engine::vegetation {
 						}
 						if (whole <= 0.0f) continue;
 						const float by = 1.0f / whole;
-						const TreeRow::Stretches grows = trees.At(woody, climate, over);
+						const TreeRow::Stretches grows =
+							trees.At(woody, climate, over, open + (1.0f - open * by));
 						const auto &row = grows.Kinds;
 						// No tree of these biomes bears it there.
 						if (row[0].Leaves.G <= 0.0f) continue;
@@ -307,13 +374,28 @@ namespace engine::vegetation {
 		const size_t planets = species.empty() ? 1 : std::max(biomes.size() / species.size(), size_t{1});
 		constexpr size_t TABLE = FarWoods::PAGE * FarWoods::PAGES;
 		auto pages = std::make_shared<std::vector<std::array<uint8_t, 4>>>(TABLE * planets);
+		constexpr uint32_t KNOWN = (uint32_t{1} << scene::PLANET_BIOMES) - 1;
+		// What each crown sends to an eye far off, `CrownLook`. Only trees are grown for it.
+		std::vector<Color3> looks(species.size(), Color3{1.0f, 1.0f, 1.0f});
+		for (size_t index = 0; index < species.size(); ++index) {
+			// Some have left every planet for species of its own.
+			bool grows = species[index].Layer == Stratum::Canopy && species[index].Abundance > 0.0f;
+			if (grows && !biomes.empty()) {
+				grows = false;
+				for (size_t planet = 0; planet < planets; ++planet)
+					grows |= (BiomesOn(biomes, species.size(), planet)[index] & KNOWN) != 0;
+			}
+			if (!grows) continue;
+			if (cancelled.load(std::memory_order_relaxed)) return nullptr;
+			looks[index] = CrownLook(species[index], settings.Seed, settings.Season);
+		}
 		for (size_t planet = 0; planet < planets; ++planet) {
 			if (cancelled.load(std::memory_order_relaxed)) return nullptr;
 			const std::span<const uint32_t> rows = BiomesOn(biomes, species.size(), planet);
 			std::vector<uint32_t> known(rows.begin(), rows.end());
 			for (uint32_t &one : known)
-				one &= (1u << scene::PLANET_BIOMES) - 1;
-			WriteTable(species, known, settings, stands, pages->data() + TABLE * planet);
+				one &= KNOWN;
+			WriteTable(species, known, settings, stands, looks, pages->data() + TABLE * planet);
 			++MADE;
 		}
 		auto woods = std::make_shared<FarWoods>();

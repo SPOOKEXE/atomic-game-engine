@@ -292,11 +292,12 @@ behind the last tree, see [Smooth terrain](SMOOTH_TERRAIN.md).
   whose trees were felled one after the other. A single felled tree is back once you are past the last real one. One
   view shows the 16 places that look widest from its eye, and a mirror or a doorway as many of its own.
 - Mirrors, doorways and wormholes show it as the eye would see it from there. Rays do not see it. A
-  doorway that fills 2560 by 1440 pixels takes 3.5 to 4 ms more on an RTX 4090 with woods or shrubs in it, 1.5 ms more
-  over snow with some moss, and nothing more where nothing grows.
-- Beside real trees, from 350 metres up and 680 to 1400 metres away, its mean colour is within 7 of 255 in most biomes,
-  with the sun ahead and behind. Three are too bright there: Temperate Rain Forest by up to 37, Rain Forest by up to 15
-  and Temperate Forest by up to 9.
+  doorway that fills 2560 by 1440 pixels takes 0.5 to 1.5 ms more on an RTX 4090 with woods or shrubs in it, and
+  nothing more where nothing grows.
+- Beside real trees, from 350 metres up and 680 to 1400 metres away, its mean colour is within 6 of 255 in most biomes,
+  with the sun ahead and behind, and within 9 in a Temperate Forest, a Temperate Rain Forest and a Rain Forest. From
+  1000 metres up a Rain Forest is within 3, a Temperate Forest up to 15 too bright and a Temperate Rain Forest up to 13
+  too dark.
 
 Measured on 2026-12-31 on an RTX 4090 that other work shared, as time of the `terrain` pass at
 1280x720. Low plants added 0.37 ms over a Meadow and 0.22 ms over a Savanna from 60 metres up, 0.14 ms in a Desert

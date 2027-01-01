@@ -1,6 +1,7 @@
 // Plants on round bodies: as many on each square metre everywhere, along the up of their place,
 // the same on a server and its clients, and none in water or where somebody dug.
 
+#include "../src/CrownLook.hpp"
 #include "../src/FarWoodsTable.hpp"
 #include "../src/KeptPatches.hpp"
 #include "../src/LowPlants.hpp"
@@ -963,6 +964,68 @@ namespace {
 		const auto lit = [](uint8_t part) { return float(part) * float(part) / 65025.0f; };
 		return core::Color3{lit(kept[0]), lit(kept[1]), lit(kept[2])};
 	}
+	// What their crowns make of their leaves for an eye far off.
+	std::vector<core::Color3>
+	LooksOf(const std::vector<SpeciesRecipe> &species, const PlacementSettings &settings) {
+		std::vector<core::Color3> looks;
+		for (const SpeciesRecipe &recipe : species)
+			looks.push_back(
+				recipe.Layer == Stratum::Canopy ? CrownLook(recipe, settings.Seed, settings.Season)
+												: core::Color3{1.0f, 1.0f, 1.0f}
+			);
+		return looks;
+	}
+}
+
+// Measured beside that, in woods of one species each on the built-in planet from 350 m up: of the light that
+// an even cover of their leaves would send, a hemlock and a redwood sent a third, a spruce 0.7, a mahogany
+// 0.55 and a beech all of it. `terrain-woods.glsl` has what all cones and all other trees have in common.
+TEST_CASE("a crown is as dark from afar as its own leaves make it") {
+	const auto look = [](std::string_view name, uint64_t seed = 1) {
+		const SpeciesRecipe *const recipe = FindBuiltInSpecies(name);
+		REQUIRE(recipe != nullptr);
+		return CrownLook(*recipe, seed, 0.25f);
+	};
+	const core::Color3 spruce = look("Spruce"), meranti = look("Meranti"), flame = look("Flame Tree");
+	CAPTURE(spruce.G, look("Hemlock").G, look("Redwood").G, meranti.G, look("Mahogany").G, flame.R, flame.G);
+	CHECK(look("Hemlock").G < 0.6f * spruce.G);
+	// What is dense keeps its own light out.
+	CHECK(look("Redwood").G < 0.48f * spruce.G);
+	CHECK(look("Mahogany").G < 0.42f * spruce.G);
+	// Its red leaves do not show: each plant is tinted to the green of its place.
+	CHECK(std::abs(flame.R - flame.G) < 0.2f);
+	// Of the same individuals, so nobody who makes the table anew sees a wood change.
+	CHECK(look("Spruce").G == spruce.G);
+	// A tree with thinner leaves is the brighter one, whatever else it is.
+	SpeciesRecipe thin = *FindBuiltInSpecies("Hemlock");
+	thin.LeafCount *= 0.3f;
+	CHECK(CrownLook(thin, 1, 0.25f).G > 1.2f * look("Hemlock").G);
+
+	// A low tree among high ones is hidden by them, so it gives less of its colour to a wood of both. How
+	// much, by what a wood of each alone looks like.
+	const auto given = [](float height) {
+		std::vector<SpeciesRecipe> both{*FindBuiltInSpecies("Redwood"), *FindBuiltInSpecies("Redwood")};
+		both[1].Height = height;
+		both[1].LeafColour = both[1].LeafAccent = {0.5f, 0.02f, 0.02f};
+		const auto red = [](const std::vector<SpeciesRecipe> &species) {
+			const std::vector<uint32_t> biomes(
+				species.size(), 1u << size_t(scene::PlanetBiome::TemperateRainForest)
+			);
+			const std::atomic<bool> cancelled{false};
+			const auto far =
+				MakeFarWoods(species, biomes, PlacementSettings{}, {56.0f, 160.0f, 1600.0f}, cancelled);
+			double sum = 0.0;
+			for (size_t at = scene::FarWoods::PAGE; at < 2 * scene::FarWoods::PAGE; ++at)
+				sum += std::pow(double((*far->Pages)[at][0]) / 255.0, 2.0);
+			return sum;
+		};
+		const double green = red({both[0]});
+		return (red(both) - green) / (red({both[1]}) - green);
+	};
+	const double low = given(14.0f), even = given(FindBuiltInSpecies("Redwood")->Height);
+	CAPTURE(low, even);
+	CHECK(std::abs(even - 0.5) < 0.05);
+	CHECK(low < 0.8 * even);
 }
 
 // What draws woods from afar takes them from `PlanetWoods`, so its numbers are held against trees that
@@ -991,11 +1054,12 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		// The linear colour of the crowns, and what whoever draws them from afar is told of it. How far one
 		// is from the other, squared, by the groves of the place and by the mean of the climate.
 		core::Color3 Leaves{0.0f, 0.0f, 0.0f}, Far{0.0f, 0.0f, 0.0f};
-		double ByGrove = 0.0, ByMean = 0.0;
+		double ByGrove = 0.0, ByMean = 0.0, Looked = 0.0;
 	};
 	const std::atomic<bool> cancelled{false};
 	const std::shared_ptr<const scene::FarWoods> far =
 		MakeFarWoods(species.Recipes, species.Biomes, settings, {56.0f, 160.0f, 1600.0f}, cancelled);
+	const std::vector<core::Color3> looks = LooksOf(species.Recipes, settings);
 	REQUIRE(far->Planets == 1);
 	const auto tableAt = [&](const PlanetPlace &here, double height, size_t page) {
 		return LeavesFromAfar(*far, land, here, height, page);
@@ -1009,6 +1073,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		sum.Height += one.Height * weight;
 	};
 	constexpr int SHIFT = 3, POINTS = 14, PLACES = 14;
+	// Metres along the land for each one down.
+	constexpr double ALONG = 2.7;
 	// Where trees stand in groups with much room between, those places have a group or two.
 	constexpr double CROWNS = 200.0;
 	for (uint64_t draw = 0; draw < 40000; ++draw) {
@@ -1094,27 +1160,74 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 				if (top == nullptr) continue;
 				const SpeciesRecipe &recipe = species.Recipes[top->Species];
 				++seen.Under;
-				const core::Color3 is = SeenLeaves(recipe) * top->Tint;
-				if (const core::Color3 mean = tableAt(here, height, 1); mean.G > 0.0f) {
-					core::Color3 grove{0.0f, 0.0f, 0.0f};
-					const float at = scene::GroveAt(foot, far->Shift);
-					for (uint32_t kind = 0; kind < scene::FarWoods::KINDS; ++kind)
-						grove = grove + tableAt(here, height, 2 + kind) *
-											scene::GroveShare(
-												at,
-												float(kind) / float(scene::FarWoods::KINDS),
-												float(kind + 1) / float(scene::FarWoods::KINDS)
-											);
-					const auto apart = [&](const core::Color3 &told) {
-						const core::Color3 off = is + told * -1.0f;
-						return double(off.R * off.R + off.G * off.G + off.B * off.B);
-					};
-					seen.ByGrove += apart(grove);
-					seen.ByMean += apart(mean);
-					seen.Far = seen.Far + mean;
-					seen.Leaves = seen.Leaves + is;
-				}
 				add(seen.Is, {1.0f, 2.0f * CrownRadius(recipe, top->Variant, top->Scale), topmost}, 1.0);
+			}
+		// Who looks at a wood from afar looks along the land, where the high trees hide the low ones. So the
+		// colours are held against the first crown on a way down that is 20 degrees steep.
+		const PlanetPlace corner = footAt(0.0, 0.0), right = footAt(1.0, 0.0), down = footAt(0.0, 1.0);
+		const auto along = [&](const PlanetPlace &foot, const PlanetPlace &end) {
+			double dot = 0.0, square = 0.0;
+			for (size_t at = 0; at < foot.size(); ++at) {
+				dot += (foot[at] - corner[at]) * (end[at] - corner[at]);
+				square += (end[at] - corner[at]) * (end[at] - corner[at]);
+			}
+			return dot / square;
+		};
+		const double wide = std::sqrt(SquaredBetween(right, corner)),
+					 deep = std::sqrt(SquaredBetween(down, corner));
+		for (int z = 0; z < POINTS; ++z)
+			for (int x = 0; x < POINTS; ++x) {
+				size_t met = plants.size();
+				double highest = 0.0;
+				for (size_t index = 0; index < plants.size(); ++index) {
+					const PlantInstance &plant = plants[index];
+					const SpeciesRecipe &recipe = species.Recipes[plant.Species];
+					const double crown = CrownRadius(recipe, plant.Variant, plant.Scale),
+								 tall = recipe.Height * plant.Scale, bare = tall * recipe.BareStem;
+					// The square goes on with itself at its ends.
+					double aside = (along(feet[index], right) - (x + 0.5) / POINTS);
+					aside = (aside - std::round(aside)) * wide;
+					if (std::abs(aside) >= crown) continue;
+					double ahead = along(feet[index], down) - (z + 0.5) / POINTS;
+					ahead *= deep;
+					for (ahead -= std::floor((ahead + crown) / deep) * deep; ahead - crown < tall * ALONG;
+						 ahead += deep)
+						for (int step = 8; step >= -8; --step) {
+							const double off = crown * step / 8.0, height = (ahead + off) / ALONG;
+							if (height <= highest || height < bare || height > tall) continue;
+							const double part = (tall - height) / (tall - bare),
+										 reach = crown * (recipe.Crown == CrownShape::Cone ? part : 1.0);
+							if (off * off + aside * aside > reach * reach) continue;
+							highest = height;
+							met = index;
+						}
+				}
+				if (met == plants.size()) continue;
+				const PlantInstance &plant = plants[met];
+				const PlanetPlace here = Unit(feet[met]);
+				const double height = land.HeightAt(here);
+				const core::Color3 mean = tableAt(here, height, 1);
+				if (mean.G <= 0.0f) continue;
+				const core::Color3 is =
+					SeenLeaves(species.Recipes[plant.Species]) * plant.Tint * looks[plant.Species];
+				core::Color3 grove{0.0f, 0.0f, 0.0f};
+				const float at = scene::GroveAt(feet[met], far->Shift);
+				for (uint32_t kind = 0; kind < scene::FarWoods::KINDS; ++kind)
+					grove = grove + tableAt(here, height, 2 + kind) *
+										scene::GroveShare(
+											at,
+											float(kind) / float(scene::FarWoods::KINDS),
+											float(kind + 1) / float(scene::FarWoods::KINDS)
+										);
+				const auto apart = [&](const core::Color3 &told) {
+					const core::Color3 off = is + told * -1.0f;
+					return double(off.R * off.R + off.G * off.G + off.B * off.B);
+				};
+				seen.ByGrove += apart(grove);
+				seen.ByMean += apart(mean);
+				seen.Far = seen.Far + mean;
+				seen.Leaves = seen.Leaves + is;
+				++seen.Looked;
 			}
 	}
 	CHECK(strangers == 0);
@@ -1125,16 +1238,17 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		const BiomeWood wood = border ? BiomeWood{WoodStand::Copses} : BiomeWoods()[biome];
 		const double cover = seen.Under / seen.Points, told = seen.Told / seen.Points;
 		const auto is = static_cast<float>(1.0 / std::max(seen.Under, 1.0)),
+				   looked = static_cast<float>(1.0 / std::max(seen.Looked, 1.0)),
 				   said = static_cast<float>(1.0 / std::max(seen.Told, 1e-6));
 		INFO(
 			(border ? "Where biomes meet" : scene::PlanetBiomeTable()[biome].Name)
 			<< ": " << seen.Places << " places, under crowns " << cover << ", told " << told << ". Crowns "
 			<< seen.Is.CrownWidth * is << " m wide, told " << seen.Said.CrownWidth * said << ", "
 			<< seen.Is.Height * is << " m high, told " << seen.Said.Height * said << ", colour "
-			<< seen.Leaves.R * is << " " << seen.Leaves.G * is << " " << seen.Leaves.B * is << ", from afar "
-			<< seen.Far.R * is << " " << seen.Far.G * is << " " << seen.Far.B * is << ", apart "
-			<< std::sqrt(seen.ByGrove * double(is)) << " by grove, " << std::sqrt(seen.ByMean * double(is))
-			<< " by the mean"
+			<< seen.Leaves.R * looked << " " << seen.Leaves.G * looked << " " << seen.Leaves.B * looked
+			<< ", from afar " << seen.Far.R * looked << " " << seen.Far.G * looked << " "
+			<< seen.Far.B * looked << ", apart " << std::sqrt(seen.ByGrove * double(looked)) << " by grove, "
+			<< std::sqrt(seen.ByMean * double(looked)) << " by the mean"
 		);
 		CHECK(seen.Places > 4);
 		CHECK(std::abs(cover - told) < 0.08);
@@ -1148,7 +1262,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		CHECK(seen.Under >= CROWNS);
 		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
-		const core::Color3 leaves = EncodedColour(seen.Leaves * is), afar = EncodedColour(seen.Far * is);
+		const core::Color3 leaves = EncodedColour(seen.Leaves * looked),
+						   afar = EncodedColour(seen.Far * looked);
 		CHECK(std::abs(leaves.R - afar.R) < 0.06f);
 		CHECK(std::abs(leaves.G - afar.G) < 0.06f);
 		CHECK(std::abs(leaves.B - afar.B) < 0.06f);
@@ -1185,6 +1300,7 @@ TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says
 	const std::atomic<bool> cancelled{false};
 	const std::shared_ptr<const scene::FarWoods> far =
 		MakeFarWoods(species.Recipes, species.Biomes, settings, {56.0f, 160.0f, 1600.0f}, cancelled);
+	const std::vector<core::Color3> looks = LooksOf(species.Recipes, settings);
 	std::array<Band, 3> bands{{{0.0f, 27.0f}, {38.0f, 46.0f}, {52.0f, 90.0f}}};
 	constexpr int SHIFT = 3, POINTS = 14, PLACES = 260;
 	int places = 0;
@@ -1268,7 +1384,8 @@ TEST_CASE("a closed wood of a planet thins out on steep land as PlanetWoods says
 				}
 				if (top == nullptr) continue;
 				++band->Under;
-				band->Leaves = band->Leaves + SeenLeaves(species.Recipes[top->Species]) * top->Tint;
+				band->Leaves = band->Leaves +
+							   SeenLeaves(species.Recipes[top->Species]) * top->Tint * looks[top->Species];
 				band->Steep =
 					band->Steep + LeavesFromAfar(*far, land, here, height, scene::FarWoods::PAGES - 2);
 				band->All = band->All + LeavesFromAfar(*far, land, here, height, 1);
