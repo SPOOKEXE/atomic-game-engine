@@ -72,6 +72,24 @@ answers with the best copy for its `client.content-profile`: `auto` (mobile on
 phones, desktop elsewhere), `base`, `desktop`, `mobile` or `vr`. Physics reads
 meshes, and a mesh is the same on every machine.
 
+## Smaller number maps
+
+`--shrink-maps 2` keeps the normal, roughness, occlusion, height, metalness and packed maps of every
+`.mat` at half the side, `4` at a quarter. The card stretches them over the colour map while it
+draws, so materials and scripts stay as they are. Roughness and occlusion lose almost nothing. A
+normal map loses its finest grain, which shows only where the camera is near enough to see
+single texels. Colour, emissive and scatter maps are never touched, nor are maps inside a model,
+nor one that would fall under 256 a side. Without the option nothing shrinks.
+
+A packed map may hold something else, which a shader or a system of its own reads: slopes, the depth
+of cracks, the length of fur. Its steps show when it shrinks. Say so in its `.mat`, and every number
+map of that material stays whole:
+
+```
+packed_pbr = tex-ice-surface.png
+whole_maps = true
+```
+
 ## Only what changed
 
 With a cache, a source is cooked again only when its bytes, a file it read, or a

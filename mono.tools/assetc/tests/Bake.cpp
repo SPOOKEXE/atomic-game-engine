@@ -88,6 +88,29 @@ namespace {
 		fs::path Root;
 	};
 
+	// A 24 bit picture whose columns are 0 and 100 in turn, so a copy of half the side is 50.
+	std::vector<uint8_t> Striped(uint32_t width, uint32_t height) {
+		const uint32_t row = (width * 3 + 3) / 4 * 4;
+		std::vector<uint8_t> bytes(54 + size_t{row} * height);
+		const auto put = [&](size_t at, uint32_t value) {
+			for (size_t index = 0; index < 4; index++)
+				bytes[at + index] = static_cast<uint8_t>(value >> (8 * index));
+		};
+		bytes[0] = 'B';
+		bytes[1] = 'M';
+		put(2, static_cast<uint32_t>(bytes.size()));
+		put(10, 54);
+		put(14, 40);
+		put(18, width);
+		put(22, height);
+		put(26, 1u | (24u << 16));
+		for (size_t y = 0; y < height; y++)
+			for (size_t x = 1; x < width; x += 2)
+				for (size_t channel = 0; channel < 3; channel++)
+					bytes[54 + y * row + x * 3 + channel] = 100;
+		return bytes;
+	}
+
 	constexpr std::string_view OBJ = R"OBJ(
 v 0 0 0
 v 1 0 0
@@ -250,6 +273,58 @@ TEST_CASE("a baked texture carries its mip chain past a resize, or none when ask
 	const engine::assets::TextureData single = ReadTexture(scratch.Out() / "tex/floor.atex");
 	CHECK(single.Width == 2);
 	CHECK(single.LevelCount() == 1);
+}
+
+TEST_CASE("number maps of a material shrink and its colour does not", "[assetc][bake]") {
+	const Scratch scratch("shrink");
+	const auto wide = Striped(2048, 1024);
+	for (const char *name : {"colour", "glow", "normal", "packed", "grains", "loose", "slopes"})
+		scratch.Write(std::string(name) + ".bmp", wide);
+	scratch.Write("small.bmp", Striped(512, 300));
+	scratch.Write(
+		"stone.mat",
+		std::string_view(
+			"colour = colour.bmp\nemissive = glow.bmp\nnormal = normal.bmp\npacked_pbr = packed.bmp\n"
+			"roughness = small.bmp\nscatter = grains.bmp\n"
+		)
+	);
+	scratch.Write("coat.mat", std::string_view("packed_pbr = slopes.bmp\nwhole_maps = true\n"));
+	const auto side = [&](const char *name) {
+		const auto texture = ReadTexture(scratch.Out() / (std::string(name) + ".atex"));
+		CHECK(texture.IsValid());
+		// Down to one texel, whatever the first level is.
+		CHECK(engine::assets::MipExtent(texture.Width, texture.LevelCount() - 1) == 1);
+		return std::pair(texture.Width, texture.Height);
+	};
+	const std::pair whole(2048u, 1024u), half(1024u, 512u), quarter(512u, 256u);
+
+	Settings settings;
+	settings.Cache = scratch.Out().parent_path() / "cache";
+	REQUIRE(Baked(scratch, settings).Failures == 0);
+	CHECK(side("normal") == whole);
+
+	// The cache must not answer with the maps of the run before.
+	settings.MapShrink = 2;
+	REQUIRE(Baked(scratch, settings).Failures == 0);
+	for (const char *same : {"colour", "glow", "grains", "loose", "slopes"})
+		CHECK(side(same) == whole);
+	CHECK(side("normal") == half);
+	CHECK(side("packed") == half);
+	CHECK(ReadTexture(scratch.Out() / "normal.atex").Pixels[0] == std::byte{50});
+	// Half of 300 is under the smallest side.
+	CHECK(side("small") == std::pair(512u, 300u));
+
+	settings.MapShrink = 4;
+	REQUIRE(Baked(scratch, settings).Failures == 0);
+	CHECK(side("normal") == quarter);
+	CHECK(side("colour") == whole);
+
+	// One map baked alone still knows what the material says about it.
+	settings.Cache.clear();
+	settings.MapShrink = 2;
+	settings.Only = {"normal.bmp"};
+	REQUIRE(Baked(scratch, settings).Failures == 0);
+	CHECK(side("normal") == half);
 }
 
 TEST_CASE("a static atlas is baked with flipbook metadata", "[assetc][bake]") {

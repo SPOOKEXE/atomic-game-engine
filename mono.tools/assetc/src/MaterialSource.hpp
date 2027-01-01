@@ -47,6 +47,11 @@ namespace assetc {
 		// `sparkle_grains`.
 		std::vector<std::pair<std::string, std::string>> Factors;
 
+		// `whole_maps = true`: no number map of this material is made smaller by
+		// `Settings::MapShrink`. For a map whose channels hold something a shader
+		// or a system of its own reads, such as slopes or the length of fur.
+		bool WholeMaps = false;
+
 		std::vector<std::string> Unknown;
 	};
 

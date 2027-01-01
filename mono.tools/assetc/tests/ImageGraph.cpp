@@ -444,6 +444,33 @@ TEST_CASE("Every output of a graph becomes a texture that a material can name", 
 	CHECK(material.ColourMap == "ground.colour.atex");
 	CHECK(material.NormalMap == "ground.normal.atex");
 
+	// A graph's number output shrinks as a picture does, and its colour does not.
+	{
+		const auto source = Bytes(settings.Input / "source.bmp");
+		const uint32_t side = 512, row = side * 3;
+		std::vector<std::byte> large(54 + size_t{row} * side, std::byte{90});
+		std::copy_n(source.begin(), 54, large.begin());
+		const auto put = [&](size_t at, uint32_t value) {
+			for (size_t index = 0; index < 4; index++)
+				large[at + index] = static_cast<std::byte>(value >> (8 * index));
+		};
+		put(2, static_cast<uint32_t>(large.size()));
+		put(18, side);
+		put(22, side);
+		put(34, row * side);
+		std::ofstream(settings.Input / "source.bmp", std::ios::binary)
+			.write(reinterpret_cast<const char *>(large.data()), static_cast<std::streamsize>(large.size()));
+		settings.MapShrink = 2;
+		REQUIRE(run().Failures == 0);
+		CHECK(texture("ground.colour.atex").Width == side);
+		CHECK(texture("ground.normal.atex").Width == side / 2);
+		settings.MapShrink = 1;
+		std::ofstream(settings.Input / "source.bmp", std::ios::binary)
+			.write(
+				reinterpret_cast<const char *>(source.data()), static_cast<std::streamsize>(source.size())
+			);
+	}
+
 	const auto refused = [&](const char *text, std::string_view reason) {
 		Text(settings.Input / "ground.mat", text);
 		const auto report = run();

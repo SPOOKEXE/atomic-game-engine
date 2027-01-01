@@ -1,2 +1,3 @@
 # Numbers, not colour: assetc keeps them linear.
 packed_pbr = tex-ice-surface.png
+whole_maps = true

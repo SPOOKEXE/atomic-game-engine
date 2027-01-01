@@ -412,7 +412,9 @@ def runner(size=2048):
 
 def mats():
     for name in ("ice-depth", "ice-surface", "frost", "marble-surface", "silver", "weave", "hair"):
-        (OUT / f"tex-{name}.mat").write_text(f"# Numbers, not colour: assetc keeps them linear.\npacked_pbr = tex-{name}.png\n")
+        # The edges of the thin cracks turn to steps in a smaller map.
+        whole = "whole_maps = true\n" if name == "ice-surface" else ""
+        (OUT / f"tex-{name}.mat").write_text(f"# Numbers, not colour: assetc keeps them linear.\npacked_pbr = tex-{name}.png\n{whole}")
 
 
 ALL = {f.__name__.replace("_", "-"): f for f in (ice_depth, ice_surface, frost, marble, silver, weave, hair, glass, runner, mats)}

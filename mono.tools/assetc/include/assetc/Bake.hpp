@@ -25,6 +25,12 @@ namespace engine::bake {
 
 namespace assetc {
 
+	// The shorter side `Settings::MapShrink` never goes below. Under it a map has
+	// little left to save.
+	//
+	// @since v0.28
+	inline constexpr uint32_t SMALLEST_SHRUNK_MAP = 256;
+
 	// What to bake, and how.
 	//
 	// @since v0.9
@@ -106,6 +112,18 @@ namespace assetc {
 		// texture at its authored size.
 		//
 		uint32_t MaximumTexture = 2048;
+
+		// How many times smaller each side of a material's number maps is kept: 1,
+		// 2 or 4. Number maps are normal, roughness, occlusion, height, metalness
+		// and packed ones. The card stretches them over the colour map while it
+		// draws, so nothing else has to know.
+		//
+		// Colour, emissive and scatter maps keep their size, as does a map that
+		// would fall under `SMALLEST_SHRUNK_MAP`. So does a picture no `.mat` names, and
+		// every map of a `.mat` that says `whole_maps = true`.
+		//
+		// @since v0.28
+		uint32_t MapShrink = 1;
 
 		// The frame rate to stamp on every imported flipbook, overriding what
 		// the source said. Zero keeps what the source said.

@@ -73,6 +73,7 @@ function(mono_stage_demo_assets out)
 			--output "${arg_STAGE}"
 			--cache "${arg_CACHE}"
 			--model-size 0
+			--shrink-maps 2
 			--quiet
 		COMMAND ${CMAKE_COMMAND} -E touch "${stamp}"
 		DEPENDS assetc ${inputs} "${list_file}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"

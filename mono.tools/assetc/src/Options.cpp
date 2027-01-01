@@ -70,6 +70,12 @@ namespace assetc {
 		arguments.Value(
 			"mobile-texture", "PIXELS", "The largest texture side a phone is given (default: 1024, 0 for any)"
 		);
+		arguments.Value(
+			"shrink-maps",
+			"TIMES",
+			"Keep normal, roughness and the other number maps of a material 2 or 4 times smaller a side "
+			"(default: 1)"
+		);
 		arguments.Flag(
 			"mesh-lods", "Also write each model's levels of detail, so clients need not build them"
 		);
@@ -88,6 +94,12 @@ namespace assetc {
 			return false;
 		}
 		settings.MobileTexture = static_cast<uint32_t>(side);
+		const int64_t shrink = arguments.GetInteger("shrink-maps", settings.MapShrink);
+		if (shrink != 1 && shrink != 2 && shrink != 4) {
+			failure = "--shrink-maps must be 1, 2 or 4";
+			return false;
+		}
+		settings.MapShrink = static_cast<uint32_t>(shrink);
 		if (arguments.Has("mesh-lods")) settings.MeshLods = true;
 		return true;
 	}

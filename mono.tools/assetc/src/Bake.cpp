@@ -219,6 +219,9 @@ namespace assetc {
 		struct Roles {
 			std::set<std::string> Numeric;
 			std::set<std::string> Display;
+			// The numeric ones that never shrink: scatter maps hold single grains, which a
+			// smaller copy would blend, and a material may ask for it.
+			std::set<std::string> Whole;
 		};
 
 		// Turns one source into its rows, with every payload in memory.
@@ -374,6 +377,22 @@ namespace assetc {
 				return true;
 			}
 
+			// Halves a material's number map as often as the run asks. Read by averages of
+			// four texels, so the result is the level a mip chain would have next.
+			bool Shrink(TextureData &texture, std::string &reason) const {
+				if (texture.IsFlipbook()) return true;
+				for (uint32_t times = Options.MapShrink; times > 1; times /= 2) {
+					if (std::min(texture.Width, texture.Height) / 2 < SMALLEST_SHRUNK_MAP) return true;
+					TextureData half;
+					if (!engine::assets::ResizeImage(texture, texture.Width / 2, texture.Height / 2, half)) {
+						reason = "the map cannot be made smaller";
+						return false;
+					}
+					texture = std::move(half);
+				}
+				return true;
+			}
+
 			// The size cap, then the mip chain. Everything before this changes the
 			// pixels the levels are filtered from.
 			bool Finish(TextureData &texture, std::string &reason) const {
@@ -514,6 +533,7 @@ namespace assetc {
 				std::vector<TextureData> textures;
 				if (!engine::bake::BakeImageGraphOutputs(document, outputs, resolver, textures, diagnostic))
 					return Fail(diagnostic.Message, diagnostic.Node);
+				std::vector<bool> shrinks;
 				for (size_t index = 0; index < outputs.size(); ++index) {
 					const std::string named(outputs[index]);
 					if (several && !engine::imagegraph::IsReferenceToken(named))
@@ -529,6 +549,7 @@ namespace assetc {
 						);
 					if (read(Role.Display) && !engine::assets::IsSRGB(texture.Format))
 						return Fail("image graph display material maps need an explicit sRGB output", named);
+					shrinks.push_back(read(Role.Numeric) && !read(Role.Whole));
 				}
 				for (size_t index = 0; index < outputs.size(); ++index) {
 					TextureData &texture = textures[index];
@@ -539,7 +560,8 @@ namespace assetc {
 					}
 					const std::string name =
 						several ? GraphOutputName(Relative, outputs[index]) : NameIn(Registry, Relative);
-					if (!Finish(texture, reason) || !AddTexture(name, texture, reason))
+					if (!Cap(texture, reason) || (shrinks[index] && !Shrink(texture, reason)) ||
+						!Finish(texture, reason) || !AddTexture(name, texture, reason))
 						return Fail("image graph: " + reason);
 				}
 			}
@@ -659,6 +681,8 @@ namespace assetc {
 				// The same bytes, read as numbers.
 				if (numeric && texture.Format == TextureFormat::RGBA8)
 					texture.Format = TextureFormat::RGBA8_LINEAR;
+				if (numeric && !Role.Whole.contains(Relative) && !Shrink(texture, reason))
+					return Fail(reason);
 				if (!Finish(texture, reason) || !AddTexture(NameIn(Registry, Relative), texture, reason))
 					Fail(reason);
 			}
@@ -1111,6 +1135,7 @@ namespace assetc {
 			key.WriteFloat(settings.ModelSize);
 			key.WriteUInt32(settings.MaximumTexture);
 			key.WriteUInt32(settings.MobileTexture);
+			key.WriteUInt32(settings.MapShrink);
 			key.WriteFloat(settings.FlipbookFps);
 			key.WriteUInt8(settings.FlipbookSide);
 			key.WriteUInt16(settings.FlipbookFrames);
@@ -1128,7 +1153,7 @@ namespace assetc {
 				key.WriteUInt32(row.Version);
 			}
 			// For a graph also the outputs of it that materials name.
-			for (const std::set<std::string> *role : {&roles.Numeric, &roles.Display}) {
+			for (const std::set<std::string> *role : {&roles.Numeric, &roles.Display, &roles.Whole}) {
 				key.WriteBool(role->contains(relative));
 				const std::string outputs = relative + "#";
 				for (auto named = role->lower_bound(outputs);
@@ -1166,8 +1191,10 @@ namespace assetc {
 					  &keys.Height,
 					  &keys.Metalness,
 					  &keys.PackedPbr,
-					  &keys.Scatter})
+					  &keys.Scatter}) {
 					record(*named, roles.Numeric);
+					if (keys.WholeMaps || named == &keys.Scatter) record(*named, roles.Whole);
+				}
 			}
 			return roles;
 		}

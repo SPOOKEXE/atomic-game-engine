@@ -116,6 +116,8 @@ namespace assetc {
 				out.Parameters.emplace_back(spelled.substr(10), std::move(value));
 			} else if (std::ranges::binary_search(FACTORS, key)) {
 				out.Factors.emplace_back(key, std::move(value));
+			} else if (key == "whole_maps" && (value == "true" || value == "false")) {
+				out.WholeMaps = value == "true";
 			} else {
 				out.Unknown.emplace_back(spelled);
 			}

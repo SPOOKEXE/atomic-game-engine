@@ -43,6 +43,7 @@ TEST_CASE("the cook options reach the settings and name what they refuse", "[ass
 	CHECK(settings.Profiles.empty());
 	CHECK(settings.MobileTexture == 1024);
 	CHECK_FALSE(settings.MeshLods);
+	CHECK(settings.MapShrink == 1);
 
 	REQUIRE(
 		assetc::ReadCookOptions(
@@ -68,6 +69,14 @@ TEST_CASE("the cook options reach the settings and name what they refuse", "[ass
 	CHECK_FALSE(assetc::ReadCookOptions(Parsed({"--mobile-texture", "-1"}), settings, failure));
 	CHECK_FALSE(assetc::ReadCookOptions(Parsed({"--mobile-texture", "99999"}), settings, failure));
 	CHECK(failure.find("--mobile-texture") != std::string::npos);
+
+	REQUIRE(assetc::ReadCookOptions(Parsed({"--shrink-maps", "4"}), settings, failure));
+	CHECK(settings.MapShrink == 4);
+	for (const char *wrong : {"0", "3", "8", "-2"}) {
+		failure.clear();
+		CHECK_FALSE(assetc::ReadCookOptions(Parsed({"--shrink-maps", wrong}), settings, failure));
+		CHECK(failure.find("--shrink-maps") != std::string::npos);
+	}
 }
 
 TEST_CASE("the report file holds the counts and every finding", "[assetc][options]") {

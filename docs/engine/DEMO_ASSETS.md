@@ -138,6 +138,12 @@ assets, or its assets must go into a store under another name.
 - An image graph is some 20 KB in git, whatever the size it bakes to, but the build has to paint it.
   It takes about 2 seconds of one core for a 1024 pixel material of a hundred nodes, once for each
   change of the graph or of `assetc`.
+- The normal, roughness, occlusion, height, metalness and packed maps that a `.mat` names are kept at half
+  the side, a quarter of the bytes, and the card stretches them over the colour map. Colour, emissive and
+  scatter maps keep their size, and so does a map that would fall under 256 a side. So does every
+  map of a `.mat` that says `whole_maps = true`: the cracks on the ice of IceThrone and the coat of the
+  rabbit in Fur, which hold numbers of their own. Make the sources at full size: `--shrink-maps` in
+  `mono.build/DemoAssets.cmake` is the one place that decides.
 - Only the plain copy of each picture is baked. There are no `@mobile` or
   `@desktop` copies and no levels of detail, which would triple the folder. A
   client makes the levels itself.
