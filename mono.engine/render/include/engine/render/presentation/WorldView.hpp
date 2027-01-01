@@ -275,7 +275,7 @@ namespace engine::render {
 	struct DrawRowSink {
 		// Room for exactly `rows` rows beside `joints` joint frames, or an
 		// empty span to keep the packet's own copy.
-		std::function<std::span<scene::DrawInstance>(size_t rows, size_t joints)> Open;
+		std::function<std::span<scene::DrawInstance>(size_t rows, size_t joints)> Open{};
 		// Copied rows that name no source world take this one, and a skin range
 		// past the joints is dropped, as `client::Compositor::Publish` does. Must
 		// be the collect's `owner`, or the sink is not used.
@@ -283,12 +283,12 @@ namespace engine::render {
 		// The rows the sink took last, when those are `rows` rows beside `joints` joint
 		// frames of this nonzero `WorldViewFrame::InstanceRevision`. Nothing is copied then.
 		// Empty when it has others. Unset for a sink that keeps none.
-		std::function<std::span<scene::DrawInstance>(uint64_t revision, size_t rows, size_t joints)> Held;
+		std::function<std::span<scene::DrawInstance>(uint64_t revision, size_t rows, size_t joints)> Held{};
 		// What was written since the rows that still stand in what `Open` just gave, up to
 		// the last `WorldViewFrame::InstanceRevision` the sink took. Only that and what the
 		// list says it wrote since is copied then. Null when nobody knows what stands there,
 		// and unset for a sink that never does.
-		std::function<const WrittenRows *()> Missed;
+		std::function<const WrittenRows *()> Missed{};
 	};
 
 	// `CollectWorldView` copying the rows into `sink` when it has room.

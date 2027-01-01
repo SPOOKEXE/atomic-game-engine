@@ -2653,7 +2653,7 @@ TEST_CASE(
 			if (pair.Server.Has<Marked>(mover))
 				pair.Server.Remove<Marked>(mover);
 			else
-				pair.Server.Set(mover, Marked{tick});
+				pair.Server.Set(mover, Marked{uint8_t(tick)});
 			++moves;
 		}
 		if (kind == 5 && tick % 4 == 1) {
