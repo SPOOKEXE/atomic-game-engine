@@ -1,7 +1,7 @@
 # Impostors plan
 
 **Status: decided and built.** The questions at the end were answered on 2026-12-23, and
-[Impostors](../engine/IMPOSTORS.md) says how it works and what it costs. This page keeps the reasons. Where the two differ,
+[Impostors](../../engine/IMPOSTORS.md) says how it works and what it costs. This page keeps the reasons. Where the two differ,
 the guide is right, and "What was built" lists the differences. Numbers below are marked measured, published,
 calculated or target.
 

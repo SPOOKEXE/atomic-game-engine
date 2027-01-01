@@ -8,7 +8,7 @@
 | [Water](../engine/WATER.md), [Vegetation](../engine/VEGETATION.md), [Surface masks](../engine/SURFACE_MASKS.md) | what lies and grows on it |
 | [Procedural planets plan](PLAN-procedural-planets.md) | round ground, gravity to a middle, a baked world with climate, sky and sea round it |
 | [Procedural generation](procedural-generation.md) | placing things, regions, and the rules all generators share |
-| [Node graph library](node-graph-system.md) | the graph that every node system of the engine runs on |
+| [Node graph library](archive/node-graph-system.md) | the graph that every node system of the engine runs on |
 
 ## What exists
 

@@ -475,7 +475,7 @@ samples, palette uploads and allocations per tick is later.
 ## Beside the tracks
 
 Motion matching, retargeting, inertial transitions, compressed clips, held feet,
-morph targets and faces are planned in [new-addons.md](new-addons.md) and
+morph targets and faces are planned in [new-addons.md](../archive/new-addons.md) and
 described for users in [MOTION.md](../../engine/MOTION.md). Each reads or writes
 the rows above and adds no second player:
 

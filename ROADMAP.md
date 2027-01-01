@@ -79,13 +79,13 @@ RENDERING:
 - [x] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
 - [x] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
 - [x] R5 (HLOD, imposters & foliage authoring)
-- [x] Octahedral impostors for any mesh, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/impostors.md)).
+- [x] Octahedral impostors for any mesh, with lighting, shadows, depth and a shared atlas ([plan](docs/system-plans/archive/impostors.md)).
 - [x] add two render graph nodes for: `path tracing` and `ray tracing` as built-in extras with mixed scales (upsampling? dlss support? amd one? etc.) and add presets to use them.
 - [x] godot's render graphs (design-wise, separate into layers)
 - [x] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
 - [x] water ripples from wind along water (native water sim dependency)
 - [x] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
-- [x] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/reversed-depth.md)).
+- [x] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/archive/reversed-depth.md)).
 - [x] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 - [x] water wave refractions and lighting underwater: waves throw a net of sunlight on the bed, seen from above and from under water, and `WaterBody.Caustics` sets how strong or turns it off. A picture of your own or lines under the crests of the real waves can take its place ([guide](docs/engine/WATER.md))
 - [x] TornadoSim upgrade with native C++ one from other repository: the `Tornado` demo
@@ -100,7 +100,7 @@ RENDERING:
 - [x] luau global libraries caller improvements
 - [x] shader compilation improvements
 - [x] optimise and improve new and old implementations
-- [x] docs/system-plans/fireworks-particle-upgrade.md
+- [x] docs/system-plans/archive/fireworks-particle-upgrade.md
 - [x] screenspace scattering and baking static scenes
 - [x] light probes: `LightProbeVolume`, a box of probes baked in Studio that lights what stands and what moves with the light its room hands on ([guide](docs/engine/BOUNCED_LIGHT.md))
 - [x] reflection probes: `ReflectionProbe`, a baked picture of a room for what shines in it, with the sky of the moment in its windows ([guide](docs/engine/BOUNCED_LIGHT.md#what-shines-baked-too), [plan](docs/system-plans/reflection-probes.md))
@@ -113,11 +113,11 @@ RENDERING:
 - [x] ensure engine checks for tiny pixel things being rendered and does not render unnecessary items (i.e. zindex + cull).
 
 PIPELINES:
-- [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
-- [x] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
+- [x] [asset-pipelines](docs/system-plans/archive/asset-pipelines.md)
+- [x] [network-sim-and-multiplayer](docs/system-plans/archive/network-sim-and-multiplayer.md)
 - [x] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
 - [x] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
-- [x] [character-addons](docs/system-plans/characters/new-addons.md)
+- [x] [character-addons](docs/system-plans/archive/new-addons.md)
 
 STUDIO:
 - [x] Play draws what changed: a client makes again only the draw rows that were written or move, far trees and ground are shared between the worlds of one process, and foliage tables stay on the GPU until what is in them changes

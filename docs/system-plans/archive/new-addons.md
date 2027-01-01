@@ -2,7 +2,7 @@
 
 Goal: a character picks its own motion from a library, blends into it without a pop, keeps its feet where they land,
 talks, and has cloth and hair that swing, all beside the tracks, masks, sync groups and IK that
-[animation.md](animation.md) already describes.
+[animation.md](../characters/animation.md) already describes.
 
 **The rule that settles new cases:** what is playing is decided once, on the authority's fixed tick, and is an ordinary
 row. What it looks like is worked out by whoever draws it, and never read back by the simulation.

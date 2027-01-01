@@ -3,7 +3,7 @@
 **Status: done another way.** 3.1 became `ParticleEmitter.TrailOf`, 3.2 `EvenCount` and
 `EvenTurned`, 3.3 the trigger `ParticleLived` with `LifeShare`, 3.4 a colour that may be brighter
 than white, 3.5 `HaloSize` and `HaloStrength`, and 3.6 lights and sounds that play at a particle and
-go along with it by `FollowParticle`. [The demo's own document](fireworks-demo.md) says how each
+go along with it by `FollowParticle`. [The demo's own document](../fireworks-demo.md) says how each
 gap was closed. What follows is the plan as it was, for its reading of the source.
 
 Upgrade the particle system so the Godot FireHazardLabV2 burst player can be

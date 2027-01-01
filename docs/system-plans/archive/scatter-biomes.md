@@ -1,7 +1,7 @@
 # Biomes and small foliage in layers
 
 A meadow, a mushroom glade or a hedge in flower on any part, drawn by the slices of
-[Shells](../engine/SHELLS.md) and nothing else: no plant is an instance, a card or a particle.
+[Shells](../../engine/SHELLS.md) and nothing else: no plant is an instance, a card or a particle.
 
 ## Goal
 

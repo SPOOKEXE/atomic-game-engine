@@ -182,6 +182,6 @@ input otherwise.
 | Intent actions and acknowledgements, shared-control mixer, outfit editing (`ApplyOutfit`, registered presets, textures, scale), a `StarterCharacter` model | later, see [runtime.md](runtime.md#later) |
 | JavaScript controller modules, Studio "Reset PlayerModule" | later, see [player-scripts.md](player-scripts.md) |
 | Ragdolls that get up where there is room, seats that drive a vehicle | built in v0.27.0, see [runtime.md](runtime.md#ragdoll-handoff) |
-| Motion matching, retargeting, inertial transitions, compressed clips, held feet, faces | built in v0.28.0, see [new-addons.md](new-addons.md) |
+| Motion matching, retargeting, inertial transitions, compressed clips, held feet, faces | built in v0.28.0, see [new-addons.md](../archive/new-addons.md) |
 | Swimming | built in v0.28.0, see [WATER.md](../../engine/WATER.md#swimming) |
 | Layered clothing, tracked poses, node-graph authoring | later, see [runtime.md](runtime.md#later) and [animation.md](animation.md#later) |
