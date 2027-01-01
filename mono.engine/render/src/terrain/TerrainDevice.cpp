@@ -1277,7 +1277,7 @@ namespace engine::render {
 						  round,
 						  eye,
 						  frame.FocalPixels,
-						  state.Sun
+						  -state.Sun
 					  )
 					: TerrainWoodsUniforms{};
 			WoodTable =

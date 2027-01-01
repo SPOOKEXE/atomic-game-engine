@@ -101,7 +101,7 @@ void main() {
 	vec3 foot = TerrainPlaceOf(at) - TerrainUp(at) * TerrainHeight(at), wide = WoodWide(at);
 	WoodStand wood = WoodAt(at, 1.0, 0.0, vec3(0.0), 0.0);
 	LowSeen low = LowSeenOn(
-		at, aside + 20000.0, CoverTo(normalize(at)), vec3(0.0, 1.0, 0.0), normalize(vec3(0.5, 0.7, 0.2)), 0.0, 1.0, inputs.Setup.z
+		at, aside + 20000.0, CoverTo(normalize(at)), vec3(0.0, 1.0, 0.0), 0.0, 1.0, inputs.Setup.z
 	);
 	results.Values[index].Pattern =
 		vec4(WoodedAt(inputs.Setup.w, foot, wide, 0.0), WoodGrouped(inputs.Right.w, foot, 0.0).x, WoodThicket(foot, 0.0), wood.Cover);
@@ -659,9 +659,9 @@ TEST_CASE("a mirror shows the woods that the eye would see there", "[render][gpu
 	world.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(world.Store);
 	world.Seen.Camera.FarPlane = 50'000.0f;
 	world.Seen.Camera.FieldOfViewRadians = 1.0f;
-	const auto grow = [&](float crowns, uint64_t signature) {
+	const auto grow = [&](float crowns, uint64_t signature, float part = 1.0f) {
 		scene::FarWoods woods =
-			Table(std::array{Told{.Part = 1.0f, .Crowns = crowns, .Green = true}}, signature);
+			Table(std::array{Told{.Part = part, .Crowns = crowns, .Green = true}}, signature);
 		woods.From = 120.0f;
 		world.Store.SetResource(
 			scene::FarWoodsShown{std::make_shared<const scene::FarWoods>(std::move(woods)), nullptr, nullptr}
@@ -733,4 +733,29 @@ TEST_CASE("a mirror shows the woods that the eye would see there", "[render][gpu
 		INFO("band " << band << ": " << one << " before the eye, " << other << " in the mirror");
 		CHECK(std::abs(one - other) < 5.0);
 	}
+
+	// Who looks towards the sun sees into the dark side of a light wood. Level ground is as bright both ways,
+	// for the sun is as high.
+	world.Seen.Instances = {};
+	world.Seen.Surfaces = {};
+	world.Seen.CameraFrame = core::CFrame::LookAt(eye, eye + core::Vector3{0.0f, -0.3f, 1.0f});
+	const auto brightness = [&](float towards) {
+		world.Seen.Lighting.Direction = core::Vector3{0.0f, -0.6f, -0.8f * towards};
+		world.Settle();
+		const auto taken = world.Take(towards > 0.0f ? "far-wood-sun-ahead.bmp" : "far-wood-sun-behind.bmp");
+		double sum = 0.0;
+		for (size_t at = size_t(HIGH / 3) * WIDE * 4; at < size_t(2 * HIGH / 3) * WIDE * 4; ++at)
+			sum += at % 4 == 3 ? 0.0 : double(taken[at]);
+		return sum;
+	};
+	grow(0.0f, 73);
+	const double level = brightness(1.0f) / brightness(-1.0f);
+	grow(0.4f, 74, 0.9f);
+	const double light = brightness(1.0f) / brightness(-1.0f);
+	INFO(
+		"with the sun ahead ground is " << level << " times as bright as with it behind, a light wood "
+										<< light
+	);
+	CHECK(std::abs(level - 1.0) < 0.05);
+	CHECK(light < 0.9 * level);
 }

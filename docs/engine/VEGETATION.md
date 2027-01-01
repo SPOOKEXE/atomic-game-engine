@@ -294,8 +294,9 @@ behind the last tree, see [Smooth terrain](SMOOTH_TERRAIN.md).
 - Mirrors, doorways and wormholes show it as the eye would see it from there. Rays do not see it. A
   doorway that fills 2560 by 1440 pixels takes 3.5 to 4 ms more on an RTX 4090 with woods or shrubs in it, 1.5 ms more
   over snow with some moss, and nothing more where nothing grows.
-- With the sun ahead some woods are too bright between 800 and 1400 metres: Dry Tropical Forest by up to 17 of 255,
-  Dry Scrub by up to 18.
+- Beside real trees, from 350 metres up and 680 to 1400 metres away, its mean colour is within 7 of 255 in most biomes,
+  with the sun ahead and behind. Three are too bright there: Temperate Rain Forest by up to 37, Rain Forest by up to 15
+  and Temperate Forest by up to 9.
 
 Measured on 2026-12-31 on an RTX 4090 that other work shared, as time of the `terrain` pass at
 1280x720. Low plants added 0.37 ms over a Meadow and 0.22 ms over a Savanna from 60 metres up, 0.14 ms in a Desert

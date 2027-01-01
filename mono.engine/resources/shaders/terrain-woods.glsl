@@ -24,7 +24,7 @@ const float CROWN_STEM = 0.3;
 // How deep the crown of a tree on open land is, by that of one in a wood. Cones are no flatter there.
 const float CROWN_FLAT = 0.5;
 // How much of the ground behind it such a cone hides for who looks along the land.
-const float CROWN_UPRIGHT = 0.5;
+const float CROWN_UPRIGHT = 1.7;
 // Pixels of height at which the last crown has melted into the paint.
 const float CROWN_MELTS = 1.2;
 // How wide a crown looks: its boughs reach further than its leaves close.
@@ -61,8 +61,9 @@ struct WoodStand {
 	float Cover;
 	float Height;
 	float Width;
-	// How much of the crowns are cones.
+	// How much of the crowns are cones, and of those that stand alone in the country round.
 	float Pointed;
+	float Lone;
 	vec3 Colour;
 	// How bright it is beside its leaves, and which of the groves it is, `scene::GroveAt`.
 	float Shade;
@@ -78,7 +79,7 @@ struct WoodStand {
 	// How much of it are trees of steep land, whatever the grove.
 	float Steep;
 };
-const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0);
+const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, 0.0, vec3(0.0), 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0);
 
 // Metres from the middle of the body, too large to tell one metre from the next, and read that much smaller for a
 // noise that repeats as much later.
@@ -268,6 +269,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	wood.Height = stands.w * WOOD_TALLEST;
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
 	wood.Pointed = bare.w;
+	wood.Lone = wood.Airy * wood.Pointed;
 	wood.Shade = mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height)) * mix(1.0 - 0.2 * wood.Copse, mix(CROWN_OPEN, CROWN_OPEN_CONES, wood.Pointed), wood.Airy) *
 		exp(WOOD_DARKENS.x * wood.Width * (exp(-WOOD_DARKENS.y * terrainWoods.Sun.w) - WOOD_DARKENS.z));
 	wood.Colour = WoodLeaves(vec4(looks.rgb, wood.Pointed)) * wood.Shade;
@@ -320,6 +322,22 @@ float WoodAlong(float facing) {
 	return smoothstep(0.5, 0.35, facing);
 }
 
+// How far one looks along the land, where one sees into the sides of trees with gaps between them, and how far into the
+// dark ones: as much with the sun straight ahead, and nothing with it in one's back.
+vec2 WoodAgainst(vec3 way, vec3 up) {
+	vec3 along = way - up * dot(way, up), sun = terrainWoods.Sun.xyz;
+	sun -= up * dot(sun, up);
+	float lying = smoothstep(0.55, 0.25, -dot(way, up));
+	return lying * vec2(1.0, 0.5 + 0.5 * dot(along, sun) / max(length(sun) * length(along), 1e-3));
+}
+
+// How much darker the trees of a light wood are against the sun, and cones that stand alone, which are half as dark from
+// every other side. Then how much darker such cones make the ground before them, where their shade lies.
+const vec3 WOOD_AGAINST = vec3(1.25, 2.6, 2.6);
+float WoodFacing(WoodStand wood, vec2 against) {
+	return 1.0 - min(WOOD_AGAINST.x * wood.Airy * wood.Part * against.y + WOOD_AGAINST.y * wood.Lone * 0.5 * (against.x + against.y), 0.8);
+}
+
 // How many of the crowns at a place stand in the shell, and how many are left to the ground.
 //
 // @param facing How far level ground there faces the eye.
@@ -338,7 +356,7 @@ float WoodCrowned(WoodStand wood, float away, float facing) {
 float WoodHides(WoodStand wood, float facing) {
 	float slant = sqrt(max(1.0 - facing * facing, 0.0)) / max(facing, 0.05);
 	slant = min(slant, 12.0) * wood.Height / wood.Width;
-	return 1.0 - pow(1.0 - WoodClosed(wood), 1.0 + 0.35 * slant) * exp(-CROWN_UPRIGHT * wood.Airy * wood.Pointed * wood.Cover * slant);
+	return 1.0 - pow(1.0 - WoodClosed(wood), 1.0 + 0.35 * slant) * exp(-CROWN_UPRIGHT * wood.Lone * wood.Cover * slant);
 }
 
 // No wood is one green: stands some hundred metres wide lean to yellow or to blue, and from far off some
@@ -491,21 +509,6 @@ void WoodCrownLook(WoodCrown crown, WoodStand wood, vec2 at, vec3 way, vec3 slop
 		(1.0 - CROWN_SIDES * (1.0 - wood.Pointed) * closed * WoodAlong(-dot(way, slope)));
 }
 
-// How much of the sun the trees of a copse keep from the open ground behind it.
-//
-// @param at As `WoodAt` has it, with the wood it found there.
-float WoodShadow(vec3 at, WoodStand wood, float level, float width) {
-	const float LONGEST = 3.0, DARKEST = 0.45;
-	vec3 up = TerrainUp(at), sun = terrainWoods.Sun.xyz;
-	float over = dot(sun, up), part = wood.Part;
-	if (over <= 0.05 || part <= 0.001 || part >= 0.999 || width > 32.0) return 0.0;
-	vec3 aside = (sun - up * over) / over;
-	aside *= min(1.0, LONGEST / max(length(aside), 1e-3));
-	vec3 foot = TerrainPlaceOf(at) - up * TerrainHeight(at) + aside * (0.5 * wood.Height);
-	return DARKEST * smoothstep(0.0, 0.25, over) * WoodedAt(part, foot, WoodWide(at), width) * WoodRoots(level) *
-		WoodLeft(at + aside * (0.5 * wood.Height), up, width);
-}
-
 // The woods of a place on the ground: whole where no crowns stand in the shell, and the shade
 // between them where they do.
 struct WoodSeen {
@@ -534,12 +537,12 @@ WoodSeen WoodSeenOn(vec3 place, vec2 on, vec3 normal, float painted, float shore
 	vec3 way = sight / away;
 	float crowned = WoodCrowned(wood, away, -dot(way, TerrainUp(place))), stood = away < terrainWoods.Eye.y ? crowned : 1.0;
 	seen.Hides = WoodHides(wood, -dot(way, normal)) * (stood - crowned);
-	seen.Floor = mix(1.0, 0.6, wood.Cover * stood);
-	if (crowned > 0.0) seen.Floor = min(seen.Floor, 1.0 - WoodShadow(place, wood, level, width) * crowned);
+	vec2 against = WoodAgainst(way, TerrainUp(place));
+	seen.Floor = 1.0 - wood.Cover * stood * (0.4 + WOOD_AGAINST.z * wood.Lone * against.y);
 	// The groves and the grain that the crowns have as well, and fade in with.
 	float grain = 0.2 * WoodGrove(on.yx + 500.0, width) + 0.5 * (TerrainNoise(on, 32.0, width) + TerrainNoise(on, 16.0, width) - 1.0);
 	seen.Colour = wood.Colour * (1.0 + grain) * WoodGreens(place, away, width) * mix(WOOD_SHADE, WOOD_SHADE_CONES, wood.Pointed) *
-		(1.0 - WOOD_SIDES * WoodThick(wood) * WoodAlong(-dot(way, normal)));
+		(1.0 - WOOD_SIDES * WoodThick(wood) * WoodAlong(-dot(way, normal))) * WoodFacing(wood, against);
 	seen.Normal = normalize(normal + 0.6 * TerrainUp(place) - 0.65 * way);
 	return seen;
 }
@@ -720,10 +723,10 @@ Shrub ShrubOn(vec2 on, vec3 way, vec2 lean, vec2 size, float cell, float taken, 
 
 // @param place  From the anchor, where `WoodAt` was asked before.
 // @param on     Metres on the tile's plane.
-// @param way    From the eye, and the normal of the ground and the sun, in the axes of the tile.
+// @param way    From the eye, and the normal of the ground, in the axes of the tile.
 // @param facing How far the ground faces the eye.
 // @param shade  How much of the place lies under trees.
-LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float shade, float free, float width) {
+LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, float shade, float free, float width) {
 	LowSeen seen = LowSeen(0.0, 1.0, vec3(0.0), normal);
 	free *= woodRooted * (1.0 - 0.6 * shade);
 	if (free <= 0.0 || terrainWoods.Low.x <= 0.0) return seen;
@@ -823,8 +826,6 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 				colour = mix(all, mix(lighter, dark, kind) * (0.7 + 0.6 * shrub.Luck) * mix(0.3, 1.0, shrub.Up) * (0.35 + 1.1 * leaves), alone);
 				facingSun = mix(facingSun, normalize(shrub.Normal * 0.5 + normal * 2.5), alone);
 			}
-			if (leafy < alone && sun.y > 0.1 && ShrubOn(on, -sun, lean, size, cell, lots.x, 0u).Back >= 0.0)
-				under *= 1.0 - SHRUB_SHADE * alone;
 		}
 		hides = min(hides, 1.0);
 		// Shrubs stand over the grass.

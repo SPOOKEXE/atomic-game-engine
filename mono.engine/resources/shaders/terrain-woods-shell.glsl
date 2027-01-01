@@ -72,5 +72,5 @@ WoodShell WoodShellSeen() {
 	float light;
 	WoodCrownLook(crown, wood, CoverMetres(inPlace), CoverTo(way), CoverTo(normal), pixel, facing, colour, light);
 	facing = CoverBack(facing);
-	return WoodShell(colour * WoodGreens(inPlace, away, width), facing, light);
+	return WoodShell(colour * WoodGreens(inPlace, away, width) * WoodFacing(wood, WoodAgainst(way, up)), facing, light);
 }

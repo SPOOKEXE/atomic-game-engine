@@ -30,7 +30,7 @@ TerrainSurface WoodedGround(out vec2 metres) {
 		terrainGlade = wood.Glade;
 		float free = (1.0 - taken) * smoothstep(-0.5, 1.0, inShore);
 		LowSeen low = LowSeenOn(
-			inPlace, metres, CoverTo(normalize(WOOD_SIGHT(inPlace))), CoverTo(normal), CoverTo(terrainWoods.Sun.xyz), wood.Hides, free, width
+			inPlace, metres, CoverTo(normalize(WOOD_SIGHT(inPlace))), CoverTo(normal), wood.Hides, free, width
 		);
 		if (low.Hides >= 0.97) low.Hides = 1.0;
 		low.Normal = CoverBack(low.Normal);
