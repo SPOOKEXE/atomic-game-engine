@@ -877,6 +877,46 @@ TEST_CASE("a calm round sea looks the same wherever on its planet", "[render][gp
 	}
 }
 
+// Whoever comes up in half a metre of water sees sand over them, and no dark deep.
+TEST_CASE(
+	"the surface of shallow round water mirrors the bed from below", "[render][gpu][water][planets][.]"
+) {
+	Scene scene;
+	const ecs::Entity planet =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
+	auto *ball = scene.Store.GetMutable<scene::TerrainPlanet>(planet);
+	ball->Radius = 20'000;
+	ball->HasSea = true;
+	REQUIRE(scene.Store.SetParent(planet, scene::TerrainInstanceOf(scene.Store)));
+	const ecs::Entity sea = scene.Add(scene::WaterShape::Ocean, {1, 100, 1});
+	scene.Store.GetMutable<scene::WaterWaves>(sea)->Height = 0.0f;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(sea);
+	look->Ripples = look->Foam = look->Caustics = 0.0f;
+	for (const auto &[place, turn] : ROUND_PLACES) {
+		INFO(place);
+		ball->Position = turn.VectorToWorldSpace({0, -ball->Radius, 0});
+		scene.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(scene.Store);
+		scene.Seen.Lighting.Direction = turn.VectorToWorldSpace(Vector3{0.2f, -1.0f, 0.1f}.Unit());
+		scene.Seen.CameraFrame = turn * core::CFrame::LookAt({0, -0.25f, 0}, {0, -0.25f, -8});
+		scene.Rows[1].Frame = turn * core::CFrame(Vector3{0, 0, 500});
+		const auto draw = [&](float deep, float tint) {
+			scene.Rows[0].Frame = turn * core::CFrame(Vector3{0, -deep - 0.5f, 0});
+			scene.Rows[0].Tint = {tint, tint, tint};
+			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+			const test::CapturedImage image = scene.Draw((std::string("under ") + place + " " +
+														  std::to_string(deep) + " " + std::to_string(tint))
+															 .c_str());
+			// Rays that rise by 14 to 27 degrees: the surface close by, too flat to look out through.
+			return MeanOf(image, 0.3, 0.05, 0.7, 0.25).Sum();
+		};
+		const double sand = draw(0.6f, 0.9f), mud = draw(0.6f, 0.02f);
+		const double farSand = draw(40.0f, 0.9f), farMud = draw(40.0f, 0.02f);
+		CAPTURE(sand, mud, farSand, farMud);
+		CHECK(sand > 1.3 * mud);
+		CHECK(std::abs(farSand - farMud) < 6.0);
+	}
+}
+
 // The same of the ground under it.
 TEST_CASE("the net of a round sea is as strong wherever on its planet", "[render][gpu][water][planets][.]") {
 	Scene scene;

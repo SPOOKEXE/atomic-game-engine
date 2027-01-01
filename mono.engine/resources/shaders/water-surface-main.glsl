@@ -181,6 +181,102 @@ vec3 SkyBehind(vec2 seen, vec3 way) {
 	return SkyAlong(way) * exp(-TakesAt(seen));
 }
 
+#ifdef WATER_ROUND
+// How much an eye is close under the surface: 1 to two metres down, and 0 from six on, where the surface keeps its dark.
+float WaterCloseUnder() {
+	return 1.0 - smoothstep(2.0, 6.0, max(inWater.z - view.Row.Eye.y, 0.0));
+}
+
+// The light the water itself sends up to its surface, for an eye close under it. It is what `water-underwater.frag` puts
+// before the far end of such a sight, so the surface meets the open water beside it in no line.
+//
+// @param way From the surface, down.
+vec3 WaterSentUp(vec3 way) {
+	float lifts = 3.0;
+#ifdef WATER_ROUND_RIVER
+	// As `AddSiltWithin` has it.
+	lifts = mix(3.0, 1.0, smoothstep(0.0, 0.4, inCarries.x));
+#endif
+	float down = max(inWater.z - view.Row.Eye.y, 0.0);
+	vec3 light = view.Row.Ambient.rgb + view.Row.SunColour.rgb * max(-normalize(view.Row.Sun.xyz).y, 0.0);
+	return body.Row.Colour.rgb * exp(-0.6 * down * body.Row.Absorption.rgb) * light * (0.7 + 0.3 * way.y) * lifts;
+}
+
+// How high the bed lies at the lower edge of the picture, or far below where none is seen there.
+float BedAtEdge() {
+	vec2 middle = LensMiddle(view.Row.ViewProjection);
+	float low = 1.0e9;
+	for (int index = 0; index < 3; index++) {
+		vec2 uv = vec2(0.15 + 0.35 * float(index), 0.98);
+		float solid = GroundDepthAt(uv);
+		if (solid >= view.Row.Screen.z * 0.99) continue;
+		// A fish or a stem before the bed is higher than that.
+		low = min(low, WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, solid).y);
+	}
+	return low < inWorld.y ? low : -1.0e9;
+}
+
+// What the underside of the surface mirrors: the bed that the picture shows, as far as the water lets that light through,
+// and the light of the water itself past that. In shallow water that is sand and weed and no dark deep.
+//
+// @param way  From the surface at the pixel, down.
+// @param deep The light of the water itself.
+vec3 BedMirrored(vec3 way, vec3 deep) {
+	const int STEPS = 14;
+	const float GROWTH = 1.5;
+	// A wave that turns it up again mirrors what lies flat ahead.
+	way = normalize(vec3(way.x, min(way.y, -REFLECTED_RISE), way.z));
+	vec4 start = vec4((view.Row.ViewProjection * vec4(inWorld, 1.0)).xyw, AxialDepth(inWorld));
+	vec4 along = vec4((view.Row.ViewProjection * vec4(way, 0.0)).xyw, dot(view.Row.CameraDepth.xyz, way));
+	float before = 0.0, reach = 0.15;
+	for (int index = 0; index < STEPS; index++) {
+		float far = before + reach;
+		vec3 at = OverPicture(start, along, far);
+		// One that comes back past the eye leaves the picture below.
+		bool behind = at.z <= view.Row.Screen.w;
+		if (behind) at.xy = vec2(gl_FragCoord.x * view.Row.Screen.x, 1.0);
+		float solid = GroundDepthAt(Within(at.xy));
+		bool outside = behind || at.y > 1.0 || abs(at.x - 0.5) > 0.5;
+		if (outside || at.z > solid) {
+			if (outside) {
+				// Past the edge the bed is taken to go on level, in the colour it has there.
+				far = max((inWorld.y - BedAtEdge()) / -way.y, far);
+				vec3 there = OverPicture(start, along, far);
+				if (there.z > view.Row.Screen.w) at = there;
+			} else {
+				float near = before;
+				for (int turn = 0; turn < 4; turn++) {
+					float middle = (near + far) * 0.5;
+					vec3 place = OverPicture(start, along, middle);
+					if (GroundDepthAt(Within(place.xy)) < place.z) far = middle;
+					else near = middle;
+				}
+				at = OverPicture(start, along, far);
+				solid = GroundDepthAt(Within(at.xy));
+				// It went by behind a stem or a stone.
+				if (at.z - solid > 0.5 * reach + 0.3) {
+					before += reach;
+					reach *= GROWTH;
+					continue;
+				}
+			}
+			if (!outside && solid >= view.Row.Screen.z * 0.99) break;
+			vec3 passed = exp(-(body.Row.Absorption.rgb + body.Row.Colour.a) * far);
+			// Each ripple mirrors another place. A pixel that took one of them would be a grain.
+			vec3 bed = vec3(0.0);
+			for (int tap = 0; tap < 4; tap++) {
+				vec2 off = vec2(tap < 2 ? -0.3 : 0.3, tap % 2 == 0 ? -1.0 : 1.0) * (tap == 0 || tap == 3 ? 1.0 : 0.45);
+				bed += 0.25 * textureLod(sceneImage, Within(at.xy + off * vec2(0.012, 0.009)), 0.0).rgb;
+			}
+			return mix(deep, bed, passed);
+		}
+		before = far;
+		reach *= GROWTH;
+	}
+	return deep;
+}
+#endif
+
 void main() {
 #ifdef WATER_ROUND
 	gl_FragDepth = WaterGoRound();
@@ -276,9 +372,18 @@ void main() {
 		vec3 inwards = -normal;
 		vec3 leaving = refract(-eye, inwards, WATER_INDEX);
 		float cosine = clamp(dot(eye, inwards), 0.0, 1.0);
-		if (dot(leaving, leaving) < 0.5) {
-			// Past the critical angle the surface is a mirror of the deep.
-			colour = within * mix(0.6, 1.0, cosine);
+		// Past the critical angle the surface is a mirror of the deep.
+		bool past = dot(leaving, leaving) < 0.5;
+		vec3 deep = past ? within * mix(0.6, 1.0, cosine) : within;
+#ifdef WATER_ROUND
+		float close = WaterCloseUnder();
+		if (close > 0.0) {
+			vec3 downward = reflect(-eye, -normalize(mix(waveNormal, normal, 0.5)));
+			deep = mix(deep, BedMirrored(downward, WaterSentUp(downward)), close);
+		}
+#endif
+		if (past) {
+			colour = deep;
 		} else {
 			float bend = pow(1.0 - clamp(dot(leaving, normal), 0.0, 1.0), 5.0);
 			vec2 bend_ = normal.xz;
@@ -292,7 +397,7 @@ void main() {
 			vec2 seen = clamp(uv + bend_ * 0.06 * refraction, vec2(0.0), vec2(1.0));
 			float solid = SceneDepthAt(seen);
 			float mirrored = 0.02 + 0.98 * bend;
-			colour = within * mirrored;
+			colour = deep * mirrored;
 			if (solid < view.Row.Screen.z * 0.99 && solid > axial) {
 				clear = vec3(1.0 - mirrored);
 				pictured = QuietAt(seen) * clear;
@@ -406,8 +511,8 @@ void main() {
 		// and the picture has the colour of what stands before `seen`.
 		vec3 changes = vec3(1.0);
 		if (enclosed && beyond && dot(onward, eye) > -0.999) {
-			vec4 out_ = view.Row.ViewProjection * vec4(leaves, 1.0);
-			vec2 at = vec2(out_.x, -out_.y) / max(out_.w, 1e-4) * 0.5 + 0.5;
+			vec4 outside = view.Row.ViewProjection * vec4(leaves, 1.0);
+			vec2 at = vec2(outside.x, -outside.y) / max(outside.w, 1e-4) * 0.5 + 0.5;
 			changes = min(exp(TakesAt(seen) - TakesAt(clamp(at, vec2(0.0), vec2(0.999)))), vec3(8.0));
 		}
 		// Tens of kilometres off the depth image is hundreds of metres coarse, and a bed can
