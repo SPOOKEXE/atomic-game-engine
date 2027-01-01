@@ -6,6 +6,7 @@
 #include "weather/WeatherTemporal.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 
 #include <glm/ext/matrix_transform.hpp>
 

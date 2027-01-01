@@ -13,6 +13,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Media.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/render/weather/WeatherEffects.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>

@@ -20,7 +20,6 @@
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
-#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/environment/CloudDensity.hpp>
@@ -52,6 +51,7 @@ namespace engine::scene {
 namespace engine::render {
 	class AdornmentGeometry;
 	struct LampGlow;
+	struct TerrainView;
 	struct WrittenRows;
 
 	// One emitter's worth of particles, and the state they share.
