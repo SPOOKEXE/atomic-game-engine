@@ -14,6 +14,7 @@
 #include "RestingTouches.hpp"
 #include "RigidBlocks.hpp"
 #include "SolveOrder.hpp"
+#include "StepUndo.hpp"
 
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/physics/Contacts.hpp>
@@ -81,6 +82,9 @@ namespace engine::physics {
 
 		// Kinematic bodies on their way somewhere, by id.
 		std::vector<BodyTarget> Targets;
+
+		// Where the step under way found its bodies. See `StepUndo.hpp`.
+		StepStart Began;
 
 		// Where each body of `PhysicsWorld::Bodies` is, over `BodyOwners`.
 		OwnerIndex BodyIndex;
@@ -221,6 +225,7 @@ namespace engine::physics {
 			visit(state.AssembledFrom.Dynamic);
 			visit(state.Launched);
 			visit(state.Targets);
+			visit(state.Began.Bodies);
 			visit(state.BodyIndex.Slots);
 			visit(state.Lead);
 			visit(state.Movable);

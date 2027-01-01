@@ -8,6 +8,7 @@
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "StaticColliders.hpp"
+#include "StepUndo.hpp"
 #include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldOriginShift.hpp"
@@ -173,7 +174,7 @@ namespace engine::physics {
 		// Runs `half` against each ViewportFrame root in id order. A root that
 		// runs out of budget stops stepping and Workspace goes on; its frame
 		// starts fresh when PhysicsEnabled is set again.
-		template <class Half> void EachRoot(PhysicsRootWorlds *worlds, Half &&half) {
+		template <class Half> void EachRoot(ecs::Store &store, PhysicsRootWorlds *worlds, Half &&half) {
 			if (worlds == nullptr) return;
 			for (auto &[id, state] : worlds->Roots) {
 				if (state.Failed) continue;
@@ -182,6 +183,7 @@ namespace engine::physics {
 				try {
 					half(scope);
 				} catch (const std::runtime_error &error) {
+					(void)UndoStep(store, scope);
 					state.Failed = true;
 					state.Budget.InProgress = false;
 					ENGINE_ERROR("physics root {} stopped: {}", id, error.what());
@@ -191,12 +193,14 @@ namespace engine::physics {
 
 		// The integration half of one step, up to the index rebuild.
 		void StepIntegration(ecs::Store &store, const PhysicsScope &scope) {
+			OpenStep(store, scope);
 			AimKinematics(store, scope);
 			ApplyPersistentLoads(store, scope);
 			BeginAssemblies(store, scope);
 			DriveVehicles(store, scope);
 			RefreshJointedPairs(store, scope);
 			RouseIslands(store, scope);
+			NoteWoken(store, scope);
 			IntegrateMotion(store, scope);
 			MoveAssemblies(store, scope);
 
@@ -215,9 +219,24 @@ namespace engine::physics {
 			NarrowPhase(store, scope);
 			Solve(store, scope);
 			Publish(store, scope);
+			CloseStep(scope);
 			ApplyJointBreaks(store, scope);
 			ReportBreaks(store, scope);
 			ReportWheels(store, scope);
+		}
+
+		// Runs part of a scheduled tick's physics. Out of work, what it left
+		// unfinished is undone and physics sits out the rest of the tick.
+		//
+		// @return Whether it ran to its end.
+		template <class Work> bool WithinBudget(ecs::Store &store, Work &&work) {
+			try {
+				work();
+				return true;
+			} catch (const PhysicsWorkExhausted &failure) {
+				LeaveTick(store, failure.what());
+				return false;
+			}
 		}
 	}
 
@@ -226,7 +245,7 @@ namespace engine::physics {
 			IsPhysicsPaused(store))
 			return false;
 		const PhysicsWorkBudget *found = PhysicsWorkBudgetOf(store);
-		if (found == nullptr || found->InProgress || found->Blocked) return false;
+		if (found == nullptr || found->InProgress || found->Blocked || PhysicsHeld(store)) return false;
 		std::vector<uint64_t> only;
 		only.reserve(bodies.size());
 		for (const ecs::Entity body : bodies)
@@ -235,7 +254,7 @@ namespace engine::physics {
 		only.erase(std::unique(only.begin(), only.end()), only.end());
 		store.ResourceMutable<PhysicsWorkBudget>()->Only = std::move(only);
 		bool stepped = false;
-		try {
+		const bool finished = WithinBudget(store, [&] {
 			BeginPhysicsWorkTick(store);
 			BeginPhysicsTick(store);
 			while (BeginPhysicsStep(store)) {
@@ -244,12 +263,10 @@ namespace engine::physics {
 				stepped = true;
 			}
 			FinishPhysicsWorkTick(store);
-		} catch (const std::runtime_error &error) {
-			ENGINE_ERROR("physics: stepping {} owned bodies stopped: {}", bodies.size(), error.what());
-			stepped = false;
-		}
+			TickSolved(store);
+		});
 		store.ResourceMutable<PhysicsWorkBudget>()->Only.clear();
-		return stepped;
+		return finished && stepped;
 	}
 
 	// What each component is for, shown on hover in Studio and written into
@@ -270,8 +287,8 @@ namespace engine::physics {
 		 "stressed part has behind it.",
 		 true},
 		{"physics.PhysicsWorkBudget",
-		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
-		 "status.",
+		 "Per-world deterministic scheduled physics work limits and shared tick accounting. After "
+		 "a tick that needed more, when physics tries again.",
 		 true},
 		{"physics.PhysicsRootWorlds",
 		 "Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, "
@@ -514,8 +531,11 @@ namespace engine::physics {
 		scheduler.Add("physics.editable-mesh", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 0);
 			if (IsPhysicsPaused(store)) return;
-			BeginPhysicsWorkTick(store);
-			SyncMeshCollision(store);
+			if (PhysicsHeld(store)) return ParkEveryBody(store);
+			(void)WithinBudget(store, [&] {
+				BeginPhysicsWorkTick(store);
+				SyncMeshCollision(store);
+			});
 		});
 		scheduler.SetCategory("physics.editable-mesh", core::ProfileCategory::Physics);
 
@@ -536,35 +556,38 @@ namespace engine::physics {
 		// profiler span, so the overlay still separates them.
 		scheduler.Add("physics.simulation", ecs::Phase::Simulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::Integration, 0);
-			if (!IsPhysicsPaused(store)) BeginPhysicsWorkTick(store);
-			// **The tick is charged here and spent across both systems.** A
-			// world at the default rate owes exactly one step and this reads as
-			// it always did; a world with a rate of its own may owe none, in
-			// which case both systems are a branch and nothing else.
-			//
-			// **A world with no clock at all steps once**, which is a world
-			// somebody registered the systems on without preparing. Every
-			// other step in the pipeline already refuses that world loudly
-			// through `PreparedWorld`; making this one silently integrate
-			// nothing would turn a noisy misconfiguration into a still one.
-			if (PhysicsClockOf(store) != nullptr) {
-				BeginPhysicsTick(store);
-				if (!BeginPhysicsStep(store)) {
-					return;
+			if (PhysicsHeld(store)) return;
+			(void)WithinBudget(store, [&] {
+				if (!IsPhysicsPaused(store)) BeginPhysicsWorkTick(store);
+				// **The tick is charged here and spent across both systems.** A
+				// world at the default rate owes exactly one step and this reads as
+				// it always did; a world with a rate of its own may owe none, in
+				// which case both systems are a branch and nothing else.
+				//
+				// **A world with no clock at all steps once**, which is a world
+				// somebody registered the systems on without preparing. Every
+				// other step in the pipeline already refuses that world loudly
+				// through `PreparedWorld`; making this one silently integrate
+				// nothing would turn a noisy misconfiguration into a still one.
+				if (PhysicsClockOf(store) != nullptr) {
+					BeginPhysicsTick(store);
+					if (!BeginPhysicsStep(store)) {
+						return;
+					}
 				}
-			}
 
-			StepIntegration(store, PrimaryScope(store));
+				StepIntegration(store, PrimaryScope(store));
 
-			// **Each ViewportFrame root steps after Workspace, on its own
-			// state.** Nothing a root's stages touch belongs to another root,
-			// so the order between roots changes no answer.
-			if (PreparedWorld(store) == nullptr) return;
-			PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
-			if (roots == nullptr) return;
-			BeginRootTicks(store, *roots);
-			TakeRootStatics(store, *roots);
-			EachRoot(roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
+				// **Each ViewportFrame root steps after Workspace, on its own
+				// state.** Nothing a root's stages touch belongs to another root,
+				// so the order between roots changes no answer.
+				if (PreparedWorld(store) == nullptr) return;
+				PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
+				if (roots == nullptr) return;
+				BeginRootTicks(store, *roots);
+				TakeRootStatics(store, *roots);
+				EachRoot(store, roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
+			});
 		});
 		scheduler.SetCategory("physics.simulation", core::ProfileCategory::Physics);
 
@@ -586,37 +609,41 @@ namespace engine::physics {
 		// a wall on every other step.
 		scheduler.Add("physics.contacts", ecs::Phase::PostSimulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::Admission, 0);
-			const PhysicsClock *clock = PhysicsClockOf(store);
-			if (clock != nullptr && !clock->Stepping) {
-				// `physics.simulation` owed no step this tick, so there is
-				// nothing integrated for a contact to be against. A world with
-				// no clock is the unprepared one above, and it falls through
-				// to the same four steps it always ran.
-				FinishPhysicsWorkTick(store);
-				return;
-			}
+			if (PhysicsHeld(store)) return;
+			(void)WithinBudget(store, [&] {
+				const PhysicsClock *clock = PhysicsClockOf(store);
+				if (clock != nullptr && !clock->Stepping) {
+					// `physics.simulation` owed no step this tick, so there is
+					// nothing integrated for a contact to be against. A world with
+					// no clock is the unprepared one above, and it falls through
+					// to the same four steps it always ran.
+					FinishPhysicsWorkTick(store);
+					return;
+				}
 
-			StepContacts(store, PrimaryScope(store));
-
-			// The roots `physics.simulation` opened this tick.
-			PhysicsRootWorlds *roots =
-				PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
-					? store.ResourceMutable<PhysicsRootWorlds>()
-					: nullptr;
-			if (roots != nullptr && roots->Roots.empty()) roots = nullptr;
-			EachRoot(roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
-
-			while (BeginPhysicsStep(store)) {
-				StepIntegration(store, PrimaryScope(store));
 				StepContacts(store, PrimaryScope(store));
-				if (roots != nullptr) TakeRootStatics(store, *roots);
-				EachRoot(roots, [&](const PhysicsScope &scope) {
-					StepIntegration(store, scope);
-					StepContacts(store, scope);
-				});
-			}
-			FinishRootTicks(roots);
-			FinishPhysicsWorkTick(store);
+
+				// The roots `physics.simulation` opened this tick.
+				PhysicsRootWorlds *roots =
+					PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
+						? store.ResourceMutable<PhysicsRootWorlds>()
+						: nullptr;
+				if (roots != nullptr && roots->Roots.empty()) roots = nullptr;
+				EachRoot(store, roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
+
+				while (BeginPhysicsStep(store)) {
+					StepIntegration(store, PrimaryScope(store));
+					StepContacts(store, PrimaryScope(store));
+					if (roots != nullptr) TakeRootStatics(store, *roots);
+					EachRoot(store, roots, [&](const PhysicsScope &scope) {
+						StepIntegration(store, scope);
+						StepContacts(store, scope);
+					});
+				}
+				FinishRootTicks(roots);
+				FinishPhysicsWorkTick(store);
+				TickSolved(store);
+			});
 		});
 		scheduler.SetCategory("physics.contacts", core::ProfileCategory::Physics);
 

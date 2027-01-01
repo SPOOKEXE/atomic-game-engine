@@ -217,6 +217,13 @@ indexes, solver state, budget and joint anchors (`src/RootScope.hpp`).
 - `wormhole.camera.owner` gives a following camera its own pose back before the camera scripts run, and
   `wormhole.camera` folds the new one through the mouth after them. Whatever writes a camera goes between the two.
 
+## Out of work
+
+Any stage of a scheduled step may throw `PhysicsWorkExhausted`, and `UndoStep`
+then puts `Transform` and `Motion` back. So a stage charges for its work before it
+writes any other component, and a new array a step fills for the next one is
+cleared in `UndoStep`.
+
 ## Parked bodies
 
 A region over its quota moves some of its bodies and parks the rest for the tick

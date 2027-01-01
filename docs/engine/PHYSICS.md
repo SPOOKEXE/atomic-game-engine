@@ -124,6 +124,21 @@ contacts alone: a touch that is not there is only a flaw in a picture.
 - Three things bound debris: pieces let go in a tick, fallen pieces in the world, and a group's own limits. A piece past
   a limit is removed and not let go, so the hole still opens. Physics never takes away other bodies to make room.
 
+## Out of work
+
+A tick may spend `PhysicsWorkLimits::WorkPerTick` units. They count work and not time, so every machine and every replay
+runs out at the same place. A scheduled tick that needs more does this (`mono.engine/physics/src/StepUndo.hpp`):
+
+1. The step under way is undone. Bodies, speeds and driven joints go back to where the step found them, and bodies it
+   woke sleep by the usual rules again. Steps of the tick that were already solved stand.
+2. The rest of the tick's physics is left out. Nobody sees a half-solved step, and a replica is never sent one.
+3. The bodies a region may move go down to a quarter, and physics tries again 1, 2, 4 and so on up to 32 ticks later.
+   Until then bodies hold still, keep their speed and take no weight. Raycasts and characters go on.
+
+One error goes to the log as it begins and one line as physics runs again. A frame root of its own stops alone, and
+Workspace goes on. `PhysicsWorkBudget::Blocked` is left for a stage that somebody calls directly, and for a snapshot taken
+in the middle of a tick: there nobody knows where the bodies stood.
+
 ## The world's origin
 
 Positions are `float`. To stay exact far out, a world has an origin that can move: a whole number of steps on each axis,

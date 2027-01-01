@@ -2,6 +2,7 @@
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
 #include "ShapeSupport.hpp"
+#include "StepUndo.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -40,8 +41,9 @@
 namespace engine::physics {
 	namespace {
 		// Version 2 adds `RegionMetres`, the window turn and the region quota;
-		// version 1 reads defaults.
-		constexpr uint8_t SERIALIZER_VERSION = 2;
+		// version 3 the failures and the tick to try again at. An older one reads
+		// defaults.
+		constexpr uint8_t SERIALIZER_VERSION = 3;
 		const char *StageName(PhysicsWorkStage stage) {
 			switch (stage) {
 			case PhysicsWorkStage::None:
@@ -108,6 +110,8 @@ namespace engine::physics {
 				writer.WriteUInt8(static_cast<uint8_t>(budgets[index].ExhaustedStage));
 				writer.WriteUInt64(budgets[index].WindowTurn);
 				writer.WriteUInt64(budgets[index].RegionQuota);
+				writer.WriteUInt32(budgets[index].Failures);
+				writer.WriteUInt64(budgets[index].RetryTick);
 			}
 		}
 		void ReadBudgets(core::ByteReader &reader, void *destination, size_t count) {
@@ -121,7 +125,7 @@ namespace engine::physics {
 			for (size_t index = 0; index < count; ++index) {
 				PhysicsWorkBudget budget;
 				const uint8_t version = reader.ReadUInt8();
-				if (version != 1 && version != SERIALIZER_VERSION) {
+				if (version < 1 || version > SERIALIZER_VERSION) {
 					reader.Fail();
 					return;
 				}
@@ -141,8 +145,7 @@ namespace engine::physics {
 				budget.Blocked = blocked != 0;
 				budget.InProgress = inProgress != 0;
 				const auto stage = reader.ReadUInt8();
-				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::Welds) ||
-					(!budget.Blocked && stage != 0)) {
+				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::Welds)) {
 					reader.Fail();
 					return;
 				}
@@ -151,7 +154,16 @@ namespace engine::physics {
 					budget.WindowTurn = reader.ReadUInt64();
 					budget.RegionQuota = reader.ReadUInt64();
 				}
+				if (version >= 3) {
+					budget.Failures = reader.ReadUInt32();
+					budget.RetryTick = reader.ReadUInt64();
+				}
 				if (reader.Failed()) return;
+				// A stage is named by a failure alone.
+				if (!budget.Blocked && budget.Failures == 0 && stage != 0) {
+					reader.Fail();
+					return;
+				}
 				if (budget.InProgress) {
 					budget.Blocked = true;
 					budget.InProgress = false;
@@ -197,8 +209,7 @@ namespace engine::physics {
 			budget->Blocked = true;
 			budget->InProgress = false;
 		}
-		std::string failure =
-			"physics work budget exhausted; recreate store or restore an earlier complete snapshot";
+		std::string failure = "physics work budget exhausted";
 		if (budget != nullptr) {
 			failure += "; stage=";
 			failure += StageName(budget->ExhaustedStage);
@@ -215,7 +226,7 @@ namespace engine::physics {
 			failure += StageName(stage);
 			failure += "; counters unavailable";
 		}
-		throw std::runtime_error(failure);
+		throw PhysicsWorkExhausted(failure);
 	}
 
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units) {

@@ -18,9 +18,8 @@ namespace engine::scene {
 			return parked != nullptr && parked->Any ? parked : nullptr;
 		}
 
-		// The weight of a tick where the pull depends on the place.
-		void WeighRound(ecs::Store &store, const WorldGravity &world) {
-			const float delta = store.Time().Delta;
+		// The weight of `delta` seconds where the pull depends on the place.
+		void WeighRound(ecs::Store &store, const WorldGravity &world, float delta) {
 			const ParkedMotion *parked = ParkedOf(store);
 			const auto weigh =
 				[&world,
@@ -37,8 +36,7 @@ namespace engine::scene {
 		}
 
 		// The weight of what a `GravityController` reaches. Few rows, in any world.
-		void WeighOwn(ecs::Store &store, const WorldGravity &world) {
-			const float delta = store.Time().Delta;
+		void WeighOwn(ecs::Store &store, const WorldGravity &world, float delta) {
 			const ParkedMotion *parked = ParkedOf(store);
 			store.Query<Motion, OwnGravity, const RigidBody, const Transform>()
 				.With<Simulated>()
@@ -53,6 +51,74 @@ namespace engine::scene {
 					own.Pull = WeightOf(store, world, entity, placed.Frame.Position).Pull;
 					motion.Linear = motion.Linear + own.Pull * delta;
 				});
+		}
+
+		// Gives every body physics moves this tick the weight of `delta` seconds.
+		void Weigh(ecs::Store &store, float delta) {
+			const WorldGravity pulls = WorldGravityOf(store);
+			const bool own = store.Query<const OwnGravity>().Count() != 0;
+			if (own) WeighOwn(store, pulls, delta);
+			if (pulls.Round()) WeighRound(store, pulls, delta);
+			const Gravity *gravity = store.Resource<Gravity>();
+			if (gravity == nullptr) {
+				return;
+			}
+
+			// **Read once, outside the walk.** A resource lookup per row is a
+			// hash per body per tick to fetch three floats that cannot change
+			// while the walk runs.
+			const core::Vector3 acceleration = gravity->Acceleration;
+			const ParkedMotion *parked = ParkedOf(store);
+
+			// **`Simulated` is named even though `Motion` already implies it**,
+			// because it no longer follows from `RigidBody`: every part carries
+			// one of those now, so the term that means "the world may move this"
+			// has to be written down. A static part has no `Motion` either, so
+			// the set is the same one - and saying so keeps it the same one the
+			// day something hands a `Motion` to a row that should not have had
+			// it.
+			//
+			// A positive term since v0.18, where it was a `Without` before. The
+			// ECS matches archetypes on the terms a query names, so this costs
+			// nothing where the exclusion cost a test per table per plan.
+			//
+			// `With` rather than naming it in the `Query<>` row, because it is a
+			// tag: there is nothing to hand the callback, and a parameter for an
+			// empty struct would be a parameter every reader has to look up.
+			// Never a body in storage or in a resting cell: neither is
+			// integrated, so velocity added here would only pile up until
+			// it set off with all of it.
+			const auto weigh = [=](ecs::Entity, Motion &motion, const RigidBody &body) {
+				// Dynamic only. A static or kinematic body is moved by
+				// whatever owns it, and accelerating it here would fight
+				// that owner rather than adding weight to it.
+				if (body.Kind != BodyKind::Dynamic) {
+					return;
+				}
+				motion.Linear = motion.Linear + acceleration * delta;
+			};
+			if (!pulls.Round()) {
+				// Each body is weighed by itself, so many of them are shared out.
+				auto world = store.Query<Motion, const RigidBody>()
+								 .With<Simulated>()
+								 .Without<OutsideWorld, Suspended>();
+				if (own) (void)world.Without<OwnGravity>();
+				if (parked == nullptr) {
+					world.EachParallel(weigh);
+				} else {
+					// A parked body takes its weight on the tick it is simulated.
+					world.EachParallel([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
+						if (!parked->Parks(entity)) weigh(entity, motion, body);
+					});
+				}
+			}
+			// Bodies in a physics-enabled ViewportFrame fall under the same
+			// gravity in their own physics world. The world's gravity is
+			// read-only configuration every root shares. A frame inside
+			// Workspace has its bodies in the walk above already.
+			store.Query<Motion, const RigidBody>().With<Simulated, PhysicsRootMember, OutsideWorld>().Each(
+				weigh
+			);
 		}
 	}
 
@@ -74,75 +140,20 @@ namespace engine::scene {
 			"scene.gravity",
 			ecs::Phase::PreSimulation,
 			[](ecs::Store &store) {
-				const WorldGravity pulls = WorldGravityOf(store);
-				const bool own = store.Query<const OwnGravity>().Count() != 0;
-				if (own) WeighOwn(store, pulls);
-				if (pulls.Round()) WeighRound(store, pulls);
-				const Gravity *gravity = store.Resource<Gravity>();
-				if (gravity == nullptr) {
-					return;
-				}
-
-				// **Read once, outside the walk.** A resource lookup per row is a
-				// hash per body per tick to fetch three floats that cannot change
-				// while the walk runs.
-				const core::Vector3 acceleration = gravity->Acceleration;
-				const float delta = store.Time().Delta;
-				const ParkedMotion *parked = ParkedOf(store);
-
-				// **`Simulated` is named even though `Motion` already implies it**,
-				// because it no longer follows from `RigidBody`: every part carries
-				// one of those now, so the term that means "the world may move this"
-				// has to be written down. A static part has no `Motion` either, so
-				// the set is the same one - and saying so keeps it the same one the
-				// day something hands a `Motion` to a row that should not have had
-				// it.
-				//
-				// A positive term since v0.18, where it was a `Without` before. The
-				// ECS matches archetypes on the terms a query names, so this costs
-				// nothing where the exclusion cost a test per table per plan.
-				//
-				// `With` rather than naming it in the `Query<>` row, because it is a
-				// tag: there is nothing to hand the callback, and a parameter for an
-				// empty struct would be a parameter every reader has to look up.
-				// Never a body in storage or in a resting cell: neither is
-				// integrated, so velocity added here would only pile up until
-				// it set off with all of it.
-				const auto weigh = [=](ecs::Entity, Motion &motion, const RigidBody &body) {
-					// Dynamic only. A static or kinematic body is moved by
-					// whatever owns it, and accelerating it here would fight
-					// that owner rather than adding weight to it.
-					if (body.Kind != BodyKind::Dynamic) {
-						return;
-					}
-					motion.Linear = motion.Linear + acceleration * delta;
-				};
-				if (!pulls.Round()) {
-					// Each body is weighed by itself, so many of them are shared out.
-					auto world = store.Query<Motion, const RigidBody>()
-									 .With<Simulated>()
-									 .Without<OutsideWorld, Suspended>();
-					if (own) (void)world.Without<OwnGravity>();
-					if (parked == nullptr) {
-						world.EachParallel(weigh);
-					} else {
-						// A parked body takes its weight on the tick it is simulated.
-						world.EachParallel([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
-							if (!parked->Parks(entity)) weigh(entity, motion, body);
-						});
-					}
-				}
-				// Bodies in a physics-enabled ViewportFrame fall under the same
-				// gravity in their own physics world. The world's gravity is
-				// read-only configuration every root shares. A frame inside
-				// Workspace has its bodies in the walk above already.
-				store.Query<Motion, const RigidBody>()
-					.With<Simulated, PhysicsRootMember, OutsideWorld>()
-					.Each(weigh);
+				if (!store.HasResource<ParkedMotion>()) store.SetResource(ParkedMotion{});
+				store.ResourceMutable<ParkedMotion>()->WeighedTick = store.Time().Tick;
+				Weigh(store, store.Time().Delta);
 			},
 			ecs::SystemOrder{{}, {}, {}, {"character.step", "physics.editable-mesh"}}
 		);
 		scheduler.SetCategory("scene.gravity", core::ProfileCategory::Physics);
+	}
+
+	void TakeBackWeight(ecs::Store &store) {
+		auto *parked = store.ResourceMutable<ParkedMotion>();
+		if (parked == nullptr || parked->WeighedTick != store.Time().Tick) return;
+		parked->WeighedTick = UINT64_MAX;
+		Weigh(store, -store.Time().Delta);
 	}
 
 	void PrepareGravity(ecs::Store &store) {

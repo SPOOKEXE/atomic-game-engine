@@ -32,6 +32,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -51,6 +52,9 @@ using namespace engine;
 using namespace engine::physics;
 
 namespace {
+	bool Same(const core::CFrame &a, const core::CFrame &b) {
+		return a.Position == b.Position && a.Rotation() == b.Rotation();
+	}
 	constexpr float TICK = 1.0f / 60.0f;
 
 	ecs::Entity Drift(ecs::Store &store, core::Vector3 position = {}) {
@@ -160,11 +164,15 @@ TEST_CASE("row admission refuses before any body integrates", "[physics][work-bu
 	SetPhysicsWorkLimits(store, limits);
 	ecs::Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
-	REQUIRE_THROWS_AS(scheduler.Tick(store, TICK), std::runtime_error);
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
 	CHECK(store.Get<scene::Transform>(body)->Frame.Position.X == 0.0f);
-	CHECK(PhysicsWorkBudgetOf(store)->Blocked);
+	CHECK_FALSE(PhysicsWorkBudgetOf(store)->Blocked);
+	CHECK(PhysicsWorkBudgetOf(store)->Failures == 1);
 	CHECK(PhysicsWorkBudgetOf(store)->ExhaustedStage == PhysicsWorkStage::Admission);
-	CHECK(CopyPhysicsObservationRecords(store).empty());
+	const auto observations = CopyPhysicsObservationRecords(store);
+	CHECK(std::none_of(observations.begin(), observations.end(), [](const auto &record) {
+		return record.Boundary != PhysicsObservationBoundary::Queries;
+	}));
 }
 
 TEST_CASE("meshes that no collider names are drawn and are no physics work", "[physics][work-budget]") {
@@ -191,8 +199,10 @@ TEST_CASE("meshes that no collider names are drawn and are no physics work", "[p
 	for (int count = 0; count < 40; ++count)
 		mesh(count % 20 == 0);
 	CHECK_NOTHROW(scheduler.Tick(store, TICK));
+	CHECK(PhysicsWorkBudgetOf(store)->Failures == 0);
 	mesh(true);
-	CHECK_THROWS(scheduler.Tick(store, TICK));
+	CHECK_NOTHROW(scheduler.Tick(store, TICK));
+	CHECK(PhysicsWorkBudgetOf(store)->Failures == 1);
 }
 
 TEST_CASE("a world of a million still parts opens within the default limits", "[physics][work-budget]") {
@@ -660,13 +670,15 @@ TEST_CASE("one engine tick shares its work across every physics substep", "[phys
 
 	ecs::Store limited("work.substeps");
 	PreparePhysicsWorld(limited);
-	Drift(limited);
+	const ecs::Entity held = Drift(limited);
 	SetPhysicsTickRate(limited, 120.0);
 	PhysicsWorkLimits limits;
 	limits.WorkPerTick = completeWork - 1;
 	SetPhysicsWorkLimits(limited, limits);
-	REQUIRE_THROWS_AS(scheduler.Tick(limited, TICK), std::runtime_error);
-	CHECK(PhysicsWorkBudgetOf(limited)->Blocked);
+	REQUIRE_NOTHROW(scheduler.Tick(limited, TICK));
+	CHECK(PhysicsWorkBudgetOf(limited)->Failures == 1);
+	// The first step was solved and stands. The second is undone.
+	CHECK(limited.Get<scene::Transform>(held)->Frame.Position.X == Catch::Approx(TICK / 2));
 	CHECK(PhysicsWorkBudgetOf(limited)->Used <= limits.WorkPerTick);
 
 	ecs::Store exact("work.substeps");
@@ -700,9 +712,10 @@ TEST_CASE("a later refusal stops completed solver output after integration", "[p
 		},
 		ecs::SystemOrder{{}, {"physics.simulation"}}
 	);
-	REQUIRE_THROWS_AS(scheduler.Tick(store, TICK), std::runtime_error);
-	CHECK(store.Get<scene::Transform>(moving)->Frame.Position.X == Catch::Approx(TICK));
-	CHECK(PhysicsWorkBudgetOf(store)->Blocked);
+	const core::CFrame before = store.Get<scene::Transform>(moving)->Frame;
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+	CHECK(Same(store.Get<scene::Transform>(moving)->Frame, before));
+	CHECK(PhysicsWorkBudgetOf(store)->Failures == 1);
 	const auto observations = CopyPhysicsObservationRecords(store);
 	REQUIRE_FALSE(observations.empty());
 	CHECK(std::none_of(observations.begin(), observations.end(), [](const auto &record) {
@@ -930,10 +943,10 @@ TEST_CASE("checkpoints preserve completed and blocked work state", "[physics][wo
 			SetPhysicsWorkLimits(restored, limits);
 			REQUIRE(PhysicsWorkBudgetOf(restored));
 			CHECK(PhysicsWorkBudgetOf(restored)->Limits.MovingBodies == 0);
-			REQUIRE_THROWS_AS(scheduler.Tick(restored, TICK), std::runtime_error);
+			REQUIRE_NOTHROW(scheduler.Tick(restored, TICK));
 			CHECK(restored.Get<scene::Transform>(body)->Frame.Position.X == Catch::Approx(TICK));
-			CHECK(PhysicsWorkBudgetOf(restored)->Blocked);
-			CHECK(PhysicsWorkBudgetOf(restored)->ExhaustedStage == PhysicsWorkStage::Admission);
+			CHECK_FALSE(PhysicsWorkBudgetOf(restored)->Blocked);
+			CHECK(PhysicsWorkBudgetOf(restored)->Failures == 1);
 		} else {
 			REQUIRE_NOTHROW(scheduler.Tick(restored, TICK));
 			REQUIRE(PhysicsWorkBudgetOf(restored));
@@ -1011,4 +1024,197 @@ TEST_CASE(
 	CHECK(reader.Failed());
 	CHECK(destination[0].Used == 17);
 	CHECK(destination[1].Used == 19);
+}
+
+TEST_CASE("work state survives its formats and a wait", "[physics][work-budget][snapshot]") {
+	RegisterPhysicsComponents();
+	const auto &descriptor =
+		ecs::Components::Describe(ecs::Components::Find(core::Name("physics.PhysicsWorkBudget")));
+	PhysicsWorkBudget waiting;
+	waiting.Used = 3;
+	waiting.RegionQuota = 64;
+	waiting.ExhaustedStage = PhysicsWorkStage::Solver;
+	waiting.Failures = 4;
+	waiting.RetryTick = 90;
+	core::ByteWriter writer;
+	descriptor.Write(writer, &waiting, 1);
+	PhysicsWorkBudget read;
+	core::ByteReader reader(writer.Bytes());
+	descriptor.Read(reader, &read, 1);
+	CHECK_FALSE(reader.Failed());
+	CHECK(read.ExhaustedStage == PhysicsWorkStage::Solver);
+	CHECK(read.Failures == 4);
+	CHECK(read.RetryTick == 90);
+
+	// Version 2 ends before the failures.
+	waiting.ExhaustedStage = PhysicsWorkStage::None;
+	core::ByteWriter older;
+	descriptor.Write(older, &waiting, 1);
+	std::vector<std::byte> bytes(older.Bytes().begin(), older.Bytes().end());
+	bytes.resize(bytes.size() - sizeof(uint32_t) - sizeof(uint64_t));
+	bytes[0] = std::byte{2};
+	core::ByteReader olderReader(bytes);
+	descriptor.Read(olderReader, &read, 1);
+	CHECK_FALSE(olderReader.Failed());
+	CHECK(read.RegionQuota == 64);
+	CHECK(read.Failures == 0);
+	CHECK(read.RetryTick == 0);
+}
+
+// A heap that falls on a floor among sleepers, a weld and a thrown body, and the
+// limit a tick of it may spend.
+namespace {
+	struct Overloaded {
+		ecs::Store Store{"work.overloaded"};
+		ecs::Scheduler Scheduler;
+		std::vector<ecs::Entity> Bodies;
+		ecs::Entity Extra;
+
+		ecs::Entity Block(core::Vector3 at, bool moves) {
+			const ecs::Entity part = Store.Create();
+			Store.Set(part, scene::Transform{core::CFrame{at}});
+			Store.Set(part, scene::PreviousTransform{core::CFrame{at}});
+			Store.Set(part, scene::Collider{});
+			if (!moves) return part;
+			Store.Set(part, scene::RigidBody{});
+			Store.Set(part, scene::Simulated{});
+			Store.Set(part, scene::Motion{});
+			Bodies.push_back(part);
+			return part;
+		}
+
+		Overloaded() {
+			PreparePhysicsWorld(Store, 4.0f);
+			scene::PrepareGravity(Store);
+			const ecs::Entity floor = Block({0, -10, 0}, false);
+			scene::Collider wide;
+			wide.Extent = {60, 10, 60};
+			Store.Set(floor, wide);
+			for (int x = 0; x < 6; x++)
+				for (int y = 0; y < 4; y++)
+					for (int z = 0; z < 6; z++)
+						Block({x * 1.1f, 0.6f + y * 1.1f, z * 1.1f}, true);
+			RegisterPhysicsSystems(Scheduler);
+			scene::RegisterGravitySystem(Scheduler);
+		}
+
+		void Limit(uint64_t work) {
+			PhysicsWorkLimits limits;
+			limits.WorkPerTick = work;
+			SetPhysicsWorkLimits(Store, limits);
+		}
+
+		void Tick(int ticks = 1) {
+			for (int tick = 0; tick < ticks; tick++)
+				Scheduler.Tick(Store, TICK);
+		}
+
+		std::vector<core::CFrame> Poses() const {
+			std::vector<core::CFrame> poses;
+			for (const ecs::Entity body : Bodies)
+				poses.push_back(Store.Get<scene::Transform>(body)->Frame);
+			return poses;
+		}
+	};
+}
+
+TEST_CASE(
+	"a world over its work limit holds still and goes on once the work fits",
+	"[physics][work-budget][determinism]"
+) {
+	// The stage that runs out depends on the limit: admission, integration, the
+	// indexes, contacts or the solver.
+	const uint64_t limit = GENERATE(0, 200, 900, 2'000, 6'000);
+	CAPTURE(limit);
+	std::vector<std::byte> first;
+	for (int run = 0; run < 2; run++) {
+		Overloaded world;
+		world.Tick(20);
+		const auto before = world.Poses();
+		std::vector<core::Vector3> speeds;
+		for (const ecs::Entity body : world.Bodies)
+			speeds.push_back(world.Store.Get<scene::Motion>(body)->Linear);
+
+		world.Limit(limit);
+		for (int tick = 0; tick < 100; tick++) {
+			const auto was = world.Poses();
+			const uint32_t failures = PhysicsWorkBudgetOf(world.Store)->Failures;
+			REQUIRE_NOTHROW(world.Tick());
+			const PhysicsWorkBudget &budget = *PhysicsWorkBudgetOf(world.Store);
+			CHECK_FALSE(budget.Blocked);
+			CHECK_FALSE(budget.InProgress);
+			// Nothing of a tick that did not finish is seen.
+			if (budget.Failures != 0) {
+				const auto now = world.Poses();
+				bool still = true;
+				for (size_t at = 0; at < now.size(); at++)
+					still = still && Same(now[at], was[at]);
+				CHECK(still);
+				CHECK(budget.Failures >= failures);
+				CHECK(HasPhysicsWorld(world.Store));
+				// What characters ask in the meantime.
+				CHECK(Raycast(world.Store, core::Ray{{30, 5, 30}, {0, -1, 0}}, 20.0f).has_value());
+			}
+		}
+		if (limit == 0) {
+			CHECK(PhysicsWorkBudgetOf(world.Store)->Failures > 1);
+			for (size_t at = 0; at < before.size(); at++)
+				CHECK(Same(world.Poses()[at], before[at]));
+			// A hundred ticks of waiting are not a hundred ticks of falling.
+			for (size_t at = 0; at < speeds.size(); at++)
+				CHECK(
+					(world.Store.Get<scene::Motion>(world.Bodies[at])->Linear - speeds[at]).Magnitude() <
+					1.0e-3f
+				);
+		}
+
+		SetPhysicsWorkLimits(world.Store, PhysicsWorkLimits{});
+		world.Tick(600);
+		CHECK(PhysicsWorkBudgetOf(world.Store)->Failures == 0);
+		for (const core::CFrame &pose : world.Poses()) {
+			CHECK(pose.Position.Y > 0.3f);
+			CHECK(pose.Position.Y < 5.0f);
+		}
+		if (run == 0)
+			first = Save(world.Store);
+		else
+			CHECK(Save(world.Store) == first);
+	}
+}
+
+TEST_CASE("a step that is undone leaves sleepers and welds as they were", "[physics][work-budget][sleep]") {
+	Overloaded world;
+	world.Tick(900);
+	REQUIRE(world.Store.Resource<PhysicsWorld>()->SleepingBodies() == world.Bodies.size());
+	const auto rest = world.Poses();
+
+	// One that lands on the sleepers, with one welded beside it.
+	const ecs::Entity thrown = world.Block({2.2f, 9.0f, 2.2f}, true);
+	const ecs::Entity beside = world.Block({3.2f, 9.0f, 2.2f}, true);
+	const ecs::Entity weld = world.Store.Create();
+	scene::WeldConstraint joined;
+	joined.Part0 = thrown;
+	joined.Part1 = beside;
+	world.Store.Set(weld, joined);
+	world.Tick(2);
+	const auto offset = [&] {
+		return world.Store.Get<scene::Transform>(beside)->Frame.Position -
+			   world.Store.Get<scene::Transform>(thrown)->Frame.Position;
+	};
+	const core::Vector3 apart = offset();
+	// Under what the falling pair needs in some stage of every one of these ticks.
+	world.Limit(40);
+	world.Tick(64);
+	CHECK(PhysicsWorkBudgetOf(world.Store)->Failures > 0);
+	CHECK((offset() - apart).Magnitude() < 1.0e-4f);
+	for (size_t at = 0; at < rest.size(); at++)
+		CHECK(Same(world.Poses()[at], rest[at]));
+
+	SetPhysicsWorkLimits(world.Store, PhysicsWorkLimits{});
+	world.Tick(900);
+	// The pair settles on a slant; a weld gives a few thousandths there.
+	CHECK((offset().Magnitude() - apart.Magnitude()) == Catch::Approx(0).margin(5.0e-3));
+	CHECK(world.Store.Get<scene::Transform>(thrown)->Frame.Position.Y < 6.0f);
+	CHECK(world.Store.Get<scene::Transform>(thrown)->Frame.Position.Y > 0.3f);
+	CHECK(world.Store.Resource<PhysicsWorld>()->SleepingBodies() == world.Bodies.size());
 }

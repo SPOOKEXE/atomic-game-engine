@@ -16,7 +16,6 @@ How it works today, and what was tried and refused: [PHYSICS.md](../engine/PHYSI
 
 | Id | What | Why now |
 |---|---|---|
-| PH1 | A world that runs out of work slows down and does not stop for good | the worst failure a player can meet |
 | PH2 | Scripts get kinematic targets, sleep and the contacts of a part | built in C++, no way to reach them |
 | PH3 | The host sets the physics limits | a limit nobody can set is a constant |
 | PH4 | A settled heap goes to sleep | the only change worth more than a few percent in `Cube` |
@@ -25,26 +24,6 @@ How it works today, and what was tried and refused: [PHYSICS.md](../engine/PHYSI
 | PH7 | Debris that is heard and that moves with the origin | the device answers, nobody asks |
 | PH8 | Demo worlds from 50,000 to 1,000,000 parts | asked for in ROADMAP.md |
 | PH9 | Small gaps and old candidates | each waits for a scene that needs it |
-
-## PH1. Out of work is not the end
-
-`PhysicsWorkLimits::WorkPerTick` is 16,000,000 units. `FailPhysicsWork` (`physics/src/WorkBudget.cpp:191`) sets
-`Blocked` and throws. From then on `ChargePhysicsWork` throws on every call, and the message tells the host to make the
-store again or to restore an earlier snapshot. The server sees the flag and stops sending the world's rows
-(`mono.server/src/Server.cpp:4266`). So one tick that is too dear ends physics in that world for good.
-
-The adaptive window (`WindowTurn`, `RegionQuota`) makes this rare. It did happen: blocks launched by an old fault swept
-the whole grid and used the budget up.
-
-What a fix must keep:
-
-- A step that stops half way has moved some bodies and not others. That state must never be sent to a replica.
-- The answer may not depend on the number of workers or on the clock, so "stop when it is late" is no way out.
-- A frame root that fails stops alone, and Workspace goes on. That is built (`EachRoot` in `physics/src/Pipeline.cpp`).
-
-Two ways, neither measured. Count the work before a stage starts and leave the whole stage out for the tick. Or keep
-the poses and motions of the tick's start and put them back. Test: a scene over the limit for 100 ticks that then
-becomes light runs on, and a replay gives the same bytes.
 
 ## PH2. What scripts cannot reach
 
@@ -188,7 +167,6 @@ Keep `suite.engine.physics.bench.stress-replay` working when `StressPhysics` goe
 
 - `builtin_demos/StressPhysics/StressPhysics.luau:54-71`: says a tick takes 361 ms and is past interactive. Release
   servers measured about 42 ms in December 2026. The five writes a tick that move its tray are the fault under PH2.
-- `mono.engine/physics/include/engine/physics/WorkBudget.hpp:9-11`: recovery needs the store made again. See PH1.
 
 ## Out of scope
 

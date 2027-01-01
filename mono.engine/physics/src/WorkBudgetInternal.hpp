@@ -34,6 +34,7 @@ namespace engine::physics {
 	bool PhysicsWorkActive(const ecs::Store &store);
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units);
 	// @param limit Names the exceeded count cap and its values, or empty for work units.
+	// Throws `PhysicsWorkExhausted`.
 	[[noreturn]] void FailPhysicsWork(ecs::Store &store, PhysicsWorkStage stage, std::string_view limit = {});
 	// The same three against one root's budget.
 	inline bool PhysicsWorkActive(const PhysicsScope &scope) {

@@ -94,6 +94,9 @@ namespace engine::physics {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, world->Manifolds().size());
 		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, store.Query<const scene::Motion>().Count());
 		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::Bodies(*world).size());
+		ChargePhysicsWork(
+			scope, PhysicsWorkStage::Welds, PipelineInternals::Solver(*world).Assemblies.Members.size()
+		);
 
 		// --- overlaps --------------------------------------------------------
 		//

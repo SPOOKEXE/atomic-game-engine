@@ -129,6 +129,8 @@ namespace engine::scene {
 		std::vector<uint64_t> ActiveBits;
 		// The sorted ids of every body that moves, when `ActiveBits` is empty.
 		std::vector<uint64_t> Active;
+		// The tick whose weight the bodies carry; `TakeBackWeight` reads it.
+		uint64_t WeighedTick = UINT64_MAX;
 
 		// Whether `body` sits this tick out.
 		bool Parks(ecs::Entity body) const {
@@ -162,6 +164,17 @@ namespace engine::scene {
 	// @param scheduler The scheduler to add to.
 	// @since v0.13
 	void RegisterGravitySystem(ecs::Scheduler &scheduler);
+
+	// Takes this tick's weight off every body the gravity step gave it to, because
+	// physics could not finish the tick. A body that is weighed each tick and moved
+	// in none would set off with all of that speed at once.
+	//
+	// Call it with the bodies where the step found them, before `ParkedMotion`
+	// changes. Does nothing in a tick nobody weighed, or the second time.
+	//
+	// @param store The world.
+	// @since v0.28
+	void TakeBackWeight(ecs::Store &store);
 
 	// Gives a world Earth's gravity, if it has none.
 	//

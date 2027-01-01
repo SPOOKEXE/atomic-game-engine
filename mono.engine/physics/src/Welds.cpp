@@ -851,8 +851,9 @@ namespace engine::physics {
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) return;
 		const AssemblySet &set = PipelineInternals::Solver(*world).Assemblies;
+		// `Publish` has paid before its first write.
+		if (!publish) ChargePhysicsWork(scope, PhysicsWorkStage::Welds, set.Members.size());
 		for (const RigidAssembly &assembly : set.List) {
-			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, assembly.MemberCount);
 			const scene::Transform *root = store.Get<scene::Transform>(assembly.Root);
 			if (root == nullptr) continue;
 			const core::CFrame frame = root->Frame;
@@ -907,6 +908,9 @@ namespace engine::physics {
 		if (scope.World == nullptr) return;
 		std::vector<ecs::Entity> changed;
 		welds::Gather(store, scope, changed);
+		ChargePhysicsWork(
+			scope, PhysicsWorkStage::Welds, PipelineInternals::Solver(*scope.World).Assemblies.Members.size()
+		);
 		PlaceAssemblies(store, scope, true);
 	}
 }
