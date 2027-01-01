@@ -502,8 +502,21 @@ namespace engine::render {
 			size_t place,
 			const PictureBefore *before = nullptr
 		);
-		// Whether water in such a picture would mirror what stands there, so it is worth a copy.
+		// Whether water in such a picture would mirror what stands there or show its bed, so it is worth a
+		// copy.
 		bool MirrorsInWaterPicture(const glm::mat4 &viewProjection, const core::Vector3 &eye);
+		// Whether a picture may show the still water of a round body, and its bed: with `State->Place` that
+		// of the picture's eye, below the height from which no shallows can be told and not all over the
+		// horizon.
+		bool SeesRoundWater(const glm::mat4 &viewProjection) const;
+		// Where it does, leaves `pass` to copy the picture drawn so far for `DrawWaterPicture`, and opens it
+		// again. The pass has to keep its depth.
+		//
+		// @param before Is given the copies, or left empty.
+		// @return False with no pass open where that failed.
+		bool KeepBeforeWater(
+			const ForwardPicture &picture, SDL_GPURenderPass *&pass, std::optional<PictureBefore> &before
+		);
 		// Whether `PrepareWaterPictures` made water ready for this frame's pictures.
 		bool ShowsWaterPictures() const;
 		// The view's highlights over the image it reads: a mask of the covered

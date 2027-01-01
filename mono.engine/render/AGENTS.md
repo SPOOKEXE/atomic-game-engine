@@ -479,6 +479,8 @@ find what breaks them. What is there to use:
   `DrawWorldInto`. One set of pictures is held at a time.
 - Its water likewise: `PrepareWaterPictures`, then `DrawWaterPicture` after everything opaque
   and before what blends. Both surfaces take their light and foam from `water-lighting.glsl`.
+  Where a planet's sea is in the picture it wants a copy of the picture from before it: `KeepBeforeWater`
+  closes the pass, makes the copy and opens the pass again.
 
 - A place in the map of crowns comes from `CrownPlace` (`crown-frame.glsl`) alone, for the shader that draws
   the map and for all that read it, or they part on a planet. `CrownStandOf` says where the map lies: it keeps

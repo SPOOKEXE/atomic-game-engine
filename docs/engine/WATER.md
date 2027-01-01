@@ -360,7 +360,8 @@ Trees keep the light of the sky from foam and from falls, as they do from the gr
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
 A ray that ends behind something no nearer than the water takes the colour of that and not the sky.
 Flat water seen through a doorway mirrors what stands there and the glint of its lamps in the same way, so it does not change as the eye goes through. In
-a mirror, in a wormhole ball and on a round world's water in any such picture only the sky is mirrored.
+a mirror and in a wormhole ball only the sky is mirrored. In a world with a `TerrainPlanet` all three mirror what stands
+there, and only its rivers mirror just the sky.
 Past the top and the sides of the picture it is taken to go on as it ends there, so a pond in a wood mirrors dark crowns and
 no pale sky, and what is off screen has no true image. A pool, a lake and a sea also mirror the falls of rivers. No other
 water is mirrored, and a river mirrors no falls. For that the falls in sight are drawn once more, plainer, into a copy of the
@@ -379,12 +380,13 @@ out. A pipeline file saved before v0.28 has none of them and draws no water unti
 `depth` and `linear-depth` pictures the composite is given must be the same size. In a frame of your own, wire the
 `normal` picture to the composite as well: wet sand shines along the ripples in it, and evenly without it.
 
-Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else and bends
-nothing. The bed shows through it in the same colours as in the view, with the net of light on it, so a sea does not
+Mirrors, portals and wormholes show a plainer surface on the same waves. It bends nothing, and most of it
+mirrors only the sky, as told above. The bed shows through it in the same colours as in the view, with the net of light on it, so a sea does not
 change its colour as you go through a mouth. How deep the bed lies comes from the map of the shore, or from the body's
 depth where it has none. So a lake seen in one has no foam along its shore or round what floats in it, and its depth is
-a guess close to its edge. Round water, on a planet, tints what shows through it by one share for all colours and shows
-no net there.
+a guess close to its edge. The sea and the lakes of a planet are as in the view there, with their bed, their shallows, the
+net of light and the air before them, as long as the eye is less than 10 km up. Seen from higher they mirror only
+the sky and have the colour of deep water up to the shore, and so have its rivers from any height.
 
 The [traced frames](RENDERING_PRESETS.md) show a box, a rectangle, an ellipse or an ocean behind glass and in mirrors as rays find
 it, sides and bed included. So a glass tank holds water you can look into from the side: give it a body the size of its

@@ -382,6 +382,7 @@ namespace engine::render {
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 		SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 		SDL_GPUTexture *Lit = nullptr;
 		SDL_GPUTexture *Depth = nullptr;
 		// The depth before any water was drawn, where water is drawn in more than one turn.
@@ -518,8 +519,13 @@ namespace engine::render {
 		// The same for its `Falls`.
 		SDL_GPUTexture *EnsureFalls(WaterScratch &scratch) const;
 		// Copies for a view of this size, or null when the device refuses.
-		WaterScratch *
-		EnsureScratch(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame);
+		WaterScratch *EnsureScratch(
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format,
+			uint64_t frame,
+			SDL_GPUTextureFormat depthFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT
+		);
 		// The grid indices and the empty row buffer, uploaded on first use.
 		bool EnsureBuffers(SDL_GPUCommandBuffer *command);
 		// Puts the pieces of `set`'s rivers a view can see on the device, where they are

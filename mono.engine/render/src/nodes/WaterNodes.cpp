@@ -733,6 +733,13 @@ namespace engine::render {
 			return pass;
 		}
 
+		// Whether the eye is so near still water that the net of light on its bed can be told.
+		bool ShowsRoundNet(const RoundPass &round) {
+			return !round.Surfaces.empty() &&
+				   std::abs(round.View->Altitude - double(round.Surfaces.front().Row.Place.y)) <
+					   ROUND_NET_METRES;
+		}
+
 		// Draws them into `pass`, whose pipeline, viewport, fourth fragment block and samplers are set
 		// but for the images of the shore behind the first `ownImages`.
 		//
@@ -897,7 +904,7 @@ namespace engine::render {
 			Made.RoundPicture,
 			info,
 			round,
-			shader("water-picture-round.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-picture-round.frag", ShaderStage::Fragment, 5 + SHORE_IMAGES + MEMORY_IMAGES, 4)
 		);
 		Build.AddPipeline(
 			Made.RoundRiverPicture,
@@ -1263,9 +1270,7 @@ namespace engine::render {
 		};
 		// The net on the ground under round water, whose sun stands over the way up at the eye.
 		NetImage roundNet{State->FallbackTexture, 0.0f};
-		const bool byStill =
-			!round.Surfaces.empty() &&
-			std::abs(round.View->Altitude - double(round.Surfaces.front().Row.Place.y)) < ROUND_NET_METRES;
+		const bool byStill = ShowsRoundNet(round);
 		if ((byStill || round.Rivers) && glm::vec3(view.SunColour) != glm::vec3(0.0f)) {
 			// All of them share one picture, which is that of the sea where there is one.
 			const core::Name netOf =
@@ -1962,7 +1967,7 @@ namespace engine::render {
 			(void)water.UploadDrawnCells(Live.Command, cells, *body->Cells);
 		}
 		// The net on their beds, which cannot be drawn within the pass of a picture.
-		if (std::ranges::any_of(set.Bodies, [](const WaterDraw &draw) {
+		if (set.Round != nullptr || std::ranges::any_of(set.Bodies, [](const WaterDraw &draw) {
 				return draw.Row.Drying.w > 0.0f && draw.Row.Net.x < 1.0f && draw.Row.Look.z > 0.0f;
 			}))
 			(void)DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
@@ -1978,8 +1983,85 @@ namespace engine::render {
 	bool ViewRecording::MirrorsInWaterPicture(const glm::mat4 &viewProjection, const Vector3 &eye) {
 		if (!ShowsWaterPictures() || Prepared.Refuses(scene::RenderFeature::Reflections)) return false;
 		const bool flat = !HasEye(Prepared.Matrices.ViewProjection);
-		return !SeenOf(WorldOf(*State->Water, *Input.Source), WaterSight(viewProjection, eye, flat))
-					.Bodies.empty();
+		WaterSet &set = WorldOf(*State->Water, *Input.Source);
+		if (SeesRoundWater(viewProjection)) return true;
+		return !SeenOf(set, WaterSight(viewProjection, eye, flat)).Bodies.empty();
+	}
+
+	bool ViewRecording::SeesRoundWater(const glm::mat4 &viewProjection) const {
+		constexpr double BEDS_SEEN = 10'000.0;
+		const WaterSet *set = WaterOf();
+		const double radius = double(State->Place.Head[0].w);
+		if (set == nullptr || set->Round == nullptr || !(radius > 0.0) || !HasEye(viewProjection) ||
+			!ShowsWaterPictures() || Prepared.Refuses(scene::RenderFeature::Reflections))
+			return false;
+		const double high = std::max(double(State->Place.Head[1].w), 0.0);
+		if (high > BEDS_SEEN) return false;
+		// Of all it shows a corner looks lowest, unless it looks straight down. Waves stand a little over
+		// the horizon.
+		const float horizon =
+			0.01f - static_cast<float>(std::sqrt(high * (2.0 * radius + high)) / (radius + high));
+		const glm::vec3 up(State->Place.Head[0]);
+		const glm::mat4 rows = glm::transpose(viewProjection);
+		const glm::vec3 right(rows[0]), over(rows[1]), ahead(rows[3]);
+		for (const glm::vec2 corner : {glm::vec2{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) {
+			const glm::vec3 way = glm::cross(right - corner.x * ahead, over - corner.y * ahead);
+			const float level =
+				glm::dot(way, up) / glm::length(way) * (glm::dot(way, ahead) < 0.0f ? -1.0f : 1.0f);
+			if (level < horizon) return true;
+		}
+		return false;
+	}
+
+	bool ViewRecording::KeepBeforeWater(
+		const ForwardPicture &picture, SDL_GPURenderPass *&pass, std::optional<PictureBefore> &before
+	) {
+		if (!SeesRoundWater(picture.Rows.ViewProjection)) return true;
+		const SDL_Rect &area = picture.Rows.Area;
+		const Impl::NamedTexture &colour = picture.Colour, &depth = picture.Rows.Depth;
+		const auto width = static_cast<uint32_t>(area.w), height = static_cast<uint32_t>(area.h);
+		const WaterScratch *kept =
+			State->Water->EnsureScratch(width, height, colour.Format, State->FrameCounter, depth.Format);
+		if (kept == nullptr) return true;
+		SDL_EndGPURenderPass(pass);
+		pass = nullptr;
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(Live.Command);
+		if (copy == nullptr) return false;
+		const auto take = [&](SDL_GPUTexture *image, SDL_GPUTexture *into) {
+			SDL_GPUTextureLocation from{}, to{};
+			from.texture = image;
+			from.x = static_cast<uint32_t>(area.x);
+			from.y = static_cast<uint32_t>(area.y);
+			to.texture = into;
+			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, false);
+		};
+		take(colour.Texture, kept->Lit);
+		take(depth.Texture, kept->Depth);
+		SDL_EndGPUCopyPass(copy);
+		const glm::vec2 half = 0.5f / glm::vec2(width, height);
+		before = PictureBefore{kept->Lit, kept->Depth, {half, 1.0f - half}};
+		const SDL_GPUViewport viewport{
+			static_cast<float>(area.x),
+			static_cast<float>(area.y),
+			static_cast<float>(area.w),
+			static_cast<float>(area.h),
+			0.0f,
+			1.0f
+		};
+		pass = OpenScenePass(
+			colour.Texture,
+			depth.Texture,
+			PackTargetFormats(colour.Format, depth.Format),
+			false,
+			&viewport,
+			Prepared.SceneLights,
+			nullptr,
+			WorldColourTarget::Hdr,
+			true,
+			true,
+			true
+		);
+		return pass != nullptr;
 	}
 
 	void ViewRecording::DrawWaterPicture(
@@ -2031,11 +2113,44 @@ namespace engine::render {
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
-		const RoundPass round = RoundPassOf(
+		// Water mirrors what stands in the picture, where there is a copy of it, and round water finds its
+		// bed there.
+		std::array<SDL_GPUTextureSamplerBinding, 2> stood;
+		stood.fill({State->FallbackTexture, State->SurfaceSampler});
+		if (before != nullptr) {
+			view.InverseViewProjection = PassUnclip::OfScene(viewProjection);
+			view.CameraDepth = {
+				viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]
+			};
+			view.Screen = {0.0f, 0.0f, Prepared.Uniforms.Planes.y, Prepared.Uniforms.Planes.x};
+			PlaceLamps(view, Prepared.SceneLights);
+			view.Mirrored = before->Part;
+			stood[0].texture = before->Colour;
+			stood[1] = {before->Depth, State->Textures.PixelSampler()};
+		}
+		constexpr uint32_t NET_IMAGE = 2 + SHORE_IMAGES + MEMORY_IMAGES;
+		SDL_BindGPUFragmentSamplers(pass, NET_IMAGE + 1, stood.data(), static_cast<uint32_t>(stood.size()));
+		const bool sunlit = view.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f);
+		const auto drawnTile = [&] {
+			return water.CausticsSeconds == set.Seconds ? water.CausticsTile : nullptr;
+		};
+		RoundPass round = RoundPassOf(
 			nullptr, water, State->FrameCounter, set, view, viewProjection, eye, State->Place, lighting
 		);
 		if (!round.Surfaces.empty() && water.RoundPicture != nullptr) {
 			State->Graphics.Bind(pass, water.RoundPicture, formats);
+			NetImage net{State->FallbackTexture, 0.0f};
+			if (before != nullptr && ShowsRoundNet(round) && glm::vec3(view.SunColour) != glm::vec3(0.0f)) {
+				if (const NetImage own = PictureOf(*State, *Input.Source, round.Surfaces.front().Net);
+					own.Texture != nullptr)
+					net = own;
+				else if (SDL_GPUTexture *const tile = drawnTile())
+					net.Texture = tile;
+			}
+			for (RoundSurface &surface : round.Surfaces)
+				surface.Row.Net.y = net.Even;
+			const SDL_GPUTextureSamplerBinding shines{net.Texture, State->Textures.Sampler()};
+			SDL_BindGPUFragmentSamplers(pass, NET_IMAGE, &shines, 1);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, round.Wakes.data(), sizeof(round.Wakes));
 			BindShoreLeft(
 				pass,
@@ -2085,34 +2200,7 @@ namespace engine::render {
 			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		}
-		const std::vector<NetImage> nets = NetsOf(
-			*State,
-			*Input.Source,
-			set,
-			seen.Bodies,
-			view.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f),
-			[&] { return water.CausticsSeconds == set.Seconds ? water.CausticsTile : nullptr; }
-		);
-		// The step that adds light mirrors what stands in the picture, where there is a copy of it.
-		std::array<SDL_GPUTextureSamplerBinding, 2> stood;
-		stood.fill({State->FallbackTexture, State->SurfaceSampler});
-		if (before != nullptr) {
-			view.InverseViewProjection = PassUnclip::OfScene(viewProjection);
-			view.CameraDepth = {
-				viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]
-			};
-			view.Screen = {0.0f, 0.0f, Prepared.Uniforms.Planes.y, Prepared.Uniforms.Planes.x};
-			PlaceLamps(view, Prepared.SceneLights);
-			view.Mirrored = before->Part;
-			stood[0].texture = before->Colour;
-			stood[1] = {before->Depth, State->Textures.PixelSampler()};
-		}
-		SDL_BindGPUFragmentSamplers(
-			pass,
-			static_cast<uint32_t>(samplers.size()) + SHORE_IMAGES + MEMORY_IMAGES + 1,
-			stood.data(),
-			static_cast<uint32_t>(stood.size())
-		);
+		const std::vector<NetImage> nets = NetsOf(*State, *Input.Source, set, seen.Bodies, sunlit, drawnTile);
 		// Both steps of one body before the next, or a river that fades out over a lake would
 		// take the lake's light away.
 		WaterSeen one = seen;

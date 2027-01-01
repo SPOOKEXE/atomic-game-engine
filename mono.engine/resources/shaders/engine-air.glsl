@@ -245,12 +245,17 @@ AirBetween AirTo(vec3 up, float altitude, vec3 along, float altitudeThere, vec3 
 }
 
 // `lit` at a place as the eye sees it through the air. The same where the sky's pass does that.
-vec3 ThroughAir(vec3 lit, vec3 world) {
+//
+// @param hidden For `lit` of a clear thing, the share of what is behind that it hides: the rest has its air already.
+vec3 ThroughAir(vec3 lit, vec3 world, vec3 hidden) {
 	int steps = int(AIR_LIGHT.w);
 	if (steps == 0) return lit;
 	AirBetween air =
 		AirTo(PLACE_BODY.xyz, PLACE_EYE.w, world - PLACE_EYE.xyz, PlaceAltitude(world), PlaceUp(world), steps);
-	return lit * air.Through + air.Light * AIR_LIGHT.rgb;
+	return lit * air.Through + air.Light * AIR_LIGHT.rgb * hidden;
+}
+vec3 ThroughAir(vec3 lit, vec3 world) {
+	return ThroughAir(lit, world, vec3(1.0));
 }
 
 #endif

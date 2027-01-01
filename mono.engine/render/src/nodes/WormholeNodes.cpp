@@ -1780,21 +1780,28 @@ namespace engine::render {
 					DrawTerrainPicture(pass, place, lighting, faceFrame, viewProjection);
 					DrawFoliagePicture(pass, place, lighting, faceFrame, viewProjection);
 					DrawPartPicture(pass, place, lighting, faceFrame, viewProjection);
-					if (!PaintCaptureDecals(
-							{.Rows =
-								 {.Depth = {depth, width, cube->Face, State->DepthFormat},
-								  .Area = scissor,
-								  .ViewProjection = viewProjection,
-								  .GroundLook = place},
-							 .Colour = {colour, width, cube->Face, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
-							 .Viewer = {.Position = seenFrom.Position}},
-							lighting,
-							pass
-						)) {
+					const ForwardPicture picture{
+						.Rows =
+							{.Depth = {depth, width, cube->Face, State->DepthFormat},
+							 .Area = scissor,
+							 .ViewProjection = viewProjection,
+							 .GroundLook = place},
+						.Colour = {colour, width, cube->Face, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+						.Viewer = {.Position = seenFrom.Position}
+					};
+					std::optional<PictureBefore> before;
+					if (!PaintCaptureDecals(picture, lighting, pass) ||
+						!KeepBeforeWater(picture, pass, before))
 						return false;
-					}
 					DrawWaterPicture(
-						pass, faceFrame, viewProjection, lighting, environment, cube->Face, place
+						pass,
+						faceFrame,
+						viewProjection,
+						lighting,
+						environment,
+						cube->Face,
+						place,
+						before ? &*before : nullptr
 					);
 					blendOrder = blends;
 					KeepSeen(State->SceneInstances, sight, blendOrder);

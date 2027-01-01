@@ -7,6 +7,8 @@
 //   bool OpenBetween(vec2 one, vec2 other)   whether only sky lies between two places
 //   bool MirrorsSkyOnly()                    whether there is no picture to look in
 // `view.Row` has `ViewProjection`, `CameraDepth` and `Screen` of that picture.
+//
+// With WATER_MIRRORS_SKY there is no picture at all, none of this is needed, and `LampGlitter` is left out.
 
 // Water round a ball has its own.
 #ifndef WATER_LAMP_PLACE
@@ -65,6 +67,9 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	vec3 sky = mirrorsUp.y > 0.5 ? SkyMirrored(lifted, toSun, shade) : SkyAlong(lifted);
 	// What the picture does not hold of a river's banks is trees as well as sky.
 	if (int(body.Row.Extent.w) == WATER_RIVER) sky *= waterSky;
+#ifdef WATER_MIRRORS_SKY
+	return sky;
+#else
 	if (MirrorsSkyOnly()) return sky;
 #ifdef WATER_ROUND
 	// Far round a ball what stands behind the water has sunk under its level, and is not in it.
@@ -167,6 +172,7 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 #endif
 	seen += vec4(textureLod(sceneImage, into, 0.0).rgb, 1.0) * left * hidden;
 	return sky * (open + left * (1.0 - hidden));
+#endif
 }
 
 #ifdef WATER_ROUND
@@ -213,6 +219,7 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 #endif
 }
 
+#ifndef WATER_MIRRORS_SKY
 // What lamps send to the eye off the water: a path under each, broken by the waves. How strong a lamp
 // is says how far it lights the ground, and its glint is seen from further. Only a lamp that is
 // seen has one, for what hides it from the eye mostly hides it from the water before the eye too.
@@ -234,3 +241,4 @@ vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
 	}
 	return sent;
 }
+#endif

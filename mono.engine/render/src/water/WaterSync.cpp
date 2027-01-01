@@ -473,7 +473,11 @@ namespace engine::render {
 	}
 
 	WaterScratch *WaterResources::EnsureScratch(
-		uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format,
+		uint64_t frame,
+		SDL_GPUTextureFormat depthFormat
 	) {
 		std::erase_if(Scratch, [&](const WaterScratch &held) {
 			if (held.UsedFrame + KEPT_FRAMES >= frame) return false;
@@ -485,7 +489,8 @@ namespace engine::render {
 			return true;
 		});
 		for (WaterScratch &held : Scratch)
-			if (held.Width == width && held.Height == height && held.Format == format) {
+			if (held.Width == width && held.Height == height && held.Format == format &&
+				held.DepthFormat == depthFormat) {
 				held.UsedFrame = frame;
 				return &held;
 			}
@@ -496,10 +501,12 @@ namespace engine::render {
 		info.height = height;
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
-		WaterScratch made{.Width = width, .Height = height, .Format = format, .UsedFrame = frame};
+		WaterScratch made{
+			.Width = width, .Height = height, .Format = format, .DepthFormat = depthFormat, .UsedFrame = frame
+		};
 		info.format = format;
 		made.Lit = gpu::CreateTexture(Device, &info);
-		info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		info.format = depthFormat;
 		made.Depth = gpu::CreateTexture(Device, &info);
 		if (made.Lit == nullptr || made.Depth == nullptr) {
 			if (made.Lit != nullptr) gpu::ReleaseTexture(Device, made.Lit);

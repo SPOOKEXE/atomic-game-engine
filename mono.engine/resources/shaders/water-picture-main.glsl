@@ -6,9 +6,10 @@
 // mirrors in all other water.
 //
 // Nothing is bent. What the water lets through is worked out from its depth at rest, and the
-// blend unit takes that share of what the picture holds behind it. Flat water in a doorway's
-// picture has a copy of it and mirrors what stands there, as it does once the eye is through. All
-// other water mirrors only the sky.
+// blend unit takes that share of what the picture holds behind it. Where there is a copy of the
+// picture before its water, as in a doorway and round a planet, flat water, seas and round lakes
+// mirror what stands there, as they do once the eye is through. All other water mirrors only the
+// sky. Round water also finds its bed in that copy, for its depth at rest is that of the open sea.
 //
 // Flat and painted water is drawn in two steps, `view.Row.Wind.x`. Step 1 multiplies the
 // picture by what the water lets through of each colour, with the net of light on the bed.
@@ -38,7 +39,9 @@ layout(set = 2, binding = 2) uniform sampler2DArray shoreNow;
 layout(set = 2, binding = 3) uniform sampler2DArray shoreLast;
 layout(set = 2, binding = 4) uniform sampler2D shoreMemory;
 layout(set = 2, binding = 5) uniform sampler2D shoreDrift;
-#ifndef WATER_ROUND
+#ifdef WATER_ROUND_RIVER
+#define WATER_MIRRORS_SKY
+#else
 layout(set = 2, binding = 6) uniform sampler2D causticsImage;
 // The picture before its water, and its stored depth. Read only where `view.Row.Screen.z` is not 0.
 layout(set = 2, binding = 7) uniform sampler2D sceneImage;
@@ -68,7 +71,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 #include "water-lighting.glsl"
 #include "water-shore-memory.glsl"
 #include "water-face.glsl"
-#ifndef WATER_ROUND
+#ifndef WATER_MIRRORS_SKY
 #include "water-caustics.glsl"
 #include "scene-depth.glsl"
 
@@ -100,8 +103,8 @@ bool OpenBetween(vec2 one, vec2 other) {
 	return false;
 }
 
-#include "water-mirrored.glsl"
 #endif
+#include "water-mirrored.glsl"
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
 vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
@@ -113,6 +116,8 @@ vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
 const float STEP_TINT = 1.0;
 // Light a bed sends back, for want of the bed itself: it only tints what passes in one step.
 const float BED = 0.3;
+// Metres of water over a bed that show in full, and how deep the sea is taken to be where the picture holds no bed.
+const float FILM = 0.04, DEEPEST = 400.0;
 // How steeply a lake's bed is taken to fall from its shore.
 const float BANK = 0.7;
 
@@ -144,6 +149,17 @@ void main() {
 	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
 #ifdef WATER_ROUND_RIVER
 	shown *= WaterRiverShown(inWater.y, 0.0);
+#elif defined(WATER_ROUND)
+	// Metres along sight from the surface to what lies behind it, and whether the picture can tell.
+	float behind = DEEPEST;
+	bool bedKnown = !MirrorsSkyOnly();
+	// By the lens, for a mirror's picture lies somewhere in an image that holds others.
+	vec2 uv = OverPicture(vec4((view.Row.ViewProjection * vec4(inWorld, 1.0)).xyw, 0.0), vec4(0.0), 0.0).xy;
+	if (bedKnown) {
+		float ground = SceneDepthAt(uv), before = AxialDepth(inWorld);
+		shown *= WaterClearsGround(ground, before);
+		if (ground < view.Row.Screen.z * 0.99) behind = max(ground / before - 1.0, 0.0) * distance(inWorld, view.Row.Eye.xyz);
+	}
 #endif
 	if (shown < 0.004) discard;
 
@@ -199,6 +215,8 @@ void main() {
 	vec3 pictured, clear;
 	// The light of what the water mirrors, and how much of what it mirrors that is.
 	vec4 mirrored = vec4(0.0);
+	// The light of the bed, as far as it comes through. It has the air of its whole way already.
+	vec3 bedLight = vec3(0.0);
 	if (under) {
 		// The world above through a window overhead, and the deep mirrored round it.
 		vec3 inwards = -normal;
@@ -232,6 +250,15 @@ void main() {
 		float thickness = kind == WATER_RIVER ? WaterSightLength(below, lit)
 						  : over.IsShore	  ? WaterToBed(over, inWorld, eye, below)
 											  : below / max(eye.y, 0.05);
+#if defined(WATER_ROUND) && !defined(WATER_ROUND_RIVER)
+		if (bedKnown) {
+			thickness = behind;
+			foams = below = behind * eye.y;
+			// As the main surface has them: a film of water ends in no line, and far off the bed is not known that well.
+			shown *= mix(smoothstep(0.0, FILM, below), 1.0, smoothstep(20.0, 60.0, WaterAway(distance_)));
+			farSea.White *= mix(smoothstep(0.75, 1.0, WaterHeightLeft(below)), 1.0, waterBall);
+		}
+#endif
 		thickness = mix(thickness, sheet.Thickness, sheet.Share);
 		below *= 1.0 - sheet.Share;
 		foams *= 1.0 - sheet.Share;
@@ -262,6 +289,15 @@ void main() {
 #endif
 		// One share for every colour is all one blend can take. The rest of the light a
 		// bed would send through is added as light.
+#if defined(WATER_ROUND) && !defined(WATER_ROUND_RIVER)
+		if (bedKnown) {
+			vec3 net = body.Row.Drying.w > 0.0 && below > 0.0
+						   ? WaterCaustics(WATER_PATTERN((inWorld - eye * thickness)), below, toSun)
+						   : vec3(1.0);
+			bedLight = textureLod(sceneImage, uv, 0.0).rgb * WaterPassed(thickness, below, toSun, share, net) * left;
+			hidden = 1.0;
+		} else
+#endif
 		if (view.Row.Wind.x == 0.0) {
 			pictured = clear = vec3(least);
 			colour = (passed - least) * BED * (view.Row.Ambient.rgb + sunlight * max(toSun.y, 0.0));
@@ -275,10 +311,13 @@ void main() {
 #ifndef WATER_ROUND
 			if (!MirrorsSkyOnly() && !face && !painted)
 				sky = Reflected(inWorld, mirror, WaterAway(distance_), spread, toSun, shade, mirrored);
+#else
+			mirrorShare = fresnel;
+			sky = Reflected(inWorld, mirror, WaterAway(distance_), spread, toSun, shade, mirrored);
 #endif
 			colour += sky * fresnel;
 			colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
-#ifndef WATER_ROUND
+#ifndef WATER_MIRRORS_SKY
 			if (!MirrorsSkyOnly()) colour += LampGlitter(normal, eye, lit, roughness);
 #endif
 		}
@@ -289,6 +328,7 @@ void main() {
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);
 		pictured *= 1.0 - foam.a;
+		bedLight *= 1.0 - foam.a;
 		mirrored *= fresnel * (1.0 - foam.a);
 		clear = clear * (1.0 - foam.a) + mirrored.a;
 	}
@@ -296,6 +336,10 @@ void main() {
 		outColour = vec4(mix(vec3(1.0), pictured, shown), 1.0);
 		return;
 	}
-	colour = mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_)) + mirrored.rgb;
+	colour = mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_));
+#ifdef WATER_ROUND
+	colour = ThroughAir(colour, (waterThere * vec4(inWorld, 1.0)).xyz, 1.0 - clear);
+#endif
+	colour += mirrored.rgb + bedLight;
 	outColour = vec4(colour, hidden) * shown;
 }

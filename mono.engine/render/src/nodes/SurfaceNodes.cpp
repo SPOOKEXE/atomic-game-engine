@@ -533,9 +533,10 @@ namespace engine::render {
 				State.SecondarySlotPicks = nullptr;
 			}
 		} const picksEnd{*State};
-		// Captures that see projected decals leave their pass to paint them and come
-		// back to it, so the pass has to keep its depth.
+		// Captures that see projected decals or the water of a round body leave their pass, to paint
+		// the ones and to copy what lies under the other, and come back to it. So it has to keep its depth.
 		const bool decals = ShowsDecals();
+		const bool leaves = decals || (State->Place.Head[0].w > 0.0f && ShowsWaterPictures());
 		// Everything one capture draws, into an open pass whose viewport is
 		// already its rectangle. `cornerX`, `cornerY` is where that rectangle
 		// starts in the target, for the shaders that read pixel positions, and
@@ -705,10 +706,20 @@ namespace engine::render {
 				return false;
 			}
 			// Water has no tags either.
-			if (filter == 0)
+			if (filter == 0) {
+				std::optional<PictureBefore> before;
+				if (!KeepBeforeWater(picture, pass, before)) return false;
 				DrawWaterPicture(
-					pass, frame, entry.Matrices.ViewProjection, lighting, environment, entry.Height, place
+					pass,
+					frame,
+					entry.Matrices.ViewProjection,
+					lighting,
+					environment,
+					entry.Height,
+					place,
+					before ? &*before : nullptr
 				);
+			}
 			DrawCaptureSky(
 				pass,
 				environment,
@@ -897,7 +908,7 @@ namespace engine::render {
 				Prepared.SceneLights,
 				nullptr,
 				WorldColourTarget::Hdr,
-				decals,
+				leaves,
 				true
 			);
 			if (pass == nullptr) {
