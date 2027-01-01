@@ -638,7 +638,7 @@ set "scale" "0.5" "upscale"
 
 `opaque` is the scene before anything translucent. Where the two differ, such as
 in smoke and particles, old frames count for less, because a particle has no
-motion of its own to follow.
+motion of its own to follow. A pixel that a spark has left forgets what it held of it.
 
 `mark` is an optional image that says the same outright, for `temporal` and `fsr2`:
 0 where old frames count as always, 1 where next to nothing is left of them. A pass

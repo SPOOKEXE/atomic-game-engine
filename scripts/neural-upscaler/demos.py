@@ -13,12 +13,15 @@ DRAWN = (640, 360)
 TARGET = (1280, 720)
 
 TEST = ["IceThrone", "Rally", "ForestVillage", "Lighting", "Slide", "RainYard", "Portals-1-world", "Workshop"]
+TEST += ["Reef", "MidairCollision"]
 CHOOSE = ["Tuft", "Materials", "SecurityCameras", "ViewModes", "NonEuclidean"]
+CHOOSE += ["RenderFeaturesDemo", "StressParticles", "CollisionModes"]
 TRAIN = """
 Arena Assets Biomes BlockValley Cloth Decals Demolition DrivingRange Effects Fur Hallway InputActions Interface Island
 Magic MeshGrid Mirrors-1-world MixedForest MotionMatching Oasis Particles Playground RenderGraphStation Rubble
 ScatterStress ShaderGallery SkinBench SkyGrid SoftBodies StreamedTown SurfaceMasks Terrain Water WormholeHub
 PaintedMeadow VegetationClimates LightScattering CrowdStress ContactRules JointChainStress WaterRipples
+Rings Tunnels StressPhysics Weather
 """.split()
 
 # Frames a demo spends loading before it shows its scene. Everything else counts from there.
@@ -39,6 +42,7 @@ def looked_at():
 
 
 def runs(demo):
-    """Where the four runs of a training demo start: one of each kind of motion in turn, and the zoom."""
+    """Where the five runs of a training demo start: two where the eye stands still, for what moves then
+    has only its own colours to tell of it, one of each other kind of motion in turn, and the zoom."""
     index = TRAIN.index(demo)
-    return [[50, 130][index % 2], [92, 192][index // 2 % 2], [150, 226][index // 4 % 2], 260]
+    return [50, 130, [92, 192][index // 2 % 2], [150, 226][index // 4 % 2], 260]

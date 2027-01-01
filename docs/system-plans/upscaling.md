@@ -74,7 +74,14 @@ instead of having to guess:
 | whether this place was hidden before | the last depth against this one, moved by the velocity |
 | the darkest and the lightest it was around here lately | a box of colours that closes bit by bit |
 | how the thing moves by itself, and how that changed since the last frame | the velocity less the camera's part: rigid bodies, bones and cloth are in it |
+| what the camera did since the last frame, see below | its position, rotation and field of view, now and then |
 | the network's own state | its last output, moved the same way |
+
+The camera is told as each pixel feels it, in four numbers `neural-gather.comp` makes from the matrix between the two
+frames' views and from the depth: how much the picture grew here (coming nearer, or zooming in), how far a point far off
+moved (turning), how much more this surface did (sliding past), and how many metres one pixel covers (the field of view
+and the distance). The bare position and angles would tell a pixel nothing but which demo it is in, and a network that
+learnt those by heart would fail in every other game.
 
 Entity ids were left out: the depth already told where one thing had covered another. In training, the two
 inputs of a thing's own motion brought no gain that could be measured. They stay, as they cost next to nothing.

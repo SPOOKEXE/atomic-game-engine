@@ -67,7 +67,7 @@ RunService.Heartbeat:Connect(function(delta)
 	group:SetPoints(points)
 end)
 
-local camera = workspace.CurrentCamera
+local camera = workspace.CurrentCamera :: Camera
 camera.CameraType = Enum.CameraType.Scriptable
 camera.CFrame = CFrame.lookAt(Vector3.new(0, 14, 52), Vector3.new(0, 8, 0))
 
