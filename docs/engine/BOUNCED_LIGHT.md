@@ -160,3 +160,43 @@ with a picture is in the world. The counters are `render.reflections.traces` and
   true place.
 - Glass, water and particles do not read reflection probes, and traced frames need none.
 - Changing the smooth ground does not change the number in the picture's name, so bake again after digging.
+
+## How reflection probes are made, and why
+
+**A probe says what stands round it, and never what the sky is.** Where a ray of the bake met nothing the picture is
+empty, and the frame puts in the sky of that moment. So a window keeps the day or night of the clock without a new
+bake.
+
+The picture is one octahedron with its blurred copies side by side, each for a roughness, in half floats. The colour
+is light and the alpha is how much of that way met something. A read mixes two copies. `FoldReflectionProbes` copies
+the probes into each view, `ReflectionBoxesFor` keeps four of them, and `ssr-trace.comp` asks in this order: what the
+march met, the smallest box round the place, the sky. A picture that is missing, late or of another shape counts as no
+probe.
+
+Rules a change must keep:
+
+- What is lit is asked for a hand's width in front of the surface. Else the outside of a wall takes the room behind
+  it.
+- Metal in a box gives up its flat and bounced light, in the last pass of `bounced-light`. Without that a mirror gave
+  1.49 where rays say 1.20; with it, 1.22. Metal rougher than 0.6 keeps it, since it reflects nothing.
+- Both kinds of probe share one queue, `LightProbeBaking.cpp`. Each picture sees the light the others held before.
+- A world without a baked probe makes no pass and no bytes.
+
+Error against the traced room, as displayed, in a mirror room:
+
+| surface | without a probe | with |
+|---|---|---|
+| mirror | 0.253 | 0.083 |
+| brushed metal | 0.253 | 0.087 |
+| lacquer | 0.129 | 0.039 |
+| satin | 0.101 | 0.029 |
+
+Cost at 1920 by 1080 on an RTX 4090: 0.07 ms for a probe alone, 0.10 for four in one another, and 0.02 to 0.03 beside
+`Half` or `Full`. `just bench suite.engine.render.bench.reflections` repeats it.
+
+| refused | why |
+|---|---|
+| light probes as mirrors | 64 ways a probe are 25 degrees apart |
+| a cube drawn by the rasteriser | it knows no bounced light and needs six views |
+| distances in the picture in place of a box | they follow any room but tear at the edges of furniture. Look again if boxes look wrong in rooms that are no boxes |
+| pictures made anew in a running game, or blended from two times of day | not done; the sky is already that of the moment |

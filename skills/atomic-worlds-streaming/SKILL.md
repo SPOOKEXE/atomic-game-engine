@@ -125,3 +125,5 @@ host's worlds come back from a checkpoint: scripts start again and must find wha
   `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals`. Streaming: `StreamedTown`.
 - Source: `scene/portals/Wormhole.hpp`, the `wormhole` module (march and lens maths),
   `scene/streaming`, `mono.server/AGENTS.md`.
+- [WORLD_STREAMING.md](../../docs/engine/WORLD_STREAMING.md): cells, bundles, regions and what rests when nobody is near.
+- [WORMHOLES.md](../../docs/engine/WORMHOLES.md): mouths, light, bodies that cross, and doors to other worlds.

@@ -181,7 +181,7 @@ namespace engine::deform {
 			read(input.Delta, input.Solve, input.Colliders, input.System);
 			// Last and only when set, so a step without them keeps its bytes:
 			// the dampings, then the dropped particles, then the caps, then
-			// the still times and the sleepers (cloth-pieces.md PS13), then a
+			// the still times and the sleepers, then a
 			// soft body's room to stretch.
 			if (read.More()) read(input.System.LinkDampings);
 			if (read.More()) read(input.System.Dropped);

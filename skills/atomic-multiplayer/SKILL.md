@@ -114,3 +114,5 @@ Each call yields and returns `(value, status, version)`. Check `status`: `Ok`, `
 
 - Demos: `Teleport` (run `scripts/demos/run-teleport.sh`), `ReplicationStress` (20000 moving parts), `StressChurn` (create and destroy load), `ServerDefault` (headless default scene), `StreamedTown` (interest and streaming).
 - Modules: `net` (wire, encryption), `replication` (deltas, joins, interest), `datastore` (persistence providers), `mono.network` (discovery), `mono.server` (host program).
+- [REPLICATION.md](../../docs/engine/REPLICATION.md): what is sent, in which order, and the rules a change must keep.
+- [TELEPORTS.md](../../docs/engine/TELEPORTS.md): teleports over servers, groups, tokens and reserved servers.

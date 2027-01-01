@@ -1,6 +1,6 @@
-// Same-world wormhole traversal: the Traversal table of
-// `docs/system-plans/wormholes.md` minus its network rows, plus cameras and
-// script-moved parts, which the same rule carries.
+// Same-world wormhole traversal: everything `docs/engine/WORMHOLES.md` says
+// goes through a mouth inside one world, plus cameras and script-moved parts,
+// which the same rule carries.
 //
 // Every case runs at 30, 60, 144 and 240 ticks a second, with tick counts
 // given in seconds, so a test that holds at 60 and breaks at 30 or 240 shows

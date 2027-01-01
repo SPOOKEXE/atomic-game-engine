@@ -149,7 +149,7 @@ knows that:
 - Wake only through `SleepGroups::Disturb`. Bodies that slept together wake
   together, or half a set rests on bodies the solver cannot move.
 - An island sleeps whole. Letting a still part of a moving island sleep was
-  built and measured slower on Cube (`docs/system-plans/physics-performance.md`).
+  built and measured slower on Cube (`docs/engine/PHYSICS.md`).
   Any later attempt must wake such a part through a watch of its own, not a
   manifold: the broad phase pairs a moving body with a still one only when
   their boxes overlap.

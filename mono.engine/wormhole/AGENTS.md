@@ -1,7 +1,7 @@
 # wormhole - module invariants
 
 L2, `shared` tier. The reference for wormhole light and riders
-(`docs/system-plans/wormholes.md`): the 4D mouth surface, the geodesic step and
+(`docs/engine/WORMHOLES.md`): the 4D mouth surface, the geodesic step and
 march, the sphere lens table and rider stepping. The shader and the physics
 riders are checked against it, never the other way round.
 

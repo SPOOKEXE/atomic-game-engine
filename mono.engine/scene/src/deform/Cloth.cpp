@@ -59,9 +59,9 @@ namespace engine::scene {
 
 	ClothMaterial ClothMaterialOf(const ClothLattice &lattice, const ClothLatticeTuning &tuning) {
 		using enum ClothStretchMode;
-		// Each row's readings on the weight ladder are in cloth-remake.md's
-		// S20 record. Net is ClothBench's catch net at Bounciness 0 (D13);
-		// Canvas tears between the ladder's 8 and 16 kg balls.
+		// Each row's readings on the weight ladder are in docs/engine/CLOTH.md. Net
+		// is ClothBench's catch net at Bounciness 0; Canvas tears between the
+		// ladder's 8 and 16 kg balls.
 		switch (tuning.Fabric) {
 		case ClothFabric::RubberMat:
 			return {Spring, 1.0f, 0.2f, 20.0f, 0.0f, 3.0f, 1.0f};

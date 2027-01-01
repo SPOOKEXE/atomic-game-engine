@@ -1093,7 +1093,7 @@ namespace engine::deform {
 		// one only past half the speed it may keep of the last: at a dip's
 		// bottom gravity may start it a hair back in just after the push sent
 		// it out, and taken as its way in that hair would leave the loss
-		// acting sideways (cloth-remake.md S22).
+		// acting sideways.
 		Vector3 &approach = Approaches[c];
 		const Vector3 in = (carried + own) / h;
 		const float keep = std::min(collider.Bounce, 1.0f);
@@ -2376,7 +2376,7 @@ namespace engine::deform {
 				if (Grid->Linked(i, j)) return false;
 				// Pairs built close together are a surface's own neighbours
 				// while one piece holds them; two pieces meet wherever they
-				// were built (cloth-pieces.md PS6).
+				// were built.
 				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum &&
 					(Pieces.empty() || Pieces[i] == Pieces[j]))
 					return false;

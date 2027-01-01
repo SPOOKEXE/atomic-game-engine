@@ -9,7 +9,7 @@
 // Places are metres from the world's zero in doubles, except where a name says `Local`:
 // those are relative to the world's origin, as a `Transform` is.
 //
-// The plan is `docs/system-plans/PLAN-procedural-planets.md`.
+// How it all fits together is in `docs/engine/PLANETS.md`.
 //
 // @tier L7 · shared
 

@@ -24,7 +24,7 @@ Real uses: a cobbled yard and a river bank; the trunks, rocks and fallen logs of
 | reference `[U]` | we take | made by | we leave |
 |---|---|---|---|
 | farm yard, lane, river bank, flat on the left and deep on the right | stones that hide each other and hold their own shade | march, then fine mesh | the straw, which is real blades |
-| wood with a fallen log | bark plates, a ragged edge of moss, rolling ground | march and fine mesh; hummocks | clover and ferns: leaf sheets of [extreme foliage](extreme_foliage_trees.md) |
+| wood with a fallen log | bark plates, a ragged edge of moss, rolling ground | march and fine mesh; hummocks | clover and ferns: leaf sheets of [extreme foliage](foliage.md) |
 | mossy arch | deep bark at the roots, thick cushions | march and fine mesh | the shaggy coat (`engine.Fur` does it today) and moss that hangs down: strands. A height map holds one height a place, so it can do neither |
 
 | budget | limit | scene, size, machine, build | today |

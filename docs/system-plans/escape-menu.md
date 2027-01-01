@@ -164,8 +164,8 @@ file, the command line and Studio all read it. "As today" and the profile change
 | Display | Language | as today | now |
 | Sound | Master volume | 0 to 100 %, on top of the game's `MasterVolume` | now |
 | Controls | the page of K3 | as today | now |
-| Comfort | camera shake, camera motion, flashes | 0 to 100 %, 0 to 100 %, on or off. The engine applies them after the game's script, which cannot read them | with slice F3 of [game feel](game-feel.md) |
-| Devices | suits, trackers, hands, eyes | [device permissions](device-permissions.md) | that plan |
+| Comfort | camera shake, camera motion, flashes | 0 to 100 %, 0 to 100 %, on or off. The engine applies them after the game's script, which cannot read them | with slice F3 of [game feel](camera-and-feel.md) |
+| Devices | suits, trackers, hands, eyes | [device permissions](vr-and-devices.md#device-permissions) | that plan |
 | Game | the game's rows, resume, quit (Studio: stop) | | now |
 
 Editable mesh and image updates leave the menu: they are switches for finding faults and stay on the command line.
@@ -210,7 +210,7 @@ A span "engine menu" around its script step, layout and submit, and a counter of
 | E5 | the Controls page in scripts | P12: the cases of `mono.client/tests/ControlsMenu.cpp` pass | `just test-pr` | none |
 | E6 | the browser page | P13: open, change, reload, still changed, or U5 says why not | `just browser-check` | U5 finds nothing |
 
-The [device page](device-permissions.md#slices) can start after E2. "Automatic" quality waits for the frame-budget
+The [device page](vr-and-devices.md#permissions-slices) can start after E2. "Automatic" quality waits for the frame-budget
 policy in the roadmap, and becomes one more choice of the Quality row.
 
 The walk, on a joined Forest demo: Escape, Graphics, ray tracing to Performance, watch it change behind the menu, set

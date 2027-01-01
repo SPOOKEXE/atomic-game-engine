@@ -3,7 +3,7 @@
 // The scene's side of a world origin: what follows it, and what moves with it.
 //
 // The origin itself, the shift and the conversions are `world/WorldOrigin.hpp`.
-// See X9 in `docs/system-plans/extreme-physics-streaming-spatial.md`.
+// See "The world's origin" in `docs/engine/PHYSICS.md`.
 //
 // @tier L7 · shared
 

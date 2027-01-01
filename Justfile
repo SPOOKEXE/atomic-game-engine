@@ -2492,7 +2492,7 @@ check-bench-render-shaders:
 
 # The catch net's rebound and where the ball's energy goes, for each group
 # Damping by WindDrag at 15 and 40 studs/s, XPBD and VBD, 60 and 30 ticks
-# (cloth-remake.md S10), then the rebound each Bounciness gives: the four
+# (docs/engine/CLOTH.md), then the rebound each Bounciness gives: the four
 # solver and rate runs side by side, the tables printed and kept beside the
 # build as `bounce-sweep.md`.
 [group('test')]

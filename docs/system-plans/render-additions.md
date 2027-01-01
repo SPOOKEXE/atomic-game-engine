@@ -35,7 +35,7 @@ field, 2 bounced light and 1 a `MaterialLayer` `[M]`.
 | micro-bevels | none on a `Part`; two demos build them in Luau | **missing** | R1, R2 |
 | panel seams | the same | **missing** | R4 |
 | silhouette detail | models, fur shells | **part** | [parallax and relief](parallax_occlusion.md), its fine mesh; R5 for machines |
-| procedural clutter | `MaskService:Scatter`, scatter, plants. No parts for a machine or a desk | **part** | [placement graph](placement-graph.md) for rules; R5 for the things |
+| procedural clutter | `MaskService:Scatter`, scatter, plants. No parts for a machine or a desk | **part** | [placement graph](procedural-generation.md#part-b-placement-graph) for rules; R5 for the things |
 | ACES tone mapping | fixed curve, `shaders/tonemap.frag:15` | have | other curves and grades: look and light, L2 |
 | depth fog | `FogEffect`, line or haze. No height | have | R6 adds height |
 | subtle bloom | `BloomEffect`, one width | have | - |
@@ -108,8 +108,8 @@ Shaders are in `mono.engine/resources/shaders/`, the rest in `mono.engine/`.
 | join | bevel | specular width | how much the normal turns in a pixel | surface pass | same pass | plain roughness |
 | join | layers | wetness | wear first, water over it | `Order` of K5 | compose | as today |
 | takes | [packed PBR](extreme_packed_pbr.md) | R3 | `DetailMap` for the fine grain of a material | that plan | load | layers use arithmetic noise |
-| takes | [placement graph](placement-graph.md) | R5 | rows that say where a thing stands | that plan | its tiles | the kit's own `Cover` |
-| gives | R6, R9 | [look and light](look-and-light.md), [cameras](camera-and-cinematics.md) | fog height as a channel; blur that lens numbers drive | this plan makes the passes, they name the numbers | after R6, R9 | the effects' own properties |
+| takes | [placement graph](procedural-generation.md#part-b-placement-graph) | R5 | rows that say where a thing stands | that plan | its tiles | the kit's own `Cover` |
+| gives | R6, R9 | [look and light](look-and-light.md), [cameras](camera-and-feel.md) | fog height as a channel; blur that lens numbers drive | this plan makes the passes, they name the numbers | after R6, R9 | the effects' own properties |
 | yields | R7 | [live light](live-light.md) | where its rays answer, screen occlusion is left out | live light | per view | both would darken twice |
 
 Not touched: physics, sound, replication beyond properties, terrain layers, plants, water.

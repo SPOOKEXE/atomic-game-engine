@@ -1,4 +1,4 @@
-// P7 of docs/system-plans/cloth-pieces.md (PS2): balls of doubling mass let
+// The weight ladder (docs/engine/CLOTH.md): balls of doubling mass let
 // go from one height onto the trampoline; heavier ones stretch it more, only
 // the heaviest tears, falls through and leaves the rim whole, and the light
 // ones come back to most of their drop.
@@ -127,7 +127,7 @@ TEST_CASE(
 	"an elastic cap holds the never-tearing ladder under its MaxStretch and gives the heaviest ball back",
 	"[ladder][cap]"
 ) {
-	// cloth-remake.md S20: the top rung on a sheet that never tears, with
+	// The top rung on a sheet that never tears, with
 	// and without a cap at 3 x rest (knee half way, cap spring 0.03 of each
 	// link's compliance), the lab's pick.
 	const SolverKind solver = GENERATE(SolverKind::XPBD, SolverKind::VBD);

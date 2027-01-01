@@ -9,7 +9,7 @@ only, and it is below `ecs` because a store records which thread owns it.
 tick stays one thing that starts and finishes, so a recorded run replays. Work
 that waits, or that takes many frames, is a task in a `TaskScope`. Do not start a
 thread for work that fits either one:
-[`resumable-tasks.md`](../../docs/system-plans/resumable-tasks.md) lists the
+[`TASKS.md`](../../docs/engine/TASKS.md) lists the
 threads that remain and why.
 
 **Dispatch**

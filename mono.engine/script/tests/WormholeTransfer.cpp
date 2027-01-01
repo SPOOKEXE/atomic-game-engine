@@ -1,5 +1,5 @@
-// Cross-world wormholes: the network rows of the Traversal table in
-// `docs/system-plans/wormholes.md`, on the portal transfer protocol.
+// Wormholes to another world: what `docs/engine/WORMHOLES.md` says goes
+// through them, on the portal transfer protocol.
 //
 // Two worlds, `near` and `far`, each own one real mouth and a stand-in for the
 // other's, laid out in one shared frame: near's real mouth at the origin, far's

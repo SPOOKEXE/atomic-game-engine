@@ -373,7 +373,7 @@ TEST_CASE("a CloudShadows child of an old world becomes its cloud's shadows", "[
 }
 
 TEST_CASE("a ClothGroup saved before Bounciness loads it unset", "[game][roundtrip]") {
-	// cloth-remake.md U14: worlds hold properties by name, so a group written
+	// Worlds hold properties by name, so a group written
 	// before the row had Bounciness takes the unset -1 and keeps the Damping
 	// it was saved with; a set one is written and read back.
 	engine::game::RegisterGameClasses();

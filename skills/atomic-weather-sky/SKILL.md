@@ -78,3 +78,4 @@ so server, client and shader read the same values. Units are metres and m/s.
   `LightScattering` (aurora, snow).
 - Source: `mono.engine/scene/include/engine/scene/environment/` (`Atmosphere.hpp`,
   `WeatherCompute.hpp`, `WeatherVortex.hpp`, `LightingEffects.hpp`).
+- [WEATHER.md](../../docs/engine/WEATHER.md): the fields, who reads them, and how whole weathers are put together.

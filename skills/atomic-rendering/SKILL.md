@@ -109,3 +109,5 @@ drawn, with no device types, and `mono.engine/graphcore` compiles node graphs.
   `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors`, `TownCadence` (update rates),
   `VirtualCameraCapture` (a saved `.agame`).
 - Related skills: `atomic-weather-sky`, `atomic-assets-pipeline`.
+- [RENDER_GRAPH.md](../../docs/engine/RENDER_GRAPH.md): the frame as a graph of subsystems, and how to change it.
+- [LIGHT_THROUGH_THINGS.md](../../docs/engine/LIGHT_THROUGH_THINGS.md): glass, water, fog and doorways over each other.

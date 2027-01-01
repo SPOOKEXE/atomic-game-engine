@@ -494,3 +494,84 @@ and over a lake.
 Round a planet `ShoreWaves` does nothing, so waves do not break on its coasts. Rays of traced light do not find its sea,
 lakes or rivers: they are drawn on the screen as without rays. At most 96 of its lakes are drawn at a time, the widest in the picture
 first.
+
+## How it is kept true
+
+A maker of engine code needs these. What a change must refuse is in `mono.engine/water/AGENTS.md`.
+
+- **One definition is read twice.** Physics and the picture take the same waves, the same channel and the same clock,
+  and neither reads the other's result. `water::EvaluateWaves` (`mono.engine/water/include/engine/water/Waves.hpp`)
+  and `WaterWaves` (`engine-water.glsl`) are that definition in two languages.
+- **The authority owns water.** It moves levels, pushes bodies and steps the shallow water. A client is sent the
+  outcome and draws finer detail over it that nothing depends on.
+
+| Choice | Why |
+|---|---|
+| a sum of at most 16 trochoidal waves | physics would need the same Fourier transform on the processor each tick |
+| wind changes only how high a wave is | a rising wind must not make a wave jump |
+| phases worked out in double on the processor | a large time or a large world would shake in a float |
+| the sideways reach of a wave is bounded | the surface never folds, so the height over a place has one answer, found by four Newton steps |
+| shallow water as square cells with speeds between them, after Stelling and Duinmeijer (2003) | it keeps momentum, so a broken dam runs at the speed theory gives. Virtual pipes, the first plan, do not |
+| its bed from rays cast down | bricks, meshes and terrain all work |
+| tiles of 16 by 16 cells in steps of 5 mm, at most two a tick | that is what a client is steered by. It steps between them on its own |
+| a mirrored picture is the mean of four rays, two on the sea of a planet | one ray jumps between shore and sky from one pixel to the next |
+| mirrors, doorways and wormholes draw a plainer surface | the real one would need copies of their picture and their depth |
+
+Refused: loose particles for the body of a lake, as the cost follows the volume and not the surface; a grid of heights
+for each lake, as a sea would need one the size of the world; buoyancy from the drawn mesh, as a client would then
+decide physics.
+
+### Where ripples go
+
+`water-micro-normal.glsl` is the one place to change them. `WaterMicroNormal` is called once for each pixel of water,
+after the waves and before any light, and gives a normal. It is told the place, the normal of the waves, the current,
+the channel, the wind at 10 m, the rain, a clock that starts over after 1024 s, the metres a pixel covers and the
+strength. `WaterMicroSpread` is the slopes that a pixel cannot show, as a standard deviation. Nothing is felt of
+either, so another body of these functions changes no physics.
+
+- How steep a band is comes from the short waves in the spectrum of Elfouhaily and others (1997), as the [Ocean Optics
+  Web Book](https://oceanopticsbook.info/view/surfaces/level-2/wave-variance-spectra-examples) restates it. The
+  spectrum starts all at once at 2.2 m/s. Ours starts softly, or each lull would have a hard edge.
+- The heading and the rate of a ripple never follow the wind, only its height does. A turning wind would otherwise
+  throw the whole pattern across the lake.
+- Every rate fits the 1024 s of the clock, so nothing jumps when it starts over.
+- A band fades before a pixel is too wide for it, and the spread takes over what it leaves. Without that the sun's path
+  breaks into separate blobs.
+
+`mono.engine/render/tests/water/WaterRipples.cpp` holds the last three.
+
+## What it costs
+
+On the graphics card, at 1920 by 1080 on a GeForce RTX 4090, `dev` preset, the median of 35 frames of the first water
+demo on 2026-12-23. The machine was busy with other work. Shores, wakes and falls came later and are not in it: the
+`Oasis` demo at 2560 by 1440 took more, see [Big bottlenecks](../system-plans/BIG_BOTTLENECKS_BRIEF.md), A4 and A8.
+
+| Pass | Above a valley | At the shore | Under the lake |
+|---|---|---|---|
+| `water-surface`, one mirrored ray | 0.13 ms | 0.22 ms | 0.46 ms |
+| `water-surface`, four, as it is now | not timed | 0.46 ms | the same, it casts none |
+| `water-underwater` | - | - | 0.13 ms |
+| `water-simulate`, 110 by 100 cells | 0.02 ms | 0.02 ms | 0.05 ms |
+
+`water-pictures` is all plainer surfaces of a frame together. Other work moved the clock of the card, so read the
+fastest of some 73 frames. The share is steadier.
+
+| What shows the lake | Fastest | Share of `water-surface` in the same frames |
+|---|---|---|
+| a mirror on the shore | 0.02 ms | 5 to 7 % |
+| a doorway, from 2 m | 0.17 ms | 58 % |
+| a round mouth, from 3.5 m | 0.11 ms | 37 to 39 % |
+
+On the processor, a Ryzen 9 9900X under load, from `just bench suite.engine.water.bench.water`:
+
+| Step | Time |
+|---|---|
+| a world without water | 40 ns |
+| 100 floating boxes, 8 waves | 0.64 ms |
+| 1,000 floating boxes, 8 waves | 6.6 ms |
+| 4,000 floating boxes, 8 waves | 26.6 ms |
+| one question to a river of 128 points | 0.40 us |
+| a simulated body of 128 by 128 cells, one tick | 1.1 ms |
+
+So a box that is awake in water costs about 6.5 us, and 1,000 of them take 40 % of a tick at 60 a second. Boxes that
+came to rest sleep.

@@ -112,7 +112,7 @@ In 60 still frames own jumps by mistake 1,275 times among 11,348 cubes; the mean
 | join | row changes | this | at most 16 boxes a frame: lamps switched, big things moved | this | same frame | cubes notice alone |
 | map | `WorldOrigin` | this | offset in whole cubes for each size | this | on a shift | must be there: K2 |
 | map | baked probes | grid | to 4 numbers a colour, lossy | this | on load | its own rays |
-| join | this | fog, particles, [water](water-look.md), glass | `LightAround` (new): light at a place from a side | this | in the shader | flat `Ambient` |
+| join | this | fog, particles, [water](water.md), glass | `LightAround` (new): light at a place from a side | this | in the shader | flat `Ambient` |
 | join | this | [frame budget](frame-budget.md), [escape menu](escape-menu.md) | rows of levers; the row "Bounced light" under Graphics | they | L9; L8 | the author's level |
 
 Not touched: server, physics, sound.
@@ -223,6 +223,22 @@ All on the graphics queue. Averages, paths, grid: once a world and frame, before
 | planets | names in whole cubes; grid turned to the nearest axis |
 | parallel rays | the eye is the middle of the picture |
 | browser, Metal | rays need 9 storage buffers, WebGPU promises 8: Half, and the grid from baked probes. Metal: not tried |
+
+### Reflection probes, built after this plan was written
+
+`ReflectionProbe` was built on 2027-01-01: a baked picture of a room that `ssr-trace.comp` asks when a ray leaves the
+picture. See [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md#what-shines-baked-too). What it changes here:
+
+- **K13 is now true only outside a probe's box.** Inside one, a missed reflection takes the room.
+- **L5 has to say the order.** Proposed: screen, trees, probe, sky. At Low, and on devices without rays, the probe
+  stays the answer.
+- **Metal loses its flat light in the last pass of `bounced-light`** (`bounced-light.frag`). Where a level rests that
+  node, L4 and L5 must do this step elsewhere, or mirrors in a box get too bright: 1.49 where rays say 1.20, and 1.22
+  with the step. This is deduced from the code, not measured.
+- **Still without bounced light:** round mouths, the thin ring round a ball, and the pictures in mouths of drawn
+  frames. They have no G-buffer to read. L6's grid in the forward shaders could give it to them.
+- **Glass, water and particles do not read reflection probes.** That was decided, not forgotten. Open it again if an
+  indoor pool or a glass is judged by it.
 
 ## Goes away
 

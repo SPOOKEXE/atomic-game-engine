@@ -84,8 +84,7 @@ namespace engine::deform {
 	constexpr uint32_t NO_PIECE = UINT32_MAX;
 
 	// Studs a second under which a particle counts as still, for sleep
-	// (`ParticleSystem::SleepAfter`): the bound cloth-pieces.md PS10 read
-	// still scraps by.
+	// (`ParticleSystem::SleepAfter`).
 	constexpr float STILL_SPEED = 0.5f;
 
 	// A distance constraint holding particles A and B at `Rest`.
@@ -99,7 +98,7 @@ namespace engine::deform {
 		bool Torn = false;
 	};
 
-	// A link's elastic cap (cloth-remake.md S20): past `Knee` studs the link
+	// A link's elastic cap: past `Knee` studs the link
 	// stiffens by a second spring of `Compliance` that only pulls, so its
 	// energy is piecewise quadratic and what a load puts in past the knee is
 	// stored and given back. A `Knee` of 0 is no cap.
@@ -230,7 +229,7 @@ namespace engine::deform {
 		// it over the step's length: under XPBD about 1/Substeps of what they
 		// gave the cloth, under VBD their average over the step, so an elastic
 		// sheet hit by it makes energy. `ClothSystem` carries the parts a
-		// group whose lattices are all Spring pushes (cloth-remake.md D11).
+		// group whose lattices are all Spring pushes (docs/engine/CLOTH.md).
 		bool Carried = false;
 		// For a carried shape, the speed the scene gave it since the cloth
 		// last told it (its weight, a floor), in studs a second. A step meets
@@ -241,11 +240,11 @@ namespace engine::deform {
 		// For a carried shape: the cloth's held particles (pinned, or on an
 		// anchor of strength 1) push it under XPBD as an edge of the world
 		// would, so one dropped on a held rim stands on it instead of sinking
-		// through to be thrown out by the links round it (cloth-remake.md
-		// S22). Off, held particles push nothing: `ClothSystem` leaves it off
-		// where an anchor rides a part, which its own cloth would push.
+		// through to be thrown out by the links round it. Off, held particles push
+		// nothing: `ClothSystem` leaves it off where an anchor rides a part, which
+		// its own cloth would push.
 		bool MeetsHeld = false;
-		// For a carried shape, its contact loss (cloth-remake.md S19): of the
+		// For a carried shape, its contact loss: of the
 		// speed it came into the cloth at, the share the contacts may give
 		// back out the way it came; below 0, none is taken. Only speed the
 		// contacts give is taken: the shape is still put out of the cloth,
@@ -395,19 +394,18 @@ namespace engine::deform {
 		// Per link, seconds of damping on its stretching speed, solved with
 		// the link (a dashpot beside the spring, its force that many seconds
 		// of the link's stiffness times its speed); empty means none. Cloth
-		// sets it only from a VBD Spring lattice's `Bounciness`
-		// (cloth-remake.md S14). XPBD solves it in the link's own update
-		// (Macklin, Muller and Chentanez 2016, eq. 26), VBD adds it to its own
-		// Rayleigh damping.
+		// sets it only from a VBD Spring lattice's `Bounciness`. XPBD solves it in
+		// the link's own update (Macklin, Muller and Chentanez 2016, eq. 26), VBD
+		// adds it to its own Rayleigh damping.
 		std::vector<float> LinkDampings;
 		// Per link, its elastic cap, or empty for none. Cloth sets it only on
-		// the links of a Spring lattice with a `MaxStretch` (S20). XPBD solves
+		// the links of a Spring lattice with a `MaxStretch`. XPBD solves
 		// the caps in a pass of their own after the links each pass, VBD
 		// adds each as an energy to its particles' Newton steps, and the
 		// meter counts what they hold with their link's kind.
 		std::vector<LinkCap> LinkCaps;
 		// Per particle, its piece: the lowest particle joined to it through
-		// whole Stretch and Seam links (cloth-pieces.md), or `NO_PIECE` once
+		// whole Stretch and Seam links, or `NO_PIECE` once
 		// dropped. Empty until `FindPieces` first runs; once it has, a step
 		// that tears finds them again, and in a step only self contact reads
 		// them: a pair of two pieces meets however close it was built. Cloth
@@ -429,7 +427,7 @@ namespace engine::deform {
 		// of `Collides` and met by no self contact. Empty for none.
 		std::vector<uint8_t> Dropped;
 		// Seconds a free piece of a torn cloth stays under `STILL_SPEED`
-		// before it sleeps (cloth-pieces.md PS13); 0 never sleeps, as a
+		// before it sleeps; 0 never sleeps, as a
 		// soft body and a system nobody set it on do. Cloth sets it.
 		float SleepAfter = 0.0f;
 		// Per particle, whether it sleeps: its piece is free (no anchor, no
@@ -483,10 +481,10 @@ namespace engine::deform {
 		// union-find over whole Stretch and Seam links in link order, the
 		// lower root kept, so the answer depends only on which links are
 		// whole. Shear links add nothing: a tear leaves one whole only with a
-		// whole way round it (cloth-pieces.md U1).
+		// whole way round it.
 		void FindPieces();
 
-		// Takes `particles` out of the cloth for good (cloth-pieces.md PS7):
+		// Takes `particles` out of the cloth for good:
 		// each is frozen where it is (inverse mass 0, Previous at Positions),
 		// every link with an end among them torn, and `Dropped` and
 		// `Collides` marked. Finds the pieces again when they were found
@@ -494,13 +492,12 @@ namespace engine::deform {
 		size_t Drop(std::span<const uint32_t> particles);
 
 		// Rejoins the torn links with both ends in [first, end) that may hold
-		// again (cloth-pieces.md PS9): none to a dropped particle, and with
-		// `stretch` over 1 none now longer than its rest times `stretch`,
-		// which the next step would yank shut and tear again (U4). A Shear
-		// or Bend link it rejoins whose every way round still crosses a torn
-		// side tears again, as a tear leaves one. Finds the pieces again when
-		// they were found before; the caller retethers and marks the meter.
-		// Returns how many links of any kind it left rejoined.
+		// again: none to a dropped particle, and with `stretch` over 1 none now
+		// longer than its rest times `stretch`, which the next step would yank shut
+		// and tear again. A Shear or Bend link it rejoins whose every way round
+		// still crosses a torn side tears again, as a tear leaves one. Finds the
+		// pieces again when they were found before; the caller retethers and marks
+		// the meter. Returns how many links of any kind it left rejoined.
 		size_t Mend(uint32_t first, uint32_t end, float stretch);
 
 		// Wakes every sleeping particle (`Asleep`) where it lies, at rest,
@@ -589,8 +586,8 @@ namespace engine::deform {
 		size_t Freeze(std::span<const uint32_t> particles);
 		// After a step that tore a cloth's links: drops each particle no
 		// whole Stretch or Seam link holds that no anchor or zero inverse
-		// mass holds either, so a torn-off speck freezes instead of flying
-		// (cloth-pieces.md D7). Returns how many links that tore.
+		// mass holds either, so a torn-off speck freezes instead of flying. Returns
+		// how many links that tore.
 		size_t DropLoneParticles();
 		// As a step begins: wakes each sleeping piece a shape or another
 		// piece may meet in it, or every one under other settings.
@@ -702,7 +699,7 @@ namespace engine::deform {
 		// and turned it: told over the step, never carried, or cloth yanked
 		// from under a cup rams it along at the cloth's speed. XPBD only: VBD
 		// carries it, its descent giving the shape that push as a force
-		// against its inertia (cloth-remake.md S13).
+		// against its inertia.
 		std::vector<Vector3> GroundShoves;
 		std::vector<Vector3> GroundTurns;
 		// Adds to `GroundShoves` and `GroundTurns` how far a contact moved and

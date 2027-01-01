@@ -1,8 +1,7 @@
 #pragma once
 
-// The weight ladder (docs/system-plans/cloth-pieces.md PS2, P7) and the far
-// Mend probe (U4): one rung run with its pieces watched, read the way the
-// plan judges it.
+// The weight ladder (docs/engine/CLOTH.md) and the far Mend probe: one rung run
+// with its pieces watched, read the way the engine's case judges it.
 //
 //     Options o;
 //     o.Scenario = "ladder";

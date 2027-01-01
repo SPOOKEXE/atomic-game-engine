@@ -200,7 +200,7 @@ The render pipeline can hold all cameras of a view back. On the `engine.geometry
 composite, `camera-scale` draws every picture smaller, `camera-budget` limits the
 megapixels of one frame, and `camera-graph` draws them with another, cheaper frame of
 the same set. Pictures over the budget wait, the longest waiting first, and one is
-always drawn. See `docs/system-plans/render-graph.md`.
+always drawn. See [RENDER_GRAPH.md](RENDER_GRAPH.md#frames-within-a-frame).
 
 ## Limits
 

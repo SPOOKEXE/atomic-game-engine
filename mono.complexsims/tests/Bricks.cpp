@@ -1,4 +1,4 @@
-// cloth-remake.md S19 in the lab, under XPBD with the part carried: bricks
+// Fast parts on a stiff sheet, under XPBD with the part carried: bricks
 // fired at the bench's 10 to 120 studs/s pass a taut Spring trampoline unless
 // a carried group takes more substeps while a part or its cloth moves fast,
 // and a contact loss on the way out catches a ball dead at 0 and leaves the

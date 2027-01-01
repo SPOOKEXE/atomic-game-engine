@@ -87,6 +87,13 @@ A device that stops being `Connected` goes back to its defaults, so no button
 stays down. `OnDeviceDisconnected` fires once. Only a new good sample connects it
 again. A device ends with the script that made it.
 
+Without `StaleAfterTicks` a device goes stale after 60 ticks. A device that is stale or disconnected keeps its name and
+its place among the 32 until `Destroy`. A handle of a destroyed device never reaches a new one of the same name.
+
+A sample may carry `SourceSequence` and `SourceSession`. A number that is not after the last one is refused as
+`DuplicateSequence`. A new session starts the numbers again and disconnects the device once, and packets of a session
+that has ended are refused as `OldSession`. `SourceTimestamp` is for a person who reads it and never decides the order.
+
 ## Corrections
 
 A `Profile` corrects values between `PreprocessData` and the range check:
@@ -192,6 +199,16 @@ and the range allowed. A closed panel reads nothing.
 
 A limit refuses the new sample with a reason. It never drops an old one.
 `GetDiagnostics` counts what was accepted, rejected, dropped and refused.
+
+## Why it is so
+
+| Choice | Why |
+|---|---|
+| A full queue refuses the newest sample | dropping old ones in silence would lose a tap |
+| Programs push lines over a local TCP port | a script has no HTTP server, and asking again and again adds delay |
+| An action reads a sample one tick later | samples are taken with the scripts, after that tick's actions were read |
+| One device for each hand | a hand has up to 26 joints, and a definition holds 32 values |
+| No motors or lights | a script may not claim to be hardware. Outputs for programs are [planned](../system-plans/input.md#ready-made-devices-and-outputs) |
 
 ## Where the code is
 

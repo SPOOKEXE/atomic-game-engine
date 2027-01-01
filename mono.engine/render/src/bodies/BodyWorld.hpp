@@ -1,6 +1,6 @@
 #pragma once
 
-// The world's colliders as device bodies meet them (X3).
+// The world's colliders as device bodies meet them.
 //
 // They live in the R08 scene rays trace, so there is one structure and not two:
 // a mesh collider's triangles get a tree of their own there, and every convex

@@ -2,7 +2,7 @@
 
 // Same-world wormhole traversal: throat riders, doorway frames and cameras.
 //
-// `docs/system-plans/wormholes.md`, phase 4. Everything moving goes through
+// How it fits together is in `docs/engine/WORMHOLES.md`. Everything moving goes through
 // the same rule: a reference point whose tick or frame segment enters a
 // mouth's capture region (`wormhole::CaptureDistance`) becomes a rider. A
 // simulated body is parked out of physics and carries its speed; a character

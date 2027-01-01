@@ -92,3 +92,4 @@ triggers, an XR runtime.
 - [VIRTUAL_DEVICES.md](../../docs/engine/VIRTUAL_DEVICES.md): definitions, the bridge, record and replay.
 - Demos: `InputActions` (contexts and rebinding), `VirtualHands` (two hands over the bridge).
 - Source: `mono.engine/input` (SDL to world state), `mono.engine/inputactions` (maps and evaluation).
+- [DEVICE_EMULATOR.md](../../docs/engine/DEVICE_EMULATOR.md): play a world as a phone, tablet, console or headset.

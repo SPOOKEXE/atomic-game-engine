@@ -741,10 +741,37 @@ DLSS takes no picture that small. At 640 by 400 it has 0.008 where `temporal` ha
 
 It was trained on the built-in demos against the same frames drawn at 16 samples a pixel. On eight demos it never saw, its
 error is 27 % less than that of `temporal` settled and 26 % less moving, and 14 % and 13 % less than that of `fsr2`. The
-weights are in the shaders and are ours. [The plan](../system-plans/upscaling.md#the-network) says how it works, and
+weights are in the shaders and are ours, and
 [scripts/neural-upscaler](../../scripts/neural-upscaler/README.md) trains it again. A browser gets `temporal`, because a
 pass of the network writes seven images and [WebGPU](https://developer.mozilla.org/en-US/docs/Web/API/GPUSupportedLimits)
 promises four.
+
+It takes the place of the fixed rules by which `temporal` mixes a frame with the history, and carries a small state of
+its own from frame to frame. **It never paints.** For each output pixel it answers how much of the history to keep and
+which nearby samples of this frame to take, so a wrong answer is blurred or aliased and never a colour that was not
+drawn.
+
+`neural-gather.comp` tells it, for each drawn pixel:
+
+| input | from |
+|---|---|
+| this frame's colour, and where in the pixel it was sampled | the scene and the camera's jitter |
+| the history's colour here, and how many frames are in it | the last output, moved by the velocity |
+| whether this place was hidden before | the last depth against this one |
+| the darkest and lightest it was around here lately | a box of colours that closes bit by bit, for things thinner than a drawn pixel |
+| how the thing moves by itself, and how that changed | the velocity less the camera's part |
+| its own state | its last output, moved the same way |
+
+Two layers of 24 channels at the drawn size and one that answers: 13,752 multiply-adds a drawn pixel. It learnt from
+runs of frames, and from drawn fences, bars and discs, since most frames miss thin things. It takes 0.73 ms at 1440
+lines and 1.6 at 2160 on an RTX 4090.
+
+- Entity ids were left out: the depth already tells where one thing covered another.
+- The inputs of a thing's own motion brought no gain that could be measured. They stay, as they cost next to nothing.
+- `neural-gather.comp` also makes four numbers of the camera's motion. The network that ships does not read them. What
+  is to come of them is in the [plan for the neural picture](../system-plans/neural-picture.md).
+- `fsr2` is still better on two of the eight demos when settled, RainYard and Workshop.
+- Fast small parts leave short faint trails, weaker than those of `temporal`. `fsr2` leaves none.
 
 ## DLSS
 

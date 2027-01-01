@@ -302,8 +302,8 @@ namespace engine::deform::detail {
 		const auto &faces = system.Faces;
 		const auto &edges = state.Edges;
 		const auto &rests = system.RestPositions;
-		// Pairs of two pieces meet however close they were built
-		// (cloth-pieces.md PS6); with no pieces found, all is one.
+		// Pairs of two pieces meet however close they were built; with no pieces
+		// found, all is one.
 		const auto &pieces = system.Pieces;
 		auto onePiece = [&](uint32_t a, uint32_t b) { return pieces.empty() || pieces[a] == pieces[b]; };
 		state.NearestParticle.assign(n, query);

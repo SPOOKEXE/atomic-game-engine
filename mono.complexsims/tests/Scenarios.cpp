@@ -1,6 +1,6 @@
 // The lab's scenarios run headless and held to what the engine's deform
 // cases hold, and to the engine's measured numbers where the toy rigid world
-// plays no part (cloth-remake.md, S9 and the S12 diagnosis).
+// plays no part.
 
 #include "Scenarios.hpp"
 

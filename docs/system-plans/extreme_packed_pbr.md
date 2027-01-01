@@ -36,7 +36,7 @@ MiB of one material are the top level alone; mips add a third. FLIP is a [measur
 bounded by the streaming budget of 384 MiB. A kind keeps 256 a side of each map at all times, 0.29 MiB, so about 1,300 kinds fit in view
 `[E]`; plain pixels allow 355. Past it the streamer gives fewer levels and counts it (K6), as today.
 
-Real uses: walls, ground and props of the demos; [leaves](extreme_foliage_trees.md); models people bring in.
+Real uses: walls, ground and props of the demos; [leaves](foliage.md); models people bring in.
 
 ## Decisions for you
 
@@ -152,7 +152,7 @@ the side: rejected. Occlusion from height explains 53 % (19 to 85). Roughness fr
 | map | author picture | block texture | lossy; format and size by role | cook | build | the plain copy is used |
 | map | normal x, y | normal | z = sqrt(1 - x² - y²), then the material's range | `packed-maps.glsl` (new) | each pixel | range 1 is today's map |
 | join | detail tile | sampler 6 | takes the place of the separate occlusion map | material | load | a material with both is refused in words |
-| join | [leaves](extreme_foliage_trees.md) | sheets | two arrays, 16 kinds: colour and alpha BC7 at 512; normal x, y, roughness, height BC7 at 256. **7.0 MB with mips** `[E]`. Read through `packed-maps.glsl` | leaf plan owns the arrays | first use | plain BC7 at 512, 11.2 MB: the leaf plan never waits for this one |
+| join | [leaves](foliage.md) | sheets | two arrays, 16 kinds: colour and alpha BC7 at 512; normal x, y, roughness, height BC7 at 256. **7.0 MB with mips** `[E]`. Read through `packed-maps.glsl` | leaf plan owns the arrays | first use | plain BC7 at 512, 11.2 MB: the leaf plan never waits for this one |
 | join | cook | alpha of leaves | cover is kept in every mip (K15) | cook | build | leaves thin out far away |
 | join | image graph | streamer | a level asked for is made, not read | P5 | late, on a worker | base level stays |
 | join | wetness | roughness, colour | a mix after all maps are read | `ApplyWetness` | each pixel | dry |

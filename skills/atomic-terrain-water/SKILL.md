@@ -167,3 +167,4 @@ flies from space to the ground on F: take its `PlanetFlight` for a camera over a
   (lake, river, flood), `WaterRipples` (wind and current), `Planet`.
 - Source: the `water` module (`mono.engine/water`), `scene/terrain` headers.
 - `atomic-weather-sky` for wind and rain, `atomic-physics` for the rest of what floats.
+- [PLANETS.md](../../docs/engine/PLANETS.md): how a round planet is made, kept and drawn.

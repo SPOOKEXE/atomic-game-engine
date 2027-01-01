@@ -1,4 +1,4 @@
-"""The network, and the picture made with the weights it answers. See docs/system-plans/upscaling.md."""
+"""The network, and the picture made with the weights it answers. See docs/engine/RENDERING_PRESETS.md."""
 
 import torch
 import torch.nn.functional as F

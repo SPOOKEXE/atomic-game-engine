@@ -132,6 +132,22 @@ after ten seconds that are left out, a big world for 30 seconds: no window, 2560
 A demo and a suite have an id by being there. To add a server, a link, a tag or a second implementation to set beside
 the first, write an entry in `scripts/bench/entries.toml`. Its first lines explain the keys.
 
+### How `just bench` judges, and why
+
+- A number is compared only with one of the same id, scene, settings, content, preset and machine. The rest is shown,
+  not judged.
+- It divides by drawn frames, never by turns of the loop. A run had 10,330 turns for 1,196 frames, so a loop that only
+  turned faster looked cheaper.
+- A count is judged from one pair, a time from three. Between equal runs counts moved by 0 to 2.2 % and times by 3 to
+  66 %. A count has changed when it moved more than its known spread and 1 %, a time when all three pairs agree, do
+  not overlap and lie 3 % apart.
+- A run is disturbed when another program used 5 % of the card (the desktop 25 %) or others used 3 cores, or when the
+  main thread stood ready without a core for 2 %. It is measured again only when that was over in the last ten
+  seconds.
+- The bus counter of the card is shown and never judged, as it counts every program.
+- Runs never overlap. One lock file sees to it.
+- Only `--strict` ends with an error.
+
 ## What the profiler costs
 
 - Recording a span is two clock readings and an append. Self time, category

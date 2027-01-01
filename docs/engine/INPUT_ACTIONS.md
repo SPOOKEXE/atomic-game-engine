@@ -545,6 +545,18 @@ bindings, 64 fields in one object and 1 MiB of source. A player has at most 64 p
 two ticks 1024 events wait. When more come, every control is let go rather than
 one release being lost, and the monitor counts it.
 
+## Left out on purpose
+
+| Not there | Why |
+|---|---|
+| Smoothing as a processor | it makes every turn late. A script that wants it smooths the value it reads |
+| Scaling by pixel density | fingers are in points already, and a mouse counts and has no pixels |
+| An action that is sent to the server | the server gets the character's intent and a game's own remotes, and checks both |
+| Text as the value of an action | text has a path of its own, which knows about layouts and input methods |
+| Actions as a graph | rows in order show types and conflicts better |
+
+What is still missing is in the [input plan](../system-plans/input.md).
+
 ## Where the code is
 
 | Step | Code |

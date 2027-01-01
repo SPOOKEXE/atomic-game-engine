@@ -59,4 +59,4 @@ tear limit.
 A renderer may step a group on the GPU only when just the picture depends on it: `XPBD`, no
 tearing, no self collision, no `PushParts`, no `ShowStress`, no pins and no script reading its
 particles (other conditions in `DeviceMaySolve`, `mono.engine/deform/src/ClothSystem.cpp`).
-Measured tick costs are in [cloth-performance.md](../../../docs/system-plans/cloth-performance.md).
+How cloth is solved and where its time goes is in [CLOTH.md](../../../docs/engine/CLOTH.md).

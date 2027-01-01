@@ -63,7 +63,7 @@ namespace engine::deform {
 		constexpr float SHOVE_REACH = 4.0f;
 
 		// Seconds a free piece of torn cloth lies under `STILL_SPEED` before
-		// it sleeps (cloth-pieces.md PS13).
+		// it sleeps.
 		constexpr float CLOTH_SLEEP_AFTER = 0.5f;
 
 		// Off only while a test compares a world against one that sleeps
@@ -588,10 +588,10 @@ namespace engine::deform {
 		}
 
 		// Puts a dashpot of damping ratio `ratio` on each link of the group's
-		// Spring lattices (cloth-remake.md S14, VBD only), or none at 0: its seconds
-		// twice the ratio times the root of the link's mass (its ends'
-		// reduced) over its stiffness, so a stiff sheet or a light one is as
-		// dead as a soft heavy one at the same Bounciness.
+		// Spring lattices (VBD only), or none at 0: its seconds twice the ratio
+		// times the root of the link's mass (its ends' reduced) over its stiffness,
+		// so a stiff sheet or a light one is as dead as a soft heavy one at the
+		// same Bounciness.
 		void DampSpringLinks(GroupState &state, float ratio) {
 			ParticleSystem &system = state.System;
 			system.LinkDampings.clear();
@@ -1283,16 +1283,16 @@ namespace engine::deform {
 	}
 
 	namespace {
-		// Substeps for a group that carries what it pushes, under XPBD
-		// (cloth-remake.md S19): enough that its fastest carried part under
-		// four Stretch links across goes at most a fifth of the shortest link
-		// along its path a substep, at most 64 a 1/60 s and never fewer than
-		// `substeps`. Three iterations of a stiff sheet against a brick of its
-		// own mass do not converge: the links drag a stretched cell into the
-		// brick, and a cut a substep leaves stays, so a cell stretched to 3.5
-		// times its rest slides over it. A wider part needs wider stretch. More
-		// substeps for a ball on an elastic sheet make energy, and for the
-		// sheet's own fast particles too (Tried and rejected).
+		// Substeps for a group that carries what it pushes, under XPBD: enough that
+		// its fastest carried part under four Stretch links across goes at most a
+		// fifth of the shortest link along its path a substep, at most 64 a 1/60 s
+		// and never fewer than `substeps`. Three iterations of a stiff sheet
+		// against a brick of its own mass do not converge: the links drag a
+		// stretched cell into the brick, and a cut a substep leaves stays, so a
+		// cell stretched to 3.5 times its rest slides over it. A wider part needs
+		// wider stretch. More substeps for a ball on an elastic sheet make energy,
+		// and for the sheet's own fast particles too (docs/engine/CLOTH.md, "Tried
+		// and refused").
 		int CarriedSubsteps(
 			const ParticleSystem &system, std::span<const Collider> colliders, int substeps, float dt
 		) {
@@ -1942,11 +1942,10 @@ namespace engine::deform {
 			};
 			const bool fixedLattice = anyLattice(scene::ClothStretchMode::Fixed),
 					   springLattice = anyLattice(scene::ClothStretchMode::Spring);
-			// Unset (below 0, or NaN written from C++), Bounciness changes
-			// nothing. Set, it replaces Damping where a Fixed lattice is, by
-			// the table for the step's rate (S10, S15), and under VBD puts a
-			// dashpot on each Spring lattice's links (cloth-remake.md S14),
-			// the row's Damping then as typed.
+			// Unset (below 0, or NaN written from C++), Bounciness changes nothing.
+			// Set, it replaces Damping where a Fixed lattice is, by the table for
+			// the step's rate, and under VBD puts a dashpot on each Spring
+			// lattice's links, the row's Damping then as typed.
 			const float bounciness = BouncinessOf(store, state, settingsRow);
 			const bool bouncy = bounciness >= 0.0f;
 			Settings settings;
@@ -1970,9 +1969,9 @@ namespace engine::deform {
 			DampSpringLinks(state, springDamped ? detail::BouncinessDampingRatio(bounciness) : 0.0f);
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;
-			// VBD's step damps an elastic sheet by its length (U20), so a set
-			// Bounciness on one of only Spring lattices takes half as many
-			// substeps again, for Bounciness 1 to come back at 0.7 (D12).
+			// VBD's step damps an elastic sheet by its length, so a set Bounciness
+			// on one of only Spring lattices takes half as many substeps again, for
+			// Bounciness 1 to come back at 0.7.
 			const bool finer =
 				bouncy && springLattice && !fixedLattice && settingsRow.Solver == scene::ClothSolver::VBD;
 			settings.Substeps =
@@ -2023,7 +2022,7 @@ namespace engine::deform {
 			}
 			// A group whose lattices are all Spring carries what it pushes
 			// through its substeps, so its springs give back what a ball puts
-			// in (cloth-remake.md D11); a Fixed lattice is a stopping net, its
+			// in; a Fixed lattice is a stopping net, its
 			// coupling as it was. A carried part is told what the scene gave
 			// it since a cloth last finished with it, this step or the last.
 			const bool springs =
@@ -2037,11 +2036,10 @@ namespace engine::deform {
 				colliders[c].Carried = true;
 				colliders[c].MeetsHeld = heldStill;
 				const uint64_t id = colliderParts[c].Id;
-				// Its contact loss under XPBD: Bounciness set is the share of
-				// its way in the sheet gives back (P15). Under VBD the loss
-				// threw cups off the Spring tablecloth, in the substeps or on
-				// the speed told alone (cloth-remake.md S19), so VBD keeps its
-				// dashpot's floor.
+				// Its contact loss under XPBD: Bounciness set is the share of its
+				// way in the sheet gives back. Under VBD the loss threw cups off
+				// the Spring tablecloth, in the substeps or on the speed told
+				// alone, so VBD keeps its dashpot's floor.
 				if (bouncy && settings.Solver == SolverKind::XPBD) {
 					colliders[c].Bounce = std::clamp(bounciness, 0.0f, 1.0f);
 					if (const auto way = state.Ways.find(id); way != state.Ways.end()) {
@@ -2125,9 +2123,9 @@ namespace engine::deform {
 #if ENGINE_TEST_HOOKS
 			if (metered != nullptr && !state.Energy) state.Energy = std::make_unique<detail::StepEnergy>();
 			if (metered != nullptr && written) state.Energy->Fresh = true;
-			// Scaled to this step's substep, the particles keep their speeds:
-			// the meter reads the start afresh at it and judges the step
-			// (cloth-remake.md S22), where a new substep alone is unjudged.
+			// Scaled to this step's substep, the particles keep their speeds: the
+			// meter reads the start afresh at it and judges the step, where a new
+			// substep alone is unjudged.
 			if (metered != nullptr && rescaled) {
 				state.Energy->Fresh = true;
 				state.Energy->LastSubstep = dt / float(settings.Substeps);
@@ -2408,7 +2406,7 @@ namespace engine::deform {
 		slot->TornSeen = SIZE_MAX;
 		++group->Edits;
 		// The scraps it joined to a held piece are tethered as they were
-		// before they tore (cloth-pieces.md U5).
+		// before they tore.
 		Retether(store, *group);
 		return torn - TornLinks(store, lattice);
 	}

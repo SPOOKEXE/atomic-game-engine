@@ -215,6 +215,37 @@ missing in mirrors, portals and the pictures a `transparent-layer` node takes, a
 your own, wire the `linear-depth` the water writes to the `transparent` node; a frame saved before v0.28 has no such wire,
 and its particles keep their line until you add it.
 
+## Fields that push particles
+
+A `VectorField3D` pushes all emitters under it, at any depth. Put the emitter inside the field, or the field round the
+model that holds the emitter.
+
+| Property | What it does |
+|---|---|
+| `Vector` | A push that is the same everywhere. |
+| `Radial` | Away from the middle, or towards it below zero. As strong at every distance. |
+| `Tangential` | Round `Axis`: a vortex. As strong at every distance. |
+| `Axis` | The axis of that, up by default. |
+| `Bounds` | Half the size of the box it acts in. Zero on an axis is without end. |
+| `Falloff` | Over how many metres inside the sides of that box it fades. |
+| `LocalSpace` | Whether box and push turn with the field. |
+
+`VectorField2D` is the same over the ground, X and Z alone. The push is added to `Acceleration`, in metres a second
+squared, so `Drag` and the limits of speed work on it. Only the nearest field above an emitter counts: two of them do
+not add up. For a [GPU particle field](../../mono.engine/scene/docs/GpuParticleField.md) under one, the field is the
+speed it goes towards and not a push.
+
+## What holds for all effects
+
+- **They never decide a game.** No hit, damage or loot may hang on a particle, on a picture or on how fine a client
+  draws. Work out the result first, then play the effect of it.
+- **They go by the clock of the world.** An effect moves on once for a tick, however many cameras, mirrors or doorways
+  show it. Sorting and turning to the eye is done for each view.
+- **Chance comes from the emitter and the number of the birth**, never from a place in memory or the order of threads,
+  so the same play gives the same births.
+- **Files and the network hold what was written, never particles.** A saved world has the emitters, events and their
+  settings. Living particles, the past of a trail and stamped decals are not in it.
+
 ## Which particle covers which
 
 All flat particles that share a look, which is their `Texture`, blend mode and the like, are drawn at once. Such a group

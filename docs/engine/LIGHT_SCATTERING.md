@@ -122,7 +122,7 @@ water behind it and fog between you and both. Put them where they belong and it 
 - Glass has a `Material` with `TransmissionFactor` 1. Its part's `Color` is the colour it gives over `Thickness` metres.
 - A `WaterVolume` is a box of water for a tank. Glass in it and behind it is seen through its water.
 - Fog and weather before a coloured pane keep their own colour. Behind it they take the colour of the pane.
-- A [`Wormhole`](../system-plans/wormholes.md) may stand under water, and sun comes through panes and water in their colours.
+- A [`Wormhole`](WORMHOLES.md) may stand under water, and sun comes through panes and water in their colours.
 
 The `Tank` and `Mouth` views of the `LightScattering` demo, keys T and M, show it. A drawn frame bends the picture once, at
 the nearest thing. The ray traced ones bend it at each.

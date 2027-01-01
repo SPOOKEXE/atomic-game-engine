@@ -160,7 +160,7 @@ their matrices in `LightViewProjection` and `Beams.SunFar`, whose layout stays. 
 
 | place | what happens |
 |---|---|
-| plants, ground | `ShadowDistance` as today; detail by the texel, not by the eye; impostors past 128 m. `OwnShade` of [foliage look](foliage-look.md) moves the place asked |
+| plants, ground | `ShadowDistance` as today; detail by the texel, not by the eye; impostors past 128 m. `OwnShade` of [foliage look](foliage.md) moves the place asked |
 | water | surface, net and shallows ask at every distance; casts nothing |
 | fog, clouds | one tap a step gives shafts; clouds stay their own maps, a term of the door |
 | fur, shells, skinned | cast as movers, fur as its skin; receive as today |

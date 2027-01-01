@@ -6,8 +6,8 @@
 // of a power-of-two size. A place in the world is `Steps * Step + Transform`.
 // Moving the origin by whole steps moves every root-space position by a power
 // of two times a whole number, which loses no bit for anything that ends up
-// nearer the new origin. See X9 in
-// `docs/system-plans/extreme-physics-streaming-spatial.md`.
+// nearer the new origin. See "The world's origin" in
+// `docs/engine/PHYSICS.md`.
 //
 // @tier L4 · shared
 

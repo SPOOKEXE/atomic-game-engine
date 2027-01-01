@@ -467,9 +467,9 @@ TEST_CASE(
 	CHECK(white());
 }
 
-// cloth-pieces.md PS12's cost: a 30 x 30 lattice swung by its pole and drawn
-// each tick, timed in blocks of ten ticks with ShowStress off and on in
-// turn; prints each's median tick and the difference.
+// What the tint costs: a 30 x 30 lattice swung by its pole and drawn each tick,
+// timed in blocks of ten ticks with ShowStress off and on in turn; prints each's
+// median tick and the difference.
 TEST_CASE("stress probe: a drawn 30 x 30 lattice with ShowStress off and on", "[.][stress-probe]") {
 	Scene world;
 	auto *lattice = world.Store.GetMutable<scene::ClothLattice>(world.Lattice);
@@ -626,7 +626,7 @@ TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[defo
 namespace {
 	// The case's sheet torn by pinning the bottom row's particles `dragged`
 	// and placing them `drop` studs below where they hung, in worlds
-	// stepped alike at `dt` (cloth-pieces.md PS9).
+	// stepped alike at `dt`.
 	struct MendScene {
 		std::vector<Scene> Worlds;
 		float Delta = 0.0f;
@@ -681,7 +681,7 @@ namespace {
 TEST_CASE(
 	"a torn Fixed lattice mended with its scrap close by is one piece with its tethers back", "[deform]"
 ) {
-	// cloth-pieces.md PS9 (P9, U5): the case's sheet, its bottom row pinned
+	// The case's sheet, its bottom row pinned
 	// and dragged 1 stud down for two steps, which tears it off with the
 	// rows it pulls; the scrap placed back where it hung and let go. Mend
 	// rejoins every side, makes it one piece and tethers it as before the
@@ -732,7 +732,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a scrap mended from far off stays torn and throws nothing", "[deform]") {
-	// cloth-pieces.md PS9 (P9, U4): two worlds stepped alike, the case's
+	// Two worlds stepped alike, the case's
 	// sheet with its bottom corners' pairs pinned and dragged 1 stud down
 	// for two steps, which tears them off. The left scrap is let go and falls for 1 s; the right
 	// one is placed back where it hung. One world then Mends: the right
@@ -824,7 +824,7 @@ TEST_CASE("a scrap mended from far off stays torn and throws nothing", "[deform]
 TEST_CASE(
 	"a dropped piece stays where it was, draws and meets nothing and leaves the meter judged", "[deform]"
 ) {
-	// cloth-pieces.md PS7 and P8. The case's sheet hangs from a pole (a
+	// The case's sheet hangs from a pole (a
 	// trigger, so it gathers nothing) beside a 4 x 4 lattice lying loose on a
 	// slab 8 studs off: two pieces, the loose one free. Dropped, its
 	// particles stay put, its sheet draws no triangle and its spheres shrink
@@ -1285,7 +1285,7 @@ namespace {
 		// faces and links too, and the cups are upright cylinders (round to the
 		// cloth), met on a face between particles rather than on particles.
 		// A Spring cloth (StretchStrength 100) carries the cups through its
-		// substeps (cloth-remake.md S12). `bounciness` is the group's
+		// substeps (`Collider::Carried`). `bounciness` is the group's
 		// (below 0 unset).
 		Tablecloth(
 			scene::ClothSolver solver,
@@ -1494,12 +1494,11 @@ TEST_CASE(
 }
 
 // The slow pull on a Spring tablecloth (StretchStrength 100), which carries
-// the cups through its substeps (cloth-remake.md S12): they ride the cloth
-// under them and are never thrown, the yank included. What the yank does to
-// them is not judged: a Spring cloth stretches before it slides, and drags
-// the cups nearest the handle 0.6 to 3.2 studs under XPBD carried, 1.5 to
-// 4.3 under the old coupling and up to 10.8 under VBD (S12 status). At every
-// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
+// the cups through its substeps: they ride the cloth under them and are never
+// thrown, the yank included. What the yank does to them is not judged: a Spring
+// cloth stretches before it slides, and drags the cups nearest the handle 0.6 to
+// 3.2 studs under XPBD carried, 1.5 to 4.3 not carried and up to 10.8 under VBD. At
+// every `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1).
 TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", SIMS_CASE) {
 	struct Table {
 		scene::ClothSolver Solver;
@@ -1752,10 +1751,9 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", S
 	CHECK_FALSE(PieceIds(particles->Pieces).empty());
 }
 
-// cloth-pieces.md P10. The tint's share is a link's strain past rest over
-// the strain its tear allows, so a net at rest is white. A side the ball
-// tears in one step reads 0.79 to 0.85 of the tear limit the tick before
-// (cloth-pieces.md PS12), so it is never drawn red then; the case holds the
+// The tint's share is a link's strain past rest over the strain its tear allows, so
+// a net at rest is white. A side the ball tears in one step reads 0.79 to 0.85 of
+// the tear limit the tick before, so it is never drawn red then; the case holds the
 // ends of the sides that tear among the reddest tenth of the net instead.
 TEST_CASE("ShowStress draws a net white at rest and its torn edge among its reddest", "[deform]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
@@ -1842,12 +1840,11 @@ TEST_CASE("ShowStress draws a net white at rest and its torn edge among its redd
 }
 
 TEST_CASE("a piece falling from a torn net gathers only the parts near it", SIMS_CASE) {
-	// cloth-pieces.md P5: each piece of a torn group gathers the parts round
-	// itself, so a scrap falling away does not stretch the rim's reach down
-	// to everything it passes. What the ball tears off is particles alone,
-	// which the tear drops (D7) and which gather nothing, so the scrap here
-	// is a loose 4 x 4 lattice of the net's group, a piece of its own,
-	// falling from behind the net as the ball goes through.
+	// Each piece of a torn group gathers the parts round itself, so a scrap falling
+	// away does not stretch the rim's reach down to everything it passes. What the
+	// ball tears off is particles alone, which the tear drops and which gather
+	// nothing, so the scrap here is a loose 4 x 4 lattice of the net's group, a
+	// piece of its own, falling from behind the net as the ball goes through.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
@@ -1957,7 +1954,7 @@ TEST_CASE("a piece falling from a torn net gathers only the parts near it", SIMS
 }
 
 TEST_CASE("a particle a tear leaves alone is dropped where it is, not flung", SIMS_CASE) {
-	// cloth-pieces.md D7: a tear that leaves a free particle no whole cell
+	// A tear that leaves a free particle no whole cell
 	// side or seam drops it as the step ends, frozen where it was, so no speck
 	// flies off; a scrap of more than one is a script's to drop.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
@@ -2025,12 +2022,11 @@ TEST_CASE("a particle a tear leaves alone is dropped where it is, not flung", SI
 }
 
 namespace {
-	// The weight ladder (cloth-pieces.md P7, the lab's PS2 in the engine):
-	// a Spring sheet 10 studs square of 30 by 30 particles held on its four
-	// edges 15 studs over a floor it meets too, pushing back on what it meets
-	// (all Spring, so carried), and a 1.6 stud ball let go at rest 20 studs
-	// over its middle after a second's settling. The user's video drops balls
-	// of 1 to 32 kg; the ladder takes half of each.
+	// The weight ladder (docs/engine/CLOTH.md): a Spring sheet 10 studs square of
+	// 30 by 30 particles held on its four edges 15 studs over a floor it meets too,
+	// pushing back on what it meets (all Spring, so carried), and a 1.6 stud ball
+	// let go at rest 20 studs over its middle after a second's settling. The user's
+	// video drops balls of 1 to 32 kg; the ladder takes half of each.
 	constexpr float LADDER_HEIGHT = 15.0f, LADDER_DROP = 20.0f, LADDER_SIZE = 10.0f;
 	// Seconds a rung is watched after the drop: the fall (2.0 s), a bounce
 	// and a second hit, which may stretch the sheet more than the first
@@ -2042,8 +2038,8 @@ namespace {
 	constexpr std::array<float, 6> LADDER_MASSES{0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
 
 	// How a rung's sheet is made. StretchStrength 20 and TearStretch 3.55
-	// are the lab's (PS2's U2): the one gap between masses 8 and 16 under
-	// both solvers at both tick rates.
+	// were found in the lab: the one gap between masses 8 and 16 under both solvers
+	// at both tick rates.
 	struct LadderSheet {
 		scene::ClothSolver Solver = scene::ClothSolver::XPBD;
 		int Rate = 60;
@@ -2311,11 +2307,10 @@ namespace {
 	}
 }
 
-// cloth-pieces.md P7, the user's video: balls of doubling mass let go from
-// one height onto a trampoline. Every one but the heaviest bounces, each
-// stretching the sheet more than the last, and only the heaviest tears it and
-// falls through, the rim keeping every anchored particle in one held piece
-// and no torn-off speck flying.
+// The user's video: balls of doubling mass let go from one height onto a
+// trampoline. Every one but the heaviest bounces, each stretching the sheet more
+// than the last, and only the heaviest tears it and falls through, the rim keeping
+// every anchored particle in one held piece and no torn-off speck flying.
 TEST_CASE("a trampoline takes heavier balls until one tears through", SIMS_CASE) {
 	const std::vector<LadderSheet> sheets = LadderSheets();
 	const auto rungs = ClimbLadders(sheets);
@@ -2336,8 +2331,8 @@ TEST_CASE("a trampoline takes heavier balls until one tears through", SIMS_CASE)
 				CHECK(rung.Peak < 1.0f);
 				last = rung.Peak;
 				// XPBD gives a light ball back most of its drop (0.66 to 0.88
-				// measured). VBD gives back 0.30 to 0.36, under P7's "most"
-				// (cloth-pieces.md PS2 and PS8), and is held to that band.
+				// measured). VBD gives back 0.30 to 0.36, here and in the lab, and
+				// is held to that band.
 				CHECK(rung.FirstBounce() >= (how.Solver == scene::ClothSolver::XPBD ? 0.5f : 0.25f));
 			} else {
 				CHECK(rung.Torn > 0);
@@ -2626,10 +2621,10 @@ namespace {
 	}
 }
 
-// Judged at Bounciness 0, the band's bottom, which is how a catch net is set
-// (cloth-remake.md D13). At the group defaults (Damping 0.98) it comes back
-// at 15.6% from 15 studs/s under XPBD and 26.7% under VBD at 60 ticks (S9),
-// the net's links giving back what the ball stretched them by.
+// Judged at Bounciness 0, the band's bottom, which is how a catch net is set. At
+// the group defaults (Damping 0.98) it comes back at 15.6% from 15 studs/s under
+// XPBD and 26.7% under VBD at 60 ticks, the net's links giving back what the ball
+// stretched them by.
 TEST_CASE("ball thrown into an anchored net is caught", SIMS_CASE) {
 	// The posts hold the edges, the middle takes the ball's speed, and the
 	// ball comes back out slowly if at all (P1 to P3).
@@ -2758,13 +2753,12 @@ TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and 
 	CheckLiesStill(DropTippedBrick(solver, scene::ClothStretchMode::Fixed, 60), false);
 }
 
-// The same on a taut Spring sheet, which carries the brick through its
-// substeps (cloth-remake.md S12), at 60 ticks and a server's 30. Carried, it
-// lands tumbling (its spin grows from 12 to 13.3 at 60 ticks and 14.0 at 30
-// as it meets the sheet on a corner) and bounces, so it may come to rest on
-// any face: at 30 ticks under XPBD, its 0.6 by 0.3 one. At every
-// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14); unless `WHOLE`, unset under
-// XPBD and 1 under VBD.
+// The same on a taut Spring sheet, which carries the brick through its substeps, at
+// 60 ticks and a server's 30. Carried, it lands tumbling (its spin grows from 12 to
+// 13.3 at 60 ticks and 14.0 at 30 as it meets the sheet on a corner) and bounces,
+// so it may come to rest on any face: at 30 ticks under XPBD, its 0.6 by 0.3 one.
+// At every `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1); unless `WHOLE`,
+// unset under XPBD and 1 under VBD.
 TEST_CASE("a brick dropped tipped and spinning on a Spring sheet comes to rest still on a face", "[deform]") {
 	const std::vector<float> each{-1.0f, 0.0f, 0.5f, 1.0f};
 	const auto [solver, rate] = GENERATE(from_range(Steppings()));
@@ -3042,12 +3036,11 @@ TEST_CASE("a heap at rest on a trampoline stays where it lies", SIMS_CASE) {
 	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Fixed, 60));
 }
 
-// The same on a taut Spring sheet, which carries the bricks through its
-// substeps (cloth-remake.md S12), at 60 ticks and a server's 30, at every
-// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14). At 0 the heap is
-// still 5 seconds after it is set down (S19): under XPBD by the contact loss,
-// under VBD by its dashpot. Unset, the sheet bounces it at its own rebound
-// for longer.
+// The same on a taut Spring sheet, which carries the bricks through its substeps,
+// at 60 ticks and a server's 30, at every `Bounciness` a Spring sheet takes (unset,
+// 0, 0.5, 1). At 0 the heap is still 5 seconds after it is set down: under XPBD by
+// the contact loss, under VBD by its dashpot. Unset, the sheet bounces it at its
+// own rebound for longer.
 TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", SIMS_CASE) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
@@ -3095,7 +3088,7 @@ namespace {
 	// far into the sheet in a tick and the bench once read Brick28 1.07 under
 	// it before cloth had met it that tick.
 	// A Spring sheet is a taut, strong one, StretchStrength 1000, which under
-	// XPBD takes more substeps while a brick moves fast (cloth-remake.md S19).
+	// XPBD takes more substeps while a brick moves fast.
 	// `bounciness` is the group's (below 0 unset).
 	Fired FireAtTrampoline(
 		scene::ClothSolver solver,
@@ -3380,10 +3373,10 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", S
 	CHECK(fired.Worst < 0.05f);
 }
 
-// The same on a taut Spring sheet, which carries the bricks through its
-// substeps (cloth-remake.md S12): never through, the heap at rest at last,
-// and every brick that meets it falling thrown back, at every `Bounciness` a
-// Spring sheet takes (unset, 0, 0.5, 1; S14), 0 judged on catching only.
+// The same on a taut Spring sheet, which carries the bricks through its substeps:
+// never through, the heap at rest at last, and every brick that meets it falling
+// thrown back, at every `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1), 0
+// judged on catching only.
 TEST_CASE(
 	"bricks fired into a Spring trampoline from all sides never pass through and are thrown back", SIMS_CASE
 ) {
@@ -3393,12 +3386,11 @@ TEST_CASE(
 		FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz, bounciness, true);
 	CheckThrownBack(fired, bounciness);
 #if ENGINE_TEST_HOOKS
-	// The steps that take more substeps for a fast brick are judged at
-	// their own substep (cloth-remake.md S22; 98 to 107 of 480 firing steps
-	// at 60 ticks, 67 to 76 of 240 at 30), and P13 holds over them: they
-	// make no energy, summed. Unjudged are only the few whose substep
-	// changed with no brick in reach to scale it for (2 to 5; before S22,
-	// 102 to 112 at 60 ticks and 69 to 81 at 30).
+	// The steps that take more substeps for a fast brick are judged at their own
+	// substep (98 to 107 of 480 firing steps at 60 ticks, 67 to 76 of 240 at 30),
+	// and they make no energy, summed. Unjudged are only the few whose substep
+	// changed with no brick in reach to scale it for (2 to 5; were raised steps
+	// left out, 102 to 112 at 60 ticks and 69 to 81 at 30).
 	INFO(
 		fired.Unjudged << " of " << fired.Steps << " firing steps unjudged, " << fired.NewSubsteps
 					   << " for a new substep; " << fired.Rescaled << " rescaled, made " << fired.RescaledMade
@@ -3411,11 +3403,10 @@ TEST_CASE(
 #endif
 }
 
-// Expected to fail (cloth-remake.md S13, S19): VBD never lets a brick through
-// the Spring sheet at 10 to 120 studs/s, but throws back 28 to 31 of the 31
-// or 32 that meet it falling, and 20 seconds after the heap is set down its
-// fastest brick goes 0.42 studs/s at 60 ticks unset and 2.0 to 2.7 at
-// Bounciness 1.
+// Expected to fail (docs/system-plans/cloth.md, C8): VBD never lets a brick through
+// the Spring sheet at 10 to 120 studs/s, but throws back 28 to 31 of the 31 or 32
+// that meet it falling, and 20 seconds after the heap is set down its fastest brick
+// goes 0.42 studs/s at 60 ticks unset and 2.0 to 2.7 at Bounciness 1.
 TEST_CASE(
 	"bricks fired into a Spring trampoline under VBD from all sides never pass through and are thrown back",
 	SIMS_CASE "[!mayfail]"
@@ -3427,7 +3418,7 @@ TEST_CASE(
 	);
 }
 
-// S19's probe (cloth-remake.md): the Spring trampoline under one solver
+// A probe of the Spring trampoline under one solver
 // (`MONO_TRAMPOLINE_SOLVER` XPBD or VBD, XPBD by default) at one rate
 // (`MONO_TRAMPOLINE_RATE`, 60 by default) and `MONO_TRAMPOLINE_BOUNCINESS`
 // when set, then the Spring heap at StretchStrength 10 and 100. Hidden: it
@@ -3917,7 +3908,7 @@ namespace {
 	// The most the steps of a closed island may make, summed from its start,
 	// as a share of the scene's energy above rest: four times the largest
 	// remainder of a step on the held sheet left closed at rest (4.6e-5
-	// under VBD, 1.5e-8 under XPBD; cloth-remake.md S9).
+	// under VBD, 1.5e-8 under XPBD).
 	constexpr double CLOSED_GROWTH = 2e-4;
 	// The same for the dropped ball's case, against the ball's drop: four
 	// times the most the settled catch net's steps summed to closed with no
@@ -4150,15 +4141,14 @@ TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[def
 }
 
 TEST_CASE("a ClothGroup's Bounciness is how fast a ball thrown into its net comes back", SIMS_CASE) {
-	// cloth-remake.md P11 at 60 and 30 ticks: at 15 studs/s the ball comes
-	// back within 0.03 of Bounciness held to the band Damping reaches at that
-	// rate, the sweep's ends (S10, S15); a higher Bounciness never brings it
-	// back slower at 15 or 40; and it is caught, not through (P2). Under
-	// XPBD 0.15 is where one table for both rates was furthest off (0.116 at
-	// 30 ticks). The rebound from 40 wobbles by up to 0.008 between nearby
-	// Damping cells, so the settings judged stay apart: under VBD at 30 ticks
-	// the middle is 0.1475, which came back from 40 at 0.0677 and 0.15 at
-	// 0.0667 (S15).
+	// At 60 and 30 ticks: at 15 studs/s the ball comes back within 0.03 of
+	// Bounciness held to the band Damping reaches at that rate, the sweep's ends; a
+	// higher Bounciness never brings it back slower at 15 or 40; and it is caught,
+	// not through. Under XPBD 0.15 is where one table for both rates was furthest
+	// off (0.116 at 30 ticks). The rebound from 40 wobbles by up to 0.008 between
+	// nearby Damping cells, so the settings judged stay apart: under VBD at 30
+	// ticks the middle is 0.1475, which came back from 40 at 0.0677 and 0.15 at
+	// 0.0667.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
 	const bool vbd = solver == scene::ClothSolver::VBD;
@@ -4258,9 +4248,9 @@ TEST_CASE("a ball dropped into a closed net makes no energy", SIMS_CASE) {
 }
 
 namespace {
-	// cloth-remake.md P14's sheet: a Spring lattice of `ThrowIntoNet`'s size
-	// held on all four sides, StretchStrength 1, as heavy as the ball, nothing
-	// to slow it, no weight and no floor, metered.
+	// The elastic sheet (docs/engine/CLOTH.md), P14's in test names: a Spring
+	// lattice of `ThrowIntoNet`'s size held on all four sides, StretchStrength 1,
+	// as heavy as the ball, nothing to slow it, no weight and no floor, metered.
 	NetThrow FlingSheet(scene::ClothSolver solver, int rate) {
 		NetThrow how;
 		how.Solver = solver;
@@ -4331,15 +4321,13 @@ TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", SIMS_
 	CheckFling(scene::ClothSolver::VBD, true, false);
 }
 
-// P14 and what P15 is on one solver (cloth-remake.md S14, S19): P14's sheet
-// at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60 and 30 ticks, a ball thrown
-// at 15 and 40 studs/s. Bounciness 1 brings it back at 0.7 of its speed or
-// more, stretching the sheet to twice its rest or more at 15; a higher
-// Bounciness never slower; and at 15 within 0.03 of Bounciness held to what
-// the sheet takes: under XPBD its contact loss, from 0 (P15, 0.05 or less at
-// both speeds) to its own rebound; under VBD its dashpot, `SPRING_FLOOR`
-// (0.5) to its own rebound. Every throw is held with its edges within 0.001
-// and makes no energy (P13).
+// The elastic sheet under one solver at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60
+// and 30 ticks, a ball thrown at 15 and 40 studs/s. Bounciness 1 brings it back at
+// 0.7 of its speed or more, stretching the sheet to twice its rest or more at 15; a
+// higher Bounciness never slower; and at 15 within 0.03 of Bounciness held to what
+// the sheet takes: under XPBD its contact loss, from 0 (0.05 or less at both
+// speeds) to its own rebound; under VBD its dashpot, `SPRING_FLOOR` (0.5) to its
+// own rebound. Every throw is held with its edges within 0.001 and makes no energy.
 namespace {
 	void CheckSpringBounciness(scene::ClothSolver solver) {
 		const bool vbd = solver == scene::ClothSolver::VBD;
@@ -4388,10 +4376,9 @@ TEST_CASE("a Spring sheet's Bounciness is how fast a ball thrown into it comes b
 	CheckSpringBounciness(scene::ClothSolver::VBD);
 }
 
-// S13's probe (cloth-remake.md): the fling case's P14 sheet under one solver
-// (`MONO_FLING_SOLVER` XPBD or VBD, VBD by default), at `MONO_FLING_SUBSTEPS`
-// substeps and `MONO_FLING_BOUNCINESS` when set, a row a tick rate and speed.
-// Hidden: it prints and judges nothing.
+// A probe of the elastic sheet under one solver (`MONO_FLING_SOLVER` XPBD or VBD,
+// VBD by default), at `MONO_FLING_SUBSTEPS` substeps and `MONO_FLING_BOUNCINESS`
+// when set, a row a tick rate and speed. Hidden: it prints and judges nothing.
 TEST_CASE("fling probe: P14's sheet by tick rate and speed", "[.][fling-probe]") {
 	const char *named = std::getenv("MONO_FLING_SOLVER");
 	const scene::ClothSolver solver =
@@ -4422,11 +4409,11 @@ TEST_CASE("fling probe: P14's sheet by tick rate and speed", "[.][fling-probe]")
 		}
 }
 
-// U11's probe (docs/system-plans/cloth-remake.md): the held sheet released
-// from flat at Elasticity 0 and 0.1, each kind's stored energy and its largest
-// change in a step against the kinetic energy's, and the remainder with the
-// soft links' energy and without it, as shares of the sheet's energy above
-// rest. Hidden: it prints readings and judges nothing.
+// A probe of whether a stiff link's stored energy is the solver's leftover error:
+// the held sheet released from flat at Elasticity 0 and 0.1, each kind's stored
+// energy and its largest change in a step against the kinetic energy's, and the
+// remainder with the soft links' energy and without it, as shares of the sheet's
+// energy above rest. Hidden: it prints readings and judges nothing.
 TEST_CASE("energy probe: a released sheet's link energy against its motion", "[.][energy-probe]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const float elasticity = GENERATE(0.0f, 0.1f);
@@ -4530,7 +4517,7 @@ TEST_CASE("energy probe: cloth at rest", "[.][energy-probe]") {
 	);
 }
 
-// The catch case's energy (cloth-remake.md S9, U12 and S11's gate): from the
+// The catch case's energy: from the
 // step the ball first meets the net to a second after, the ball's entry
 // energy, the steps' remainders and counted losses summed, and where the
 // energy is at the end, at the default material and closed. Hidden: it prints
@@ -4556,14 +4543,13 @@ TEST_CASE("energy probe: where a caught ball's energy goes", "[.][energy-probe]"
 	);
 }
 
-// The bounce sweep (cloth-remake.md S10, U10), run by `just
-// cloth-bounce-sweep`: the catch rebound as a share of the throw's speed, and
-// S9's split of the entry energy over the hit, at 15 and 40 studs/s, the net's
-// other settings its defaults. Rows `| ` sweep Damping by WindDrag, the
-// plan's cells and, at WindDrag 1, the small ones `Bounciness.hpp`'s tables
-// read between 0 and 0.01; rows `|b ` set Bounciness instead.
-// `MONO_BOUNCE_SWEEP` names one solver and tick rate ("XPBD 60") so the job
-// runs the four side by side. Hidden: prints a row a throw and judges nothing.
+// The bounce sweep, run by `just cloth-bounce-sweep`: the catch rebound as a share
+// of the throw's speed, and where the entry energy goes over the hit, at 15 and 40
+// studs/s, the net's other settings its defaults. Rows `| ` sweep Damping by
+// WindDrag, with the small Dampings `Bounciness.hpp`'s tables read between 0 and
+// 0.01 at WindDrag 1; rows `|b ` set Bounciness instead. `MONO_BOUNCE_SWEEP` names
+// one solver and tick rate ("XPBD 60") so the job runs the four side by side.
+// Hidden: prints a row a throw and judges nothing.
 TEST_CASE("bounce sweep: a ball thrown into the net under each Damping and WindDrag", "[.][bounce-sweep]") {
 	const char *only = std::getenv("MONO_BOUNCE_SWEEP");
 	auto row = [](const char *kind, const char *name, const NetThrow &how, float knob, float speed) {
@@ -4619,15 +4605,14 @@ TEST_CASE("bounce sweep: a ball thrown into the net under each Damping and WindD
 #endif
 
 #if ENGINE_TEST_HOOKS
-// The fling probe (cloth-remake.md, the S12 diagnosis): a ball thrown at 15
-// and 40 studs/s into the catch net and into elastic sheets, with S9's split
-// of its entry energy over the hit. Each sheet runs as the tick steps it and
-// again as one substep a tick at 720 ticks, where the ball is moved between
-// substeps by physics: what a coupling that carries the ball's speed through
-// the substeps would give. `MONO_FLING` names one solver and rate ("XPBD
-// 60"; the 720 tick runs go with 60) so four can run side by side, and
-// `MONO_FLING_TRACE` prints every step of the hit. Hidden: prints a row a
-// throw and judges nothing.
+// The fling probe: a ball thrown at 15 and 40 studs/s into the catch net and into
+// elastic sheets, with the meter's split of its entry energy over the hit. Each
+// sheet runs as the tick steps it and again as one substep a tick at 720 ticks,
+// where the ball is moved between substeps by physics: what a coupling that carries
+// the ball's speed through the substeps would give. `MONO_FLING` names one solver
+// and rate ("XPBD 60"; the 720 tick runs go with 60) so four can run side by side,
+// and `MONO_FLING_TRACE` prints every step of the hit. Hidden: prints a row a throw
+// and judges nothing.
 TEST_CASE("fling probe: a ball thrown into the catch net and into elastic sheets", "[.][fling-probe]") {
 	const char *only = std::getenv("MONO_FLING");
 	struct Probe {
@@ -4710,7 +4695,7 @@ TEST_CASE("fling probe: a ball thrown into the catch net and into elastic sheets
 }
 #endif
 
-// cloth-remake.md S20: fabrics on the weight ladder.
+// Fabrics on the weight ladder.
 namespace {
 	// The ladder's sheet as `fabric`, every other setting the ladder's.
 	LadderSheet FabricLadder(scene::ClothFabric fabric, scene::ClothSolver solver, int rate) {
@@ -4740,11 +4725,10 @@ namespace {
 	}
 }
 
-// cloth-remake.md S20, the user's "some fabrics won't tear": the weight
-// ladder on each fabric. A RubberMat takes every ball, none through, its
-// links short of MaxStretch 3, and gives the heaviest back at least half its
-// drop (XPBD 0.91 to 0.92 measured, VBD 0.52 to 0.53); a Net and Silk take
-// every ball and keep it; a Canvas tears under the heaviest alone.
+// Some fabrics never tear: the weight ladder on each. A RubberMat takes every ball,
+// none through, its links short of MaxStretch 3, and gives the heaviest back at
+// least half its drop (XPBD 0.91 to 0.92 measured, VBD 0.52 to 0.53); a Net and
+// Silk take every ball and keep it; a Canvas tears under the heaviest alone.
 TEST_CASE("a never-tearing fabric takes every ball of the ladder and a Canvas only the heaviest", SIMS_CASE) {
 	for (const scene::ClothFabric fabric :
 		 {scene::ClothFabric::RubberMat,
@@ -4823,12 +4807,12 @@ TEST_CASE("fabric probe: every fabric on the weight ladder", "[.][fabric-probe]"
 	}
 }
 
-// cloth-remake.md S20's elastic cap on P14's sheet, which stretches to 9.68
-// times its rest (XPBD) and 9.30 (VBD) under a ball at 40 studs/s with none:
-// with MaxStretch 3, a ball at 15 and 40 studs/s, at 60 and 30 ticks, stops
-// short of 3, never passes, the edges hold within 0.001, no hit makes energy
-// (P13), and the sheet gives the ball back at 0.7 of its speed or more under
-// XPBD (0.757 to 0.848 measured) and 0.6 under VBD (0.629 to 0.665).
+// The elastic cap on the elastic sheet, which stretches to 9.68 times its rest
+// (XPBD) and 9.30 (VBD) under a ball at 40 studs/s with none: with MaxStretch 3, a
+// ball at 15 and 40 studs/s, at 60 and 30 ticks, stops short of 3, never passes,
+// the edges hold within 0.001, no hit makes energy, and the sheet gives the ball
+// back at 0.7 of its speed or more under XPBD (0.757 to 0.848 measured) and 0.6
+// under VBD (0.629 to 0.665).
 TEST_CASE("a MaxStretch stops a thrown ball short of it and gives it back", SIMS_CASE) {
 	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
 		for (const int rate : {60, 30})
@@ -4914,7 +4898,7 @@ namespace {
 }
 
 // A Fabric is read through, as a part's Material is unless its physical
-// properties are Custom (cloth-remake.md S20): a lattice of a fabric steps to
+// properties are Custom: a lattice of a fabric steps to
 // the bits of a Custom one with the fabric's settings typed, its own typed
 // settings are kept as they were and never read, a group's own Bounciness
 // wins over its fabric's, and a MaxStretch on a Fixed lattice changes no bit.
@@ -4982,7 +4966,7 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 	CHECK(store.Get<Tuning>(sheet)->MaxStretch == 0.0f);
 }
 
-// cloth-remake.md S22: a Canvas under XPBD at 60 ticks gave a ball back a
+// A Canvas under XPBD at 60 ticks once gave a ball back a
 // quarter of its speed at its own Bounciness 0.25 (about 0.06 of its drop) at
 // 0.9 to 0.99 kg and 1.0001 to 1.1, but 0.75 of its drop at 0.999 to 1.0: the
 // turn at the dip's bottom started it a hair back in just after the contacts
@@ -5006,7 +4990,7 @@ TEST_CASE("a Canvas gives a ball back its Bounciness at any mass near 1 kg", SIM
 }
 
 #if ENGINE_TEST_HOOKS
-// cloth-remake.md S22: a carried ball let go over a Spring sheet's held rim.
+// A carried ball let go over a Spring sheet's held rim.
 namespace {
 	// What one drop on the rim did over its hit, from the step the cloth
 	// first changed the ball's speed to a second after or until the ball
@@ -5117,16 +5101,14 @@ namespace {
 	}
 }
 
-// cloth-remake.md S22: a heavy carried ball dropped on a Spring sheet's held
-// rim, or a tenth of a stud in from it, under XPBD sank into the held
-// particles, which pushed nothing, until a link beside them threw it out
-// across the sheet at 125 studs/s, making 37 times its drop at 60 and 30
-// ticks (11.6 at a tenth in), capped or not. Held particles push a carried
-// part as an edge of the world would, so it stands on the rim or rolls off
-// it: over the hit the island makes no energy (P13; measured -0.90 to -0.96
-// of the drop under XPBD, -0.05 to -0.89 under VBD) and the ball goes
-// across at most half as fast as it fell (0.4 to 6.9 studs/s measured, for
-// 19.8).
+// A heavy carried ball dropped on a Spring sheet's held rim, or a tenth of a stud
+// in from it, under XPBD once sank into the held particles, which pushed nothing,
+// until a link beside them threw it out across the sheet at 125 studs/s, making 37
+// times its drop at 60 and 30 ticks (11.6 at a tenth in), capped or not. Held
+// particles push a carried part as an edge of the world would, so it stands on the
+// rim or rolls off it: over the hit the island makes no energy (measured -0.90 to
+// -0.96 of the drop under XPBD, -0.05 to -0.89 under VBD) and the ball goes across
+// at most half as fast as it fell (0.4 to 6.9 studs/s measured, for 19.8).
 TEST_CASE("a ball dropped on a Spring sheet's held rim stands on it and makes no energy", SIMS_CASE) {
 	const float fell = std::sqrt(2.0f * 9.81f * LADDER_DROP);
 	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
@@ -5150,15 +5132,14 @@ TEST_CASE("a ball dropped on a Spring sheet's held rim stands on it and makes no
 
 #if ENGINE_TEST_HOOKS
 namespace {
-	// cloth-pieces.md PS10: what free pieces cost the group that keeps them,
-	// to decide D3 (a free piece split into a ParticleSystem of its own, an
-	// island apart, solved beside the rest and able to sleep). Each scene's
-	// last `SPLIT_WINDOW` steps are captured (`deform::CaptureSteps`) and run
-	// again as `just bench suite.engine.deform.bench.cloth-replay` runs them: the least of
-	// `SPLIT_REPEATS`, this thread's CPU time, no pool. Each step is run
-	// whole, without its free still pieces (what sleep would save), as its
-	// held pieces alone, and as each free piece alone (what a split would
-	// solve).
+	// What free pieces cost the group that keeps them, to tell whether a free piece
+	// should be a ParticleSystem of its own, an island apart (it is not:
+	// docs/engine/CLOTH.md, "The shredder"). Each scene's last `SPLIT_WINDOW` steps
+	// are captured (`deform::CaptureSteps`) and run again as `just bench
+	// suite.engine.deform.bench.cloth-replay` runs them: the least of
+	// `SPLIT_REPEATS`, this thread's CPU time, no pool. Each step is run whole,
+	// without its free still pieces (what sleep would save), as its held pieces
+	// alone, and as each free piece alone (what a split would solve).
 	constexpr int SPLIT_WINDOW = 7, SPLIT_REPEATS = 15;
 	// A free piece is still while its fastest particle moved slower than
 	// this over the tick before the step.
@@ -5597,7 +5578,7 @@ namespace {
 		);
 	}
 
-	// A window's steps with sleep off and on (cloth-pieces.md PS13), each
+	// A window's steps with sleep off and on, each
 	// pair timed in turn so load falls on both alike: the mean us a step,
 	// the share of the slept steps' time the sleep phase took, and the
 	// particles asleep on the last.
@@ -5670,10 +5651,9 @@ namespace {
 }
 
 TEST_CASE("split probe: free pieces' share of a torn group's solve and gather", "[.][split-probe]") {
-	// cloth-pieces.md PS10. `MONO_SPLIT_PROBE` picks one scene (ladder, wall
-	// or shredder); unset, all three.
-	// PS13: the PS10 readings with sleep off, then each window again with
-	// sleep on, timed against them.
+	// `MONO_SPLIT_PROBE` picks one scene (ladder, wall or shredder); unset, all
+	// three. The readings with sleep off, then each window again with sleep on,
+	// timed against them.
 	const char *only = std::getenv("MONO_SPLIT_PROBE");
 	auto wants = [&](const char *scene) { return only == nullptr || std::string_view(only) == scene; };
 	struct SleepOn {
@@ -5712,7 +5692,7 @@ TEST_CASE("split probe: free pieces' share of a torn group's solve and gather", 
 }
 
 namespace {
-	// cloth-pieces.md PS13: a 12 x 12 sheet (10 x 10 unless `WHOLE`) 4 studs square
+	// A 12 x 12 sheet (10 x 10 unless `WHOLE`) 4 studs square
 	// hanging from its top edge over a floor, its bottom half cut off (pinned 1.5 studs off
 	// for two steps, as the shredder cuts) to fall a stud and lie on the
 	// floor as a free scrap. With `second`, a free 6 x 6 sheet 2 studs
@@ -5967,7 +5947,7 @@ namespace {
 }
 
 namespace {
-	// cloth-pieces.md PS13: the scrap of `SleepWorld` falls asleep, the ball
+	// The scrap of `SleepWorld` falls asleep, the ball
 	// or the second sheet comes, and the woken scrap is held to its twin.
 	void CheckSleepWake(scene::ClothSolver solver, int rate, bool ball) {
 		INFO(

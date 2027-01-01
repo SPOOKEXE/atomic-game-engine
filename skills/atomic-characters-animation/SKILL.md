@@ -32,7 +32,7 @@ moves on the authority's fixed tick. Poses are drawn on the client only.
 | A clip from code | `AnimationBuffer:BakeAnimation(duration, buffer)`, `SetAnimationData` | 36 byte records (`KeyframeBytes`): u16 joint, u16 0, f32 time, position xyz, quaternion xyzw. Returns false when refused. |
 | Smaller clips | `AnimationBuffer:CompressClip(rig?, error?)` | Error in metres, default 0.01. |
 | Travel from the clip | `Animator.RootMotion`, `RootMotionWeight`, track `InPlace` | Root motion reads joint 0. |
-| Blend graph | `PlayerModule.AnimationGraph`, default `Animate` (`PlayAction`, `SetClip`, `SetGraph`) | Clips, blend spaces, state machines, layers and slots. See the plan page under Read next. |
+| Blend graph | `PlayerModule.AnimationGraph`, default `Animate` (`PlayAction`, `SetClip`, `SetGraph`) | Clips, blend spaces, state machines, layers and slots. See CHARACTERS.md under Read next. |
 | Pick clips by movement | `MotionDatabase:BuildLocomotion(rig?)` or `BuildFromClips(rig, options)`, `Animator:LoadMotionMatcher` gives a `MotionMatcher` | `DesiredVelocity`, `DesiredFacing`, `FollowCharacter`, `SearchInterval`, `TransitionTime`, `GetMatchInfo`. No captured motion ships: 73 coded clips for an 18 joint rig (`GetLocomotionRig`). |
 | Planted feet | `FootLockController` under the rig | `LockFeet`, `ReleaseDistance`, `StrideWarp`. Needs `LeftFootContact` and `RightFootContact` curves. |
 | Another skeleton | `RetargetProfile:MatchRigs`, `SetBone`, `RetargetClip` | Knows R15, R6, Mixamo, Unreal and Blender names. One bone to one bone. |
@@ -84,8 +84,8 @@ moves on the authority's fixed tick. Poses are drawn on the client only.
 
 - [MOTION.md](../../docs/engine/MOTION.md): matching, foot lock, retargeting, faces, spring bones.
 - [SKINNED_EDITABLE_MESH.md](../../docs/engine/SKINNED_EDITABLE_MESH.md): skinned meshes from buffers.
-- [Animation design](../../docs/system-plans/characters/animation.md): tracks, `AnimationGraph` and
-  `Animate`. It is a plan page: check the script source before relying on a later item.
+- [CHARACTERS.md](../../docs/engine/CHARACTERS.md): leases, possession, the sweep, prediction, the player
+  scripts and how to replace them, tracks, `AnimationGraph` and tiers.
 - Demos: `MotionMatching` (matcher, feet, ponytail, face), `CrowdStress` (many bots and fidelity),
   `SkinBench` (skin deformation), `Tuft` (a film of a creature made in scripts), `Concert` (a band that plays, a crowd moved by its shader), `TownCadence`,
   `SoftBodies` (IK and spring bones), `DrivingRange` (ragdolls).

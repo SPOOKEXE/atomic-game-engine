@@ -1707,7 +1707,7 @@ namespace {
 		CHECK(inside < outside * 6 / 5);
 	}
 
-	// The no-seam gate (docs/system-plans/wormholes.md, Acceptance): a square
+	// A flat doorway shows no seam (docs/engine/WORMHOLES.md): a square
 	// doorway with a 1 mm throat against one continuous room. A striped floor
 	// runs up to mouth A on side A and on from mouth B on side B; the reference
 	// is the same floor unbroken. Seen through the opening, every row of the

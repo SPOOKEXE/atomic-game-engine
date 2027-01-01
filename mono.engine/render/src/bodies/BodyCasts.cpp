@@ -1,5 +1,5 @@
-// Batches of rays and swept balls at device bodies and the world's colliders
-// (X5), answered frames later.
+// Batches of rays and swept balls at device bodies and the world's colliders,
+// answered frames later.
 
 #include "BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"

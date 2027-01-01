@@ -1,9 +1,8 @@
 # water - module invariants
 
 L9, `shared` tier. Waves, bodies of water, buoyancy, levels and shallow water.
-[`docs/system-plans/native-water-and-fluid-sim.md`](../../docs/system-plans/native-water-and-fluid-sim.md)
-has the decisions and [`docs/engine/WATER.md`](../../docs/engine/WATER.md) is the
-guide.
+[`docs/engine/WATER.md`](../../docs/engine/WATER.md) is the guide, and its section "How it is kept
+true" has the reasons.
 
 ## Ownership
 

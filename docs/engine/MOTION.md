@@ -2,7 +2,7 @@
 
 A character can pick its own clips from a library, keep its feet where they
 land, talk, and have hair that swings. Each part works alone, beside the tracks,
-masks and IK that [animation.md](../system-plans/characters/animation.md)
+masks and blending that [CHARACTERS.md](CHARACTERS.md#tracks)
 describes. The demo `MotionMatching` uses all of them.
 
 **The engine ships no captured motion.** The built-in walking is written in

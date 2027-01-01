@@ -177,7 +177,6 @@ namespace engine::replication {
 		// A message names instances, and the world they are in comes on other
 		// channels. So one that says `User::After` is held here until this replica
 		// has everything of that publication, and every one behind it is held too.
-		// `docs/system-plans/archive/network-sim-and-multiplayer.md` has the reasons.
 		//
 		// What ends the wait, in every case there is:
 		//

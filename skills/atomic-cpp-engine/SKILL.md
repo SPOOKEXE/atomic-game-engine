@@ -130,6 +130,8 @@ Never edit these by hand.
   A new dependency is also listed in `docs/THIRD_PARTY_NOTICES.md`.
   See [`mono.vendor/AGENTS.md`](../../mono.vendor/AGENTS.md).
 
+Guides to the inside: [tasks](../../docs/engine/TASKS.md), [hooks](../../docs/engine/ENGINE_HOOKS.md), [the render graph](../../docs/engine/RENDER_GRAPH.md).
+
 ## Examples
 
 - [Component.cpp](examples/Component.cpp): component, description, class and properties.

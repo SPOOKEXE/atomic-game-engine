@@ -2,7 +2,7 @@
 
 // A ClothGroup's `Bounciness` as the `Damping` that gives it: the share of its
 // speed a 1.6 stud ball thrown at 15 studs a second into ClothBench's catch
-// net comes back with (cloth-remake.md D9, S10).
+// net comes back with.
 //
 // The tables are `just cloth-bounce-sweep`'s readings at 60 ticks, `WindDrag`
 // 1 and the net's other settings, one a solver since VBD comes back about

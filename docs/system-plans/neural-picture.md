@@ -1,6 +1,7 @@
 # Neural picture plan
 
-**Status: proposed.** Branch: new. Checked against ff11eac87 on 2026-12-31. Part of [better light](light-features.md), rules E1 to E6.
+**Status: proposed for v0.29, nothing of it is built.** N1 to N8 are open, and two makers' upscalers. Branch: new. Written against ff11eac87 on
+2026-12-31, checked against 8ef3b6cb4 on 2027-01-02. Part of [better light](light-features.md), rules E1 to E6.
 
 ## Goal
 
@@ -47,7 +48,7 @@ Assumed: author sets, player may switch off, no world changes by itself, no lice
 
 | # | part | where | gives | must change |
 |---|---|---|---|---|
-| K1 | `neural` | `mono.engine/render/src/upscale/Neural.cpp:58`, [upscaling](upscaling.md) | 13,752 multiply-adds a drawn pixel in 0.73 ms at 1440 lines `[M]`. Answers weights only. **Exactly twice the size, or it refuses.** Not in the browser | nothing |
+| K1 | `neural` | `mono.engine/render/src/upscale/Neural.cpp:58`, [guide](../engine/RENDERING_PRESETS.md#the-network-of-neural) | 13,752 multiply-adds a drawn pixel in 0.73 ms at 1440 lines `[M]`. Answers weights only. **Exactly twice the size, or it refuses.** Not in the browser | nothing |
 | K2 | its training | `scripts/neural-upscaler/capture.py:28`, `demos.py:15` | runs a demo twice in step and writes what a node read | it strips every ray profile, so **`neural` never saw traced noise**. It learnt from `Oasis` and `MixedForest` of E1: a new split |
 | K3 | the classic filter | `mono.engine/render/src/raytrace/RayLighting.cpp:604` | diffuse, mirrored, sun and glass light apart, history, up to 6 passes. Runs inside `path-trace`, before fog, water, glass and particles | one pass always runs (`std::max(settings.Passes, 1u)`) and lone bright rays are cut (`ray-accumulate.glsl:302`), so **no raw light comes out today** |
 | K4 | hints | `mono.engine/resources/shaders/path-compose.comp` | light divided by albedo, and the mirrored albedo (`LayerReflectance`) | give both as images on request |
@@ -73,7 +74,7 @@ Wanted is a fifth under path light's own aim, 0.036 and 0.015. Gates are against
 
 | thing | facts | for us |
 |---|---|---|
-| [NVIDIA DLSS SDK 310.9.16](https://github.com/NVIDIA/DLSS), 2026-10-16 | Ray Reconstruction on Linux and Vulkan, RTX 20 and later. 1440 lines from half size: 1.24 ms on an RTX 4090, 10.27 on an RTX 3060. Fixed sizes. Takes noisy colour before tone mapping with the hints of K4, replaces the upscaler. Its frame generation: RTX 40, 1.78 ms, also holds back the real frame | N4. Files stay out of the repo ([upscaling](upscaling.md), D5) |
+| [NVIDIA DLSS SDK 310.9.16](https://github.com/NVIDIA/DLSS), 2026-10-16 | Ray Reconstruction on Linux and Vulkan, RTX 20 and later. 1440 lines from half size: 1.24 ms on an RTX 4090, 10.27 on an RTX 3060. Fixed sizes. Takes noisy colour before tone mapping with the hints of K4, replaces the upscaler. Its frame generation: RTX 40, 1.78 ms, also holds back the real frame | N4. Files stay out of the repo ([guide](../engine/RENDERING_PRESETS.md#dlss)) |
 | [Open Image Denoise, branch `oidn3`](https://github.com/RenderKit/oidn/tree/oidn3), alpha 2026-12-24 | Intel's. Cleans and builds up in one, weights and training open, Apache-2.0. Intel cards only so far, [release due 2027-03-31](https://github.com/RenderKit/oidn/milestones) | yardstick of N1 |
 | [its unofficial Vulkan port](https://github.com/ZDisket/oidn3-vulkan), 2026-12-25 | 118,830 multiply-adds an output pixel, pruned 35,298 | see the last table |
 | [FidelityFX SDK 1.1.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), 2025-05-08 | frame interpolation as GLSL, MIT | base of N7 |
@@ -97,15 +98,18 @@ Wanted is a fifth under path light's own aim, 0.036 and 0.015. Gates are against
 | join | [path light](path-light.md)'s filter | the cleaner | `RayClean` (new there): raw light of `Soft`, `Mirror`, `Shadow`, `Lamp`, with K4, normal, roughness, distance, length of ray | path light: door, kinds, sizes | each frame of `path-trace` at scale `full` | classic filter, reason said once |
 | join | [live light](live-light.md), `ray-trace` | the classic filter | their light, traced at a half or a quarter of a side | path light | each frame | never comes to the cleaner |
 | join | [many lights](many-lights.md) | the same door | `Lamp`, at drawn size, which is half of the shown one | path light | each traced frame | zeros |
-| join | cleaner | `upscale` | features of the first half | [upscaling](upscaling.md): motion, history | same frame | the upscaler of today |
+| join | cleaner | `upscale` | features of the first half | [the `upscale` node](../engine/RENDERING_PRESETS.md#the-upscale-node): motion, history | same frame | the upscaler of today |
 | join | [look and light](look-and-light.md) | `finish` | strength as a channel of a view, exposure | look and light | each view | the author's own number |
 | join | `finish` | glow, exposure, grade | changed light | this plan | before them: the grade has the last word | light passes on |
 | join | [frame budget](frame-budget.md) | a, b, c | row `traced.cleaner` (new): M, S. `scene.size` is pinned at a half while either runs. Real frames only | they move, this plan measures | N8 | M stays |
 | join | [escape menu](escape-menu.md) | `PlayerSettings` | three rows, below | escape menu | on change | game's choice |
-| join | [headset](vr-system.md) | b | "never", unless asked by name | headset plan | at start | off |
+| join | [headset](vr-and-devices.md) | b | "never", unless asked by name | headset plan | at start | off |
 | map | trained numbers | a file `.net` (new) | layers, sizes, 16 bit numbers, version | this plan | at load | refused with a reason, light passes |
 
 **Work on `neural` that goes on:** its passes can tell the camera (`20eb85bdd`). The network that reads it, 14,616 multiply-adds, is not in the tree. If it lands, the second half starts from it.
+**Until then that work is waste:** `neural-gather.comp:112` makes and stores `featureE` for each drawn pixel in each frame, and `neural-first.comp` has no
+sampler for it (`:8` to `:12`). `Neural.cpp` binds it all the same. At 1280x720 drawn that is an image of 7.37 MB and its work for nobody. Land the network, or
+take the image out and bring it back with N3.
 
 Not touched: physics, replication, sound.
 
@@ -250,6 +254,17 @@ engine also ask for the slice's counter over 0. No network learnt from the views
 | N8 | three rounds of optimisation: fewest passes, 16 bit and packing, tiles that rest. The row `traced.cleaner` goes to frame budget. This page is cut to what is true | P18: each round has a number before and after. P19: M at most 1.6 ms. P20: the row holds ms and error of M and S in 8 views, measured | `just bench suite.engine.render.bench.neural-picture` (new) | none | a round gains under 3 % |
 
 Walks: **N3** pick the cleaner in the menu, walk through `Lighting`. **N6** set `Detail`, mask a statue, take a screenshot. **N7** at 120 Hz spin, open a menu: the text stands still.
+
+## Upscalers of other makers
+
+Left from the choice of upscalers that was built for v0.28. Neither is asked for, and both wait for somebody who can test on Windows.
+
+| upscaler | why not yet |
+|---|---|
+| FSR 4 | [AMD's SDK 2.4](https://gpuopen.com/amd-fsr-sdk/) has Vulkan, as signed Windows libraries. It could follow the road of `dlss` on Windows, and nobody could test it here |
+| XeSS | the same: libraries for Windows |
+
+A drawn size that follows the frame time belongs to [frame budget](frame-budget.md).
 
 ## Not doing
 

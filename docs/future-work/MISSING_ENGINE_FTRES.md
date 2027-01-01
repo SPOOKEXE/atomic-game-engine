@@ -115,13 +115,10 @@ specific game, follow the genre table later in this document instead.
 
 ### G01. Character intent, shared movement, and prediction parity
 
-P1. Extension and planned. Owners: [character runtime](../system-plans/characters/runtime.md)
-and [input system](../system-plans/input-system.md).
-
-The character plan also defines player-independent NPC characters, player roster
-and possession ownership, and the lease boundary between a human driver and AI.
-The [navigation and AI plan](../system-plans/navigation-ai-system.md) specifies the
-correlated named-action request and acknowledgement seam.
+P1. Built: one intent row for players, bots, scripts and replays, possession, driver
+leases, the capsule sweep and the replay of inputs. See
+[CHARACTERS.md](../engine/CHARACTERS.md). Named action requests and their answers are
+open in the [characters plan](../system-plans/characters.md#intent-actions).
 
 The native client already predicts movement, reconciles authoritative state,
 replays unconfirmed move inputs, and retains visual correction for smoothing.
@@ -243,8 +240,8 @@ provide useful references for state inspection and candidate scoring.
 
 ### G08. Animation graphs, masks, synchronisation, and event markers
 
-Planned in [characters/animation.md](../system-plans/characters/animation.md):
-markers, masks, additive layers, sync groups, Luau animation graphs and the default controllers.
+Built: see [CHARACTERS.md](../engine/CHARACTERS.md#tracks). Named rig masks, other additive
+references and node editing are open in the [characters plan](../system-plans/characters.md#animation).
 
 ### G09. Retargeting, procedural rig controls, and avatar deformation
 
@@ -282,17 +279,10 @@ live spectating. Use this to inspect G02 and G04 before building a broadcast UI.
 
 ### P01. Solve the existing generic constraints
 
-P1. Extension and planned: [physics expansion](../system-plans/physics-expansion.md).
-
-The saved, script-visible six-axis constraint (`mono.engine/scene/include/engine/scene/Constraints.hpp`)
-is not currently solved. Connect it to the existing contact/impulse pipeline,
-including limits, drives, break thresholds, sleeping, and assembly ownership.
-Unify the relevant weld path as the plan specifies.
-
-First useful slice: a hinged door, driven sliding platform, pendulum, and
-breakable joint all interact with ordinary bodies. Inspect impulses and limit
-error. This is a better foundation for physical gameplay than independently
-adding a vehicle solver and a ragdoll solver.
+Done. Every `Constraint` is a row of the same solve as the contacts, with limits, motors and
+servos, break thresholds, sleep and welded assemblies. Long chains and nets hold, because
+the bodies that joints connect are solved as one system. See "The solver" in
+[How physics works](../engine/PHYSICS.md), and the `JointChainStress` example world.
 
 ### P02. Contact policies and complete physical events
 
@@ -307,10 +297,8 @@ edit, a destroyed body, a disabled collider, a streamed-out part and a teleport
 each end a contact exactly once. Queries use the same groups as the solver and
 can ask for a camera, an aim or a movement.
 
-See "Collision groups and filtering", "Triggers and contact events" and
-"Materials and contact rules" in the
-[physics plan](../system-plans/physics-expansion.md), and the `ContactRules`
-example world.
+See "Collision" in the [Physics skill](../../skills/atomic-physics/SKILL.md), and the
+`ContactRules` example world.
 
 ### P03. Complete fast-body collision and batched world queries
 
@@ -324,7 +312,7 @@ batches of rays, casts and overlaps that answer exactly what the single calls an
 the step. `mono.complexsims/suites/physics/tests/e2e/ContinuousCollision.cpp` holds a fast projectile against
 a thin moving blocker and a rotating body, and the `CollisionModes` example world
 shows the three side by side. Missed contacts and costs are in
-"Continuous collision detection" in the [physics plan](../system-plans/physics-expansion.md).
+"Fast bodies" in [How physics works](../engine/PHYSICS.md).
 
 ### P04. Vehicles and physical character rigs
 
@@ -346,9 +334,9 @@ Vehicles and ragdolls are built: a car of ordinary parts with `WheelConstraint`s
 and a `VehicleController`, driven through one lease by a seated player, a bot, a
 script or a replay; whole-assembly ownership the server judges and takes back;
 and a `RagdollController` that makes a character go limp on the shared solver and
-get up where there is room. `DrivingRange.luau` shows both. What they miss is in
-"Vehicles" and "Character ragdolls" in the
-[physics plan](../system-plans/physics-expansion.md). Buoyancy is not built.
+get up where there is room. `DrivingRange.luau` shows both. What they miss is in the
+[physics plan](../system-plans/physics.md). Parts float through `WaterBody` and
+`Buoyancy`, see [WATER.md](../engine/WATER.md).
 
 ### P05. Bounded destruction and breakable assemblies
 
@@ -428,7 +416,7 @@ Extend the existing compiler/library rather than adding another shader path.
 
 ### R04. Projected decals and mesh-particle effect authoring
 
-P2. Built, with a graph editor still planned: [VFX system](../system-plans/vfx-system.md). Face-bound
+P2. Built, with a graph editor still planned: [visual effects plan](../system-plans/vfx.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
 Projected decals are built: `ProjectedDecal` and its `Stamp` pool, with the rules
@@ -479,7 +467,7 @@ them and backend support justifies the added machinery.
 
 For the ground this was measured on 2026-12-23, and virtual texturing was not built.
 The numbers, and when to look again, are in
-[Terrain system plan](../system-plans/terrain-system.md#virtual-texturing-was-measured-and-not-built).
+[Smooth terrain](../engine/SMOOTH_TERRAIN.md#virtual-texturing-was-measured-and-not-built).
 
 Prove rapid travel through a textured town under a fixed GPU memory budget,
 including a second camera and a teleport. Inspect requested versus resident
@@ -607,15 +595,15 @@ is a useful API reference and explicitly warns about immediate synchronisation.
 
 ### C02. Simulation and animation levels of detail
 
-Planned in [characters/runtime.md](../system-plans/characters/runtime.md#simulation-lod)
-and [characters/animation.md](../system-plans/characters/animation.md#animation-lod).
+Built: see [CHARACTERS.md](../engine/CHARACTERS.md#tiers). Budgets for each world and
+throttling by screen size are open in the [characters plan](../system-plans/characters.md#simulation-tiers).
 
 ### C03. Reusable graph assets, versioning, and live replacement
 
 P2. Extension. Render graphs have it since v0.28: typed ports, parameters,
 versions with migrations, content revisions, published copies, errors at the
 source node, and replacement that keeps the last working frame. See
-[the render graph plan](../system-plans/render-graph.md#subgraphs-as-assets).
+[the render graph guide](../engine/RENDER_GRAPH.md#subgraphs-as-assets).
 
 Material, image and audio graphs do not. Give them the same words once two of
 their users need one shared subgraph. Keep domain execution and timing rules
@@ -697,8 +685,8 @@ rendering, networking, and asset placement.
 
 ### W02. World cell streaming with explicit activation
 
-P1 for MMOs/open worlds. Extension and planned:
-[world streaming](../system-plans/world-streaming.md).
+P1 for MMOs/open worlds. Cells are built:
+[world streaming](../engine/WORLD_STREAMING.md).
 
 Asset delivery, interest filtering, multiple worlds, portals, and chunk indexes
 are real foundations. Add cell manifests, staged load/activate/deactivate,
@@ -810,7 +798,8 @@ advertise an MMO player capacity from an empty-world connection test.
 
 ### U01. Project-owned gameplay actions and device profiles
 
-P1/P2. Extension and planned: [input system](../system-plans/input-system.md).
+P1/P2. Built in v0.28 ([guide](../engine/INPUT_ACTIONS.md)). The text below is the proposal
+it came from. What is still open: [input plan](../system-plans/input.md).
 
 Raw devices, IME, GUI actions, and named `ContextActionService` callbacks
 already exist. Add serialisable typed game actions, contexts, composite axes,
@@ -825,7 +814,7 @@ samples rather than introducing a second movement input path.
 
 ### U02. Audio effects, spatial filtering, and acoustic zones
 
-P2. Extension and planned: [audio system](../system-plans/audio-system.md).
+P2. Extension and planned: [audio](../system-plans/audio.md).
 
 The current graph has Player, Fader, Emitter, Bus, and Output nodes. Extend it
 with filters, sends, reverb, limiting, ducking, voice prioritisation, and
@@ -856,7 +845,7 @@ For video, prove a seek past the part that has arrived and bounded residency.
 ### U04. Camera rigs, sequences, and cinematic authoring
 
 P2. Extension and planned:
-[camera/cinematics](../system-plans/camera-and-cinematics.md).
+[camera and feel](../system-plans/camera-and-feel.md).
 
 Follow cameras, first-person modes, portal views, and scripted cameras already
 exist. Add reusable rigs, blending, rails, target framing, shake channels, and
@@ -871,7 +860,7 @@ cinematic timeline the required way to implement ordinary gameplay.
 
 ### U05. VR views, tracked controllers and bodies, and calibration
 
-P2/P3. Planned in the [VR system plan](../system-plans/vr-system.md). This is a
+P2/P3. Planned in [VR and body devices](../system-plans/vr-and-devices.md). This is a
 proposal, with Rift S as a requested validation target rather than confirmed
 runtime support.
 

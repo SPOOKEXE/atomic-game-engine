@@ -48,7 +48,7 @@ namespace engine::deform::detail {
 		Duals,
 		// Cloth pieces found again after a tear.
 		Pieces,
-		// Still pieces woken and put to sleep (cloth-pieces.md PS13).
+		// Still pieces woken and put to sleep.
 		Sleep,
 		Count,
 	};

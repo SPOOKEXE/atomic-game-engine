@@ -34,7 +34,7 @@ Reference: a game film by Justin Ankrom, whose post claims up to 10 million wate
 
 | # | question | recommended | if not |
 |---|---|---|---|
-| D1 | May local time slow gameplay bodies? | **Decided: yes**, for every system here `[U]`. [Game feel](game-feel.md) said never, and is changed | - |
+| D1 | May local time slow gameplay bodies? | **Decided: yes**, for every system here `[U]`. [Game feel](camera-and-feel.md) said never, and is changed | - |
 | D2 | What is built first? | the particle field (S1, small), then time (S2 to S6), then the moves and the new matter | moves first: the beam comes months of slices later |
 | D3 | A crate pushed to 4 m/s inside a beam at a quarter leaves it at 16 m/s, because it weighed four times as much. Keep? | yes: momentum is kept. `TimeVolume.KeepsPush` (new) off caps it at the speed it was seen at | capped for all: calmer, but a blow is lost |
 | D4 | When the beam leaves, water returns to the clock outside. Fine? | yes. A wave that remembers its own past is torn at the edge (Tried, 1) | only free water and gas remember, and those do |
@@ -58,7 +58,7 @@ Paths are under `mono.engine/` where none is given.
 | K7 | gravity | `scene/src/environment/Gravity.cpp:21`, `physics/src/OwnedStep.cpp:179` | adds pull times delta to `Motion.Linear`, on the server and for owned bodies `[C]` | S3 |
 | K8 | load, damping, float | `physics/src/BodyMotion.cpp:554`, `:565`, `water/src/Buoyancy.cpp:313`, `water/src/WaterStep.cpp:605` (takes this tick's gravity out again), `physics/src/Vehicles.cpp:289`, `:347` | change speed by a force times delta `[C]` | S3, S4, S6 |
 | K9 | character step | `script/src/CharacterController.cpp:552`, `:649`, `:796`, `:848`, `physics/src/MoveCharacter.cpp:862` | set `DeltaTime`; the last adds the ground's speed to the walk and multiplies both by it `[C]` | S4: own walk by own time, the ride by world time |
-| K10 | device bodies | `render/src/bodies/BodyField.cpp:452`, `resources/shaders/body-finish.comp` | 1/60 s fixed, expiry by step number; flat colour, no water, 64 commands `[C]`. 100,000 bodies: 1.3 ms falling, 6.4 piled, 246 MB ([X1](extreme-physics-streaming-spatial.md)) `[M]`; 131,072 active at most | S2, S8 |
+| K10 | device bodies | `render/src/bodies/BodyField.cpp:452`, `resources/shaders/body-finish.comp` | 1/60 s fixed, expiry by step number; flat colour, no water, 64 commands `[C]`. 100,000 bodies: 1.3 ms falling, 6.4 piled, 246 MB ([X1](../engine/PHYSICS.md)) `[M]`; 131,072 active at most | S2, S8 |
 | K11 | cloth pictures | `deform/src/ClothSystem.cpp:760` to `:859` | doubles the sheet, writes the mesh streams and makes normals on the processor. The device path already does both: `resources/shaders/deform-cloth.comp`, `resources/shaders/deform-normals.comp` `[C]` | S7 |
 | K12 | soft bodies, strands | `deform/src/SoftBodySystem.cpp:815`, `deform/src/StrandSystem.cpp:396` | the same pattern; strands are solved on one thread (`:592`) `[C]` | S7 |
 | K13 | device cloth | `ClothStage.cpp:380` in `render/src/compute`, `deform/src/ClothSystem.cpp:1035` | seconds by sheet, not by particle; refusals listed `[C]` | S2 |
@@ -70,7 +70,7 @@ Paths are under `mono.engine/` where none is given.
 | K19 | light the fire throws | `render/src/presentation/LampGlowGpu.hpp` | a coarse grid of lamp light `[C]` | S9 feeds it |
 | K20 | trodden plants | `render/src/foliage/TrampleWindow.hpp` | a window that follows the viewer, 0.25 m cells `[C]`: too coarse for a boot | S10 copies the pattern |
 | K21 | sort on the card | `resources/shaders/body-file.comp`, `body-scan.comp`, `body-sort.comp`, `compute-scan.comp` | cells and prefix sums; one scan stops at 4 million entries `[A]` | S12 |
-| K22 | slots | `mono.vendor/sdl/src/gpu/SDL_sysgpu.h:29` | 16 samplers, 4 uniform blocks, 8 storage buffers a stage. The water surface has all 16 and all 4 taken ([K15](water-look.md)); wooded ground has all 4 blocks (`render/src/terrain/TerrainDevice.cpp:243`) `[C]` | the time field is a storage buffer |
+| K22 | slots | `mono.vendor/sdl/src/gpu/SDL_sysgpu.h:29` | 16 samplers, 4 uniform blocks, 8 storage buffers a stage. The water surface has all 16 and all 4 taken ([K15](water.md)); wooded ground has all 4 blocks (`render/src/terrain/TerrainDevice.cpp:243`) `[C]` | the time field is a storage buffer |
 | K23 | second queue | `render.gpu-queues` in `render/src/RenderSettings.hpp:24` | off, serial or parallel; card times stop while on `[C]` | not used here |
 | K24 | debris limits | `scene/include/engine/scene/BreakGroup.hpp:53` | `MaximumDebris`, `DebrisLifetime`; pieces past the limit vanish `[C]` | S8 |
 | K25 | animators | `render/src/presentation/Animation.cpp:709` | one thread. 300 characters: 0.18 ms to evaluate, 0.35 to pose `[M]` | nothing here |
@@ -96,14 +96,14 @@ Paths are under `mono.engine/` where none is given.
 | kind | from | to | what crosses | owner | when | if missing or stale |
 |---|---|---|---|---|---|---|
 | join | `TimeVolume` (new) rows | all readers | at most 8 rows of 64 bytes, and the clock of each | `scene` | start of the tick; drawn frames blend the last two places | rate 1 |
-| join | time field | `LocalTime` of [game feel](game-feel.md) | one number by thing. The field gives the place's rate, `LocalTime` multiplies it; `LocalTime.Volumes` (new) off ignores the field, for the one who holds the light | row: game feel F2. Field: here | tick | S2 builds the row as F2 describes it, if F2 is not there |
+| join | time field | `LocalTime` of [game feel](camera-and-feel.md) | one number by thing. The field gives the place's rate, `LocalTime` multiplies it; `LocalTime.Volumes` (new) off ignores the field, for the one who holds the light | row: game feel F2. Field: here | tick | S2 builds the row as F2 describes it, if F2 is not there |
 | join | `BodyRate` (new) | gravity, solver, sweeps, owned step, float, vehicles, characters | rate of this tick, and the own speed of a body held at 0. One for an assembly, one for a character and its limbs | `physics`; saved, and sent with an owned body | before gravity | no row: 1, and the same bits as today |
-| join | server | clients | the volumes as ordinary properties. Rates and clocks are worked out by each side | [replication](replication.md) | on change | the rate of the last volumes known |
+| join | server | clients | the volumes as ordinary properties. Rates and clocks are worked out by each side | [replication](../engine/REPLICATION.md) | on change | the rate of the last volumes known |
 | join | wormholes | `BodyRate` | a rider keeps the rate of the mouth it went in by, and asks the field again where it comes out | `physics` | tick | 1 |
 | join | wave and wind clocks | floating, drawing, rays, mirrors | one clock by volume, from server ticks | `water`, `scene` | tick, plus the drawn part of it | the clock outside |
-| join | stirred waves | time field | one rate a cell, the lower of two at a face | [water look](water-look.md) W4 | its step | world time |
-| join | gusts and blasts on plants | time field | rate at the root | [foliage look](foliage-look.md) W2 | its step | world time |
-| join | gas | fog march, `LampGlow`, `VisualEffect` | density and heat image; light by coarse cell; a named kind that a graph can place | S9, then [VFX](vfx-system.md) | after the step, before the march | sprites, as today |
+| join | stirred waves | time field | one rate a cell, the lower of two at a face | [water look](water.md) W4 | its step | world time |
+| join | gusts and blasts on plants | time field | rate at the root | [foliage look](foliage.md) W2 | its step | world time |
+| join | gas | fog march, `LampGlow`, `VisualEffect` | density and heat image; light by coarse cell; a named kind that a graph can place | S9, then [VFX](vfx.md) | after the step, before the march | sprites, as today |
 | join | gas, particles | [live light](live-light.md) `LightAround` | light that reaches smoke | live light | frame | sun and lamps only |
 | join | break group | device bodies | poses, sizes, colour, speed of the pieces let go, one command | `scene`, then `render` | the tick of the break | full bodies, as today |
 | join | moving rows | [card scene](card-scene.md) lists | which buffer holds the frame of a row | card scene CS2 to CS4 | S11 comes after | rows are written by the processor |

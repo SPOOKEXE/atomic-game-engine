@@ -220,7 +220,7 @@ Mirrors and parallel rays need nothing: cells lie in the world.
 | fur, shells | list read once, at the root |
 | skinned things | glow patches move with their middle bone |
 | glass | forward list and tests. Coloured shadows: rays only |
-| doorways, wormholes, other worlds | the far world's own table; K11 between processes. [Light through things](light-through-things.md) carries lamps through |
+| doorways, wormholes, other worlds | the far world's own table; K11 between processes. [Light through things](../engine/LIGHT_THROUGH_THINGS.md) carries lamps through |
 | planets | cells follow the eye. A float at 100 km is 8 mm fine |
 | browser, Metal | 3 storage buffers, no storage texture, no rays: whole lists, small maps. Browser: 48 entries |
 

@@ -185,12 +185,12 @@ local towards, share = star:GetLightAt(rootPart.Position) -- (new): the way to i
 | join | here | [card scene](card-scene.md) | row 2 of its sights: 12 becomes 16, so rows 1 to 4 are 64 of 64 | they | each frame | processor lists |
 | join | here | [many lights](many-lights.md) | a near star asks for six faces before its 32 lamps; when traced, its `PickLamp` always holds stars 2 to 4 | they | ST5, ST6 | - |
 | join | here | [live light](live-light.md), [path light](path-light.md) | rows of `PlaceTable`; cubes add all stars up; "the sun stays a map" means all stars | they | in shaders | - |
-| join | here | [light through things](light-through-things.md) | the coloured sun shadow is that of the first star | they | in shaders | white |
+| join | here | [light through things](../engine/LIGHT_THROUGH_THINGS.md) | the coloured sun shadow is that of the first star | they | in shaders | white |
 | join | look and light | here | `sun.width` is for the clock's sun and stars of `Radius` 0; `Lighting.SunFrom` for the clock's sun alone | they | on change | 0.53 |
 | link | star | its maps | instance, stamp | here | rank given | drawn anew |
 | map | `Star` | save, wire, portal message (K13) | by name; version 22 | `scene`, `render` | on write | old ones: one row |
 
-[Planets plan](PLAN-procedural-planets.md) D3 stays: the ground stands still, the star moves. In [its demo](FULL-PLANET-DEMO.md) the row "Star" becomes a place.
+[Planets](../engine/PLANETS.md#decided) keep their rule: the ground stands still, the star moves. In [its demo](../engine/PLANETS.md) the row "Star" becomes a place.
 Not touched: physics, gravity, sound, interface, `ViewportFrame`.
 
 ## What it costs

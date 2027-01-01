@@ -103,11 +103,11 @@ Assumed, say if wrong: a server never works out a look. One panorama a world; tw
 |---|---|---|---|---|---|---|
 | reads | `Lighting`, weather scripts, last the [escape menu](escape-menu.md) (D3) | mixer | K1 | the game, the player | once a frame | as today |
 | yields | `Lighting.PostProcessShader` | mixer | a game's own last step keeps the finish: grade and exposure do not run | the game | - | said once in the log |
-| takes | [cameras and cinematics](camera-and-cinematics.md) | L10 | `FocalLength`, `SensorHeight`, exposure offset, by that plan's names | this plan | - | - |
+| takes | [cameras and cinematics](camera-and-feel.md) | L10 | `FocalLength`, `SensorHeight`, exposure offset, by that plan's names | this plan | - | - |
 | leaves | the same | - | aperture, focus, rigs, blends, films. Its "post-process profile override" of a view becomes a `LookProfile` and weight, in place of `Camera.Look` | that plan | per view | the camera's own look |
-| gives | L2, L6, L8 | [water look](water-look.md) | sun's width, sky without disc, haze over water | this plan | before its W8 | widths and disc as today |
-| gives | L4 | [upscaling](upscaling.md) | exposure of the view, on the card | the view | same frame | 1 |
-| records | mixer | [engine hooks](engine-hooks.md) | `render.look-zone` (new), family `render`: view, zones in and out | mixer, off by default | after mixing | nothing |
+| gives | L2, L6, L8 | [water look](water.md) | sun's width, sky without disc, haze over water | this plan | before its W8 | widths and disc as today |
+| gives | L4 | [upscaling](../engine/RENDERING_PRESETS.md#choosing-an-upscaler) | exposure of the view, on the card | the view | same frame | 1 |
+| records | mixer | [engine hooks](../engine/ENGINE_HOOKS.md) | `render.look-zone` (new), family `render`: view, zones in and out | mixer, off by default | after mixing | nothing |
 | place | portals, doorways | mixer | the eye, moved through the doorway | render | per view | outer view's numbers |
 
 Not touched: rendering profiles, the planets' air, clouds, probes; of water only its haze lines.

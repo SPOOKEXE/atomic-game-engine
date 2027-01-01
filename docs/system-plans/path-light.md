@@ -20,9 +20,9 @@ Less noise and truer light in traced frames, worlds that stream in without a stu
 | # | question | recommended | if not |
 |---|---|---|---|
 | D1 | May the traced profiles change their picture where it gets nearer to the reference? | yes, after R1 to R3, each with an off switch | new parts stay off |
-| D2 | Who may write a still to disk? | the screenshot key, Studio, the command line. A script gets a picture in memory, at most 512 MB | scripts need a [permission](device-permissions.md) first |
+| D2 | Who may write a still to disk? | the screenshot key, Studio, the command line. A script gets a picture in memory, at most 512 MB | scripts need a [permission](vr-and-devices.md#device-permissions) first |
 | D3 | Rays in hardware need one more patch of SDL, for Vulkan. Build it in v0.31? | only if H1 halves the time of rays in a wood or in a hall | no patch. Woods in mirrors stay pictures |
-| D4 | Bright patterns behind glass (caustics)? | no: water has its light net, and [light through things](light-through-things.md) left them out | one more slice, for stills only |
+| D4 | Bright patterns behind glass (caustics)? | no: water has its light net, and [light through things](../engine/LIGHT_THROUGH_THINGS.md) left them out | one more slice, for stills only |
 
 ## Known
 
@@ -41,6 +41,11 @@ Less noise and truer light in traced frames, worlds that stream in without a stu
 | K13 | what a scene of rays holds | `mono.engine/render/src/raytrace/GeometryScene.hpp:54` | 4,194,304 triangles, 262,144 things | past it a newcomer is refused |
 
 Limits that stay: 4 pairs of doors, no sun through mouths; 6 waters, no rivers.
+
+More limits that stay, from [light through clear things](../engine/LIGHT_THROUGH_THINGS.md#limits): rays go by a
+torus, a cylinder and thick shapes, which only a long march knows. Lamps are not aimed through mouths either: each
+would be asked for once a door, and a ball leaves no straight way. A ray that leaves a mouth within glass does not
+know that glass. Foam and simulated cells are not in the ray scene.
 
 ## Unknown
 
@@ -78,7 +83,7 @@ Before the filter reuse is best, but neighbours then share one path, an error th
 | join | [shadow pages](shadow-pages.md) | this | `SunSeen` (new there), asked for clouds alone | they | R4 | `WeatherShadowFactor` |
 | map | [clusters](cluster-geometry.md) | trees | one cut of a mesh, its error in metres | they | on a worker | older tree |
 | map | this | [look and light](look-and-light.md) L11 | light planes: direct, bounce, mirror, glow, air | sums: this. `.exr`: they | when a still ends | one picture |
-| join | [cameras](camera-and-cinematics.md) | still | `Aperture` (new there), focus, shutter, playhead of a film | they | for each film frame | pinhole, no shutter |
+| join | [cameras](camera-and-feel.md) | still | `Aperture` (new there), focus, shutter, playhead of a film | they | for each film frame | pinhole, no shutter |
 
 ## Model
 
@@ -244,5 +249,7 @@ Light inside wax and skin, displaced waves in rays, stills on a server.
 | idea | number | why | reopen when |
 |---|---|---|---|
 | reuse (U1) before our filter | 5 to 20 % worse than a second path at rest, 10 to 21 % sliding `[M]` toy | neighbours share their error | R1 stops |
+| fewer waves for a ray | 16 or 12 waves: the same time `[M]` | the cost is that rays part, not the sum | a body with more than 16 waves |
+| the higher index rules where clear things overlap | none, by thought | ice, 1.31, would vanish in water, 1.33 | never |
 
 `/goal Build docs/system-plans/path-light.md, R0 to R7 and R9, by its gates`

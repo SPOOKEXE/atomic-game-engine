@@ -252,13 +252,13 @@ namespace engine::deform {
 		// solves an anchor with everything else.
 		bool PullFirst = false;
 		SolverKind Solver = SolverKind::XPBD;
-		// Lab only, not in the engine (cloth-remake.md S12's idea, tried here
-		// first): a pushed shape goes through the step's substeps at the speed
+		// Lab only, not in the engine, whose own carry came from it: a pushed shape
+		// goes through the step's substeps at the speed
 		// its contacts leave it, under XPBD as VBD already does, the stretch
 		// limit's stops taken out of that speed, and `ColliderImpulses` is its
 		// end speed less its start speed. Off, every bit is the engine's.
 		bool CarryPushed = false;
-		// Lab only (cloth-remake.md S19): with `CarryPushed`, a carried part's
+		// Lab only: with `CarryPushed`, a carried part's
 		// speed out of the cloth along what its contacts push it by is kept
 		// to `ContactBounce` (0 to 1; below 0 off) of the fastest it came in
 		// on its last way in, and a way in slower than `RestSpeed` studs/s
@@ -301,7 +301,7 @@ namespace engine::deform {
 		// started within two thicknesses plus their link length.
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
-		// Lab (cloth-remake.md S20): each link's elastic cap, by link, empty
+		// Lab: each link's elastic cap, by link, empty
 		// for none. Past `Knee` studs a capped link stiffens by a second
 		// spring of `Compliance` that only pulls, so it stores what a load
 		// puts in past there and gives it back. A `Knee` of 0 is no cap.

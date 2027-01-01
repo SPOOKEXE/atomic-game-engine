@@ -119,3 +119,4 @@ with `Stiffness`, `Target` and an actuator. There is no `NoCollisionConstraint`:
 - Test bench: `mono.complexsims/suites/physics` holds the tests and benchmarks.
   `just sims-test physics` runs the tests; a solver change is proved there.
 - Cloth and soft bodies: `atomic-cloth-soft-bodies`.
+- [PHYSICS.md](../../docs/engine/PHYSICS.md): how the solver works, where its time goes, what was tried and refused.

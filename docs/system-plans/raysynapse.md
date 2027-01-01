@@ -56,7 +56,7 @@ These go further than RaySynapse does. None is in the slices. Each waits for you
 | I9 | RS10 | lips worked out while it plays | work them out once at bake and keep them beside the sound: nothing to pay at play time. Live voice stays as theirs | a new record in baked sounds | yes |
 | I10 | RS9 | look at one point | people choose by themselves: who speaks, who is near, what moves | needs taste and a judge | later |
 | I11 | RS5 | the report is in memory | write it to disk, show it at the next start | small; stays on the machine | yes |
-| I12 | RS11 | evens out loudness by itself | only suggest the level in Studio. `audio-system.md` rules out the automatic kind | small | yes |
+| I12 | RS11 | evens out loudness by itself | only suggest the level in Studio. the [audio plan](audio.md) rules out the automatic kind | small | yes |
 
 Assumed, say if wrong: debug shapes and reasons are seen only by people who may use debug tools, never by all players. Shade, openings, gaze and lips are drawn by each client and decide nothing in the game. Worlds that exist look the same until they turn something on.
 
@@ -103,7 +103,7 @@ Assumed, say if wrong: debug shapes and reasons are seen only by people who may 
 | link | RS8 | `RagdollLimb` and the drawn bones | 16 capsules for each body | the client | after the pose of the frame | no limbs: one upright capsule from its bounds |
 | link | RS9 | what is looked at | an entity or a place, sent like cues | who owns the character | as it changes | gone: eyes go back to the middle |
 | map | RS10 | `FaceCue` | sound to mouth shapes, lossy | the client, off the audio thread | 114 ms ahead `[W]` | no sound data yet: closed mouth |
-| join | RS11 | [audio plan](audio-system.md) | that plan owns voices, buses and effects | the audio plan | RS11 writes values that exist, adds no node | when its phase 5 lands, RS11 calls it |
+| join | RS11 | [audio plan](audio.md) | that plan owns voices, buses and effects | the audio plan | RS11 writes values that exist, adds no node | when its slice A5 lands, RS11 calls it |
 | join | RS12 | tone mapping, screenshots, text | white of the interface at 203 nits `[W]`; pictures on disk stay normal | `render` | when the window moves to another screen | not offered: as today, with a `Reason` |
 | map | RS14 | five plans below | numbers, no code | each plan | when it is built | |
 
@@ -230,7 +230,7 @@ Walks: RS7, the hero of a game seen from above goes into a house of `ForestVilla
 
 ## Not doing
 
-- Their terrain, water, weather, smoke, vehicles, destruction, films, navigation and node-free materials: ours do as much or a plan owns them ([look-and-light](look-and-light.md), [card-simulation](card-simulation.md), [navigation](navigation-ai-system.md), [cameras](camera-and-cinematics.md)).
+- Their terrain, water, weather, smoke, vehicles, destruction, films, navigation and node-free materials: ours do as much or a plan owns them ([look-and-light](look-and-light.md), [card-simulation](card-simulation.md), [navigation](navigation-ai-system.md), [cameras](camera-and-feel.md)).
 - Their shaders, meshes, trained table and text.
 - A second console with named settings. Studio, scripts and the control server set them already.
 - A made-up card for tests. The graph checks its order before it draws, and our tests draw on a real one.

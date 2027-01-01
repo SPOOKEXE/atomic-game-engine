@@ -84,8 +84,12 @@ pages = [
 	{ file = "docs/engine/INPUT_ACTIONS.md" },
 	{ file = "docs/engine/VIRTUAL_DEVICES.md" },
 	{ file = "docs/engine/AUTOMATION.md" },
+	{ file = "docs/engine/DEVICE_EMULATOR.md" },
+	{ file = "docs/engine/CHARACTERS.md" },
 	{ file = "docs/engine/MOTION.md" },
 	{ file = "docs/engine/GRAVITY.md" },
+	{ file = "docs/engine/PHYSICS.md" },
+	{ file = "docs/engine/CLOTH.md" },
 ]
 
 [[tab.group]]
@@ -96,9 +100,11 @@ pages = [
 	{ file = "docs/engine/SUN_SHADOWS.md" },
 	{ file = "docs/engine/LIGHT_SCATTERING.md" },
 	{ file = "docs/engine/FOG.md" },
+	{ file = "docs/engine/LIGHT_THROUGH_THINGS.md" },
 	{ file = "docs/engine/SKY_FROM_SPACE.md" },
 	{ file = "docs/engine/RENDER_CAMERAS.md" },
 	{ file = "docs/engine/VIEW_MODES.md" },
+	{ file = "docs/engine/RENDER_GRAPH.md" },
 	{ file = "docs/engine/HLOD.md" },
 	{ file = "docs/engine/IMPOSTORS.md" },
 	{ file = "docs/engine/TEXTURE_LOD.md" },
@@ -125,10 +131,12 @@ title = "Terrain, water and plants"
 pages = [
 	{ file = "docs/engine/SMOOTH_TERRAIN.md" },
 	{ file = "docs/engine/WATER.md" },
+	{ file = "docs/engine/PLANETS.md" },
 	{ file = "docs/engine/SURFACE_MASKS.md" },
 	{ file = "docs/engine/VEGETATION.md" },
 	{ file = "docs/engine/SCATTER.md" },
 	{ file = "docs/engine/FOLIAGE.md" },
+	{ file = "docs/engine/WEATHER.md" },
 	{ file = "mono.engine/weather/docs/Design.md", title = "How the weather is simulated" },
 ]
 
@@ -139,6 +147,10 @@ pages = [
 	{ file = "docs/engine/SCRIPT_HTTP.md" },
 	{ file = "docs/engine/SCRIPT_WEBSOCKETS.md" },
 	{ file = "docs/engine/SPLIT_WORLDS.md" },
+	{ file = "docs/engine/WORLD_STREAMING.md" },
+	{ file = "docs/engine/WORMHOLES.md" },
+	{ file = "docs/engine/TELEPORTS.md" },
+	{ file = "docs/engine/REPLICATION.md" },
 	{ file = "docs/engine/NETWORK_SIMULATION.md" },
 	{ file = "mono.cdn/docs/index.md", title = "The content origin" },
 ]
@@ -171,6 +183,8 @@ pages = [
 	{ file = "docs/CODE_ARCH.md", title = "Architecture rules" },
 	{ file = "docs/engine/ECS_COMPONENTS.md", row_ids = true },
 	{ file = "docs/engine/HOOKS.md" },
+	{ file = "docs/engine/ENGINE_HOOKS.md" },
+	{ file = "docs/engine/TASKS.md" },
 	{ file = "docs/PROFILING.md" },
 	{ file = "docs/TESTING.md" },
 	{ file = "mono.engine/testing/docs/SCENARIOS.md" },

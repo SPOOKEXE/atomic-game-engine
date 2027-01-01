@@ -85,7 +85,7 @@ The growth suite was last run from an old build, with 1 of 15 failing `[M]`. P1 
 | U5 | does a C++ outline match the shader's leaf? | cards from the CPU | 64 leaves both ways, pixels that differ | over 2 %: baked from polygon leaves | open |
 | U6 | how long does a worker take to place a tile again? | `GetPlants` on a big wood | `MeanTileMilliseconds` of a 4,096 m wood | over 1 ms: a survey runs over more ticks | open |
 
-Whether Luau gives equal bits everywhere is U7 of [layered generation](layered-generation.md), not asked twice.
+Whether Luau gives equal bits everywhere is A-U7 of [layered generation](procedural-generation.md#part-a-layered-generation), not asked twice.
 
 ## Joins
 
@@ -94,9 +94,9 @@ Whether Luau gives equal bits everywhere is U7 of [layered generation](layered-g
 | map | graph text | a compiled plan | `ang` document | `vegetation` | on change | refused with the node's name, the last good plant stays |
 | join | kind | foliage | meshes, parts, cards by content hash | `vegetation` | when grown | the batch waits, as today (K8) |
 | join | flat finest mesh | impostor, crown numbers, `reference-trace` | one mesh, dropped after the bake | `render` | once a kind | grown again |
-| join | mesh node | [foliage look](foliage-look.md) | channels 0 and 1, and 2 with the joint of a branch if that plan's U6 asks; 3 is its own | this plan | P3 | today's channels |
+| join | mesh node | [foliage look](foliage.md) | channels 0 and 1, and 2 with the joint of a branch if that plan's FU6 asks; 3 is its own | this plan | P3 | today's channels |
 | join | card atlas | foliage draw | a normal picture beside the colour one; a run has one texture | this plan | P6 | the card's flat normal |
-| join | [placement graph](placement-graph.md), `VegetationLayer` | kind | rows with a species name and a key; the record of a felled tree is theirs | the layer that made the row | as drawn | not drawn, counted |
+| join | [placement graph](procedural-generation.md#part-b-placement-graph), `VegetationLayer` | kind | rows with a species name and a key; the record of a felled tree is theirs | the layer that made the row | as drawn | not drawn, counted |
 | join | a step of a grove | foliage look | old and new batch, side by side for half a second | foliage look: one way, one time | P8 | the size changes at once |
 | join | HLOD ([page](../engine/HLOD.md)) | card core | plain spans | `procedural`, adapter in `assets` | cook | crossed cards of today |
 | join | v0.29, virtual geometry | levels 0 and 1 | clusters may draw the wood | that line | after P7 | parts stay |
@@ -134,7 +134,7 @@ counted.
 | mesh | `skin` (profile curve, sides, bark), `leaves`, `joints` (merges short joints), `levels`, `card`, `output` (one for each individual) |
 | other forms | `frond`, `blade`, `pad`, `cap`, `log`, `litter`, from today's growers |
 
-**Assemblies.** *Drawing them comes earlier, with [extreme foliage](extreme_foliage_trees.md) in v0.29: its posed rows take the
+**Assemblies.** *Drawing them comes earlier, with [extreme foliage](foliage.md) in v0.29: its posed rows take the
 place of the index table and part rows below. This plan fills its tables.* A part is a plant document of its own, grown once by hash and used by any plant. Parts nest to depth
 4; loops are refused. A kind holds one flat list of part rows (32 bytes each); deeper parts are joined into their
 parent's mesh. Levels 0 and 1 are stem mesh plus parts; the cull pass writes one 16-byte index row for each part of
@@ -255,7 +255,7 @@ says.
 | P4 | `reach` | 4,000 points of free space fill to 90 % with no limb crossing a given box | the same suite | 30 ms a tree | over 60 ms: dropped |
 | P5 | scripts, custom steps, Studio canvas with pin | a pinned node runs 0 times while a later one is edited 20 times; an endless step leaves the last good plant, and trunks hash equal on server and client; edit to picture 150 ms | `just test`, suites `studio.vegetation_panel`, `engine.scripthost.vegetationservice` | 0 when closed | the host cannot end an endless step: steps stay in C++ |
 | P6 | cards in the engine and the cook | the aim under Cards; the same bytes at 1, 3 and all workers | `just test`, suite `engine.vegetation.cards` (new); `just content-cook` | 20 ms a 512 atlas on a worker | U5, then polygon leaves |
-| P7 | parts from the graph, into the tables of [extreme foliage](extreme_foliage_trees.md) | largest biome under half its bytes; draw counts of 1, 1,000 and 100,000 plants of one kind equal; picture within today's impostor gates | `just test-pr`, suite `engine.render.plantparts` (new), which compares the counts; time from `just bench demo.agingwood` (new) | 0.3 ms a view, 4 MB | no gain in bytes, or ms over the limit |
+| P7 | parts from the graph, into the tables of [extreme foliage](foliage.md) | largest biome under half its bytes; draw counts of 1, 1,000 and 100,000 plants of one kind equal; picture within today's impostor gates | `just test-pr`, suite `engine.render.plantparts` (new), which compares the counts; time from `just bench demo.agingwood` (new) | 0.3 ms a view, 4 MB | no gain in bytes, or ms over the limit |
 | P8 | age, `GetPlants` | the ladder holds; hash of age, size and trunks equal at 1, 3 and all workers, on server and client; 0 bytes with `LifeSeconds` (new) 0 | `just bench demo.agingwood`; `just test`, suite `engine.vegetation.streaming` | ladder | a grove over 1 ms on the owner |
 | P9 | felling | 100 trees felled in one tick: one body each, trunk within 5 cm of the plant's length, one record each in the layer, equal after a save and a late join | `just test`, suite `engine.vegetation.layer` | 2 ms a tick for 100 | over 5 ms: fewer a tick |
 | P10 | three rounds of optimisation, guides, skill, this page pruned | every limit above holds or is changed here with a number | `just bench suite.engine.vegetation.bench`, `just docs-pages-check` | - | a round gains under 5 % |

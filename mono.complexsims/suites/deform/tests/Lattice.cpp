@@ -806,7 +806,7 @@ TEST_CASE("under VBD two runs agree, on one thread or on the job system", "[defo
 }
 
 namespace {
-	// What folding a torn flap back over its rim did (cloth-pieces.md U6).
+	// What folding a torn flap back over its rim did.
 	struct Folded {
 		// Links torn and pieces once the tear was made.
 		size_t Torn = 0;
@@ -990,7 +990,7 @@ namespace {
 }
 
 TEST_CASE("a torn flap laid back over its rim and pressed by a ball never passes through it", "[deform]") {
-	// cloth-pieces.md U6 and PS6. XPBD's self contact once skipped every pair
+	// XPBD's self contact once skipped every pair
 	// a link had joined, torn or whole: laid back two rows over the rim, a
 	// flap crossed a rim face once and came within a thickness of a rim
 	// particle 4 times, and a scrap torn off whole 27 and 32 times, at 60 and
@@ -999,13 +999,13 @@ TEST_CASE("a torn flap laid back over its rim and pressed by a ball never passes
 }
 
 TEST_CASE("under VBD a torn flap laid back over its rim never passes through it", "[deform][slow]") {
-	// VBD reads no links, so it never let a flap through (0 crossings before
-	// PS6 too); it now also meets a pair of two pieces built close.
+	// VBD reads no links, so it never let a flap through. It also meets a pair of
+	// two pieces built close.
 	CheckFolded(SolverKind::VBD);
 }
 
 TEST_CASE("fold cost: the self phase on a torn flap and scrap folded back", "[.][fold-cost]") {
-	// cloth-pieces.md PS6's cost bound: the self phase's time over the whole
+	// What self contact over a fold costs: the self phase's time over the whole
 	// fold, the least of nine runs, by solver, rate and shape.
 	for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
 		for (const float dt : {1.0f / 60.0f, 1.0f / 30.0f})

@@ -22,7 +22,7 @@
 // one order and one rate, and each shard has the same log.
 //
 // What it deliberately is not: hosted moderation, block, report and direct
-// conversations from phase 6 of `docs/system-plans/session-and-social.md`.
+// conversations, which `docs/system-plans/session-and-social.md` plans.
 // A refusal never reaches anyone but its sender, and raw text is never
 // forwarded before the authority accepts it.
 //

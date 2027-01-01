@@ -57,10 +57,10 @@ namespace complexsims {
 	// Gravity, integration and one ground plane.
 	struct RigidWorld {
 		std::vector<Body> Bodies;
-		// The engine's `scene::Gravity` default, which is what its parts fall
-		// at in the deform cases: 9.81, while a ClothGroup's own default is
-		// 196.2 (cloth-remake.md's "gravity mismatch" row). Kept, so the lab's
-		// numbers line up with the engine's cases.
+		// The engine's `scene::Gravity` default, which is what its parts fall at in
+		// the deform cases: 9.81. A ClothGroup's own default was 196.2 at the
+		// copied commit. Kept, so the lab's numbers line up with the engine's
+		// cases.
 		Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		// The ground's height, or none for empty space.
 		std::optional<float> Ground;

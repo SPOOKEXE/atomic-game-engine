@@ -52,16 +52,16 @@ ENGINE:
   pad, pens, touch layouts with a Studio editor, and input traces that play again
   ([input actions](docs/engine/INPUT_ACTIONS.md), [virtual
   devices](docs/engine/VIRTUAL_DEVICES.md)). The [input system
-  plan](docs/system-plans/input-system.md) lists what is not built.
+  plan](docs/system-plans/input.md) lists what is not built.
 - [x] AutomationService lets a client script play the game with mouse, keyboard, gamepad and touch, with an on-screen notice and F11 to stop it ([guide](docs/engine/AUTOMATION.md))
 - [x] breakpoint history list per-script: every breakpoint keeps its iterations, with changed values marked, number plots, a two-iteration diff and text or CSV export ([guide](docs/engine/BREAKPOINTS.md))
 - [x] breakpoints and line spans profile each iteration: total compute, memory allocated and memory released, with time and allocation flame graphs ([guide](docs/engine/BREAKPOINTS.md))
 - [x] surface masks: paint named areas such as "Vegetation" on parts and terrain, from Studio or a script, and grow from the paint, with noise maps for temperature choosing the plants and blending grass into moss ([guide](docs/engine/SURFACE_MASKS.md))
 - [x] procedural vegetation: trees, shrubs, ferns, grass, flowers, moss, cacti and mushrooms from recipes, chosen by temperature, moisture and fertility, on painted masks or generated terrain ([guide](docs/engine/VEGETATION.md))
 - [x] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
-- [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
+- [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/engine-tooling.md)).
 - [x] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
-- [x] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([plan](docs/system-plans/PLAN-procedural-planets.md))
+- [x] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([guide](docs/engine/PLANETS.md))
 - [x] go thorugh the engine and lets build a "delta change profiler" which tracks when we 'update' something due to a change. this way we can find spots that are always-updating when it should be delta-updating only. we keep finding lag issues where its always updating every frame, or its scanning over several worlds in sequential lists instead of a full batched call across each world for vectorised. basically its the same as frame graph but its a per-frame COUNTER instead, whenever its 'hit' we increment a string id for that location, then we can track it using the string dot hierarchy for the bar chart, showing what updated that frame. ([guide](docs/PROFILING.md))
 - [x] go through v0.28 additions and revisit and improve computations and code where you can. "delta change profiler" would be useful here.
 - [x] add documentation and code rules/tools for the "delta change profiler" as well to identify areas if possible.
@@ -93,7 +93,7 @@ RENDERING:
 - [x] cloud and light diffusion, cloud edge diffusion from sunlight, and lamps that light a `Volume` from inside ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] light scattering in materials: `Sparkle` and `Scattering` for sand, snow, wax, leaves and glitter, with a map of them from a picture or an Image Composer graph that works with the other maps of a PBR material, on terrain and imported models too, and an `AuroraEffect` ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] wet surfaces: sand that waves leave shines until it is dry, and `SurfaceWetness` splashes, wipes and dries water or oil that ages on parts ([guide](docs/engine/LIGHT_SCATTERING.md))
-- [x] light through things: what you see through any stack of glass, water, fog, doorways and wormholes is the mix of all of it, in drawn and in traced frames ([plan](docs/system-plans/light-through-things.md))
+- [x] light through things: what you see through any stack of glass, water, fog, doorways and wormholes is the mix of all of it, in drawn and in traced frames ([guide](docs/engine/LIGHT_THROUGH_THINGS.md))
 - [x] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
 - [x] a `Fur` instance for a part or a whole model: every number of the coat as a typed property, a dropdown for what it is drawn as (strands, streaks, both or fine curves), in scripts and in Studio, with the old strand styles still working ([guide](docs/engine/SHELLS.md))
 - [x] imagecomposer improvements
@@ -103,10 +103,10 @@ RENDERING:
 - [x] docs/system-plans/archive/fireworks-particle-upgrade.md
 - [x] screenspace scattering and baking static scenes
 - [x] light probes: `LightProbeVolume`, a box of probes baked in Studio that lights what stands and what moves with the light its room hands on ([guide](docs/engine/BOUNCED_LIGHT.md))
-- [x] reflection probes: `ReflectionProbe`, a baked picture of a room for what shines in it, with the sky of the moment in its windows ([guide](docs/engine/BOUNCED_LIGHT.md#what-shines-baked-too), [plan](docs/system-plans/reflection-probes.md))
+- [x] reflection probes: `ReflectionProbe`, a baked picture of a room for what shines in it, with the sky of the moment in its windows ([guide](docs/engine/BOUNCED_LIGHT.md#what-shines-baked-too))
 - [x] probes you can see in Studio: an orb at each with the light it holds, a mirror ball for a reflection probe, and the box each covers
 - [x] WaterVolume which is a cube of water, also terrain can paint same water
-- [x] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([plan](docs/system-plans/upscaling.md))
+- [x] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([guide](docs/engine/RENDERING_PRESETS.md#choosing-an-upscaler))
 - [x] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive). Built as octahedral impostors ([guide](docs/engine/IMPOSTORS.md)).
 - [x] More than 16 impostor atlases in the same memory: a mixed forest wants up to 42, and the trees without one stay coarse meshes. Packed into BC7, 64 fit ([guide](docs/engine/IMPOSTORS.md)).
 - [x] Impostors of thin trees keep their cover: some lost half of it.
@@ -115,9 +115,9 @@ RENDERING:
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/archive/asset-pipelines.md)
 - [x] [network-sim-and-multiplayer](docs/system-plans/archive/network-sim-and-multiplayer.md)
-- [x] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
-- [x] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
-- [x] [character-addons](docs/system-plans/archive/new-addons.md)
+- [x] [native-water-and-fluid-sim](docs/engine/WATER.md)
+- [x] [distributed-world-sim](docs/engine/SPLIT_WORLDS.md), every slice after 1a.
+- [x] [character-addons](docs/system-plans/archive/characters/new-addons.md)
 
 STUDIO:
 - [x] Play draws what changed: a client makes again only the draw rows that were written or move, far trees and ground are shared between the worlds of one process, and foliage tables stay on the GPU until what is in them changes
@@ -145,7 +145,7 @@ DEMO:
 - [x] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
 - [x] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
 - [x] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
-- [x] procedural planet demo: a planet with named biomes and trees invented from its seed, a moon and asteroids in one world, flown from space to the ground and walked on ([scene](docs/system-plans/FULL-PLANET-DEMO.md))
+- [x] procedural planet demo: a planet with named biomes and trees invented from its seed, a moon and asteroids in one world, flown from space to the ground and walked on ([guide](docs/engine/PLANETS.md))
 
 ### v0.29
 
@@ -198,7 +198,7 @@ ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the c
 - [_] Quality levels (Low, Medium, High) for plant, shadow and impostor distances.
 - [_] The Controls page and the browser client on the same menu.
 
-VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-devices), [body haptics](docs/system-plans/body-haptics.md), [device permissions](docs/system-plans/device-permissions.md)). Every popular device is supported:
+VR AND BODY DEVICES ([named devices](docs/system-plans/vr-and-devices.md#named-devices), [body haptics](docs/system-plans/vr-and-devices.md#body-haptics), [device permissions](docs/system-plans/vr-and-devices.md#device-permissions)). Every popular device is supported:
 - [_] Device permissions first: engine settings that switch on suits, body trackers, hands and eyes with the person's own limits, before a game can use them. Scripts ask with `CanUseSuit`, `GetSuitMaxShock` and others. A key stops all.
 - [_] Full body trackers over OSC (SlimeVR, VMC) and from mocopi into virtual devices, with a recording. Needs no headset.
 - [_] Ready-made virtual devices for hands with 26 joints, body trackers with 17 roles, and eye gaze, in one shared module.
@@ -227,9 +227,9 @@ BETTER LIGHT ([what the videos about Nanite, Lumen and path tracing show, and wh
 - [_] Rays: a thousand things that arrive at once cost no long frame, a guide to where light comes from, one shared filter ([plan](docs/system-plans/path-light.md), R0 to R2).
 
 BETTER_FEELS:
-- [_] better shadows in foliage, look at reference videos how much smoother and sharper shadows are, want native ([extreme foliage](docs/system-plans/extreme_foliage_trees.md), S3)
+- [_] better shadows in foliage, look at reference videos how much smoother and sharper shadows are, want native ([extreme foliage](docs/system-plans/foliage.md), S3)
 
-EXTREME FOLIAGE AND PACKED MATERIALS ([foliage plan](docs/system-plans/extreme_foliage_trees.md), [packed PBR plan](docs/system-plans/extreme_packed_pbr.md)). Judged by turns against today in `WildForest`:
+EXTREME FOLIAGE AND PACKED MATERIALS ([foliage plan](docs/system-plans/foliage.md), [packed PBR plan](docs/system-plans/extreme_packed_pbr.md)). Judged by turns against today in `WildForest`:
 - [_] Leaves as 16 byte rows on shared sheets, each bent by one curve, with no stored corners and no work for the processor.
 - [_] Curve trees on the card: stem, limb, branch, leaf, with wind, shelter, weight and stiffness. One side of a bush takes the wind while the other holds.
 - [_] Trees built from a small pool of shared limbs, a level of detail for each branch: 2 MB a species where an oak holds 24.6.
@@ -269,16 +269,16 @@ RENDER ADDITIONS ([plan](docs/system-plans/render-additions.md)). Plain parts th
 
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
-- [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage-look.md)).
+- [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage.md)).
 - [_] Plants leave and return one way, for buildings, placement, water and growth. Wind keeps their lengths, blasts and bodies push them and leave contact records. A triangle budget for each view.
-- [_] Water: light nets folded by the real surface, waves stirred by bodies and scripts, named waters with physical colour, author's own water looks ([plan](docs/system-plans/water-look.md)).
+- [_] Water: light nets folded by the real surface, waves stirred by bodies and scripts, named waters with physical colour, author's own water looks ([plan](docs/system-plans/water.md)).
 - [_] Named looks: colour grade, automatic exposure, zones, cameras and hours ([plan](docs/system-plans/look-and-light.md)).
 - [_] Panorama photos as sky, fill light and sun. Lamps in kelvin and lumens, two-colour haze, rim light.
 - [_] Lenses in millimetres with upright walls, picture layers for an editor, and a check of scale and light in Studio.
 - [_] One width of the sun for sky, shadow, glow and water.
-- [_] Sound fields: forests, rivers, shores and rain sound from their places through one bounded mixer node ([plan](docs/system-plans/sound-fields.md)).
+- [_] Sound fields: forests, rivers, shores and rain sound from their places through one bounded mixer node ([plan](docs/system-plans/audio.md)).
 - [_] Sound fields: strikes in batches, script steps, a Studio panel, and `WildSound` moved over.
-- [_] Game feel: springs in batches, a time for each thing, hit stop, feel profiles, comfort settings and a flash limit ([plan](docs/system-plans/game-feel.md)).
+- [_] Game feel: springs in batches, a time for each thing, hit stop, feel profiles, comfort settings and a flash limit ([plan](docs/system-plans/camera-and-feel.md)).
 - [_] Game feel: late and early jumps, soft camera follow and shake, painted followers, and a crowd of 10,000 fighters built to measure it.
 
 LOCAL TIME AND SIMULATION ON THE CARD ([plan](docs/system-plans/card-simulation.md)). A beam of light can slow, stop or start time for all it touches, and work that is only seen leaves the processor where that makes the whole frame shorter. Judged on one stress world and one landscape each time:
@@ -298,7 +298,7 @@ LOCAL TIME AND SIMULATION ON THE CARD ([plan](docs/system-plans/card-simulation.
 
 PHYSICS:
 - [_] improve physics to real-time (look at arxiv papers?)
-- [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).
+- [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/engine/CLOTH.md).
 - [_] yeah we need to redo the physics pipeline
 * make a super dense plan, construct what we need to consider in it, compile a modular system for computation, consider whether gpu can be used for parallel computes,
 * create cpu vectorisations, consider cache hits, spatial query optimisations, static vs dynamic objects and auto tagging in the backend when they don't move for a while,
@@ -321,20 +321,20 @@ DEMOS:
 ENGINE:
 - [_] docs/system-plans/prefab-package-system.md
 - [_] docs/system-plans/procedural-generation.md: what is left of it after the placement graph and layered generation below
-- [_] docs/system-plans/vfx-system.md
-- [_] docs/system-plans/audio-system.md
-- [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
-- [_] prune docs/system-plans/*.md based on what is implemented.
-- [_] create a new docs/engine/*.md based on what is pruned from `docs/system-plans/*.md`. These explain the current implementation. Top of c++/header files point to these relavant document files.
+- [_] docs/system-plans/vfx.md
+- [_] docs/system-plans/audio.md
+- [_] full audio DAW (digital audio workbench) system (nodes) - planned as slice A6 of [the audio plan](docs/system-plans/audio.md), which has one open decision (E1)
+- [x] prune docs/system-plans/*.md based on what is implemented.
+- [x] create a new docs/engine/*.md based on what is pruned from `docs/system-plans/*.md`. These explain the current implementation. Top of c++/header files point to these relavant document files.
 
 PROCEDURAL WORLDS ([shared rules](docs/system-plans/video-features.md)):
-- [_] Placement graph: rules on paint, meshes and ground that put up to a million things, and run again only where something they read has changed ([plan](docs/system-plans/placement-graph.md)).
+- [_] Placement graph: rules on paint, meshes and ground that put up to a million things, and run again only where something they read has changed ([plan](docs/system-plans/procedural-generation.md#part-b-placement-graph)).
 - [_] Placement graph: rocks that keep their dress when moved, tiles round viewers, models and sounds, script steps, a GPU step games can write, hand edits that last, bake.
-- [_] Layered generation: a kernel for layers that depend on each other, with a map of its running steps in Studio ([plan](docs/system-plans/layered-generation.md)).
+- [_] Layered generation: a kernel for layers that depend on each other, with a map of its running steps in Studio ([plan](docs/system-plans/procedural-generation.md#part-a-layered-generation)).
 - [_] Layered generation: endless land with wear, rivers and deposit, places and paths over chunk edges, script layers, flight at 300 km/h, live sliders.
 - [_] Plant graph: today's species as graphs with equal plants, steps for shape and dress, a Studio canvas, script steps ([plan](docs/system-plans/plant-graph.md)).
-- [_] Plant graph: shared branches filled from the graph (drawn since [extreme foliage](docs/system-plans/extreme_foliage_trees.md)), cards baked in the engine, forests that age with 527,000 trees round a viewer, trees that fall.
-- [_] Shallow braided water over gravel with wet ground, first from scripts, then from the flow of layered generation ([water plan](docs/system-plans/water-look.md), W7).
+- [_] Plant graph: shared branches filled from the graph (drawn since [extreme foliage](docs/system-plans/foliage.md)), cards baked in the engine, forests that age with 527,000 trees round a viewer, trees that fall.
+- [_] Shallow braided water over gravel with wet ground, first from scripts, then from the flow of layered generation ([water plan](docs/system-plans/water.md), W7).
 
 BETTER LIGHT ([shared page](docs/system-plans/light-features.md)):
 - [_] Many lights: lists by place for thousands of lamps, each with a shadow, by page or by ray ([plan](docs/system-plans/many-lights.md)).
@@ -348,9 +348,10 @@ BETTER LIGHT ([shared page](docs/system-plans/light-features.md)):
 
 CHARACTER:
 - [_] gtlf default character (unreal style)
-- [_] Player-independent characters, controller state, animation graphs, and
-  player roster/possession, plus calibrated body/hand tracking mapped to rig
-  bones, in the [character plans](docs/system-plans/characters/overview.md).
+- [x] Player-independent characters, controller state, animation graphs, and
+  player roster/possession ([guide](docs/engine/CHARACTERS.md)).
+- [_] Calibrated body/hand tracking mapped to rig bones, in the [character
+  plan](docs/system-plans/characters.md#tracked-character-poses).
 
 AI/NAV:
 - [_] Navigation and AI: bounded navigation, perception, named inspectable AI
@@ -423,9 +424,9 @@ ENGINE+TOOLS:
   Index, and the simple-controller fallback; targets remain unverified and
   runtime-dependent. Check Cosmos and Focus separately. The devices themselves are
   in v0.29; image clarity, magnification and rig mapping stay here. See the [VR system
-  plan](docs/system-plans/vr-system.md), [input system
-  plan](docs/system-plans/input-system.md), and [virtual device service
-  plan](docs/system-plans/virtual-device-service.md).
+  plan](docs/system-plans/vr-and-devices.md), [input system
+  plan](docs/system-plans/input.md), and [virtual device service
+  plan](docs/engine/VIRTUAL_DEVICES.md).
 - [_] setup a studio permissions system for: microphone, camera, etc
 - [_] studio plugin for mocap with camera point track (use camera permissions)
 

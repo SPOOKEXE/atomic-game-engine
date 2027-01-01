@@ -28,7 +28,7 @@ NEVER USE EM-DASHES.
 | Adding a module, a file or a dependency | [`CODE_ARCH.md`](docs/CODE_ARCH.md) |
 | Writing or running a test | [`TESTING.md`](docs/TESTING.md) |
 | Measuring, adding instrumentation or a cache | [`PROFILING.md`](docs/PROFILING.md) |
-| Adding a pipeline stage, or reading pipeline state from a test or benchmark | [`engine-hooks.md`](docs/system-plans/engine-hooks.md): add a hook, list it in `docs/hooks.toml`, run `just hooks-check` |
+| Adding a pipeline stage, or reading pipeline state from a test or benchmark | [`ENGINE_HOOKS.md`](docs/engine/ENGINE_HOOKS.md): add a hook, list it in `docs/hooks.toml`, run `just hooks-check` |
 | Running anything | [`RUNNING.md`](RUNNING.md), before you invent a command line |
 | Before you call a change finished | [`CODE_QUALITY.md`](docs/CODE_QUALITY.md), the checklist it is reviewed against |
 | Versions and releases | [`RELEASING.md`](docs/RELEASING.md). The number lives only in `VERSION` |

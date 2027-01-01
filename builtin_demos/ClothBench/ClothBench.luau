@@ -69,10 +69,9 @@
 -- `FAIL <station>: <numbers>`; the e2e case `ClothBench stations pass` fails
 -- on any FAIL and on a station that says nothing in 30 seconds. It leaves the
 -- weight ladder out, whose first verdict comes 9 seconds in and its tear's
--- about 50 (cloth-pieces.md D6). Each threshold's comment says where it comes
--- from.
+-- about 50. Each threshold's comment says where it comes from.
 --
--- Run with `client --script examples/ClothBench/ClothBench.luau`. `VIEW` picks
+-- Run with `client --script builtin_demos/ClothBench/ClothBench.luau`. `VIEW` picks
 -- the camera: "overview" or a station's name; V in the client steps through
 -- them. `SHOW_PARTICLES` draws every simulated particle as a sphere of the
 -- size it collides at (white free, red pinned, yellow touching), so clipping
@@ -1800,7 +1799,7 @@ local StepStretchy = StretchyStation()
 
 BuildStation("weight ladder")
 
--- Weight ladder (cloth-pieces.md P7, the user's video of balls of doubling
+-- Weight ladder (docs/engine/CLOTH.md, after a video of balls of doubling
 -- mass dropped on a trampoline): a Spring sheet 10 studs square of 30 by 30
 -- particles held on its four edges 15 studs over a floor of its own,
 -- StretchStrength 20 and TearStretch 3.55, and one ball after another let go
@@ -1816,8 +1815,8 @@ BuildStation("weight ladder")
 -- the heaviest tears it and is 5 studs under every held particle within 2
 -- seconds of the tear. Every anchored particle stays in one held piece, and a
 -- tear leaves no lone particle. Out of `ClothBench stations pass`, which has
--- no time left for it (cloth-pieces.md D6). Returns the station's heartbeat,
--- or nil where the run leaves the station out.
+-- no time left for it. Returns the station's heartbeat, or nil where the run leaves
+-- the station out.
 local LADDER = Vector3.new(66, 0, 40)
 local LADDER_HEIGHT, LADDER_DROP, LADDER_SIZE, LADDER_SIDE = 15, 20, 10, 30
 local LADDER_MASSES = { 0.5, 1, 2, 4, 8, 16 }

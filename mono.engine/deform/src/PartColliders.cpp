@@ -234,9 +234,9 @@ namespace engine::deform::detail {
 				break;
 			default:
 				// A hull, mesh or compound meets particles as its box.
-				// `physics::ClosestPointOn` on a 6 point hull took 2.3 us a call
-				// on `dev` (cloth-remake.md U6), over the 0.2 us a particle's
-				// substep can spend on one shape.
+				// `physics::ClosestPointOn` on a 6 point hull took 2.3 us a call on
+				// `dev`, over the 0.2 us a particle's substep can spend on one
+				// shape.
 				shape.Shape = ColliderShape::Box;
 				shape.Size = collider->Extent;
 				break;

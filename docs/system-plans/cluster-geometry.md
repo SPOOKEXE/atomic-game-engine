@@ -108,7 +108,7 @@ This holds with the normals weighted 0.1 in the error. At 0.5 the view at 10 rad
 | map | cut | [path light](path-light.md)'s tree of a mesh | triangles, and their error in metres, by which a ray starts off the surface | cut here, tree there | on a worker, when the error wanted doubles or halves | older tree stays |
 | join | levers | [frame budget](frame-budget.md) | rows, in S9 | frame budget | next frame | the player's choice |
 | link | part | cluster file | name derived from the mesh's name, as for levels | cook | with the mesh | base mesh, reported |
-| join | delivery, [world streaming](world-streaming.md) | pages | whole file to the cache, then ranges from disk (K11) | delivery | late | parent stays, counted |
+| join | delivery, [world streaming](../engine/WORLD_STREAMING.md) | pages | whole file to the cache, then ranges from disk (K11) | delivery | late | parent stays, counted |
 | join | clusters | [HLOD](../engine/HLOD.md), [impostors](../engine/IMPOSTORS.md) | proxies come from a cut. Under one piece a thing is theirs | they | at the switch | the root is drawn |
 
 The build is a step of [asset pipelines](archive/asset-pipelines.md). Not touched: physics, replication, sound, weather, texture detail.

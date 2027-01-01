@@ -43,7 +43,7 @@ Assumed, say if wrong: native size stays the default without Automatic; Automati
 | # | part | where | gives | must change |
 |---|---|---|---|---|
 | K1 | device time | `mono.engine/render/src/diagnostics/VulkanTimestamps.hpp` | marks by pass, 4 frames deep, read without a wait, Vulkan only | an ordinary client measures **nothing**: `ProfilingTier::Off` unless F9 or `--frame-timings` is on (`mono.client/src/Client.cpp:4895`). Nor with split queues (`ViewRecording.cpp:2114`) |
-| K2 | `RenderPassTimes`, `GpuFrameGraph` | `PipelineReaders.hpp:84` | reports for tools | nothing: [a record never decides](engine-hooks.md), the budget needs its own feed |
+| K2 | `RenderPassTimes`, `GpuFrameGraph` | `PipelineReaders.hpp:84` | reports for tools | nothing: [a record never decides](../engine/ENGINE_HOOKS.md), the budget needs its own feed |
 | K3 | target time | `mono.client/include/client/Options.hpp` | `--max-fps`, `--vsync`; default uncapped | nothing reads the rate of the display |
 | K4 | drawn size | `UpscalePlan::Scale`, read at `ViewRecording.cpp:569` | sizes from a fixed list | part of the installed pipeline. A new pipeline (`ViewRecording.cpp:360`) or size (`TemporalIdentity`) drops all history: **each change starts the picture anew**. Targets may be larger than the picture (`ViewRecording.cpp:574`), history may not |
 | K6 | detail | `FocalPixels`, `ViewRecording.cpp:572` | ground, plants, coats, impostors ask by the **drawn** height | with a moving size all of these would pop |
@@ -60,7 +60,7 @@ terrain 1.15 to 0.52, water surface 0.59 to 0.33, sky 0.59 to 0.24, deferred lig
 |---|---|---|---|---|---|
 | U1 | does history survive a moving size? | else no size may move | probe is S1 | change of a still pixel over 1.5 times that of a fixed size: size moves at cuts only | AMD's [FSR2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2) and [DLSS](https://github.com/NVIDIA/DLSS) in a range do `[W]`. Ours: open |
 | U3 | how much of each raster pass is shading? | a shading rate saves nothing else | S6: passes timed with an empty fragment shader | under 10 % of a frame to win: no patch | plants at waterfalls kept 0.75 of 1.1 ms `[M]` |
-| U4 | what do low clocks of the card do to the times? | a card that saves power looks late: why [upscaling](upscaling.md) left this out | S2: `demo.island.hold-60` (new), clock read beside the times | it reaches 0.95 B by itself: rule 1 also asks for a frame shown late | open |
+| U4 | what do low clocks of the card do to the times? | a card that saves power looks late: why [upscaling](../engine/RENDERING_PRESETS.md#choosing-an-upscaler) left this out | S2: `demo.island.hold-60` (new), clock read beside the times | it reaches 0.95 B by itself: rule 1 also asks for a frame shown late | open |
 | U5 | what is lost if detail keeps the held size (K6)? | plants fall faster than pixels | S1: rain forest with both | over 0.5 of the time at 0.39 of the pixels: `plants.far` moves with size, blended | open |
 
 ## Joins
@@ -68,12 +68,12 @@ terrain 1.15 to 0.52, water surface 0.59 to 0.33, sky 0.59 to 0.24, deferred lig
 | kind | from | to | what crosses | owner | when | if missing or stale |
 |---|---|---|---|---|---|---|
 | join | device marks | ledger | ms, with their steps | render | 1 to 3 frames late | no clock: the player's fixed choice |
-| join | client, or headset by [VR system](vr-system.md) | controller | target ms | client | display, cap or runtime | no target: nothing moves |
+| join | client, or headset by [VR system](vr-and-devices.md) | controller | target ms | client | display, cap or runtime | no target: nothing moves |
 | join | [plans of light](light-features.md), each in its last slice | lever table | rows | each its rows, this plan the table | world or pipeline starts | a lever that left is dropped |
 | join | [shadow pages](shadow-pages.md) | two eyes | one map set round the middle of the pair, which we pass | they make it | before the pass | a set for each eye, as today |
 | join | [card scene](card-scene.md) | two eyes | one sight that holds both, at first priority: out only if outside both | they own the number of sights | before the list | the processor lists it |
 | join | [escape menu](escape-menu.md) | controller | Automatic, or a step | escape menu | at once | a fixed choice pins that lever |
-| join | controller | [upscaling](upscaling.md) | drawn size; from there the range it can follow, `MovingRange` (new) | size here, motion and history there | each frame | a range of one size: it stays fixed |
+| join | controller | [upscaling](../engine/RENDERING_PRESETS.md#choosing-an-upscaler) | drawn size; from there the range it can follow, `MovingRange` (new) | size here, motion and history there | each frame | a range of one size: it stays fixed |
 | map | learned costs | file of the user | ratio by step; card, driver, build, frame | client | at exit | another card or build: ignored |
 
 Not touched: all that decides, sound, input.

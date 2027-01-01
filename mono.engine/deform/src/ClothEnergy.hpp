@@ -40,7 +40,7 @@ namespace engine::deform::detail {
 	struct MeteredBody {
 		ecs::Entity Part;
 		// `scene::MassOf`, which both the gather and `physics::ApplyImpulse`
-		// weigh a part by (cloth-remake.md U15); 0 for one with no collider.
+		// weigh a part by; 0 for one with no collider.
 		double Mass = 0.0;
 		// One over its inertia about its own axes, as the solver turns it
 		// (`InverseInertia`); zero for one cloth does not turn.
