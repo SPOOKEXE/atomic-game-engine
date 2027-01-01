@@ -125,9 +125,10 @@ namespace engine::ecs {
 				columns[table] = state.Tables[table].Find(hierarchy);
 				if (columns[table] != nullptr) count += state.Tables[table].Rows();
 			}
-			constexpr size_t NOWHERE = std::numeric_limits<size_t>::max();
 			struct Place {
-				size_t Flat = NOWHERE;
+				// Not a named constant of this function: MSVC refuses `{}` in the
+				// lambda below when a default names one.
+				size_t Flat = std::numeric_limits<size_t>::max();
 				const Hierarchy *Node = nullptr;
 			};
 			const auto find = [&](Entity entity) -> Place {
