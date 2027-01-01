@@ -140,6 +140,9 @@ For `windows-cross` from Linux, install MinGW and Wine with
 Then run `just preset=windows-cross configure` and
 `just preset=windows-cross build`.
 
+On Windows, build on a Dev Drive, or exclude the checkout and the compiler cache from
+Defender's real-time scan: it reads every object and header a build touches.
+
 ## Setup and build
 
 | Recipe | Purpose |

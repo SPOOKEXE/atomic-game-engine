@@ -92,6 +92,13 @@ Actions tab. A `workflow_dispatch` run builds and uploads artifacts, names them
 input also builds the `bench` preset and runs
 `scripts/checks/verify-domain-benchmarks.py`.
 
+**Warm the caches before a tag.** A tag restores caches of the default branch
+and no other's, so one that follows a build of another branch compiles
+everything again: 31 minutes for v0.27.0, against 9 for a run with caches. Merge
+first, then run `gh workflow run build.yml --ref main -f dev_flavour=true`, and
+push the tag when it has passed. `dev_flavour` adds the dev builds, which a
+manual run leaves out.
+
 ---
 
 ## What the workflow does
@@ -174,8 +181,8 @@ least as new as the one of the build machine.
 | macOS arm64 | `atomic-<version>-macos-arm64.tar.gz`, `atomic-<version>-macos-arm64-dev.tar.gz` |
 | Once | `schema.toml`, `schema-data.toml`, `LICENSE`, `THIRD_PARTY_NOTICES.md` |
 
-**The dev flavour is built for a tag only.** It doubles an hour-long matrix.
-The `version` job emits a shorter matrix on a manual run, because
+**The dev flavour is built for a tag, and on request.** It doubles the matrix.
+The `version` job emits a shorter matrix on a manual run without `dev_flavour`, because
 `jobs.<id>.if` cannot read the `matrix` context.
 
 Each archive holds all six programs, each in a folder of its name, beside `LICENSE`,
