@@ -343,15 +343,15 @@ jobs:
       # every time, so a compiler's mtime says nothing about whether it is the
       # same compiler. Hashing it costs once per run.
       #
-      # 2 GiB per platform against GitHub's 10 GiB per-repository ceiling, which
-      # three platforms and a little churn have to fit inside. One preset
-      # measured 0.7 GiB, so this is headroom rather than a limit anything
-      # reaches - and a cache that silently began evicting would show up below
-      # as a hit rate that fell and stayed fallen.
+      # 3 GiB per platform against GitHub's 10 GiB per-repository ceiling. Linux
+      # and macOS hold under 1 GiB, and Windows 1.8 after some commits. A full
+      # cache drops its oldest entries here and the hit rate below falls. That
+      # must not stop a release, so `CompilerCacheGuard.cmake` lets it pass.
       - name: Configure the compiler cache
         shell: bash
         run: |
-          ccache --set-config max_size=2G
+          ccache --set-config max_size=3G
+          echo "MONO_CCACHE_FULL_OK=1" >> "$GITHUB_ENV"
           ccache --set-config compiler_check=content
           ccache --zero-stats
 
