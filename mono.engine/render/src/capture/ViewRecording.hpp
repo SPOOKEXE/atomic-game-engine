@@ -346,7 +346,7 @@ namespace engine::render {
 		// @param pass          The open pass.
 		// @param plainLighting Its per-draw lighting.
 		// @param filter        The tag filter this view draws through.
-		void DrawWorldInto(SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter);
+		void DrawWorldInto(SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint64_t filter);
 
 		// How a picture inside this view looks at the plants.
 		//

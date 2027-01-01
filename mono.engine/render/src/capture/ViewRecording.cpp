@@ -977,8 +977,8 @@ namespace engine::render {
 		State->ActiveDataCaptureSource.ProjectionAvailable = true;
 		State->ActiveDataCaptureSource.Width = Prepared.OutputWidth;
 		State->ActiveDataCaptureSource.Height = Prepared.OutputHeight;
-		for (size_t column = 0; column < 4; ++column)
-			for (size_t row = 0; row < 4; ++row)
+		for (glm::length_t column = 0; column < 4; ++column)
+			for (glm::length_t row = 0; row < 4; ++row)
 				State->ActiveDataCaptureSource.Projection[column * 4 + row] =
 					Prepared.Matrices.Projection[column][row];
 		if (State->DataCaptureSources.size() <= Input.TargetSlot) {
@@ -1960,10 +1960,11 @@ namespace engine::render {
 		// change its run or its look.
 		if (!changes.OrderStands) {
 			// Past so many it is no more work to put all in order.
-			constexpr size_t FEW = 256, SHARE = 16;
+			constexpr size_t MOST_KEPT = 256, SHARE = 16;
 			kept.Taken += changes.Rows.size() + (had - std::min(had, rows));
 			State->SceneOrderTarget = std::numeric_limits<size_t>::max();
-			if (kept.Taken > std::max(FEW, rows / SHARE) || State->PackedMetadataTarget != Input.TargetSlot ||
+			if (kept.Taken > std::max(MOST_KEPT, rows / SHARE) ||
+				State->PackedMetadataTarget != Input.TargetSlot ||
 				!scene::KeepSceneOrder(
 					State->SceneInstances,
 					changes.Rows,
