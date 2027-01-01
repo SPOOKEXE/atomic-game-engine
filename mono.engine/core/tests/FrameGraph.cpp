@@ -929,15 +929,16 @@ TEST_CASE("device time is its own category and does not inflate render", "[frame
 	{
 		ENGINE_PROFILE_CAT("record", ProfileCategory::Render);
 		BurnMilliseconds(0.5);
-		// What `render::Renderer::CollectTimings` does once a query resolves.
-		FrameGraph::Report("opaque", ProfileCategory::Gpu, 9.0f);
+		// What `render::Renderer::CollectTimings` does once a query resolves. Far more than the
+		// half millisecond above can become on a busy machine.
+		FrameGraph::Report("opaque", ProfileCategory::Gpu, 60'000.0f);
 	}
 	FrameGraph::EndFrame();
 
-	REQUIRE(FrameGraph::CategoryMilliseconds(ProfileCategory::Gpu) == 9.0f);
+	REQUIRE(FrameGraph::CategoryMilliseconds(ProfileCategory::Gpu) == 60'000.0f);
 	const float render = FrameGraph::CategoryMilliseconds(ProfileCategory::Render);
 	REQUIRE(render >= 0.5f);
-	REQUIRE(render < 9.0f);
+	REQUIRE(render < 60'000.0f);
 }
 
 TEST_CASE("names and domains cover every category and owner", "[framegraph]") {
