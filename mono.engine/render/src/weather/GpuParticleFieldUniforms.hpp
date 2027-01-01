@@ -30,7 +30,8 @@ namespace engine::render {
 		glm::vec4 CentreDelta{}, Rotation{0, 0, 0, 1}, Bounds{};
 		// Particles, seed, whether to start over, layers.
 		glm::uvec4 Control{};
-		// Sample rows, then the population kind.
+		// Sample rows, the population kind, and as bits of floats how far the splashes' middle lies from
+		// the field's along its first and third axis.
 		glm::uvec4 Samples{};
 		std::array<glm::vec4, 3> Accelerations{};
 		glm::vec4 FieldCentre{}, FieldRotation{0, 0, 0, 1}, FieldVector{}, FieldHalf{}, FieldAxis{};

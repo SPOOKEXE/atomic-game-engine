@@ -4,6 +4,7 @@
 
 #include "../RenderTypes.hpp"
 
+#include <engine/scene/planets/PlanetWeather.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 
 #include <algorithm>
@@ -214,7 +215,7 @@ namespace engine::render {
 		// radius, and as it is lower it is as much thicker, so that the sky over a head stays the same.
 		const double low = std::min(std::sqrt(air.Radius / double(more.PlanetRadius)), 1.0);
 		const double tall = double(more.Height) / double(plain.Height);
-		air.Top = 100'000.0 * low * tall;
+		air.Top = scene::PlanetAirTop(environment, planet);
 		air.Thins *= low * tall;
 		const double much = double(look.Density) / DENSITY / low;
 		const glm::dvec3 tint = glm::max(Of(look.Colour), 0.0) / Of(usual.Colour);

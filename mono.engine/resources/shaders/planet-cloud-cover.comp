@@ -1,11 +1,14 @@
 #version 450
 
 // The weather of a whole planet as a cube picture: red the share of the sky under clouds, green how tall
-// they stand, blue the veils of ice over them.
+// they stand, blue the veils of ice over them, alpha the root of how much they may drop,
+// as light rain would else begin along the edge of a texel.
 //
 // The picture lies in the frame that the wind carries round the planet. The climate stands still
 // below it, so a storm that comes over a desert thins out there. All of it follows from the seed, the
 // climate and the time in `PlanetCloudCoverRows`, which is the server's: everybody has the same weather.
+//
+// `PlanetWeather.cpp` works all but the veils out on a processor. A change here is a change there.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -144,5 +147,9 @@ void main() {
 	// Veils stream out of towers and ahead of fronts.
 	float streak = 0.5 + 0.9 * Rough(vec3(pulled.x, pulled.y * 2.6, pulled.z) * 1.7 + pull * 2.0, 6, 0.62, salt + 8u);
 	float veil = smoothstep(0.62 - 0.35 * max(max(tall, front), 0.6 * storm), 1.05, streak) * much;
-	imageStore(coverImage, texel, vec4(cover, tall, veil, 1.0));
+
+	// What is thick and tall rains, a closed sky drizzles, and over a desert it dries up on the way.
+	float damp = mix(smoothstep(0.12, 0.4, moist), 1.0, sea);
+	float rain = damp * max(smoothstep(0.3, 0.95, tall) * smoothstep(0.3, 0.75, cover), 0.05 * smoothstep(0.8, 1.0, cover));
+	imageStore(coverImage, texel, vec4(cover, tall, veil, sqrt(rain)));
 }

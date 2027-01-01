@@ -20,10 +20,11 @@ so server, client and shader read the same values. Units are metres and m/s.
 | The sky of a planet, its dusk and its look from space | A `TerrainPlanet` with `HasAir`; without it a black sky by day | [SKY_FROM_SPACE.md](../../docs/engine/SKY_FROM_SPACE.md) |
 | Plain fog | `FogEffect` | See `atomic-rendering`. |
 | A cloud layer | `CloudCompute` | [clouds](references/clouds.md). |
-| Weather all round a planet: belts, fronts, storms | The same `CloudCompute`, in a world with a `TerrainPlanet` with `HasAir` | [clouds](references/clouds.md#round-a-planet). |
+| Weather all round a planet: belts, fronts, storms, their rain and snow | The same `CloudCompute`, in a world with a `TerrainPlanet` with `HasAir` | [clouds](references/clouds.md#round-a-planet). |
 | Cloud shadows on the ground | `CloudCompute.Shadow*` | [clouds](references/clouds.md). |
 | Real weather: rain, storms, fronts | `WeatherCompute` | [weather](references/weather.md). |
 | A tornado | `WeatherVortex` under a `WeatherCompute` | [tornado](references/tornado.md). |
+| Rain, snow and cloud over a place on a planet | `planet:GetWeatherAt(position)` | Works on the server. [clouds](references/clouds.md#round-a-planet). |
 | Weather at a point | `WeatherCompute:Sample`, `WeatherVortex:SampleVortex` | Return `WeatherSample` and `WeatherVortexSample`, or nil. |
 | Stars | `StarsEffect` | `Density` 0 to 1 (0.35), `Size` in screen pixels, `Brightness`, `Color`, `ColorVariation`, `Twinkle`, `HorizonFade`, `Seed`. |
 | Aurora | `AuroraEffect` | `Brightness` 0 to 20, `Cover` 0 to 1, `Speed` 0 to 100, `Color`, `CrownColor`, `Seed`. |

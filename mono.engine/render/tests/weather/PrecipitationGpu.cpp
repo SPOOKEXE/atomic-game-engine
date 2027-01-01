@@ -21,9 +21,11 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <glm/gtx/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -31,6 +33,7 @@
 #include <iterator>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.precipitationgpu")
@@ -498,19 +501,22 @@ static void CheckParticlesFollowMap(test::FixtureDevice &fixture) {
 	auto *sampler = SDL_CreateGPUSampler(gpu.Device, &samplerInfo);
 	REQUIRE(sampler);
 	gpu.Samplers.push_back(sampler);
-	const float ground = (50 + half.Y) / 100;
-	const auto groundTransfer = gpu.Transfer(&ground, sizeof(ground));
-	gpu.Run([&](SDL_GPUCommandBuffer *command) {
-		auto *copy = SDL_BeginGPUCopyPass(command);
-		REQUIRE(copy);
-		SDL_GPUTextureTransferInfo source{};
-		source.transfer_buffer = groundTransfer.get();
-		SDL_GPUTextureRegion target{};
-		target.texture = texture;
-		target.w = target.h = target.d = 1;
-		SDL_UploadToGPUTexture(copy, &source, &target, false);
-		SDL_EndGPUCopyPass(copy);
-	});
+	const auto groundAt = [&](float height) {
+		const float ground = (50 - height) / 100;
+		const auto groundTransfer = gpu.Transfer(&ground, sizeof(ground));
+		gpu.Run([&](SDL_GPUCommandBuffer *command) {
+			auto *copy = SDL_BeginGPUCopyPass(command);
+			REQUIRE(copy);
+			SDL_GPUTextureTransferInfo source{};
+			source.transfer_buffer = groundTransfer.get();
+			SDL_GPUTextureRegion target{};
+			target.texture = texture;
+			target.w = target.h = target.d = 1;
+			SDL_UploadToGPUTexture(copy, &source, &target, false);
+			SDL_EndGPUCopyPass(copy);
+		});
+	};
+	groundAt(-half.Y);
 
 	GpuParticleFieldUniforms uniforms;
 	uniforms.CentreDelta = {0, 0, 0, 0};
@@ -600,6 +606,93 @@ static void CheckParticlesFollowMap(test::FixtureDevice &fixture) {
 		CHECK(at.z < 16);
 		CHECK(at.y == Approx(-half.Y).margin(0.001));
 	}
+
+	// Under the clouds of a planet it falls the same all over the field, along the way down there, with a
+	// field that lies on its side, over ground halfway up in it.
+	constexpr float GROUND = -4, WENT = 8;
+	groundAt(GROUND);
+	const glm::quat turn = glm::rotation(glm::vec3{0, 1, 0}, glm::normalize(glm::vec3{0.8f, -0.3f, 0.5f}));
+	const auto turned = [&](glm::vec4 row) { return glm::vec4{turn * glm::vec3{row}, row.w}; };
+	uniforms.CentreDelta.w = 0;
+	uniforms.Rotation = {turn.x, turn.y, turn.z, turn.w};
+	uniforms.Control.z = 1;
+	uniforms.RainMap = {
+		turned({1.0f / 64, 0, 0, 0}), turned({0, 0, 1.0f / 64, 0}), turned({0, -0.01f, 0, 0.5f})
+	};
+	uniforms.Local.Map.Origin = {5, 10, 0, 0};
+	uniforms.Local.Map.Shape = {0, 0, 0, 1};
+	uniforms.Splash = {static_cast<float>(SPLASHES), 12, 3, 0};
+	uniforms.Samples.z = std::bit_cast<uint32_t>(20.0f);
+	uniforms.Samples.w = std::bit_cast<uint32_t>(-5.0f);
+	auto *freshSplashes = gpu.Upload(std::as_bytes(std::span(noSplashes)));
+	splashes = freshSplashes;
+	step();
+	uniforms.CentreDelta.w = 1.0f / 30;
+	uniforms.Control.z = 0;
+	uniforms.Splash.w = 16;
+	const glm::vec3 middle = turn * glm::vec3{WENT, 0, 0};
+	for (uint32_t frame = 0; frame < 60; ++frame) {
+		uniforms.Splash.z = 3 + static_cast<float>(frame + 1) / 30;
+		if (frame == 50) {
+			// The eye has walked on. The splashes stay where they were told to be.
+			uniforms.CentreDelta = {middle, uniforms.CentreDelta.w};
+			uniforms.Samples.z = std::bit_cast<uint32_t>(20.0f - WENT);
+		}
+		step();
+	}
+	const auto fallen = gpu.Read(states, PARTICLES * 2);
+	std::array<uint32_t, 4> kinds{};
+	std::array<uint32_t, 4> heights{};
+	uint32_t low = 0, high = 0;
+	std::vector<std::pair<int, int>> places;
+	uint32_t above = 0;
+	for (uint32_t index = 0; index < PARTICLES; ++index) {
+		const glm::vec4 row = fallen[index * 2];
+		const glm::vec3 at = glm::inverse(turn) * (glm::vec3{row} - middle);
+		const glm::vec3 velocity = glm::inverse(turn) * glm::vec3{fallen[index * 2 + 1]};
+		const auto layer = static_cast<uint32_t>(row.w);
+		REQUIRE(layer <= 3);
+		CAPTURE(index, at.x, at.y, at.z, layer, velocity.x, velocity.y, velocity.z);
+		REQUIRE(std::abs(at.x) <= half.X + 0.01f);
+		REQUIRE(std::abs(at.y) <= half.Y + 0.01f);
+		REQUIRE(std::abs(at.z) <= half.Z + 0.01f);
+		++kinds[layer];
+		places.push_back({int(std::lround(at.x * 20)), int(std::lround(at.z * 20))});
+		if (at.y > GROUND + 0.01f) ++above;
+		if (layer > 1) continue;
+		CHECK(at.y > GROUND - 0.01f);
+		++heights[size_t(std::clamp((at.y - GROUND) / (half.Y - GROUND) * 4.0f, 0.0f, 3.0f))];
+		if (at.x > half.X - WENT) ++(at.y < GROUND + (half.Y - GROUND) * 0.5f ? low : high);
+		CHECK(std::hypot(velocity.x, velocity.z) < 1.0f);
+		CHECK(velocity.y == Approx(-weather::TERMINAL_METRES_PER_SECOND[layer]).margin(0.01));
+	}
+	CHECK(float(kinds[0]) / float(above) == Approx(0.25f).margin(0.03));
+	CHECK(float(kinds[1]) / float(above) == Approx(0.5f).margin(0.03));
+	CHECK(kinds[2] == 0);
+	// As much at every height, also where the box has just come to: no sheets that come down together.
+	for (const uint32_t at : heights)
+		CHECK(float(at) / float(kinds[0] + kinds[1]) == Approx(0.25f).margin(0.05));
+	CHECK(low + high > 200);
+	CHECK(float(low) / float(low + high) == Approx(0.5f).margin(0.15));
+	// Nor in as many columns as there are paths.
+	const size_t out = places.size();
+	std::ranges::sort(places);
+	places.erase(std::ranges::unique(places).begin(), places.end());
+	CHECK(out > 2'000);
+	CHECK(places.size() > out * 9 / 10);
+	const auto struck = gpu.Read(splashes, 1 + SPLASHES * 2);
+	std::memcpy(&count, &struck[0].x, sizeof(count));
+	CHECK(count > 50);
+	uint32_t near = 0;
+	REQUIRE(count <= SPLASHES);
+	for (uint32_t index = 0; index < count; ++index) {
+		const glm::vec3 at = glm::inverse(turn) * glm::vec3{struck[1 + index * 2]};
+		CHECK(std::hypot(at.x - 20, at.z + 5) <= 12.01f);
+		if (std::hypot(at.x - 20, at.z + 5) < 8.5f) ++near;
+		CHECK(at.y == Approx(GROUND).margin(0.01));
+	}
+	// Half the disc has most of them: they get fewer towards its rim.
+	CHECK(near > (count - near) * 2);
 }
 
 TEST_CASE("the precipitation channel answers as the CPU does and moves the particles", "[weather][gpu][.]") {

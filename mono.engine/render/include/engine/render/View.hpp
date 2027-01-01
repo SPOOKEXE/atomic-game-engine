@@ -202,6 +202,11 @@ namespace engine::render {
 		// Whether hail is drawn at its local size rather than its style's alone, which then stands
 		// for a 25 mm stone.
 		bool SizedStones = false;
+		// Whether `Rates` and `PathWindMetresPerSecond` hold everywhere round the packet, as they do
+		// under the clouds of a planet, so that no weather is sampled on the device.
+		bool Even = false;
+		// Liquid, snow and hail in mm/h.
+		core::Vector3 Rates;
 		bool operator==(const LocalPrecipitation &) const = default;
 	};
 

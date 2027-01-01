@@ -8,6 +8,7 @@
 #include "nodes/LampCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/core/Log.hpp>
@@ -407,6 +408,11 @@ namespace engine::render {
 				world.Depth, State->DepthFormat, placement.ViewProjection, nullptr, true, {}, true, &casters
 			))
 			return false;
+		// Round a planet the ground is terrain, and rain has to splash on it and stay out of caves.
+		if (std::ranges::any_of(view.WeatherParticles, [](const auto &packet) {
+				return packet.Precipitation.Even;
+			}))
+			RecordRainTerrain(world.Depth, placement.ViewProjection);
 		world.Rows = placement.Rows;
 		world.ViewProjection = placement.ViewProjection;
 		world.DepthUnitsPerMetre = placement.DepthUnitsPerMetre;
@@ -419,6 +425,27 @@ namespace engine::render {
 		world.Extent = extent;
 		Count(RenderCounter::RainMapDraws, 1);
 		return true;
+	}
+
+	void ViewRecording::RecordRainTerrain(SDL_GPUTexture *map, const glm::mat4 &viewProjection) {
+		if (State->Terrain == nullptr || !GraphEnabled(core::Name("terrain"))) return;
+		const TerrainLook ground{true, viewProjection, false};
+		State->Terrain->PreparePictures(
+			*State, Live.Command, PictureOwner(core::Name("rain exposure")), std::span(&ground, 1)
+		);
+		SDL_GPUDepthStencilTargetInfo target{};
+		target.texture = map;
+		target.load_op = SDL_GPU_LOADOP_LOAD;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
+		if (pass == nullptr) return;
+		Result.DrawCalls += State->Terrain->DrawPictureDepth(
+			*State, Live.Command, pass, 0, PackDepthFormat(State->DepthFormat)
+		);
+		SDL_EndGPURenderPass(pass);
+		State->ActivePipeline = {};
 	}
 
 	bool ViewRecording::RecordNodeSurfaceWetness(const graph::RunContext &context) {

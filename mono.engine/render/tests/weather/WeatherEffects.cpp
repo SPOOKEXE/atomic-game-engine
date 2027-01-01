@@ -1,17 +1,23 @@
 #include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/weather/WeatherEffects.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/planets/PlanetWeather.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Runtime.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -52,6 +58,249 @@ namespace {
 		environment.Clock = *store.Get<scene::WeatherClock>(provider);
 		return view;
 	}
+}
+
+namespace {
+	using Place = scene::PlanetPlace;
+
+	Place Along(const Place &from, const Place &way, double metres) {
+		return {from[0] + way[0] * metres, from[1] + way[1] * metres, from[2] + way[2] * metres};
+	}
+
+	// Two metres over a ball that has clouds, on the side of it that lies along `way`.
+	struct Walker {
+		ecs::Store Store{"weather.planet"};
+		render::View View;
+		render::WeatherEffectsFrame Frame;
+		effects::RibbonBuffer Ribbons;
+		std::vector<render::SceneLight> Lights;
+
+		explicit Walker(const Place &way) {
+			scene::RegisterSceneClasses();
+			View.World = Store.Identity();
+			scene::Environment &sky = View.Lighting.EnvironmentState;
+			sky.HasClouds = true;
+			sky.CloudLayer = {};
+			sky.CloudTime = 5'000.0;
+			sky.Planets.Count = 1;
+			auto &body = sky.Planets.Bodies[0];
+			const Place middle = Along({}, way, -double(body.Planet.Radius) - 2.0);
+			body.Middle = {middle[0], middle[1], middle[2]};
+		}
+
+		void Step(float seconds = 1.0f / 60) {
+			Store.AdvanceTick(seconds);
+			Store.SetFrame(seconds, 0);
+			render::CollectWeatherEffects(Store, View, Frame, Ribbons, Lights);
+		}
+
+		void Shift(int64_t steps) {
+			const float before = float(world::WorldPointOf(Store, core::Vector3{}).X);
+			REQUIRE(world::ShiftWorldOrigin(Store, {steps, 0, 0}));
+			const float moved = before - float(world::WorldPointOf(Store, core::Vector3{}).X);
+			View.CameraFrame.Position.X += moved;
+			View.Lighting.EnvironmentState.Planets.Bodies[0].Middle[0] += moved;
+		}
+	};
+
+	Place Spread(size_t index, size_t count) {
+		const double y = 1.0 - 2.0 * (double(index) + 0.5) / double(count);
+		const double aside = std::sqrt(1.0 - y * y), round = double(index) * 2.399963;
+		return {aside * std::sin(round), y, aside * std::cos(round)};
+	}
+}
+
+TEST_CASE("under the clouds of a planet it falls along the way down there and ends outside", "[weather]") {
+	const auto land = scene::PlanetGround::Make({}, nullptr);
+	const scene::Environment sky = Walker({0, 1, 0}).View.Lighting.EnvironmentState;
+	const auto weather = scene::PlanetWeather::Of(sky, land->Planet(), land);
+	REQUIRE(weather);
+	// Places on all sides, some with rain, some with snow and a dry one.
+	constexpr size_t PLACES = 4'000;
+	std::vector<Place> rains, snows;
+	std::optional<Place> dry;
+	for (size_t index = 0; index < PLACES; ++index) {
+		const Place way = Spread(index, PLACES);
+		const auto at = weather->At(way, 2.0);
+		if (at.RainMillimetresPerHour > 10 && at.SnowMillimetresPerHour == 0) rains.push_back(way);
+		if (at.SnowMillimetresPerHour > 2 && at.RainMillimetresPerHour == 0) snows.push_back(way);
+		if (at.Cloud == 0) dry = way;
+	}
+	REQUIRE(rains.size() > 4);
+	REQUIRE(snows.size() > 4);
+	REQUIRE(dry);
+
+	std::vector<Place> looked{
+		rains.front(), rains[rains.size() / 2], rains.back(), snows.front(), snows.back()
+	};
+	for (const Place &way : looked) {
+		Walker one(way), other(way);
+		one.Step(), other.Step();
+		const auto at = weather->At(way, 2.0);
+		CAPTURE(way[0], way[1], way[2]);
+		// All there is at once for who has just come, and the same for another player.
+		CHECK(one.Frame.Fall.Rain == Approx(at.RainMillimetresPerHour).epsilon(0.02));
+		CHECK(one.Frame.Fall.Snow == Approx(at.SnowMillimetresPerHour).epsilon(0.02));
+		CHECK(other.Frame.Fall.Rain == one.Frame.Fall.Rain);
+		CHECK(other.Frame.Fall.Snow == one.Frame.Fall.Snow);
+		REQUIRE(one.Frame.Precipitation);
+		const render::GpuParticleFieldView &packet = *one.Frame.Precipitation;
+		CHECK(scene::ValidGpuParticleField(packet.Field));
+		CHECK(packet.Precipitation.Even);
+		CHECK((packet.Precipitation.Rates.X > 0) == (at.RainMillimetresPerHour > 0));
+		CHECK((packet.Precipitation.Rates.Y > 0) == (at.SnowMillimetresPerHour > 0));
+		const core::Vector3 up{float(way[0]), float(way[1]), float(way[2])};
+		CHECK((one.Frame.Fall.Along + up).Magnitude() < 1e-5f);
+		for (const auto &sample : packet.Field.SpawnSamples) {
+			const core::Vector3 falls = packet.Frame.VectorToWorldSpace(sample.Velocity);
+			REQUIRE(falls.Dot(up) < -0.9f * falls.Magnitude());
+		}
+		// The eye stays well inside of the box, on every side of the planet.
+		for (const core::Vector3 step : {core::Vector3{}, {15, 0, 0}, {0, 15, 0}, {0, 0, 15}, {7, 7, 7}}) {
+			Walker on(way);
+			on.View.CameraFrame.Position = step;
+			on.Step();
+			REQUIRE(on.Frame.Precipitation);
+			const core::Vector3 eye = on.Frame.Precipitation->Frame.PointToObjectSpace(step);
+			CHECK(std::abs(eye.X) < packet.Field.HalfExtent.X * 0.5f);
+			CHECK(eye.Y > 3 - packet.Field.HalfExtent.Y);
+			CHECK(eye.Y < 0);
+			CHECK(std::abs(eye.Z) < packet.Field.HalfExtent.Z * 0.5f);
+		}
+	}
+
+	{
+		Walker away(*dry);
+		away.Step();
+		CHECK_FALSE(away.Frame.Precipitation);
+		CHECK_FALSE(away.Frame.Fall.Falls());
+	}
+	{
+		// The switch and the strength.
+		Walker off(rains.front());
+		off.View.Lighting.EnvironmentState.Rain.Enabled = false;
+		off.Step();
+		CHECK_FALSE(off.Frame.Precipitation);
+		off.View.Lighting.EnvironmentState.Rain = {.Strength = 0.0f};
+		off.Step();
+		CHECK_FALSE(off.Frame.Precipitation);
+	}
+	{
+		// A sudden change comes over seconds, and for an eye set down elsewhere at once.
+		Walker eased(rains.front());
+		eased.Step();
+		const float full = eased.Frame.Fall.Rain;
+		eased.View.Lighting.EnvironmentState.Rain.Strength = 0.25f;
+		eased.Step();
+		CHECK(eased.Frame.Fall.Rain > 0.95f * full);
+		for (int frame = 0; frame < 120; ++frame)
+			eased.Step();
+		CHECK(eased.Frame.Fall.Rain < 0.5f * full);
+		for (int frame = 0; frame < 480; ++frame)
+			eased.Step();
+		CHECK(eased.Frame.Fall.Rain == Approx(0.25f * full).epsilon(0.02));
+		Walker sent(rains.front());
+		sent.Step();
+		auto &middle = sent.View.Lighting.EnvironmentState.Planets.Bodies[0].Middle;
+		const Place &from = rains.front();
+		const double out = sent.View.Lighting.EnvironmentState.Planets.Bodies[0].Planet.Radius + 2.0;
+		middle = Along({}, *dry, -out);
+		sent.View.CameraFrame.Position = {
+			float((*dry)[0] - from[0]) * 1'000,
+			float((*dry)[1] - from[1]) * 1'000,
+			float((*dry)[2] - from[2]) * 1'000
+		};
+		middle = Along(
+			middle,
+			{sent.View.CameraFrame.Position.X,
+			 sent.View.CameraFrame.Position.Y,
+			 sent.View.CameraFrame.Position.Z},
+			1.0
+		);
+		sent.Step();
+		CHECK_FALSE(sent.Frame.Fall.Falls());
+	}
+	{
+		// A roof over the whole box.
+		Walker under(rains.front());
+		const core::Vector3 up{float(rains.front()[0]), float(rains.front()[1]), float(rains.front()[2])};
+		std::array<scene::DrawInstance, 1> roof;
+		roof[0].Frame.Position = up * 20.0f;
+		roof[0].HalfExtent = {200, 200, 200};
+		under.View.Instances = roof;
+		under.Step();
+		CHECK_FALSE(under.Frame.Precipitation);
+		CHECK(under.Frame.Fall.Falls());
+		// Nothing is worked out again until a part moves, neither here nor in the open.
+		const auto rebuilds = [] {
+			const auto counted = core::Metrics::Get("weather.effects.rebuild");
+			return counted ? counted->Value : 0.0;
+		};
+		const double before = rebuilds();
+		for (int frame = 0; frame < 90; ++frame)
+			under.Step();
+		CHECK(rebuilds() == before);
+		roof[0].Frame.Position = up * -900.0f;
+		for (int frame = 0; frame < 31; ++frame)
+			under.Step();
+		REQUIRE(under.Frame.Precipitation);
+		CHECK(rebuilds() == before + 1);
+		const uint64_t open = under.Frame.Signature;
+		for (int frame = 0; frame < 90; ++frame)
+			under.Step();
+		CHECK(rebuilds() == before + 1);
+		CHECK(under.Frame.Precipitation->DefinitionRevision == open);
+	}
+
+	// Out from under the cloud at ten metres a second until it is dry, over a shift of the world's zero.
+	const Place start = rains.front();
+	Walker walker(start);
+	walker.Step();
+	Place way = start[1] < 0.9 && start[1] > -0.9 ? Place{0, 1, 0} : Place{1, 0, 0};
+	const double lean = way[0] * start[0] + way[1] * start[1] + way[2] * start[2];
+	way = Along(way, start, -lean);
+	const double radius = walker.View.Lighting.EnvironmentState.Planets.Bodies[0].Planet.Radius;
+	float most = 0, last = walker.Frame.Fall.Rain;
+	const float first = last;
+	double gone = 0;
+	int dryFor = 0;
+	bool shifted = false;
+	uint64_t revision = walker.Frame.Precipitation->DefinitionRevision;
+	for (int frame = 0; frame < 400'000 && dryFor < 600; ++frame) {
+		gone += 10.0 / 60;
+		// Along the ground, whose curve is what falls away in this.
+		const double turn = gone / radius;
+		const Place out =
+			Along(Along({}, start, (std::cos(turn) - 1) * (radius + 2)), way, std::sin(turn) * (radius + 2));
+		const world::WorldPoint zero = world::WorldPointOf(walker.Store, core::Vector3{});
+		walker.View.CameraFrame.Position = {
+			float(out[0] - zero.X), float(out[1] - zero.Y), float(out[2] - zero.Z)
+		};
+		if (!shifted && gone > 200) {
+			walker.Shift(1);
+			shifted = true;
+		}
+		walker.Step();
+		const float rain = walker.Frame.Fall.Rain;
+		most = std::max(most, std::abs(rain - last));
+		last = rain;
+		if (walker.Frame.Precipitation) {
+			CHECK(walker.Frame.Precipitation->DefinitionRevision >= revision);
+			revision = walker.Frame.Precipitation->DefinitionRevision;
+			REQUIRE(
+				world::MoveBetween(walker.Frame.Precipitation->Origin, world::WorldOriginOf(walker.Store)) ==
+				core::Vector3{}
+			);
+		}
+		dryFor = walker.Frame.Fall.Falls() ? 0 : dryFor + 1;
+	}
+	INFO(
+		"dry after " << gone << " m, " << first << " mm/h at first, " << most << " mm/h the most in a frame"
+	);
+	CHECK(dryFor == 600);
+	CHECK(shifted);
+	CHECK_FALSE(walker.Frame.Precipitation);
+	CHECK(most < 0.02f * first);
 }
 
 TEST_CASE("weather geometry clips trajectories at the nearest actual oriented bound", "[weather]") {

@@ -421,6 +421,11 @@ find what breaks them. What is there to use:
   `engine.render.planetair` and `engine.render.planetsky` hold both against plain sums.
 - The clouds of a planet (`sky/PlanetClouds.hpp`, `nodes/PlanetCloudNodes.cpp`) follow from seeds and
   `Environment::CloudTime` alone, so clients agree. Keep state and frame counts out of them.
+- What they are and what they drop is written twice: `scene::PlanetWeather`, which a server and a script ask, and
+  `planet-cloud-cover.comp` with `planet-cloud-field.glsl`. Change both; `engine.render.planetclouds` compares them.
+- `PlanetFall` in `weather/WeatherEffects.hpp` is what falls about the eye. It hands flat weather's particle field a
+  box turned to the local up, with `LocalPrecipitation::Even`, and `View::RainDirection` is the way down there. Drops of such a
+  field go round in the box (`FallEvenly`) and the rain map, which then holds the terrain too, hides them.
 - They share the temporal, upsampling and shadow passes of flat weather. `PreviousEye.w > 0` and
   `Controls.w < 0` say that the rows are a planet's.
 - `State->Sun` is the way light goes, `AIR_SUN` the way to the sun.

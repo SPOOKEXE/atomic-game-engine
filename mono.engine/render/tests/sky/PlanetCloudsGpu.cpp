@@ -7,6 +7,8 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <glm/gtx/quaternion.hpp>
+
 #include <array>
 #include <cmath>
 #include <complex>
@@ -206,7 +208,7 @@ TEST_CASE("the weather of a planet follows from its seed and the time alone", "[
 	for (double time = 0.0; time < 60'000.0; time += 97.0) {
 		const PlanetCloudCoverRows before = PlanetCloudCoverRowsOf(environment, body, time);
 		const PlanetCloudCoverRows after = PlanetCloudCoverRowsOf(environment, body, time + 8.0);
-		for (size_t storm = 0; storm < PLANET_STORMS; ++storm) {
+		for (size_t storm = 0; storm < scene::PLANET_STORMS; ++storm) {
 			const bool replaced = before.StormAt[storm] != after.StormAt[storm];
 			const float grown = std::abs(after.StormLook[storm].x - before.StormLook[storm].x);
 			INFO("storm " << storm << " at " << time << " s grew by " << grown);
@@ -277,6 +279,110 @@ TEST_CASE("two clients see the same weather at the same time of the server", "[r
 	CHECK(DisplayError(one, other) * 255.0f < 1.5f);
 	CHECK(Alike(one, third) < 0.8);
 	CHECK(Alike(one, later) < 0.8);
+}
+
+TEST_CASE("a server knows what clouds stand over a place and what falls there", "[render][gpu][planet]") {
+	constexpr uint32_t SIDE = 192;
+	constexpr double WIDE = 24'000.0, HIGH = 200'000.0;
+	CloudStage stage(SIDE, SIDE);
+	stage.Sky().CloudLayer.WindSpeed = 60.0f;
+	stage.Sky().Weather.ShadowsEnabled = false;
+	// The same light everywhere, so a picture shows how much stands in the way of the dark ground.
+	stage.View.Lighting.Direct = stage.View.Lighting.OutdoorAmbient = {0.0f, 0.0f, 0.0f};
+	stage.View.Lighting.Ambient = {0.5f, 0.5f, 0.5f};
+	stage.Sky().AirCompute.Rayleigh = stage.Sky().AirCompute.Mie = 0.0f;
+	stage.Sky().HasAtmosphereCompute = true;
+	const scene::TerrainPlanet planet = scene::SanitizedPlanet(stage.Sky().Planets.Bodies[0].Planet);
+	const double height = scene::PlanetCloudHeightsOf(stage.Sky(), planet).Base;
+	const auto server = [&](const glm::dvec3 &way) {
+		return scene::PlanetWeather::Of(stage.Sky(), planet, nullptr).value().At({way.x, way.y, way.z}, 0.0);
+	};
+	// Of the pixels of a picture from straight above a place that the server is sure about, those that show
+	// what it says. Veils of ice hide some, and those are left out.
+	struct Agreed {
+		size_t Full = 0, FullShown = 0, Empty = 0, EmptyShown = 0;
+	};
+	const auto compare = [&](Agreed &sum,
+							 const HdrImage &image,
+							 const HdrImage &veils,
+							 const glm::dvec3 &over,
+							 const glm::dquat &turn,
+							 auto &&of,
+							 double full,
+							 double empty) {
+		const scene::PlanetWeather weather = scene::PlanetWeather::Of(stage.Sky(), planet, nullptr).value();
+		const glm::dvec3 eye = over * (double(RADIUS) + HIGH);
+		const double slope = WIDE * 0.5 / HIGH, ball = double(RADIUS) + height;
+		for (uint32_t y = 0; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				const size_t pixel = size_t(y) * SIDE + x;
+				if (Bright(veils.Pixels[pixel]) > 12.0f) continue;
+				const glm::dvec3 ray = turn * glm::normalize(
+												  glm::dvec3{
+													  (2.0 * (x + 0.5) / SIDE - 1.0) * slope,
+													  (1.0 - 2.0 * (y + 0.5) / SIDE) * slope,
+													  -1.0
+												  }
+											  );
+				const double ahead = glm::dot(eye, ray);
+				const double root = std::sqrt(ahead * ahead - glm::dot(eye, eye) + ball * ball);
+				const glm::dvec3 way = glm::normalize(eye - ray * (ahead + root));
+				const double said = of(weather.At({way.x, way.y, way.z}, 0.0));
+				const float shown = Bright(image.Pixels[pixel]);
+				if (said >= full) ++sum.Full, sum.FullShown += shown > 90.0f;
+				if (said <= empty) ++sum.Empty, sum.EmptyShown += shown < 90.0f;
+			}
+	};
+	Agreed cloudy, rainy;
+	int seen = 0;
+	for (int place = 0; place < 4'000 && seen < 8; ++place) {
+		// Another part of the planet and another time each.
+		const double y = 1.0 - (place + 0.5) / 2'000.0, aside = std::sqrt(1.0 - y * y);
+		const glm::dvec3 over{aside * std::sin(place * 2.4), y, aside * std::cos(place * 2.4)};
+		stage.Sky().CloudTime = 3'003.0 + place * 97.0;
+		// Showers, and fair weather in turn.
+		const scene::PlanetWeatherAt found = server(over);
+		const bool fair = found.Cover > 0.15f && found.Cover < 0.5f && found.MillimetresPerHour() == 0.0f;
+		if ((seen % 2 == 0 ? found.MillimetresPerHour() < 8.0f : !fair) || place < seen * 400) continue;
+		++seen;
+		stage.Sky().Planets.Bodies[0].Middle = {
+			-over.x * double(RADIUS), -over.y * double(RADIUS), -over.z * double(RADIUS)
+		};
+		const glm::dquat turn = glm::rotation(glm::dvec3{0, 0, -1}, -over);
+		stage.View.CameraFrame =
+			core::CFrame({float(over.x * HIGH), float(over.y * HIGH), float(over.z * HIGH)}, glm::quat(turn));
+		stage.View.Camera.FieldOfViewRadians = float(2.0 * std::atan(WIDE * 0.5 / HIGH));
+		const std::string at = std::to_string(place);
+		stage.Sky().CloudLayer.Density = 0.6f;
+		const HdrImage clouds = stage.Shot("clouds over " + at);
+		// So thin that only what falls out of them is left.
+		stage.Sky().CloudLayer.Density = 1e-7f;
+		const HdrImage falls = stage.Shot("rain over " + at);
+		stage.Sky().Rain.Enabled = false;
+		const HdrImage none = stage.Shot("no rain over " + at);
+		CHECK(server(over).MillimetresPerHour() == 0.0f);
+		stage.Sky().Rain.Enabled = true;
+		compare(cloudy, clouds, none, over, turn, [](const auto &one) { return one.Cloud; }, 0.99, 0.0);
+		compare(
+			rainy, falls, none, over, turn, [](const auto &one) { return one.MillimetresPerHour(); }, 6.0, 0.0
+		);
+		INFO("over " << place);
+		if (!fair) CHECK(MeanOf(falls) > MeanOf(none) + 5.0);
+	}
+	const auto check = [](const char *what, const Agreed &sum, double least) {
+		INFO(
+			what << ": " << sum.FullShown << " of " << sum.Full << " and " << sum.EmptyShown << " of "
+				 << sum.Empty
+		);
+		CHECK(sum.Full > 2'000);
+		CHECK(sum.Empty > 2'000);
+		CHECK(double(sum.FullShown) > 0.97 * double(sum.Full));
+		CHECK(double(sum.EmptyShown) > least * double(sum.Empty));
+	};
+	// The server leaves the finest shreds of a cloud out, which stand over their gaps.
+	check("clouds", cloudy, 0.8);
+	check("rain", rainy, 0.97);
+	CHECK(seen == 8);
 }
 
 TEST_CASE("clouds round a planet shade the ground under them, near and far", "[render][gpu][planet]") {

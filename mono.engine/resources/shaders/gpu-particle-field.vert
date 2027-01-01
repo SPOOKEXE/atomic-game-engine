@@ -14,7 +14,8 @@ void main() {
 	uint layer = uint(max(inPositionLayer.w, 0.0));
 	float depth = dot(inPositionLayer.xyz - frame.Centre.xyz, frame.CameraForward.xyz);
 	int slice = int(floor(clamp(depth / max(frame.Centre.w, 1.0) * 0.5 + 0.5, 0.0, 0.999999) * 12.0));
-	if (layer >= 3u || (uint(frame.Options.y) & (1u << layer)) == 0u || slice != int(frame.Options.x)) {
+	// A slice below zero is all of them.
+	if (layer >= 3u || (uint(frame.Options.y) & (1u << layer)) == 0u || (frame.Options.x >= 0.0 && slice != int(frame.Options.x))) {
 		gl_Position = vec4(-4.0, -4.0, 0.0, 1.0); outColour = vec4(0.0); outTexCoord = vec2(0.0); outWorldPosition = inPositionLayer.xyz; return;
 	}
 	vec2 corner = vec2((gl_VertexIndex & 1) == 0 ? -0.5 : 0.5, (gl_VertexIndex & 2) == 0 ? -0.5 : 0.5);

@@ -91,8 +91,7 @@ void ApplyStandingWater(inout SurfaceOutput o, SurfaceInput i, float water) {
 	float pool = smoothstep(0.45, 0.6, water) * level;
 	if (pool <= 0.0) return;
 	float rain = RainVisibility(i.WorldPosition + i.Normal * 0.03);
-	vec3 surface = mix(vec3(0.0, 1.0, 0.0), RainRippleNormal(i.WorldPosition, i.Time), rain);
-	if (PlaceIsRound()) surface = FromLevel(surface, PlaceUp(i.WorldPosition));
+	vec3 surface = mix(PlaceUp(i.WorldPosition), RainRippleNormal(i.WorldPosition, i.Time), rain);
 	o.Albedo *= mix(1.0, 0.5, pool);
 	o.Normal = normalize(mix(o.Normal, surface, pool));
 	o.Roughness = mix(o.Roughness, 0.02, pool);

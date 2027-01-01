@@ -2904,8 +2904,18 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			uint32_t timingSlot
 		);
-		// Refreshes a weather population's precipitation map and describes it. False while the
-		// weather's field is not on the device.
+		// Describes what falls round a weather population, and refreshes the map of it. False while
+		// the weather's field is not on the device.
+		//@{
+		bool PreparePrecipitationMap(
+			const View &view,
+			const scene::Environment &environment,
+			const GpuParticleFieldView &source,
+			SDL_GPUCommandBuffer *command,
+			GpuParticleFieldWorld &state,
+			LocalPrecipitationUniforms &uniforms,
+			GpuParticleFieldPreparation &prepared
+		);
 		bool PrepareLocalPrecipitation(
 			const View &view,
 			const scene::Environment &environment,
@@ -2915,6 +2925,7 @@ namespace engine::render {
 			LocalPrecipitationUniforms &uniforms,
 			GpuParticleFieldPreparation &prepared
 		);
+		//@}
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
 			const scene::WorldLighting &lighting,

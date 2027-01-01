@@ -6,6 +6,7 @@
 // wind carries round it. `planet-cloud-field.glsl` breaks that up into clouds with noise fixed to the same
 // frame. What is drawn (`planet-clouds.comp`) and what shades the ground (`planet-cloud-shadow.comp`) both
 // read it. All follows from the planet, its clouds and the time, so every client has the same weather.
+// `scene::PlanetWeather` says for a server what stands over a place and what it drops.
 //
 // @tier L12 · client
 
@@ -15,6 +16,7 @@
 
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetWeather.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/glm.hpp>
@@ -30,20 +32,15 @@ namespace engine::render {
 	struct PlanetCloudRows {
 		std::array<glm::vec4, 3> Turn{};
 		std::array<glm::vec4, 4> Cells{};
-		glm::vec4 Heights{}, Look{}, Colour{}, Levels{};
+		glm::vec4 Heights{}, Look{}, Colour{}, Levels{}, Rain{};
 	};
-	static_assert(sizeof(PlanetCloudRows) == 176);
-
-	inline constexpr size_t PLANET_STORMS = 28;
-	// Texels along a side of the picture of the weather, and seconds from one to the next.
-	inline constexpr uint32_t PLANET_CLOUD_SIDE = 512;
-	inline constexpr double PLANET_CLOUD_STEP = 8.0;
+	static_assert(sizeof(PlanetCloudRows) == 192);
 
 	// `Pass` in `planet-cloud-cover.comp`.
 	struct PlanetCloudCoverRows {
 		std::array<glm::vec4, 3> Back{};
 		glm::vec4 Change{}, Look{};
-		std::array<glm::vec4, PLANET_STORMS> StormAt{}, StormLook{};
+		std::array<glm::vec4, scene::PLANET_STORMS> StormAt{}, StormLook{};
 	};
 
 	// The rows of `PlaceRows` go before it, in a block of their own.

@@ -40,6 +40,26 @@ float PlanetCloudOver(float share) {
 	return 0.5 - 0.82 * sin(asin(clamp(2.0 * share - 1.0, -1.0, 1.0)) / 3.0);
 }
 
+// Millimetres an hour that fall through a place `height` metres over the zero height, under the clouds.
+//
+// It falls straight down out of what is thick a little over the base. `PlanetWeather::At` says the same for
+// a server.
+float PlanetCloudRain(vec3 at, float height, float wide) {
+	vec3 up = UpBeside(PLACE_BODY.xyz, PLACE_BODY.w + PLACE_EYE.w, at);
+	vec4 seen = textureLod(cloudCover, PlanetCloudWay(up), log2(max(wide / CLOUD_SHELL.Look.z, 1.0)));
+	if (seen.a <= 0.0 || seen.r <= 0.0) return 0.0;
+	at += up * (CLOUD_SHELL.Heights.x + CLOUD_SHELL.Heights.y - height);
+	const vec2 MUCH = vec2(0.34, 0.48);
+	vec2 shown = vec2(PlanetCloudShown(1.0 / (CLOUD_SHELL.Cells[0].w * 6.0), wide), PlanetCloudShown(1.0 / (CLOUD_SHELL.Cells[1].w * 8.0), wide));
+	float sum = 0.5;
+	if (shown.x > 0.0) sum += (PlanetCloudNoise(0, at).r - 0.5) * shown.x * MUCH.x;
+	if (shown.y > 0.0) sum += (PlanetCloudNoise(1, at).r - 0.5) * shown.y * MUCH.y;
+	vec2 parts = MUCH * MUCH * (1.0 - shown * shown);
+	float blur = 0.41 * sqrt((parts.x + parts.y) / dot(MUCH, MUCH));
+	float over = PlanetCloudOver(seen.r) + 0.25 * (1.0 - smoothstep(0.0, 0.03, seen.r));
+	return CLOUD_SHELL.Rain.x * seen.a * seen.a * smoothstep(over + 0.03 - blur, over + 0.25 + blur, sum);
+}
+
 // How much a metre takes of the light at a place `height` metres over the zero height.
 //
 // @param clear Metres about the place without a thick cloud. Zero is in one or close by. The veils do not count.

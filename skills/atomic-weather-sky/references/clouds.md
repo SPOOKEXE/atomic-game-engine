@@ -28,7 +28,7 @@ With no `WeatherCompute`, ground wind for plants and water ripples is half of th
 In a world with a `TerrainPlanet` that has air, a `CloudCompute` without `Source` is the weather of the
 whole planet: seen from space, flown through, and over the ground, always the same clouds in the same
 places. It follows the planet's climate, and server time and the two seeds decide it, so all players
-see one weather. It drops no rain.
+see one weather. Its thick, tall clouds drop rain, and snow where it is cold.
 
 | Property | What differs |
 |---|---|
@@ -38,7 +38,12 @@ see one weather. It drops no rain.
 | `Shader` | `Storm` taller, `Stratus` lower, `Voxel` blocks that show from near. |
 | `WindDirection`, `WindSpeed` | Turns the whole weather round the planet: X east, Y south, at longitude zero. |
 | `Steps` | Four march steps for each. |
+| `RainEnabled`, `RainStrength` | The switch and the strength of what falls: 0 to 4, usual 1 for 60 mm an hour at the most. |
 | `ShadowDistanceMetres` | Reach of the sharpest shadows. Coarser ones cover the planet. |
+
+`planet:GetWeatherAt(position)` gives `Cloud`, `LiquidMillimetresPerHour` and `SnowMillimetresPerHour`, the
+same on the server and on every client, or nil while the map is on its way. It knows no roofs: ask
+`workspace:GetRainExposure` too. The sound is yours: `PlanetRain.Hear` in the Planet demo.
 
 Heights and widths shrink with the air of a small planet. More in
 [SKY_FROM_SPACE.md](../../../docs/engine/SKY_FROM_SPACE.md#clouds-round-the-planet).

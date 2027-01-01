@@ -348,6 +348,7 @@ namespace engine::scene {
 	PlanetWind PlanetWindOf(const Environment &environment, const TerrainPlanet &planet) {
 		PlanetWind wind;
 		const Clouds &layer = environment.CloudLayer;
+		// The axis of `PlanetWindAxis`, worked out in this file for the same bits on every machine.
 		const double x = double(layer.WindDirection.Y), y = double(layer.WindDirection.X);
 		const double much = std::sqrt(x * x + y * y);
 		if (!(much > 1e-6) || !std::isfinite(much)) return wind;

@@ -37,6 +37,7 @@ of the site. The build makes that page from the release tags.
 |---|---|---|
 | Smooth terrain | `TerrainLayer`, `Terrain.Smooth`, `Terrain:FillBall`, `Terrain:DigBall`, `Terrain:FlattenBall` | [SMOOTH_TERRAIN.md](../engine/SMOOTH_TERRAIN.md) |
 | Gravity per thing, walks on walls and ceilings, up on round worlds | `GravityController`, `Workspace:GetUpAt`, `Workspace:GetGravityAt`, `BasePart:GetGravity`, `BasePart:GetGravityUp`, `TerrainPlanet:PointAt` | [GRAVITY.md](../engine/GRAVITY.md) |
+| Rain and snow under the clouds of a planet | `CloudCompute.RainEnabled`, `CloudCompute.RainStrength`, `TerrainPlanet:GetWeatherAt` | [SKY_FROM_SPACE.md](../engine/SKY_FROM_SPACE.md#rain-and-snow) |
 | The sky of a planet, from the ground to space | `TerrainPlanet.HasAir`, `Atmosphere` and `AtmosphereProcedural` (existing) | [SKY_FROM_SPACE.md](../engine/SKY_FROM_SPACE.md) |
 | Water and fluid | `WaterBody`, `WaterSource`, `WaterPoint`, `Buoyancy`, `Workspace:GetWaterAt`, `AddWater` | [WATER.md](../engine/WATER.md) |
 | Characters swim, dive and climb out, on flat and round worlds | `Humanoid.SwimSpeed`, `Humanoid.CanSwim`, the state `Swimming` | [WATER.md](../engine/WATER.md#swimming) |

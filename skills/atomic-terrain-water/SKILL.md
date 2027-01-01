@@ -124,7 +124,7 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   slower and warmer they are. A brown river leaves a plume in the sea, a clear one does not, and
   a swimmer feels no step from river to sea. No breakers.
 - `planet:GetClimateAt(p)` gives warmth, moisture and rock, and `planet:GetBiomeAt(p)` the biomes
-  by name with their shares, which add up to one. Both are nil while the `Map` is on its way.
+  by name with their shares, which add up to one. `planet:GetWeatherAt(p)` gives rain and snow. All are nil while the `Map` is on its way.
 - Before a camera or player is set down far off, look there with a small `RenderCamera`
   and wait for its `GroundFineWithin` to reach 200. `GroundReady` says all of the ground is there, and
   comes later ([RENDER_CAMERAS.md](../../docs/engine/RENDER_CAMERAS.md)). `PlanetTravel` of the demo does it.

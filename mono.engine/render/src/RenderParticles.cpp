@@ -2647,6 +2647,35 @@ namespace engine::render {
 		LocalPrecipitationUniforms &uniforms,
 		GpuParticleFieldPreparation &prepared
 	) {
+		const auto &fall = source.Precipitation;
+		const core::Vector3 &wind = fall.PathWindMetresPerSecond;
+		if (fall.Even) {
+			uniforms.Map.Origin = {fall.Rates.X, fall.Rates.Y, fall.Rates.Z, 0};
+			uniforms.Map.Shape = {wind.X, wind.Y, wind.Z, 1};
+		} else if (!PreparePrecipitationMap(view, environment, source, command, state, uniforms, prepared))
+			return false;
+		uniforms.Rates = {fall.BoundMillimetresPerHour, fall.Scale, 0, 0};
+		uniforms.PathWind = {wind.X, wind.Y, wind.Z, 0};
+		const auto firstOf = [&](uint32_t layer) {
+			const auto &samples = state.Field.SpawnSamples;
+			return static_cast<uint32_t>(
+				std::ranges::lower_bound(samples, layer, {}, &scene::GpuParticleSpawnSample::Layer) -
+				samples.begin()
+			);
+		};
+		uniforms.Paths = {firstOf(1), firstOf(2), fall.AuthoredSamples ? 1u : 0u, fall.SizedStones ? 1u : 0u};
+		return true;
+	}
+
+	bool Renderer::Impl::PreparePrecipitationMap(
+		const View &view,
+		const scene::Environment &environment,
+		const GpuParticleFieldView &source,
+		SDL_GPUCommandBuffer *command,
+		GpuParticleFieldWorld &state,
+		LocalPrecipitationUniforms &uniforms,
+		GpuParticleFieldPreparation &prepared
+	) {
 		const WeatherPhysicalOwner *physical = nullptr;
 		if (environment.Weather.Mode == scene::WeatherMode::Stateful) {
 			const uint64_t recipe = WeatherPhysicalSignature(
@@ -2674,20 +2703,7 @@ namespace engine::render {
 			state.SubmissionPending = true;
 			++prepared.Dispatches;
 		}
-		const auto &fall = source.Precipitation;
 		uniforms.Map = plan->Uniforms.Map;
-		uniforms.Rates = {fall.BoundMillimetresPerHour, fall.Scale, 0, 0};
-		uniforms.PathWind = {
-			fall.PathWindMetresPerSecond.X, fall.PathWindMetresPerSecond.Y, fall.PathWindMetresPerSecond.Z, 0
-		};
-		const auto firstOf = [&](uint32_t layer) {
-			const auto &samples = state.Field.SpawnSamples;
-			return static_cast<uint32_t>(
-				std::ranges::lower_bound(samples, layer, {}, &scene::GpuParticleSpawnSample::Layer) -
-				samples.begin()
-			);
-		};
-		uniforms.Paths = {firstOf(1), firstOf(2), fall.AuthoredSamples ? 1u : 0u, fall.SizedStones ? 1u : 0u};
 		return true;
 	}
 
@@ -2853,8 +2869,9 @@ namespace engine::render {
 		// Laid out before there was a map of this place, everything falls down the few paths that are
 		// known to be clear, and snow would for half a minute. Lay it out again over the open ground,
 		// in two frames: the step right after a first map was seen to find no open ground on it.
-		if (followsWeather && !source.Precipitation.AuthoredSamples && rainWorld != nullptr &&
-			rainWorld->ArrivedFrame + 1 >= state.PreparedFrame)
+		// Even weather is spread without a map and only hidden by it.
+		if (followsWeather && !source.Precipitation.Even && !source.Precipitation.AuthoredSamples &&
+			rainWorld != nullptr && rainWorld->ArrivedFrame + 1 >= state.PreparedFrame)
 			state.ResetPending = true;
 		// Zero time still applies changed bounds, samples and reset requests.
 		// Only an initialized, identical paused population can skip its dispatch.
@@ -2863,7 +2880,7 @@ namespace engine::render {
 			state.PreparedFrame = FrameCounter;
 			return {};
 		}
-		// Weather packets leave their origin at zero: weather keeps a world's still.
+		// The weather of a flat world leaves its origin at zero: it keeps the world's still.
 		if (const auto moved = world::MoveBetween(state.Origin, source.Origin);
 			moved && *moved != core::Vector3{} && !state.ResetPending) {
 			// Two vec4 a particle, its place first.
@@ -2926,6 +2943,12 @@ namespace engine::render {
 				std::floor(rate * perMillimetre), float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4))
 			);
 			if (perMillimetre > 0) uniforms.Local.Rates.z = spawned / perMillimetre;
+			if (source.Precipitation.Even) {
+				// The disc stays about the eye, however far its box is behind.
+				const core::Vector3 about = source.Frame.PointToObjectSpace(rainWorld->Centre);
+				uniforms.Samples.z = std::bit_cast<uint32_t>(about.X);
+				uniforms.Samples.w = std::bit_cast<uint32_t>(about.Z);
+			}
 			uniforms.Splash = glm::vec4{
 				float(RAIN_SPLASH_CAPACITY),
 				RAIN_SPLASH_RADIUS_METRES,
@@ -2949,7 +2972,10 @@ namespace engine::render {
 			Textures.Sampler()
 		};
 		SDL_BindGPUComputeSamplers(pass, 0, &rainMap, 1);
-		const std::array inputs{state.Samples, followsWeather ? state.Precipitation : state.Samples};
+		const std::array inputs{
+			state.Samples,
+			followsWeather && state.Precipitation != nullptr ? state.Precipitation : state.Samples
+		};
 		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), static_cast<uint32_t>(inputs.size()));
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (state.ActiveCount + 255u) / 256u, 1, 1);
@@ -3087,9 +3113,11 @@ namespace engine::render {
 		if (state.Fall.Particles > 0) drawBudget = std::min(drawBudget, state.Fall.Particles);
 		if (drawBudget == 0) return 0;
 		// Depth slices bound draw traffic without sorting or copying the full population.
-		constexpr uint32_t slices = 12;
+		// Each goes over all particles, which is most of what rain costs. Drops of one colour under a
+		// planet's clouds look the same in any order and are drawn at once.
+		const uint32_t slices = state.Fall.Even ? 1 : 12;
 		for (uint32_t slice = slices; slice-- > 0;) {
-			uniforms.Options.x = static_cast<float>(slice);
+			uniforms.Options.x = state.Fall.Even ? -1.0f : static_cast<float>(slice);
 			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 			SDL_DrawGPUPrimitives(pass, 4, drawBudget, 0, 0);
 		}
@@ -3510,7 +3538,7 @@ namespace engine::render {
 		// Water lit by the sky and the sun, as the falling drops are.
 		const glm::vec4 light{
 			glm::vec3(Ambient + OutdoorAmbient * Place.SkyHere() * 0.6f + Direct * Place.SunHere() * 0.3f),
-			0.55f
+			ActiveGpuParticleFieldWorld->Fall.Even ? 0.35f : 0.55f
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &light, sizeof(light));
 		SDL_DrawGPUPrimitives(pass, 4, RAIN_SPLASH_CAPACITY * 2, 0, 0);

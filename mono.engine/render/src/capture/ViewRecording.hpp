@@ -459,6 +459,8 @@ namespace engine::render {
 		// `rain-exposure` and `surface-wetness`; see `nodes/RainNodes.cpp`.
 		static void RegisterRainNodes(ContextNodeTable<ViewRecording> &frameNodes);
 		bool RecordNodeRainExposure(const graph::RunContext &context);
+		// Adds the terrain to a rain map that holds the parts already.
+		void RecordRainTerrain(SDL_GPUTexture *map, const glm::mat4 &viewProjection);
 		bool RecordNodeSurfaceWetness(const graph::RunContext &context);
 		// Screen-space reflections over the lit image, when the world asks for
 		// them. See `nodes/ReflectionNodes.cpp`.

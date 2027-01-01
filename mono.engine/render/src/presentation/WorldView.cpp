@@ -812,6 +812,10 @@ namespace engine::render {
 			view.RainDirection = weather::RainDirection(*sample);
 			view.Wind = sample->Air.WindMetresPerSecond;
 		}
+		if (const PlanetFall &fall = frame.WeatherEffects.Fall; fall.Falls()) {
+			view.RainMillimetresPerHour = fall.Rain;
+			view.RainDirection = fall.Along;
+		}
 		if (view.RainMillimetresPerHour > 0.0f) view.RainSeconds = seconds;
 	}
 

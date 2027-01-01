@@ -17,6 +17,9 @@ struct PlanetCloudShell {
 	vec4 Colour;
 	// The heights over which `planet-cloud-shadow.comp` keeps the depth toward the sun.
 	vec4 Levels;
+	// What the wettest cloud drops, in millimetres an hour, the mean degrees at the zero height, and how much
+	// of that comes down where it snows.
+	vec4 Rain;
 };
 
 #endif

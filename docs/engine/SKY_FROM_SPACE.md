@@ -12,7 +12,7 @@ There is nothing to switch on: the planet's `Position`, `Radius` and `HasAir` sa
 | Haze that glows round a low sun | `Atmosphere.Haze`, `Atmosphere.Glare` |
 | Another planet's air | `AtmosphereProcedural.Shader`: `Thin`, `Mars`, `Alien` |
 | Stars | A `StarsEffect` under `Lighting` |
-| Clouds, fronts and storms all round it | A `CloudCompute` under `Lighting` |
+| Clouds, fronts and storms all round it, with their rain and snow | A `CloudCompute` under `Lighting` |
 | A picture of space behind it all | A `SkyboxTextures`, or a `SkyboxCompute` with `Shader = Nebula` |
 
 ```luau
@@ -92,6 +92,41 @@ darkens the ground below.
 On a small planet, where the air is lower, all heights and widths above shrink with it: over one of 300 km radius
 the highest tops are at 7.6 km and not at 12.
 
+### Rain and snow
+
+Thick, tall clouds and storms drop rain, and snow where it is colder than about 1 degree. Belts of fronts and the
+storms of the tropics are wet, fair weather clouds drop nothing, and deserts get next to none. At `Cover = 0.36` it
+falls on about one place in seventeen at any moment.
+
+There is nothing to switch on. Under such a cloud drops or flakes fall about the eye along the way down there,
+with splashes, and authored surfaces that ask `engine/rain` or have a `SurfaceWetness` get wet. From further off the rain hangs
+under its cloud as a grey veil. Out from under the cloud it ends within seconds.
+
+| Property of the `CloudCompute` | Round a planet |
+|---|---|
+| `RainEnabled` | Off, and the same clouds drop nothing. |
+| `RainStrength` | How hard it falls, 0 to 4. At 1 the wettest cloud drops 60 mm an hour. It wets no other places. |
+
+`planet:GetWeatherAt(position)` says what stands over a place and what falls there. It gives the same numbers in a server
+script, which has no picture, and in every client:
+
+```luau
+local weather = planet:GetWeatherAt(character:GetPivot().Position)
+if weather and weather.LiquidMillimetresPerHour > 5 then
+	print("take a coat")
+end
+```
+
+| Field | What it says |
+|---|---|
+| `Cloud` | 0 for a clear sky over the place, 1 for a closed one. |
+| `LiquidMillimetresPerHour` | Rain there now. |
+| `SnowMillimetresPerHour` | Snow there now, as millimetres of water. It is a fifth of what would fall as rain. |
+
+It is nil while the planet's `Map` is on its way. A place high in or over the clouds gets less, or nothing. It does not
+ask for a roof: `workspace:GetRainExposure(position)` does. The engine makes no sound of rain by itself. The Planet demo gives it
+that of the `StormKit`, and its key R goes to rain, snow, the rim of a shower and a storm 2 km off.
+
 ## What the sky lights
 
 - **The sun** on any surface, plant, particle and ray is reddened by the air it came through, and
@@ -124,12 +159,17 @@ At 2560x1440 on an RTX 4090 the sky and the air before all that is drawn take 0.
 Clouds round the planet add 0.35 to 0.6 ms there, from space down to the ground, and 0.23 ms in a frame that
 works out their shadows anew. Their shadows in the air take 0.14 ms on the ground and 0.01 ms from 240 km up. The dearest place is in the middle of them. `Steps` and `Density` change that most.
 
+Rain round the eye adds 0.15 ms to that, a storm in the distance 0.05 ms and a sky without rain 0.01 ms. On the
+processor it is a hundredth of a millisecond a frame. `RainEnabled` off takes all of it away.
+
 ## What it does not do yet
 
 - One planet has its air at a time, the nearest. Another in the same sky is a ball without.
 - A `WeatherCompute` stays a flat box of weather in one place, and while there is one the world's origin does not
   follow the eye. A `CloudCompute` with it as its `Source` draws that box and no weather round the planet.
-- Clouds round a planet drop no rain. They are not in a view with parallel rays, nor in the light that comes from all
+- The ground of a planet gets neither wet nor white under its clouds. Snow lies where the climate puts it. No wind drives
+  the rain, and there is no hail and no lightning.
+- Clouds round a planet are not in a view with parallel rays, nor in the light that comes from all
   round, nor in traced light, and water in a mirror or a doorway gets no shadow from them. The air before water, glass and particles is not shaded.
 - Glass over a planet's sea tints the light on the water only while no clouds shade it.
 - A `WaterBody` that you place lies level along +Y. The sea and the lakes of a planet are round. Water in a
