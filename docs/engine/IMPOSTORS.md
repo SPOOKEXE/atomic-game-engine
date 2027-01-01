@@ -413,4 +413,3 @@ place in memory for another.
 and `ImpostorShare`. In the renderer `ImpostorLibrary` bakes, checks and holds
 atlases for anyone who can draw a mesh, `PartImpostors` chooses the parts and
 `FoliageDevice` the plants.
-[The plan](../system-plans/archive/impostors.md) has the reasons and what was tried.

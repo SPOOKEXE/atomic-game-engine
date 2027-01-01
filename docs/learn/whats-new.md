@@ -74,7 +74,7 @@ of the site. The build makes that page from the release tags.
 | Camera views that hide or show tags | `Camera.HideTags`, `Camera.ShowTags` | [RENDER_CAMERAS.md](../engine/RENDER_CAMERAS.md) |
 | Octahedral impostors | `AutoLodImpostorDistance` on `BasePart`, `Model`, `Folder` | [IMPOSTORS.md](../engine/IMPOSTORS.md) |
 | Distant cells | `StreamingCell.FarPlaceholder`, `WorldStreamingService.FarPlaceholderRange` | [HLOD.md](../engine/HLOD.md) |
-| Reversed depth, faster shader builds | (no new names) | [plan](../system-plans/archive/reversed-depth.md) |
+| Reversed depth, faster shader builds | (no new names) | [guide](../engine/RENDERING_PRESETS.md#depth-in-a-frame-of-your-own) |
 
 `RaytraceOptions` is in the class list but is deprecated. Set the `Lighting` properties.
 

@@ -111,7 +111,7 @@ This holds with the normals weighted 0.1 in the error. At 0.5 the view at 10 rad
 | join | delivery, [world streaming](../engine/WORLD_STREAMING.md) | pages | whole file to the cache, then ranges from disk (K11) | delivery | late | parent stays, counted |
 | join | clusters | [HLOD](../engine/HLOD.md), [impostors](../engine/IMPOSTORS.md) | proxies come from a cut. Under one piece a thing is theirs | they | at the switch | the root is drawn |
 
-The build is a step of [asset pipelines](archive/asset-pipelines.md). Not touched: physics, replication, sound, weather, texture detail.
+The build is a step of [asset pipelines](../engine/ASSET_PIPELINE.md). Not touched: physics, replication, sound, weather, texture detail.
 
 ## Model
 

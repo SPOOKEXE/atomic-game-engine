@@ -1,7 +1,7 @@
 # Asset pipeline
 
 How source files become assets a client downloads, and how to read what went
-wrong. The plan behind it is `docs/system-plans/archive/asset-pipelines.md`.
+wrong.
 
 ```sh
 just cook ~/art baked --cache .cache/cook --profiles all --mesh-lods

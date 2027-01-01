@@ -15,7 +15,7 @@ How it works today: [teleports and reserved servers](../engine/TELEPORTS.md), [s
 - The engine menu, its script level and its settings: [Escape menu](escape-menu.md).
 - What a player list, report or friends page in that menu shows and does: this plan.
 - Hosts, shards, and where a world runs: [Distributed worlds](../engine/SPLIT_WORLDS.md).
-- Player roster, possession and characters: the character plans in [characters](characters).
+- Player roster, possession and characters: [the character plan](characters.md).
 
 S4 reads the adverts of a rendezvous point and adds no accounts. It can read the registry once there is one. Its
 sentences translate the refusal codes of P1. Block and report live in the engine menu so that a game can neither fake

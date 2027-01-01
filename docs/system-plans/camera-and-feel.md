@@ -114,7 +114,7 @@ deciding stop do, since 2026-12-31, by the rule of [local time](card-simulation.
 | map | answer | `CameraShake` of part 2 | the request below | here until C2 has the request; this part keeps the maths | frame | no shake |
 | map | Comfort rows of the [escape menu](escape-menu.md) | drawn camera, flashes | 3 values | `PlayerSettings` | on change | full shake and motion, flashes on, limit on |
 
-Not touched: the [rigid solver](../engine/PHYSICS.md), [rollback](archive/network-sim-and-multiplayer.md), sound, IK and
+Not touched: the [rigid solver](../engine/PHYSICS.md), [rollback](../engine/REPLICATION.md), sound, IK and
 [pose blending](../engine/CHARACTERS.md). Only profiles are saved.
 
 ### Model
