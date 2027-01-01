@@ -234,6 +234,14 @@ EXTREME FOLIAGE AND PACKED MATERIALS ([foliage plan](docs/system-plans/extreme_f
 - [_] Packed PBR: block textures for every baked picture, each map in the size and bits it needs. 962 MiB of demo pictures come to about 240, a material of 4096 to a set of 2048 at 8.75 MiB in place of 48.
 - [_] Packed PBR: sand, cloth and other even materials from a 256 picture and a shared tile of detail, chosen by the author. Leaf sheets for 16 kinds in 8 MB. Materials that ship as their image graph alone.
 
+PARALLAX AND REAL RELIEF ([plan](docs/system-plans/parallax_occlusion.md)). Deep stones, bark and moss without models, and small hills one can walk on:
+- [_] Parallax occlusion on parts: a material says how many metres deep its height map is, and stones hide each other, also in mirrors and doorways.
+- [_] The same on smooth ground, through one window of heights round the eye, shared with the prints of feet and wheels.
+- [_] Small hills as a setting of the ground (`HummockHeight`, `HummockSize`). They collide, and rivers and roads keep their places.
+- [_] Deep bark on near trunks, and moss layers that stand out of it.
+- [_] Fine mesh near the eye, cut on the card: ragged outlines for ground, trunks, rocks and logs.
+- [_] A demo wood with a stone path and a mossy log, and three rounds of speed.
+
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
 - [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage-look.md)).
