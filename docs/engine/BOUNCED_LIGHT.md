@@ -121,6 +121,9 @@ changes much.
 
 Where boxes overlap the smallest counts first. A view uses the four nearest that have arrived, and a world may have 16.
 
+At 1920x1080 on an RTX 4090 a probe takes 0.07 ms of the graphics card, and 0.02 to 0.03 ms beside
+`ScreenSpaceReflections`. A picture at 256 takes 0.8 MB and 3 to 4 seconds to bake.
+
 ## See what is baked
 
 Select a volume in Studio, and in the viewport a ball stands where each of its probes does, with the box round them. The
