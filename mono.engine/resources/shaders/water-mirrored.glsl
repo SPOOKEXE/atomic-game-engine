@@ -8,6 +8,12 @@
 //   bool MirrorsSkyOnly()                    whether there is no picture to look in
 // `view.Row` has `ViewProjection`, `CameraDepth` and `Screen` of that picture.
 
+// Water round a ball has its own.
+#ifndef WATER_LAMP_PLACE
+#define WATER_LAMP_PLACE(index) view.Row.LampPlace[index]
+#define WATER_LAMP_COLOUR(index) view.Row.LampColour[index]
+#endif
+
 // Steps a mirrored ray takes over the picture, each so many times the last.
 const int REFLECTED_STEPS = 20;
 const float REFLECTED_GROWTH = 1.4;
@@ -216,8 +222,8 @@ vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
 	// Metres of lantern round a flame, which do not hide it.
 	const float HOUSING = 1.5;
 	vec3 sent = vec3(0.0);
-	for (int index = 0; index < WATER_MAXIMUM_LAMPS && view.Row.LampPlace[index].w > 0.0; index++) {
-		vec4 lamp = view.Row.LampPlace[index];
+	for (int index = 0; index < WATER_MAXIMUM_LAMPS && WATER_LAMP_PLACE(index).w > 0.0; index++) {
+		vec4 lamp = WATER_LAMP_PLACE(index);
 		vec4 seen = view.Row.ViewProjection * vec4(lamp.xyz, 1.0);
 		if (seen.w <= view.Row.Screen.w) continue;
 		vec2 at = vec2(seen.x, -seen.y) / seen.w * 0.5 + 0.5, edge = min(at, 1.0 - at);
@@ -225,7 +231,7 @@ vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
 		if (shows <= 0.0 || GroundDepthAt(at) < AxialDepth(lamp.xyz) - HOUSING) continue;
 		vec3 way = lamp.xyz - inWorld;
 		float squared = dot(way, way);
-		sent += view.Row.LampColour[index].rgb * SunGlitter(normal, eye, way / sqrt(squared), lit, roughness) * shows /
+		sent += WATER_LAMP_COLOUR(index).rgb * SunGlitter(normal, eye, way / sqrt(squared), lit, roughness) * shows /
 				(1.0 + squared);
 	}
 	return sent;

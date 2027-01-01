@@ -68,6 +68,9 @@ const float BREAKER_WIDE = 2.5;
 // `WaterWaves` leaves out of the normal, a highlight has to be spread by instead.
 float WaterLostSlope(WaterShoreSurface over, int count, float fade, vec4 grain) {
 	if (over.IsShore) return over.Lost;
+#ifdef WATER_WAVES_LOST
+	return WATER_WAVES_LOST;
+#endif
 	float lost = 0.0;
 	for (int index = 0; index < count; index++) {
 		vec4 shape = WATER_ROW(index).Shape;

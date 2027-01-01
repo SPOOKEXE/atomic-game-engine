@@ -32,16 +32,18 @@ struct WaterViewHere {
 struct WaterBodyHere {
 	WaterBodyRow Row;
 } body;
-// Of each wave what is another at every pixel: the way it runs, its amplitude and its phase. A device
-// is slow with whole rows of them.
-vec4 wavesHere[WATER_MAXIMUM_WAVES];
+// Where the pixel is, on the ball and in the pattern. The waves and the lamps there are worked out one by one
+// where they are asked for: a device is slow with rows of them that a pixel has to keep.
+RoundPlace placeHere;
+vec2 restHere;
 
 WaterWaveRow WaterRowHere(int index) {
-	WaterWaveRow row = rows.Rows.Row[index];
-	vec4 here = wavesHere[index];
-	return WaterWaveRow(vec4(here.xy, row.Shape.z, here.z), vec4(row.Motion.xy, here.w, 0.0));
+	return WaterRoundRow(rows.Rows.Row[index], rows.Rows.Ball.x, placeHere, restHere);
 }
 #define WATER_ROW(index) WaterRowHere(index)
+// What `WaterLostSlope` says of the waves that were summed last.
+float lostHere = 0.0;
+#define WATER_WAVES_LOST lostHere
 
 #define AIR_HEAD(row) rows.Rows.PlaceHead[row]
 #define AIR_TABLE(row) rows.Rows.PlaceTable[row]
@@ -56,6 +58,13 @@ WaterWaveRow WaterRowHere(int index) {
 
 // From the frame of the pixel to that of the anchor.
 mat4 waterThere;
+vec4 WaterLampHere(int index) {
+	vec4 lamp = viewThere.Row.LampPlace[index];
+	return vec4(transpose(mat3(waterThere)) * (lamp.xyz - waterThere[3].xyz), lamp.w);
+}
+#define WATER_LAMP_PLACE(index) WaterLampHere(index)
+#define WATER_LAMP_COLOUR(index) viewThere.Row.LampColour[index]
+
 // How far the pixel shows the ball itself and not the mesh, 0 to 1.
 float waterBall = 0.0;
 
@@ -92,15 +101,18 @@ void WaterFrameAt(vec2 rest, float level, RoundPlace place, mat3 turn) {
 	view.Row.SunColour = vec4(sunlight, viewThere.Row.SunColour.a);
 	view.Row.Ambient =
 		vec4(rows.Rows.Ambient.rgb + rows.Rows.Outdoor.rgb * SkyOverPlace(there), viewThere.Row.Ambient.a);
-	for (int lamp = 0; lamp < WATER_MAXIMUM_LAMPS; lamp++)
-		view.Row.LampPlace[lamp].xyz = back * (viewThere.Row.LampPlace[lamp].xyz - there) + here;
 
 	body.Row = bodyThere.Row;
-	int count = int(body.Row.Flow.w);
-	for (int index = 0; index < count; index++) {
-		WaterWaveRow row = WaterRoundRow(rows.Rows.Row[index], rows.Rows.Ball.x, place, rest);
-		wavesHere[index] = vec4(row.Shape.xyw, row.Motion.z);
-	}
+	// What every water round a ball is, said here, so that a device leaves out all that is for other kinds
+	// and for shores that waves run up.
+#ifdef WATER_ROUND_RIVER
+	body.Row.Extent.w = float(WATER_RIVER);
+#else
+	body.Row.Extent.w = float(WATER_OCEAN);
+#endif
+	body.Row.Shore = WaterShoreRow(vec4(0.0), vec4(0.0), vec4(0.0));
+	placeHere = place;
+	restHere = rest;
 	RoundWave wind = RoundWaveAtPlace(rows.Rows.Wind.xyz, 1.0, rows.Rows.Ball.x, place);
 	body.Row.Wind.xy = wind.Way * rows.Rows.Wind.w;
 #ifdef WATER_ROUND_RIVER

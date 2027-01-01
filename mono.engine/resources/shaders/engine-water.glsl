@@ -6,6 +6,7 @@
 //
 // The includer declares where the rows are, before including this:
 //   #define WATER_WAVE(index) waves.Rows[index]
+// and, where it wants what `WaterLostSlope` says with them, WATER_WAVES_LOST as a variable for that.
 
 #ifndef ENGINE_WATER_GLSL
 #define ENGINE_WATER_GLSL
@@ -44,11 +45,18 @@ WaterSurface WaterWaves(vec2 rest, int count, float fade, vec4 grain, float late
 	surface.Offset = vec3(0.0);
 	surface.Velocity = vec3(0.0);
 	float xx = 0.0, xy = 0.0, xz = 0.0, zz = 0.0, zy = 0.0;
+#ifdef WATER_WAVES_LOST
+	WATER_WAVES_LOST = 0.0;
+#endif
 	for (int index = 0; index < count; index++) {
 		WaterWave wave = WATER_WAVE(index);
 		vec2 direction = wave.Shape.xy;
 		float waveNumber = wave.Shape.z;
 		float seen = WaterWaveSeen(direction, waveNumber, grain);
+#ifdef WATER_WAVES_LOST
+		float whole = waveNumber * wave.Shape.w * fade;
+		WATER_WAVES_LOST += whole * whole * 0.5 * (1.0 - seen * seen);
+#endif
 		float angle = waveNumber * dot(direction, rest) + wave.Motion.z - wave.Motion.y * later;
 		float sine = sin(angle);
 		float cosine = cos(angle);
