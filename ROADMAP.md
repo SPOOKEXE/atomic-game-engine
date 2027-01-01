@@ -246,6 +246,15 @@ PARALLAX AND REAL RELIEF ([plan](docs/system-plans/parallax_occlusion.md)). Deep
 - [_] Fine mesh near the eye, cut on the card: ragged outlines for ground, trunks, rocks and logs.
 - [_] A demo wood with a stone path and a mossy log, and three rounds of speed.
 
+ECS, AND POINTS THAT REMEMBER ([plan](docs/system-plans/ecs-improvements.md)). The store always knows what changed, and what is only seen can move by itself on the card:
+- [_] A write is dated in place of making the store distrust a component for life, with an audit that finds pointers kept too long.
+- [_] Replication and the caches compare only what may have changed: 0 rows in a server world at rest.
+- [_] One reader of changes, and caches that no unrelated tag can break.
+- [_] Terms a loop may find missing, bulk tags that beat single ones, and `AddParallel` removed.
+- [_] `StepShader`: points of an `InstanceGroup` keep a memory on the card and see their neighbours. Demo: 100,000 birds that avoid each other.
+- [_] Fur that lags, settles and takes the mark of a hand, by a spring for each bone.
+- [_] Three rounds of speed.
+
 RENDER ADDITIONS ([plan](docs/system-plans/render-additions.md)). Plain parts that look made and used, with no model for it. Off until a material or world asks:
 - [_] Micro-bevels on built-in shapes: `EdgeRadius` of a material in metres, light only, with no sparkle far off. With it the `DetailRoom` demo that judges all of this.
 - [_] The same on meshes, from an edge map baked once in the background.

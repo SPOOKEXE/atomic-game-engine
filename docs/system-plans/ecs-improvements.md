@@ -1,6 +1,6 @@
 # ECS improvements plan
 
-**Status: proposed.** Branch: faster, and new for the card part. Checked against `3c2ed6896` on 2027-01-02.
+**Status: decided, for v0.29, not started.** Branch: faster, and new for the card part. Checked against `3c2ed6896` on 2027-01-02. Nothing here is built.
 
 ## Goal
 
@@ -23,15 +23,17 @@ The store knows what changed, so nothing compares whole worlds to find out. Poin
 
 Real uses: a tick of a large server; a flock that parts round a tower; a coat that lags behind a running animal. References: Madrona runs a whole ECS on the card for batches of training worlds ([paper](https://madrona-engine.github.io/shacklett_siggraph23.pdf)) `[W]`. We take its idea of small kernels over columns and leave game logic on the card. Unity's older renderer sent only chunks that changed ([changes](https://docs.unity3d.com/Packages/com.unity.rendering.hybrid@0.4/changelog/CHANGELOG.html)) `[W]`. We take "only what changed" and leave the chunk as its unit.
 
-## Decisions for you
+## Decisions
 
-| # | question | recommended | if not |
+Settled on 2027-01-02: the user took the recommended answer to all five `[U]`.
+
+| # | question | decided | otherwise |
 |---|---|---|---|
 | D1 | What is the GPU ECS? | `InstanceGroup` with a memory: its points are the rows, and a `StepShader` (new) moves them. Only for what is **seen**; the world, physics and the server never read them | A whole ECS on the card: gameplay waits frames for answers, differs between makers of cards, and a server needs a card |
-| D2 | Build it though no demo needs it today (K17)? | Yes, after E1 to E4, with a flock as its first user | Stop at E4 and E6. They stand alone |
-| D3 | What should fur do? | Hairs stay slices. Each bone under a coat gets a small spring on the processor, and a hand leaves a mark | Drop E6, nothing else changes |
-| D4 | One shared table for all rows sent to the card? | Not now. The only worlds measured, four views of the planet, send 0 to 14 KB a frame (K16; U4 asks the others), so it would win tidiness and risk every picture | A slice that moves groups, scene rows, particles and bodies over, before card scene CS3 |
-| D5 | v0.28 or v0.29? | v0.29 | E1 and E2 alone could still go into v0.28 |
+| D2 | Build it though no demo needs it today (K17)? | yes, after E1 to E4, with a flock as its first user | stop at E4 and E6 |
+| D3 | What should fur do? | hairs stay slices. Each bone under a coat gets a small spring on the processor, and a hand leaves a mark | no E6 |
+| D4 | One shared table for all rows sent to the card? | no. The only worlds measured, four views of the planet, send 0 to 14 KB a frame (K16), so it would win tidiness and risk every picture. U4 measures the others and may open this again | a slice that moves groups, scene rows, particles and bodies over, before card scene CS3 |
+| D5 | v0.28 or v0.29? | all of it in v0.29 | E1 and E2 alone in v0.28 |
 
 Assumed, say if wrong: what a flock or a coat does is not saved, not sent to other players, and may differ a little between two machines. It starts again when the world loads, and stops when the world is paused. A machine with no compute shows points where they were placed. Engine code may no longer keep a `GetMutable` pointer past the clear at the start of a tick.
 
@@ -171,7 +173,7 @@ The counts are always on and are added once a clear or a frame, not once a row. 
 
 ## Slices
 
-E1 to E4 stand alone. E5 needs D1 and D2, E6 needs D3 and nothing of the others.
+In this order. E1 to E4 need nothing that comes after them. E5 is built after E4. E6 needs none of the others, and may move forward.
 
 | id | what | done when | command | cost limit | stop when |
 |---|---|---|---|---|---|
@@ -216,4 +218,4 @@ void Step(inout PointState p, StepInput i) {
 | rows aligned to cache lines, tables with holes | `mono.engine/ecs/docs/TODO.md` | decided there | as that page says |
 | loops made cheaper | 100,000 rows in 0.04 ms, 0.4 ns a row | already near memory speed | - |
 
-Ready line: `/goal build E1 to E4 of docs/system-plans/ecs-improvements.md, one commit a slice, with the answers of U1, U2, U4 and U6 written into the page`
+Ready line: `/goal build docs/system-plans/ecs-improvements.md, E1 to E7 in order, one commit a slice, with the answer to each unknown written into the page before the slice that needs it`
