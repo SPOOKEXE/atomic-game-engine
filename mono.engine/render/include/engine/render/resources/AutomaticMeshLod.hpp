@@ -243,6 +243,12 @@ namespace engine::render {
 			// What the world asks for, sorted by base, and the call that read it.
 			std::vector<Wish> Wishes;
 			uint64_t Read = 0;
+
+			// Moved and never copied. MSVC's maps may throw when they move, and a
+			// vector that grows would then copy a scope, which `Source` forbids.
+			Scope() = default;
+			Scope(Scope &&) = default;
+			Scope &operator=(Scope &&) = default;
 		};
 		Scope &ScopeOf(uint64_t world, core::Name owner);
 		Scope *FindScope(uint64_t world, core::Name owner);
