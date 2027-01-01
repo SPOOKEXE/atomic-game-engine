@@ -1,7 +1,7 @@
 # Procedural planets plan
 
 **Status: built, in v0.28.** P1 to P12 are done but for the misses in the next paragraphs; P13 is for later. The `Planet` demo flies from space to the ground on F, and every slice was looked at on that flight. Branch: new.
-Checked against `ebef2893f` on 2026-12-31.
+Checked against `f664672a7` on 2027-01-01.
 
 Frame times `[M]`, 2560x1440, RTX 4090, `bench` build, `just bench demo.planet.orbit` and the like, middle and p99 on the card: orbit 6.2 and
 10.5 ms, shore 4.6 and 6.8, forest 6.7 and 7.7, flight 10.5 and 14.7. All keep their limits but the p99 of orbit (8.3). Others used 6 to 10 % of the card or
@@ -21,13 +21,19 @@ once, the last has the edits near it after 1 s, and their colliders can still ta
 colliders 1.3 (goal 2); one of 100 m by a script lands in 1.2 ms ten ticks later, its colliders over some 40 ticks more, and with three workers it holds the tick up for as much as 38 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and a brown one fills the picture for 1.56 ms. One place on the map still hangs 14.8 m over its land.
 Biomes differ by up to 0.23 over 100 m beside lakes (goal 0.05, which 99 % of the places there hold and 99.9 % of all land), and a look up of biomes takes 1.0 to
 1.2 µs, 4.1 with the height (goal 1 for all). Plants keep up with an eye at 50 m/s, in woods and meadows
-also on six threads, but a savanna was found bare there in 16 of 1,079 looks. Clouds drop no rain.
+also on six threads, but a savanna was found bare there in 16 of 1,079 looks. Clouds drop rain and
+snow, but the ground gets neither wet nor white, and there is no wind, hail or lightning with them.
 
-Mirrors, doorways and wormholes show the woods from afar as the eye would see them there `[M]`. One doorway costs for it 2 to 4 ms more at 2560x1440. Ground cleared of
+Mirrors, doorways and wormholes show the woods from afar and the sea as the eye would see them there `[M]`. One doorway takes 4.1 ms
+at 2560x1440 in a desert and 6.4 in a Boreal Forest, 0.4 and 0.9 more than without the far woods; one full of sea at a beach takes about
+0.9 more again. They show no clouds, rivers in them mirror only the sky, and from above 10 km their sea shows no bed. Ground cleared of
 trees or dug stays bare from afar if it is 8 m in radius or wider, the 16 such places that look widest in each view.
 
 Low plants from afar cost 0.37 ms over a meadow, 0.22 over a savanna, 0.14 over a desert and 0.55 over a tundra (goal 0.3), at 1280x720. Crowns
-from afar are beside real trees, seen from 350 m up, up to 37 of 255 too bright in the Temperate Rain Forest, 15 in the Rain Forest and 9 in the Temperate Forest; the two dry woods are within 5.
+from afar are beside real trees, seen from 350 m up, up to 9 of 255 off
+in the three wet forests and up to 6 in the dry woods and the savanna. From 1,000 m the two temperate forests are 13 to 15 off.
+Rivers run into the sea and out of lakes without a line, and silty ones leave a plume `[M]`. The water pass of a wide river at its mouth
+takes 2.7 ms from 2 m. A lake with an outflow in view costs 0.15 more than without (goal 0.1), and the white of steep rivers was the weakest in four rounds of judges (6 of 10 at last).
 Woods as patches cost 0.17 ms at 500 m and about 2 ms at 4 km (goal 0.1). One coral on a dive comes late, at 64 m.
 Animals take 0.30 ms of script time, 0.67 at p95 (goal 0.5, measured on a busy machine).
 
