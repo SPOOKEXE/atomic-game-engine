@@ -566,8 +566,10 @@ namespace engine::effects {
 			std::unordered_map<uint64_t, uint32_t> places;
 			constexpr uint32_t NOWHERE = UINT32_MAX;
 			struct Link {
-				uint32_t Target = NOWHERE;
-				uint32_t Source = NOWHERE;
+				// `NOWHERE` by its value: MSVC makes no such struct when a default
+				// names a constant of the function.
+				uint32_t Target = UINT32_MAX;
+				uint32_t Source = UINT32_MAX;
 			};
 			std::vector<Link> links(rows.size());
 			for (size_t at = 0; at < rows.size(); ++at) {
