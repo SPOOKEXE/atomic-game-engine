@@ -877,7 +877,34 @@ TEST_CASE("a calm round sea looks the same wherever on its planet", "[render][gp
 	}
 }
 
-// Whoever comes up in half a metre of water sees sand over them, and no dark deep.
+// Whoever comes up in half a metre of still water at the world's zero sees sand over them, and no dark deep.
+//
+// @param turn Takes up to where it is there.
+static void
+CheckMirrorsBed(Scene &scene, ecs::Entity water, const core::CFrame &turn, const std::string &place) {
+	INFO(place);
+	scene.Store.GetMutable<scene::WaterWaves>(water)->Height = 0.0f;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(water);
+	look->Ripples = look->Foam = look->Caustics = 0.0f;
+	scene.Seen.Lighting.Direction = turn.VectorToWorldSpace(Vector3{0.2f, -1.0f, 0.1f}.Unit());
+	scene.Seen.CameraFrame = turn * core::CFrame::LookAt({0, -0.25f, 0}, {0, -0.25f, -8});
+	scene.Rows[1].Frame = turn * core::CFrame(Vector3{0, 0, 500});
+	const auto draw = [&](float deep, float tint) {
+		scene.Rows[0].Frame = turn * core::CFrame(Vector3{0, -deep - 0.5f, 0});
+		scene.Rows[0].Tint = {tint, tint, tint};
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		const test::CapturedImage image =
+			scene.Draw(("under " + place + " " + std::to_string(deep) + " " + std::to_string(tint)).c_str());
+		// Rays that rise by 14 to 27 degrees: the surface close by, too flat to look out through.
+		return MeanOf(image, 0.3, 0.05, 0.7, 0.25).Sum();
+	};
+	const double sand = draw(0.6f, 0.9f), mud = draw(0.6f, 0.02f);
+	const double farSand = draw(40.0f, 0.9f), farMud = draw(40.0f, 0.02f);
+	CAPTURE(sand, mud, farSand, farMud);
+	CHECK(sand > 1.3 * mud);
+	CHECK(std::abs(farSand - farMud) < 6.0);
+}
+
 TEST_CASE(
 	"the surface of shallow round water mirrors the bed from below", "[render][gpu][water][planets][.]"
 ) {
@@ -889,32 +916,64 @@ TEST_CASE(
 	ball->HasSea = true;
 	REQUIRE(scene.Store.SetParent(planet, scene::TerrainInstanceOf(scene.Store)));
 	const ecs::Entity sea = scene.Add(scene::WaterShape::Ocean, {1, 100, 1});
-	scene.Store.GetMutable<scene::WaterWaves>(sea)->Height = 0.0f;
-	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(sea);
-	look->Ripples = look->Foam = look->Caustics = 0.0f;
 	for (const auto &[place, turn] : ROUND_PLACES) {
-		INFO(place);
 		ball->Position = turn.VectorToWorldSpace({0, -ball->Radius, 0});
 		scene.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(scene.Store);
-		scene.Seen.Lighting.Direction = turn.VectorToWorldSpace(Vector3{0.2f, -1.0f, 0.1f}.Unit());
-		scene.Seen.CameraFrame = turn * core::CFrame::LookAt({0, -0.25f, 0}, {0, -0.25f, -8});
-		scene.Rows[1].Frame = turn * core::CFrame(Vector3{0, 0, 500});
-		const auto draw = [&](float deep, float tint) {
-			scene.Rows[0].Frame = turn * core::CFrame(Vector3{0, -deep - 0.5f, 0});
-			scene.Rows[0].Tint = {tint, tint, tint};
-			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
-			const test::CapturedImage image = scene.Draw((std::string("under ") + place + " " +
-														  std::to_string(deep) + " " + std::to_string(tint))
-															 .c_str());
-			// Rays that rise by 14 to 27 degrees: the surface close by, too flat to look out through.
-			return MeanOf(image, 0.3, 0.05, 0.7, 0.25).Sum();
-		};
-		const double sand = draw(0.6f, 0.9f), mud = draw(0.6f, 0.02f);
-		const double farSand = draw(40.0f, 0.9f), farMud = draw(40.0f, 0.02f);
-		CAPTURE(sand, mud, farSand, farMud);
-		CHECK(sand > 1.3 * mud);
-		CHECK(std::abs(farSand - farMud) < 6.0);
+		CheckMirrorsBed(scene, sea, turn, place);
 	}
+}
+
+TEST_CASE("the surface of shallow flat water mirrors the bed from below", "[render][gpu][water][.]") {
+	for (const auto &[name, shape] :
+		 {std::pair("sea", scene::WaterShape::Ocean),
+		  std::pair("pool", scene::WaterShape::Rectangle),
+		  std::pair("lake", scene::WaterShape::Ellipse)}) {
+		Scene scene;
+		CheckMirrorsBed(scene, scene.Add(shape, {300, 100, 300}), core::CFrame(), name);
+	}
+}
+
+// Sight through the side of a long block of water goes to and fro between its walls and comes out far behind.
+// Where that place lies in the picture somebody may stand before it, who was copied there once for each turn.
+TEST_CASE("one who swims behind the side of a block of water is seen once", "[render][gpu][water][.]") {
+	Scene scene;
+	const ecs::Entity block = scene.Add(scene::WaterShape::Box, {118, 24, 400});
+	scene.Store.GetMutable<scene::WaterWaves>(block)->Height = 0.0f;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(block);
+	look->Ripples = look->Foam = look->Caustics = 0.0f;
+	scene.Seen.Lighting.Direction = Vector3{0.0f, -1.0f, 0.01f}.Unit();
+	// The side stands 10 m before the eye and the swimmer 3 m behind it, over the floor in the middle of the
+	// block.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 3, 210}, {0, 3.5f, 197});
+	scene.Rows[0].Frame.Position = {0, -0.5f, 100};
+	scene.Rows[1].HalfExtent = {0.8f, 1.2f, 0.4f};
+	scene.Rows[1].Tint = {1.0f, 0.9f, 0.1f};
+	const auto draw = [&](bool swims) {
+		scene.Rows[1].Frame.Position = {0, 3.5f, swims ? 197.0f : 500.0f};
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(swims ? "block swimmer" : "block empty");
+	};
+	const test::CapturedImage with = draw(true), without = draw(false);
+	size_t own = 0, copies = 0;
+	for (uint32_t y = 0; y < HEIGHT; ++y)
+		for (uint32_t x = 0; x < WIDTH; ++x) {
+			int apart = 0;
+			for (uint32_t channel = 0; channel < 3; ++channel)
+				apart = std::max(
+					apart,
+					std::abs(
+						std::to_integer<int>(with.Bytes[y * with.RowStrideBytes + x * 4 + channel]) -
+						std::to_integer<int>(without.Bytes[y * without.RowStrideBytes + x * 4 + channel])
+					)
+				);
+			if (apart < 12) continue;
+			// The swimmer is 21 pixels wide and 29 high in the middle of it, and the shadow lies below.
+			const int aside = std::abs(int(x) - int(WIDTH / 2)), over = int(HEIGHT / 2) - int(y);
+			++(aside <= 20 && over <= 24 ? own : copies);
+		}
+	CAPTURE(own, copies);
+	CHECK(own > 300);
+	CHECK(copies < 20);
 }
 
 // The same of the ground under it.

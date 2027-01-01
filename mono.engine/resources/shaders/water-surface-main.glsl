@@ -181,7 +181,6 @@ vec3 SkyBehind(vec2 seen, vec3 way) {
 	return SkyAlong(way) * exp(-TakesAt(seen));
 }
 
-#ifdef WATER_ROUND
 // How much an eye is close under the surface: 1 to two metres down, and 0 from six on, where the surface keeps its dark.
 float WaterCloseUnder() {
 	return 1.0 - smoothstep(2.0, 6.0, max(inWater.z - view.Row.Eye.y, 0.0));
@@ -275,7 +274,6 @@ vec3 BedMirrored(vec3 way, vec3 deep) {
 	}
 	return deep;
 }
-#endif
 
 void main() {
 #ifdef WATER_ROUND
@@ -375,13 +373,12 @@ void main() {
 		// Past the critical angle the surface is a mirror of the deep.
 		bool past = dot(leaving, leaving) < 0.5;
 		vec3 deep = past ? within * mix(0.6, 1.0, cosine) : within;
-#ifdef WATER_ROUND
-		float close = WaterCloseUnder();
+		// The side of a box and a steep side of painted water mirror what stands beside them.
+		float close = face ? 0.0 : WaterCloseUnder() * (1.0 - sideways);
 		if (close > 0.0) {
 			vec3 downward = reflect(-eye, -normalize(mix(waveNormal, normal, 0.5)));
 			deep = mix(deep, BedMirrored(downward, WaterSentUp(downward)), close);
 		}
-#endif
 		if (past) {
 			colour = deep;
 		} else {
@@ -501,7 +498,10 @@ void main() {
 		}
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
-		if (solid < axial) {
+		// Sight through the side of a long box that walls threw to and fro comes out far behind it. What stands in less
+		// than half the way to there at that place of the picture is not what it met, and would show once for each turn.
+		bool strays = face && beyond && solid < 0.5 * AxialDepth(leaves);
+		if (solid < axial || strays) {
 			// The bend reached something in front of the water.
 			seen = uv;
 			solid = straight;

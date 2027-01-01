@@ -365,8 +365,8 @@ picture. A view without a fall, or without other water, does not pay for it. The
 surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
 off.
 
-From below, the surface of a planet's water mirrors the bed that is in the picture, as far as the water lets its light
-through, so whoever comes up in half a metre of water sees sand over them. Water on flat land shows its own colour there.
+From below, the surface mirrors the bed that is in the picture, as far as the water lets its light through, so whoever
+comes up in half a metre of water sees sand over them. From two metres down to six that goes over into the water's own colour.
 
 Every frame the engine ships draws it, but for the one-pass `forward` frame of a device without the deferred targets. Three
 nodes do. `water-simulate` and `water-surface` are the `engine.water` composite, which draws over the lit scene before
