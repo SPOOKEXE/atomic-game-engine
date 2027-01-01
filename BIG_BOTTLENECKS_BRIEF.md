@@ -164,7 +164,7 @@ Counted with 20,366 still parts, 60 bodies that move and 200 that sleep, on a cl
 
 ## L. On a laptop with a small card
 
-An i5-1135G7 with only its built-in Iris Xe, 1920x1080, release build, on mains, 8f9e49980 against 1a04f1e1e by turns, three rounds each. The card is the limit in all four demos: the main thread waits for it 80 to 96 % of a frame. Every frame, pass, picture and flame graph lies on that laptop in `~/Documents/atomic-game-engine/laptop-profiles`.
+An i5-1135G7 with only its built-in Iris Xe, 1920x1080, release build, on mains, 8f9e49980 against 1a04f1e1e by turns, three rounds each. The card is the limit in all four demos: the main thread waits for it 80 to 96 % of a frame. What ran later is said in the point itself. Every frame, pass, picture and flame graph lies on that laptop in `~/Documents/atomic-game-engine/laptop-profiles`.
 
 | Demo | Before | After | After, with the demo files of before |
 |---|---|---|---|
@@ -173,8 +173,9 @@ An i5-1135G7 with only its built-in Iris Xe, 1920x1080, release build, on mains,
 | Tuft | 6.60 fps | 6.57 fps | 6.48 fps |
 | Fur | 2.10 fps | 4.05 fps, for its camera stands further off | 1.91 fps |
 
-- [_] **L1** Planet is 35 % slower there with the same picture: `water-surface` 375 to 557 ms and `terrain` 92 to 177. On the RTX 4090 the same change of builds made `terrain` faster (2.56 to 2.00 ms) and left the water as it was. The cause is being looked for.
-- [_] **L2** The fur is 10 % slower on the same scene: `gbuffer` 464 to 512 ms.
-- [_] **L3** Island: 0.97 to 2.10 fps, `foliage` 536 to 54 ms, but from one run before and two after, and a first cold run after stayed at 1 fps. To be raced again.
+- [x] **L1** Planet was 35 % slower there with the same picture: `water-surface` 375 to 557 ms and `terrain` 92 to 177, while the RTX 4090 showed nothing of it. Shaders had grown past the registers of that card and spilled. The seas of a planet keep no rows of waves and lamps any more (ca1f3604a, by another session): 3,529 spills became 199. At a91035d2c a frame takes 126 ms of the card where it took 537 before this round, `water-surface` 27 and `terrain` 79. Which commit made the ground fast again was not found.
+- [_] **L2** The fur is about 10 % slower on the same scene: `gbuffer` 464 to 512 ms. Kinds of hair that the scene never uses (e14cbd8eb) cost registers all the same. Flat branches win back 70 % of it there, but the rabbit gets 17 % slower, so that was not landed. The same shader also runs at two speeds 20 % apart, and nobody knows why. A program for each kind of hair would be the way (guess).
+- [x] **L3** Island: 0.95 to 1.13 fps in two counted runs each, `foliage` 616 to 556 ms, `water-surface` 270 to 179. An earlier 2.10 fps did not come back.
 - [_] **L4** The first start of a big world compiles shaders for minutes: Island drew one frame in 120 s before and none after.
 - [_] **L5** `foliage` of Rally hardly follows the size of the picture: 31 ms at 1080p and 23 at 360p, so a smaller picture does not help it.
+- [x] **L6** Found on the way: a shader that was edited did not reach a program that is one file, because ccache before 4.14 gave back the object with the old ones (632273841).
