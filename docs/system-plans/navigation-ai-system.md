@@ -32,10 +32,6 @@ round things. Destruction waits for it too: characters find no way through a new
 
 **Bad code to fix with slice 0.**
 
-- `FindAuthoredNavmeshPath` puts the waypoint between two boxes at the wrong Z. `physics/src/Query.cpp:1140` takes
-  `std::min(left.MaximumZ, right.MinimumZ)` and means `right.MaximumZ`. Boxes side by side along X give a point on the
-  corner of the shared edge, and boxes set off against each other give one outside it. The test looks only at X
-  (`mono.complexsims/suites/physics/tests/Query.cpp:265`).
 - Two bots can hold one body without noticing. See [characters](characters.md#weak-code-seen-while-checking). A
   `BotController` would be the third kind of bot.
 

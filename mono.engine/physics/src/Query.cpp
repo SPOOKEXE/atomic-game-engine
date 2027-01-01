@@ -1137,7 +1137,7 @@ namespace engine::physics {
 			answer.Points[answer.PointCount++] = {
 				(std::max(left.MinimumX, right.MinimumX) + std::min(left.MaximumX, right.MaximumX)) * 0.5f,
 				left.Height,
-				(std::max(left.MinimumZ, right.MinimumZ) + std::min(left.MaximumZ, right.MinimumZ)) * 0.5f
+				(std::max(left.MinimumZ, right.MinimumZ) + std::min(left.MaximumZ, right.MaximumZ)) * 0.5f
 			};
 		}
 		answer.Points[answer.PointCount++] = {goal.X, surfaces[destination].Height, goal.Z};

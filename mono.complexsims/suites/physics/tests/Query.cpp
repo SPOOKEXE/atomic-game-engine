@@ -263,6 +263,7 @@ TEST_CASE("authored navmesh joins only connected explicit walkable tops", "[phys
 	CHECK(path.Found);
 	CHECK(path.PointCount == 3);
 	CHECK(path.Points[1].X == Approx(1.0f));
+	CHECK(path.Points[1].Z == Approx(0.0f));
 	const auto beyondZ = FindAuthoredNavmeshPath(store, {-0.5f, 0.5f, 0.0f}, {2.5f, 0.5f, 1.01f});
 	CHECK_FALSE(beyondZ.Found);
 	CHECK(beyondZ.Why == engine::physics::AuthoredNavmeshPath::Reason::EndpointUnavailable);
