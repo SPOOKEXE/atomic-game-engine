@@ -149,6 +149,7 @@ set(shared_libraries
 	Particles/DemoTour
 	Planet/ReefForms
 	Planet/ReefKit
+	Planet/StormKit
 	RecursionHall/DemoSet
 	RecursionHall/DemoTour
 	Reef/ReefForms

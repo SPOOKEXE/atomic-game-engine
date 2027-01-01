@@ -63,11 +63,12 @@ local stars = Instance.new("StarsEffect")
 stars.Density = 0.09
 stars.Size = 0.75
 stars.Parent = Lighting
--- Fair weather between fronts and storms. Whoever flies sees more sky through it than one who stands below.
+-- Fair weather between fronts and storms, and it rains or snows under the thick ones. Whoever flies sees more sky through it than one who stands below.
 local clouds = Instance.new("CloudCompute")
 clouds.Cover = 0.36
 clouds.WindSpeed = 12
 clouds.ShadowStrength = 1
+clouds.RainStrength = number("Rain", 1)
 clouds.Parent = Lighting
 
 -- --- on foot -----------------------------------------------------------------
@@ -79,9 +80,10 @@ local shot = ((game:GetService("StarterPlayer") :: any).StarterPlayerScripts :: 
 if shot ~= nil then
 	(script :: any).PlanetFlight:Clone().Parent = shot;
 	(script :: any).PlanetBiomes:Clone().Parent = shot;
-	for _, name in { "PlanetSystem", "PlanetTravel", "PlanetFree", "PlanetFall", "PlanetMap", "PlanetSea", "ReefForms", "ReefKit" } do
+	for _, name in { "PlanetSystem", "PlanetTravel", "PlanetFree", "PlanetFall", "PlanetMap", "PlanetRain", "PlanetSea", "ReefForms", "ReefKit" } do
 		(script :: any)[name]:Clone().Parent = shot
 	end
+	(script :: any).StormKit.StormView.Sounds:Clone().Parent = shot
 	for _, library in script:GetChildren() do
 		if string.sub(library.Name, 1, 10) == "PlanetLife" then
 			library:Clone().Parent = shot

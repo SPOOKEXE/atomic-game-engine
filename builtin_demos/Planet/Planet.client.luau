@@ -5,13 +5,15 @@
 -- stops the flight where it is and lets it go on. 1 to 8 look at the ball from its eight sides, N to NW. 0 stands
 -- on the ground below the eye, on whatever body that is, and 0 again flies on from there. B goes from one biome to the
 -- next, a step over its ground. V goes under water: a reef, a kelp wood, a meadow of seagrass, mantas, whales, a lake, a
--- river, the deep, and a shore of mangroves with crabs.
+-- river, the deep, and a shore of mangroves with crabs. R looks for weather: rain in a forest, snow, the rim of a shower
+-- and a storm from afar, wherever that is just now.
 -- W A S D E Q fly free from wherever the eye is, the right mouse button turns the look, and the wheel sets the speed. Tab
 -- opens the map of all bodies.
 --
 -- Attributes: `View` is "Flight", a side such as "NE", or a biome such as "Rain Forest". `Second` is where the flight
 -- begins, and `Held` true stops it there. "Fall" falls on one wood after another until a key is
 -- pressed. A name of `PlanetSea.Dives` is a place under water. `Sea` set to false leaves the waters empty.
+-- A name of `PlanetRain.Views`, such as "Rain" or "Snow", is that weather.
 -- "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
 -- is how many metres over the ground a biome is seen from. `Labels` set to false hides the lines of text.
 -- `Animals` set to false leaves the planet without them. `Animal` true, or the name of a kind, looks at the nearest ones of the
@@ -30,6 +32,7 @@ local PlanetFlight = require((script :: any).PlanetFlight)
 local PlanetFree = require((script :: any).PlanetFree)
 local PlanetLife = require((script :: any).PlanetLife)
 local PlanetMap = require((script :: any).PlanetMap)
+local PlanetRain = require((script :: any).PlanetRain)
 local PlanetSea = require((script :: any).PlanetSea)
 local PlanetSystem = require((script :: any).PlanetSystem)
 local PlanetTravel = require((script :: any).PlanetTravel)
@@ -55,6 +58,7 @@ published.Value = camera
 published.Parent = script
 
 PlanetSystem.Strew(6000)
+PlanetRain.Hear(aurelia, camera, require((script :: any).Sounds))
 
 local bodies: { TerrainPlanet } = { aurelia }
 for _, row in PlanetSystem.Bodies do
@@ -93,6 +97,9 @@ local function heightAt(latitude: number, longitude: number): number
 end
 
 -- --- the eye -----------------------------------------------------------------
+
+-- What the last key could not do, and when it was pressed.
+local refused, refusedAt = "", -math.huge
 
 local mode = "" -- "Flight", "Free", the name of a side or of a biome, or "On foot"
 local path: any = nil -- a `PlanetFlight.Path`, once there is one
@@ -240,6 +247,41 @@ local function showDive(index: number)
 	end
 end
 
+local nextWeather = 1
+
+-- What stands open to the sky near a place on the ground, seen level.
+local function showWeather(index: number)
+	local view = PlanetRain.Views[index]
+	nextWeather = index % #PlanetRain.Views + 1
+	local from = PlanetBiomes.Places[1]
+	for _, place in PlanetBiomes.Places do
+		if place.Name == view.Near then
+			from = place
+		end
+	end
+	local latitude, longitude, heading = PlanetRain.Find(aurelia, view, from.Latitude, from.Longitude, heightAt)
+	if latitude == nil then
+		refused, refusedAt = `no {string.lower(view.Name)} anywhere near`, os.clock()
+		print(`Planet: no {view.Name}`)
+		return
+	end
+	mode, speed = view.Name, 0
+	sunOver(latitude, longitude, heading)
+	takeCamera(60)
+	local eye = aurelia:PointAt(latitude, longitude, heightAt(latitude, longitude) + view.Over)
+	local up = workspace:GetUpAt(eye)
+	local north = (Vector3.yAxis - up * up.Y).Unit
+	local turn = math.rad(heading)
+	local ahead = north * math.cos(turn) + north:Cross(up) * math.sin(turn)
+	local spot = PlanetBiomes.OpenSpot(ground, eye, ahead)
+	local foot = ground:FindGround(spot + up * 50, up * -100)
+	eye = if foot then foot + up * view.Over else eye
+	look(eye, ahead, up, math.rad(view.Pitch))
+	used = PlanetBiomes.ShadeAt(aurelia, eye, view.Over)
+	adapt(1)
+	print(`Planet: {view.Name} at {latitude}, {longitude}`)
+end
+
 local function showFlight()
 	local flown = path
 	if flown == nil then
@@ -288,8 +330,6 @@ local function flyFree()
 	free:Begin()
 end
 
--- What the last key could not do, and when it was pressed.
-local refused, refusedAt = "", -math.huge
 
 local function stand()
 	local eye = camera.CFrame.Position
@@ -429,6 +469,9 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 	elseif input.KeyCode == Enum.KeyCode.V then
 		stepOff()
 		showDive(nextDive)
+	elseif input.KeyCode == Enum.KeyCode.R then
+		stepOff()
+		showWeather(nextWeather)
 	elseif mode ~= "On foot" and (mode ~= "Free" or fall ~= nil) and (PlanetFree.Keys[input.KeyCode] ~= nil or input.UserInputType == Enum.UserInputType.MouseButton2) then
 		flyFree()
 	else
@@ -471,7 +514,7 @@ local function tell(delta: number)
 	local biome = if body == aurelia and altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
 	local wish = if mode == "Free" then ` of {metres(free.Wish)}/s` else "/s"
 	reading.Text = `{body.Name}   {metres(over)} over the ground   {metres(speed)}{wish}   {where}   {biome}   {camera.GroundChunks} chunks, {camera.GroundChunksWaiting} to come   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
-		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   V dives   0 on foot, or swimming   [{mode}{if held then ", stopped" else ""}]{if os.clock() - refusedAt < 4 then `   {refused}` else ""}`
+		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   V dives   R rain   0 on foot, or swimming   [{mode}{if held then ", stopped" else ""}]{if os.clock() - refusedAt < 4 then `   {refused}` else ""}`
 	since, frames, worst = 0, 0, 0
 	used = if body == aurelia then PlanetBiomes.ShadeAt(aurelia, eye, over) else 0
 end
@@ -710,6 +753,15 @@ for index, place in PlanetBiomes.Places do
 		end
 		showBiome(index)
 		showAnimals(place.Name)
+	end
+end
+for index, weather in PlanetRain.Views do
+	if weather.Name == view then
+		local waited = 0
+		while aurelia:GetClimateAt(aurelia:PointAt(0, 0, 0)) == nil and waited < 30 do
+			waited += task.wait()
+		end
+		showWeather(index)
 	end
 end
 for index, dive in PlanetSea.Dives do
