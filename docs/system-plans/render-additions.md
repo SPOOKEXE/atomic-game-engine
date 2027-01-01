@@ -1,6 +1,6 @@
 # Render additions: what a detailed picture still lacks
 
-**Status: proposed.** Branch: harden. Checked against `3c2ed6896` on 2027-01-02. Nothing here is built.
+**Status: decided, for v0.29, not started.** Branch: harden. Checked against `3c2ed6896` on 2027-01-02. Nothing here is built.
 
 Tags: `[U]` the user said it, `[C]` read in code, `[M]` counted here, `[W]` from the web, `[E]` worked out from the others,
 `[G]` guess with a probe in Unknown. **Every limit in ms or MB is a target** until slice R1 measures it.
@@ -56,15 +56,16 @@ Real uses: the Space Demo (`DerelictKit`, 33 scripts name it `[M]`), Rally (`Ral
 
 ## Decisions for you
 
-| # | question | recommended | if not |
+Settled on 2027-01-02: the user took the recommended answer to all four, and put all slices in v0.29 `[U]`.
+
+| # | question | decided | otherwise |
 |---|---|---|---|
 | D1 | May old worlds get bevels and wear by themselves? | no. Both start at 0. One sample material in the template for new places has a radius of 4 mm | every wall built of several blocks shows its joints at once |
 | D2 | Are micro-bevels light only, or real triangles? | light only. A bevel of 5 mm is under a pixel past 4 m (1080 lines, 70 degrees) `[E]`, and the outline cannot show it | 44 triangles a box where 12 stand, and a new mesh for each size |
 | D3 | Where do the clutter and machine shapes come from? | the Space Demo's kit, moved to `builtin_demos/shared` and made general | new models: licences and download size |
 | D4 | Better ambient occlusion changes every world that has it on. Take it? | yes, as a third level beside `Full` and `Half`, and only the template asks for it | old demos must all be judged again |
 
-Assumed, say if wrong: widths are metres, not shares of a part; wear is the same on every machine but decides nothing in a game;
-v0.29 takes R1 to R4, v0.30 the rest.
+Assumed, say if wrong: widths are metres, not shares of a part; wear is the same on every machine but decides nothing in a game.
 
 ## Known
 
@@ -204,7 +205,7 @@ Cost off: none, a material without a radius takes today's shader path. Report: `
 | R4 | `Panels` with seam, shade in the seam, screws | P9: seams run on round a box's corner within 2 mm. P10: no shimmer: as P3 | `just test-pr` | 0.05 ms | seams break on cylinders: blocks and edge maps only, said so |
 | R5 | `DetailKit` (new) in `builtin_demos/shared/libraries`: vents, pipes, plates, cables, and 12 small things for desks and floors. In Studio, `Settle` (new): chosen things fall by physics and stay as placed | P11: 200 things settle in under 5 s, none deeper than 1 cm in another. One undo brings all back. P12: the film's 6 shots equal | `just test`, `just demo-check` | 0 ms in play | a thing in 20 never rests: cut off at 5 s, counted |
 | R6 | `FogEffect.Height` (new), `FogEffect.HeightFalloff` (new) in `fog.glsl` | P13: unset, equal. P14: 1,000 rays against a march of 1,000 steps: within 1 %. No seam between ground, water and plants | `just test-pr` | 0.02 ms | planets: off there, height is not one way |
-| R7 | occlusion by horizon search, reach `Lighting.AmbientOcclusionRadius` (new), and its share for reflections (U6) | P15: mean error against path traced occlusion in 5 rooms at most half of today's | `just test-pr` | B5 | gain under 20 % |
+| R7 | occlusion by horizon search as a third level of `Lighting.AmbientOcclusionQuality`, old levels unchanged (D4), reach `Lighting.AmbientOcclusionRadius` (new), and its share for reflections (U6) | P15: mean error against path traced occlusion in 5 rooms at most half of today's | `just test-pr` | B5 | gain under 20 % |
 | R8 | contact shade for the 2 strongest lamps in a pixel | P16: a cup 1 cm over a table under a lamp has shade that meets its foot. Lamps past 2 cost 0 | `just test-pr` | 0.15 ms | over it: one lamp |
 | R9 | depth of field: near blur over sharp edges, half size, round or 5 to 9 sided | P17: a post 1 m off before a sharp wall: its blur reaches past its outline by the full radius. P18: a small lamp behind keeps its light within 3 % | `just test-pr` | B6 | flicker on thin things as P3 |
 | R10 | demo tour, skill rows, guide, one profile that turns all of it on, three rounds of speed | each round takes 3 % off a budget row | `just bench demo.detailroom` (new) | all: 0.9 ms | a round under 3 % |

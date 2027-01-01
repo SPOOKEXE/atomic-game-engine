@@ -242,6 +242,18 @@ PARALLAX AND REAL RELIEF ([plan](docs/system-plans/parallax_occlusion.md)). Deep
 - [_] Fine mesh near the eye, cut on the card: ragged outlines for ground, trunks, rocks and logs.
 - [_] A demo wood with a stone path and a mossy log, and three rounds of speed.
 
+RENDER ADDITIONS ([plan](docs/system-plans/render-additions.md)). Plain parts that look made and used, with no model for it. Off until a material or world asks:
+- [_] Micro-bevels on built-in shapes: `EdgeRadius` of a material in metres, light only, with no sparkle far off. With it the `DetailRoom` demo that judges all of this.
+- [_] The same on meshes, from an edge map baked once in the background.
+- [_] Stock layers for wear: `EdgeWear`, `Grime`, `Dust`, `Streaks` and `Smudges`, in metres, no two things alike.
+- [_] `Panels`: plates with seams and screws as a stock layer.
+- [_] `DetailKit`: the Space Demo's shapes as a shared library with small things for desks and floors, and `Settle` in Studio, which lets chosen things fall into place.
+- [_] Fog by height.
+- [_] A better level of ambient occlusion with its own reach, old levels unchanged.
+- [_] Contact shadows for the two strongest lamps in a pixel.
+- [_] Depth of field that blurs over sharp edges, with round or sided spots of light.
+- [_] Demo tour, guide, one profile that turns all of it on, and three rounds of speed.
+
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
 - [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage-look.md)).
