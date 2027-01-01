@@ -136,17 +136,9 @@ EXPORT-GAME:
 
 BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
 with the desktop client compiled to WebAssembly and drawn with WebGPU.
-- [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
 - [x] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome.
 - [x] S3, first step: a server takes pages of the origins it names (`--page-origin`), over a WebSocket on the TCP port of the same number.
 - [x] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default (`--page-webtransport`).
-- [_] S3, rest: 2 desktop and 2 page players for 10 minutes, and the age of what a page shows under loss against a desktop client's.
-- [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
-- [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
-- [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.
-- [_] S7: release: the hosted page, a smoke test in CI, and a guide.
-- [_] security audit of the `--page-origin` WebSocket listener (`PageTransport`, `websocket/Hub`) on the server.
-- [_] security audit of the WebTransport, HTTP/3 and certificate code on the server, then browser players are on by default.
 
 DEMO:
 - [x] Was thinking of making a "foilage" and "forest" test world based on `[Chlorophyll Engine] 10M Trees - 15km² Test` video.
@@ -156,6 +148,17 @@ DEMO:
 - [x] procedural planet demo: a planet with named biomes and trees invented from its seed, a moon and asteroids in one world, flown from space to the ground and walked on ([scene](docs/system-plans/FULL-PLANET-DEMO.md))
 
 ### v0.29
+
+BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
+with the desktop client compiled to WebAssembly and drawn with WebGPU.
+- [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
+- [_] S3, rest: 2 desktop and 2 page players for 10 minutes, and the age of what a page shows under loss against a desktop client's.
+- [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
+- [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
+- [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.
+- [_] S7: release: the hosted page, a smoke test in CI, and a guide.
+- [_] security audit of the `--page-origin` WebSocket listener (`PageTransport`, `websocket/Hub`) on the server.
+- [_] security audit of the WebTransport, HTTP/3 and certificate code on the server, then browser players are on by default.
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/terrain-system.md
@@ -176,6 +179,7 @@ ENGINE:
 - [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 - [_] different type of game shaders; cartoon, outlines only, anime-aesthetic, toy-cartoon, cell-shaded, etc. these are built-in shaders which can be applied directly to the local camera (server and client and studio) that apply the effect on all rendering - works for wormholes/portals, foliage and all that.
 - [_] built-in color picker, gradient builder, etc. roblox reference but nicer looking and support algorithmic generation (via scripts, scripting bindings like ColorGradient.new/fromKeypoints, etc).
+- [_] revisit the the large demos with big bottleneck issues (the big bottleneck document) and improve it by making it scale with the card.
 
 STUDIO:
 - [_] create tooling for each new addition in v0.28;
