@@ -314,6 +314,21 @@ PHYSICS:
 STUDIO:
 - [_] Make actual dock widget tooling to help with managing different mesh systems like LOD / Imposters / etc
 
+FIREWORKS UPGRADE ([plan](docs/system-plans/fireworks-upgrade.md)): the Fireworks demo as a full show designer, after a
+look through every panel of [PyroViz](https://app.pyroviz.com/). Six decisions in the plan are open.
+- [_] N1: release numbers first, then a seed for `VisualEffect` and a start part way, so a cue bursts the same each time and a paused or moved show keeps its real shells.
+- [_] N2: the look: stars that streak by speed, smoke that drifts with `Workspace.GlobalWind` and is lit by the bursts.
+- [_] N3: four venues (field, mountain lake, harbour city, stadium) with wind, haze, sky, rain and snow, real heights, and bursts mirrored in water.
+- [_] N4: from 44 to 110 fireworks: ghost and two-tone shells, horsetails, bees, falling leaves, whistles, multi-break shells, cakes and fronts, waterfalls, wheels, stage flames, half flowers on water, giants up to 48 inches, with own sounds.
+- [_] N5: hearts, smileys, digits, letters and own words in the sky, and drone pictures.
+- [_] N6: 15 patterns (fan, chase, wave, V, W, roll, scatter and more) with a dashed preview, groups that stay editable, and saved sequences.
+- [_] N7: library search by words, filters, favourites and recent, and an effect editor for own variants kept in the show.
+- [_] N8: 16 live pads on the keyboard, with snap to the beat and takes that are one undo step.
+- [_] N9: sound that arrives late by distance, a mix of music and fireworks, tap tempo, and cameras: audience, wide, tripod, close, from the air, follow, saved views.
+- [_] N10: checks (tubes used up, calibre, safety circles, too many shells), cue and cost sheets, a site map, notes, named versions and autosave.
+- [_] N11: four new shows (Countdown, Still Water, Match Night, One Giant) and one command that films a show with its sound.
+- [_] N12: three rounds of optimisation against the plan's budgets, then the README and the effects guide.
+
 DEMOS:
 - [_] upgrade snow castle, rally race, astronaut cutscene, minecraft pbr, island, oasis, and tuft.
 
