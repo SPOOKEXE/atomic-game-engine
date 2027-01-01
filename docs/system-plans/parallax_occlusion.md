@@ -1,6 +1,6 @@
 # Parallax occlusion and real relief plan
 
-**Status: proposed, for v0.29, not started.** Branch: new. Checked against `1e13cfa8e` on 2027-01-02. Nothing here is built.
+**Status: decided, for v0.29, not started.** Branch: new. Checked against `1e13cfa8e` on 2027-01-02. Nothing here is built.
 
 Tags: `[U]` the user said it, `[M]` measured, `[C]` read in code, `[W]` from the web, `[E]` worked out from the others,
 `[G]` guess with a probe in Unknown. **Every limit is a target** until a slice measures it.
@@ -36,9 +36,11 @@ Real uses: a cobbled yard and a river bank; the trunks, rocks and fallen logs of
 | B5 a world that uses none of it | 0 ms, 0 bytes, equal pictures | all demos | - |
 | B6 hummocks | a height costs at most 1.15 times today's | `engine.scene.bench.terrain-ground` | 0.96 us a place on `Isles` `[M]` (the same guide) |
 
-## Decisions for you
+## Decisions
 
-| # | question | recommended | if not |
+Settled on 2027-01-02: the user took the recommended answer to all four `[U]`.
+
+| # | question | decided | otherwise |
 |---|---|---|---|
 | D1 | May old worlds look deeper by themselves? | no. A material without a depth keeps today's look. The demo materials get theirs, since their depth is already written down (K8) | every world with a height map changes unasked |
 | D2 | Do small hills collide? | always. Feet that sink to the knee in a hill look broken | a switch, and two grounds to keep apart |
