@@ -16,7 +16,9 @@
 # As a script it brings one archive up to date:
 #
 #   cmake -DLIST=<file of source|name lines> -DWORK=<dir> -DOUTPUT=<zip> -P Bundle.cmake
-#   cmake -DTREE=<dir> -DPATTERNS=<globs> -DOUTPUT=<zip> -P Bundle.cmake
+#   cmake -DTREE=<dir> -DPATTERNS=<globs> -DSHARED=<dir> -DOUTPUT=<zip> -P Bundle.cmake
+#
+# `SHARED` keeps archives by what is in them, so that only the first preset packs the demos.
 
 if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
 	set(MONO_BUNDLE_FILES "${CMAKE_BINARY_DIR}/bundle/files.zip")
@@ -118,6 +120,7 @@ if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
 				OUTPUT "${MONO_BUNDLE_DEMOS}"
 				COMMAND ${CMAKE_COMMAND} "-DTREE=${MONO_STAGE_ROOT}/assets"
 					"-DPATTERNS=demoassets/*|@*/demoassets/*"
+					"-DSHARED=${CMAKE_SOURCE_DIR}/.cache/bundle"
 					"-DOUTPUT=${MONO_BUNDLE_DEMOS}" -P "${MONO_BUNDLE_SCRIPT}"
 				DEPENDS "${demos}" "${MONO_BUNDLE_SCRIPT}"
 				COMMENT "Packing the demo assets"
@@ -168,6 +171,26 @@ list(JOIN names "\n" listed)
 file(WRITE "${OUTPUT}.names" "${listed}\n")
 get_filename_component(directory "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${directory}")
+
+if(SHARED)
+	file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" recipe)
+	set(contents "${CMAKE_VERSION} ${recipe}\n")
+	foreach(name IN LISTS names)
+		file(SHA256 "${TREE}/${name}" hash)
+		string(APPEND contents "${hash} ${name}\n")
+	endforeach()
+	string(SHA256 key "${contents}")
+	set(kept "${SHARED}/${key}.zip")
+	if(EXISTS "${kept}")
+		# A copy and not a link: each build compares the time of its own.
+		file(COPY_FILE "${kept}" "${OUTPUT}.tmp")
+		file(TOUCH "${OUTPUT}.tmp" "${kept}")
+		file(RENAME "${OUTPUT}.tmp" "${OUTPUT}")
+		file(REMOVE "${OUTPUT}.names")
+		return()
+	endif()
+endif()
+
 execute_process(
 	COMMAND "${CMAKE_COMMAND}" -E tar cf "${OUTPUT}.tmp" --format=zip "--mtime=2000-01-01 00:00:00"
 		"--files-from=${OUTPUT}.names"
@@ -177,4 +200,22 @@ if(NOT result EQUAL 0)
 	message(FATAL_ERROR "Could not pack ${OUTPUT}")
 endif()
 file(REMOVE "${OUTPUT}.names")
+if(SHARED)
+	# The demos of two checkouts at most: each archive is hundreds of megabytes.
+	file(MAKE_DIRECTORY "${SHARED}")
+	file(GLOB others "${SHARED}/*.zip")
+	set(newest "")
+	foreach(other IN LISTS others)
+		if(NOT newest OR "${other}" IS_NEWER_THAN "${newest}")
+			set(newest "${other}")
+		endif()
+	endforeach()
+	list(REMOVE_ITEM others "${newest}")
+	if(others)
+		file(REMOVE ${others})
+	endif()
+	string(RANDOM LENGTH 8 unique)
+	file(COPY_FILE "${OUTPUT}.tmp" "${SHARED}/${unique}.tmp")
+	file(RENAME "${SHARED}/${unique}.tmp" "${kept}")
+endif()
 file(RENAME "${OUTPUT}.tmp" "${OUTPUT}")
