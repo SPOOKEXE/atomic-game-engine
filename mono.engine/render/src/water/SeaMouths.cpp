@@ -53,15 +53,15 @@ namespace engine::render {
 		};
 		std::vector<Seen> found;
 		// Most of a ball's thousands go here, without a cosine of their own.
-		const double none = std::cos(std::min(sees + mouths.Furthest() / ball.Radius, 3.1));
-		const auto lies = [&](const water::RiverMouth &mouth) {
-			return mouth.Way[0] * view.Up.x + mouth.Way[1] * view.Up.y + mouth.Way[2] * view.Up.z;
-		};
-		for (uint32_t index = 0; index < all.size(); ++index) {
+		const auto none = float(std::cos(std::min(sees + mouths.Furthest() / ball.Radius, 3.1)) - 1.0e-6);
+		const glm::vec3 above(view.Up);
+		const std::span<const std::array<float, 3>> ways = mouths.Ways();
+		for (uint32_t index = 0; index < ways.size(); ++index) {
+			const std::array<float, 3> &near = ways[index];
+			if (near[0] * above.x + near[1] * above.y + near[2] * above.z < none) continue;
 			const water::RiverMouth &mouth = all[index];
-			const double high = lies(mouth);
-			if (high < none) continue;
 			const glm::dvec3 way = MouthPlace(mouth.Way);
+			const double high = glm::dot(way, view.Up);
 			const double reach = double(mouth.Reach);
 			if (high < std::cos(std::min(sees + reach / ball.Radius, 3.1))) continue;
 			const glm::dvec3 at = way * (ball.Radius + mouth.Level);

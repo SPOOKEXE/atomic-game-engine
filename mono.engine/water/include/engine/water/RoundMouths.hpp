@@ -116,6 +116,10 @@ namespace engine::water {
 		std::span<const RiverMouth> All() const {
 			return Mouths;
 		}
+		// `RiverMouth::Way` of each, close together for who has to look at thousands of them in a frame.
+		std::span<const std::array<float, 3>> Ways() const {
+			return Places;
+		}
 		// Asks the ground the first time, some hundred times.
 		// @threadsafe
 		[[nodiscard]] const MouthCourse &CourseOf(size_t mouth) const;
@@ -159,6 +163,7 @@ namespace engine::water {
 		std::shared_ptr<const scene::PlanetGround> Land;
 		double Radius = 1.0;
 		std::vector<RiverMouth> Mouths;
+		std::vector<std::array<float, 3>> Places;
 		mutable std::vector<Course> Courses;
 		// By boxes of space so wide that a mouth is in eight at most: which ones reach into each.
 		//@{

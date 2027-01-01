@@ -401,6 +401,9 @@ namespace engine::water {
 		made->Courses = std::vector<Course>(made->Mouths.size());
 
 		double widest = 0.0;
+		made->Places.reserve(made->Mouths.size());
+		for (const RiverMouth &mouth : made->Mouths)
+			made->Places.push_back({float(mouth.Way[0]), float(mouth.Way[1]), float(mouth.Way[2])});
 		for (const RiverMouth &mouth : made->Mouths)
 			widest = std::max(widest, double(mouth.Reach) / radius);
 		made->Box = 2.0 * widest;
