@@ -497,9 +497,9 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
-		// Whether plants were asked for that wait for what draws them.
+		// Whether plants were asked for that wait for what draws them, or for their crowns.
 		bool Awaited() const {
-			return Making != nullptr && !Making->Build.Tried();
+			return (Making != nullptr && !Making->Build.Tried()) || !CrownsComing.empty();
 		}
 		// Batches whose plants are still on their way to the device.
 		size_t Waiting() const {
@@ -958,7 +958,14 @@ namespace engine::render {
 		void DropField(const Held &held);
 		bool LiesFlat(const MeshTable &meshes, const MeshEntry &mesh);
 		// Completes the ladders `ReadLadder` made, before anything is gathered with them.
-		void ReadPlants(RendererAccess::Impl &state, const View &view, Tables &tables);
+		//
+		// @param before What `tables` held. A crown that is read behind the frames looks as it did
+		//               there until it has come.
+		void ReadPlants(
+			RendererAccess::Impl &state, const View &view, Tables &tables, std::span<const Ladder> before
+		);
+		// Takes the crowns that were read behind the frames.
+		void TakeCrowns();
 		void ReadLadder(RendererAccess::Impl &state, const View &view, uint32_t kind, Tables &tables);
 		// The one a view's plants are kept in, made when it has none.
 		Scene &SceneOf(const View &view, uint64_t world, const core::Name &name);
@@ -1076,6 +1083,10 @@ namespace engine::render {
 		std::unordered_map<uint64_t, bool> Flats;
 		// By mesh revision and what `Solid` held for it.
 		std::unordered_map<uint64_t, FoliageCrown> Crowns;
+		struct CrownWork;
+		std::vector<std::shared_ptr<CrownWork>> CrownsComing;
+		// How many came from behind the frames.
+		uint64_t CrownsCome = 0;
 		// `ReadPlants`'s own: the share of each run that is not a hole.
 		std::vector<float> Solid;
 		bool Full = false;

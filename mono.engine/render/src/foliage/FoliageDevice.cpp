@@ -22,6 +22,7 @@
 #include <glm/matrix.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -626,16 +627,37 @@ namespace engine::render {
 		return crown;
 	}
 
+	// A crown that a task reads, with a copy of its mesh, as the table goes on meanwhile.
+	struct FoliageDevice::CrownWork {
+		uint64_t Key = 0;
+		GeometryMesh Mesh{};
+		std::vector<float> Solid{};
+		FoliageCrown Crown{};
+		std::atomic<bool> Done = false;
+	};
+
+	void FoliageDevice::TakeCrowns() {
+		std::erase_if(CrownsComing, [&](const std::shared_ptr<CrownWork> &work) {
+			if (!work->Done.load(std::memory_order_acquire)) return false;
+			Crowns.insert_or_assign(work->Key, work->Crown);
+			++CrownsCome;
+			return true;
+		});
+	}
+
 	// What the ladders of `tables` need to know of their finest meshes, read once for each version
 	// of a mesh and what its textures hold on average. A texture that arrives in finer and finer
 	// versions keeps its average, and so the crown.
-	void FoliageDevice::ReadPlants(RendererAccess::Impl &state, const View &view, Tables &tables) {
+	void FoliageDevice::ReadPlants(
+		RendererAccess::Impl &state, const View &view, Tables &tables, std::span<const Ladder> before
+	) {
 		struct Reading {
 			const MeshEntry *Mesh = nullptr;
-			// One of the two is what is asked for. The share of each run that is not a hole is
+			// One of the three is what is asked for. The share of each run that is not a hole is
 			// the crown's.
 			glm::vec2 *Sway = nullptr;
 			FoliageCrown *Crown = nullptr;
+			std::shared_ptr<CrownWork> Work{};
 			std::vector<float> Solid{};
 		};
 		// Meshes that stream leave their versions behind.
@@ -667,8 +689,19 @@ namespace engine::render {
 			uint64_t key = mesh.Revision;
 			for (const float share : Solid)
 				key = scene::MixSignature(key, std::bit_cast<uint32_t>(share));
+			if (state.MakesBehind() && !Crowns.contains(key)) {
+				if (index < before.size() && before[index].Key == ladder.Key)
+					known[index].second = &before[index].Crown;
+				if (std::ranges::any_of(CrownsComing, [&](const auto &work) { return work->Key == key; }))
+					continue;
+				CrownsComing.push_back(std::make_shared<CrownWork>());
+				CrownsComing.back()->Key = key;
+				CrownsComing.back()->Solid = Solid;
+				due.push_back({&mesh, nullptr, nullptr, CrownsComing.back()});
+				continue;
+			}
 			const auto [crown, crownMade] = Crowns.try_emplace(key);
-			if (crownMade) due.push_back({&mesh, nullptr, &crown->second, Solid});
+			if (crownMade) due.push_back({&mesh, nullptr, &crown->second, {}, Solid});
 			known[index].second = &crown->second;
 		}
 		if (!due.empty()) {
@@ -686,14 +719,25 @@ namespace engine::render {
 							*reading.Sway = SwayOf(state.Meshes, *reading.Mesh);
 							continue;
 						}
-						GeometryMesh mesh;
-						if (!ReadMesh(state.Meshes, *reading.Mesh, mesh)) continue;
+						GeometryMesh own;
+						GeometryMesh &mesh = reading.Work != nullptr ? reading.Work->Mesh : own;
+						if (!ReadMesh(state.Meshes, *reading.Mesh, mesh)) {
+							mesh = {};
+							continue;
+						}
 						NarrowSprays(state.Meshes, *reading.Mesh, mesh);
-						*reading.Crown = FoliageCrownOf(mesh, reading.Solid);
+						if (reading.Crown != nullptr) *reading.Crown = FoliageCrownOf(mesh, reading.Solid);
 					}
 				},
 				2
 			);
+			for (const Reading &reading : due) {
+				if (reading.Work == nullptr) continue;
+				(void)state.Ahead->Tasks().Start("foliage crown read", [work = reading.Work] {
+					work->Crown = FoliageCrownOf(work->Mesh, work->Solid);
+					work->Done.store(true, std::memory_order_release);
+				});
+			}
 		}
 		for (size_t index = 0; index < known.size(); ++index) {
 			Ladder &ladder = tables.Ladders[index];
@@ -872,6 +916,7 @@ namespace engine::render {
 
 	void FoliageDevice::ReadLadders(RendererAccess::Impl &state, const View &view, Tables &tables) {
 		ENGINE_PROFILE_CAT("foliage species", core::ProfileCategory::Render);
+		TakeCrowns();
 		const Stock &stock = Now->Plants;
 		const bool pictures = &tables == &Now->Inner;
 		const auto count = [&] {
@@ -884,6 +929,7 @@ namespace engine::render {
 				.Add(state.Meshes.Edition())
 				.Add(state.Textures.TimingRevision())
 				.Add(state.ResourceEpoch)
+				.Add(CrownsCome)
 				.Add(FoliageWorldOf(view).second.Id())
 				.Add(view.WorldName.Id())
 				.Add(view.ContentOwnerOf(view.WorldName).Id())
@@ -913,13 +959,14 @@ namespace engine::render {
 		tables.Read = read;
 		ENGINE_DELTA("render.foliage.species.read");
 		tables.Impostors = tables.Shades = 0;
-		tables.Ladders.assign(stock.Kinds.size(), {});
+		const std::vector<Ladder> before =
+			std::exchange(tables.Ladders, std::vector<Ladder>(stock.Kinds.size()));
 		for (uint32_t kind = 0; kind < stock.Kinds.size(); ++kind) {
 			if (stock.Kinds[kind].Uses == 0) continue;
 			tables.Ladders[kind].Key = stock.Kinds[kind].Key;
 			ReadLadder(state, view, kind, tables);
 		}
-		ReadPlants(state, view, tables);
+		ReadPlants(state, view, tables, before);
 		count();
 
 		ContentHash all;

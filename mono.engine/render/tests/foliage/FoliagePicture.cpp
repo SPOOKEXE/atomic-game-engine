@@ -241,13 +241,19 @@ TEST_CASE("no frame waits for what plants are drawn with", "[render][foliage][sh
 		view.Instances = {&floor, 1};
 		return view;
 	};
-	std::vector<uint8_t> waited;
-	{
+	// The same plants with a crown that keeps light from itself.
+	FoliageWorld shady;
+	shady.Look() = world.Look();
+	shady.Look().CrownShade = 1.0f;
+	REQUIRE(scene::AddFoliage(shady.Store, shady.Field, core::Name("Tree"), plants));
+	const auto waits = [&](FoliageWorld &from, const char *name) {
 		FoliagePictures pictures;
 		View view = bareLook(pictures);
-		view.Foliage = world.Collect();
-		waited = pictures.Take(view, 3, "waited.bmp");
-	}
+		view.Foliage = from.Collect();
+		return pictures.Take(view, 3, name);
+	};
+	const std::vector<uint8_t> waited = waits(world, "waited.bmp"), crowned = waits(shady, "crowned.bmp");
+	REQUIRE(crowned != waited);
 
 	struct Pool {
 		Pool() {
@@ -273,8 +279,11 @@ TEST_CASE("no frame waits for what plants are drawn with", "[render][foliage][sh
 		};
 		parallel::TaskScope held("foliage picture", parallel::TaskLane::Background);
 		const Opened last{open};
-		for (int task = 0; task < 8; ++task)
-			(void)held.Start("held", [&open] { open.wait(false); });
+		const auto hold = [&] {
+			for (int task = 0; task < 8; ++task)
+				(void)held.Start("held", [&open] { open.wait(false); });
+		};
+		hold();
 		View view = bareLook(pictures);
 		const auto bare = pictures.Take(view, 3, "bare-ahead.bmp");
 		view.Foliage = world.Collect();
@@ -286,15 +295,29 @@ TEST_CASE("no frame waits for what plants are drawn with", "[render][foliage][sh
 		CHECK(first != 0);
 		(void)pictures.Take(view, 1, "behind-still.bmp");
 		CHECK(pictures.Device.Render.TextureAnimationSignature(1.0) != first);
-		open = true;
-		open.notify_all();
-		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-		std::vector<uint8_t> shown;
-		while ((shown = pictures.Take(view, 1, "ahead.bmp")) != waited &&
-			   std::chrono::steady_clock::now() < end)
-			std::this_thread::sleep_for(std::chrono::milliseconds(2));
-		CHECK(shown == waited);
-		CHECK_FALSE(state.Foliage->Awaited());
+		const auto comes = [&](const std::vector<uint8_t> &wanted) {
+			open = true;
+			open.notify_all();
+			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			std::vector<uint8_t> shown;
+			while ((shown = pictures.Take(view, 1, "ahead.bmp")) != wanted &&
+				   std::chrono::steady_clock::now() < end)
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			const bool came = shown == wanted;
+			CHECK(came);
+			CHECK_FALSE(state.Foliage->Awaited());
+		};
+		comes(waited);
+
+		// Nor for the shade of a crown, which is not there until it was read.
+		held.Join();
+		open = false;
+		hold();
+		view.Foliage = shady.Collect();
+		const bool shaded = pictures.Take(view, 3, "crown-behind.bmp") == crowned;
+		CHECK_FALSE(shaded);
+		CHECK(state.Foliage->Awaited());
+		comes(crowned);
 	}
 	// A renderer that goes while they are made leaves nothing behind.
 	FoliagePictures brief;
