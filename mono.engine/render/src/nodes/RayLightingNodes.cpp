@@ -68,7 +68,9 @@ namespace engine::render {
 			settings.Thinning.SlipPixels /= detail;
 			settings.Thinning.MostTriangles = size_t(
 				std::clamp<int64_t>(
-					node.Integer(core::Name("most-triangles"), int64_t(settings.Thinning.MostTriangles)),
+					node.Integer(
+						core::Name("most-triangles"), static_cast<uint32_t>(settings.Thinning.MostTriangles)
+					),
 					65'536,
 					MAXIMUM_SCENE_TRIANGLES
 				)

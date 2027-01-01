@@ -368,7 +368,11 @@ endif()
 if(MSVC)
 	# Unity translation units can exceed COFF's default section count before
 	# their source size becomes a useful reason to split the owning module.
-	set(MONO_COMPILE_OPTIONS /W4 /permissive- /bigobj)
+	#
+	# 4324 says that `alignas` padded a struct, which is what it is there for. 4702
+	# finds code that no instance of a template or an inlined call gets to, and the
+	# `return 0` after a Luau error that other compilers want to see.
+	set(MONO_COMPILE_OPTIONS /W4 /wd4324 /wd4702 /permissive- /bigobj)
 	if(MONO_WERROR)
 		list(APPEND MONO_COMPILE_OPTIONS /WX)
 	endif()
@@ -450,8 +454,13 @@ endif()
 # whenever Capture.cpp landed in the same concatenated unit ahead of it.
 # Applied beside MONO_COMPILE_OPTIONS, so first-party targets only; no
 # first-party source uses the raw macros.
+#
+# Windows 10 is the oldest one the engine runs on, and asio takes Windows 7 when
+# nobody says. The C library's `getenv` and `sscanf` are used with care and have no
+# portable `_s` twin, so MSVC need not advise one.
 if(WIN32)
-	set(MONO_COMPILE_DEFINITIONS NOMINMAX WIN32_LEAN_AND_MEAN)
+	set(MONO_COMPILE_DEFINITIONS
+		NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # The compiler cache, if there is one.

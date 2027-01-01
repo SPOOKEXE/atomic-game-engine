@@ -177,7 +177,9 @@ namespace engine::scene {
 			}
 			for (size_t level = 0; level < LOD_LEVELS - 1; ++level) {
 				a = MixSignature(a, Pair(instance.LodMeshes[level].Id(), BitsOf(instance.LodRatios[level])));
-				b = MixSignature(b, Pair(BitsOf(instance.LodMinimumDistances[level]), level));
+				b = MixSignature(
+					b, Pair(BitsOf(instance.LodMinimumDistances[level]), static_cast<uint32_t>(level))
+				);
 			}
 			a = MixSignature(a, Pair(instance.LodBillboard.Id(), 0u));
 			c = MixSignature(

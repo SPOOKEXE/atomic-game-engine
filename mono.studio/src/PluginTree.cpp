@@ -184,16 +184,16 @@ namespace studio {
 					if (name.empty() || name.front() == '.' || name == "plugin.json") continue;
 
 					if (std::filesystem::is_directory(entry, failed)) {
-						const std::filesystem::path init = InitOf(entry);
+						const std::filesystem::path childInit = InitOf(entry);
 						Entity node;
-						if (!init.empty()) {
-							node = MakeScript(ShapeOf(init.filename().string()).Class, name, init);
+						if (!childInit.empty()) {
+							node = MakeScript(ShapeOf(childInit.filename().string()).Class, name, childInit);
 						} else {
 							node = MakeLocalInstance(World, FolderClass(), name);
 						}
 						if (node == engine::ecs::NULL_ENTITY) continue;
 						World.SetParent(node, parent);
-						Folder(entry, node, init);
+						Folder(entry, node, childInit);
 						continue;
 					}
 

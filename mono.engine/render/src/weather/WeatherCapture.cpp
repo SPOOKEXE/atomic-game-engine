@@ -290,7 +290,7 @@ namespace engine::render {
 			PlanWeatherBake(rays);
 			if (!EnsureWeatherBake(State->Device, bake, rays)) return false;
 			// The canonical fallback's scratch bindings name no field contents.
-			Result.ComputeDispatches += PrepareWeatherBake(
+			Result.ComputeDispatches += static_cast<uint32_t>(PrepareWeatherBake(
 				Live.Command,
 				State->WeatherBakeCompute,
 				State->WeatherDetailCompute,
@@ -309,7 +309,7 @@ namespace engine::render {
 							   Live.Command
 						   )
 						 : 0
-			);
+			));
 			if (!RecordWeatherRays(
 					Live.Command,
 					State->WeatherRaysCompute,

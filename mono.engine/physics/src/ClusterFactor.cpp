@@ -127,9 +127,9 @@ namespace engine::physics {
 				const double (&shared)[N][N] = couplings[shape.Links[link].Block].At;
 				const double (&later)[N] = push[shape.Links[link].Place];
 				for (size_t row = 0; row < N; row++) {
-					const double (&m)[N] = shared[row];
-					x[row] -= (m[0] * later[0] + m[2] * later[2] + m[4] * later[4]) +
-							  (m[1] * later[1] + m[3] * later[3] + m[5] * later[5]);
+					const double (&line)[N] = shared[row];
+					x[row] -= (line[0] * later[0] + line[2] * later[2] + line[4] * later[4]) +
+							  (line[1] * later[1] + line[3] * later[3] + line[5] * later[5]);
 				}
 			}
 			for (size_t row = N; row-- > 0;) {

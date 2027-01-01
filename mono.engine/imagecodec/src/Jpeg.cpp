@@ -236,8 +236,8 @@ namespace engine::imagecodec {
 		) {
 			std::vector<uint8_t> full(static_cast<size_t>(width) * height);
 
-			const bool doubleHorizontal = component.HorizontalSampling * 2 == maximumHorizontal;
-			const bool doubleVertical = component.VerticalSampling * 2 == maximumVertical;
+			const bool doubleHorizontal = component.HorizontalSampling * 2u == maximumHorizontal;
+			const bool doubleVertical = component.VerticalSampling * 2u == maximumVertical;
 
 			const auto at = [&component](uint32_t x, uint32_t y) {
 				return static_cast<int32_t>(

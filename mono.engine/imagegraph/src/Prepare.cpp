@@ -119,8 +119,8 @@ namespace engine::imagegraph {
 						input = execution.Extents[plan.Inputs[index][extentInput]];
 					for (size_t slot = 0; slot < plan.Inputs[index].size(); ++slot) {
 						if (!detail::MatchingInput(node.Value, slot)) continue;
-						const auto &extent = execution.Extents[plan.Inputs[index][slot]];
-						if (input.Width != extent.Width || input.Height != extent.Height)
+						const auto &other = execution.Extents[plan.Inputs[index][slot]];
+						if (input.Width != other.Width || input.Height != other.Height)
 							return AdmissionFailure(
 								diagnostic, node.Id, "node inputs require matching canvas dimensions"
 							);

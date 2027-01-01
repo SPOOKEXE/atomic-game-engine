@@ -473,9 +473,9 @@ namespace engine::deform {
 				std::vector<uint32_t> placeOf(order.size());
 				std::vector<Link> coloured;
 				coloured.reserve(order.size());
-				for (uint32_t at = 0; at < uint32_t(order.size()); ++at) {
-					placeOf[order[at]] = at;
-					coloured.push_back(system.Links[order[at]]);
+				for (uint32_t place = 0; place < uint32_t(order.size()); ++place) {
+					placeOf[order[place]] = place;
+					coloured.push_back(system.Links[order[place]]);
 				}
 				system.Links = std::move(coloured);
 				for (auto &[pair, link] : edgeLinks)
@@ -980,9 +980,9 @@ namespace engine::deform {
 					// crease): inside another region too, facing the other way.
 					// Pushed out of one it would go into the other, so it lies on
 					// the middle of the two surfaces instead.
-					const float reach = std::max(-hit->Distance, 0.0f) + 4.0f * thickness;
+					const float foldReach = std::max(-hit->Distance, 0.0f) + 4.0f * thickness;
 					const std::optional<BodySurface::Hit> other =
-						surface.Nearest(x, to, UINT32_MAX, int(hit->Region), reach);
+						surface.Nearest(x, to, UINT32_MAX, int(hit->Region), foldReach);
 					if (other && other->Distance < thickness && hit->Normal.Dot(other->Normal) < -0.3f) {
 						// Across the fold only, onto the middle; along the fold it
 						// keeps its place (moving it to the middle of the two nearest

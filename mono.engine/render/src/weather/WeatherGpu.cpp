@@ -438,7 +438,7 @@ namespace engine::render {
 		if (!pass) return false;
 		SDL_BindGPUComputePipeline(pass, pipeline);
 		const std::array<SDL_GPUBuffer *, 2> inputs{pages, clock ? clock : pages};
-		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), inputs.size());
+		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), static_cast<uint32_t>(inputs.size()));
 		auto resolved = uniforms;
 		if (clock && resolved.Phase.z != UINT32_MAX) {
 			resolved.Time = {};
@@ -474,7 +474,7 @@ namespace engine::render {
 		if (!pass) return false;
 		SDL_BindGPUComputePipeline(pass, pipeline);
 		const std::array<SDL_GPUBuffer *, 3> inputs{cells, pages, clock ? clock : pages};
-		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), inputs.size());
+		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), static_cast<uint32_t>(inputs.size()));
 		auto resolved = uniforms;
 		if (clock && resolved.Phase.z != UINT32_MAX) {
 			resolved.Time = {};

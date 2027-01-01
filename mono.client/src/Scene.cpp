@@ -218,10 +218,10 @@ namespace client {
 			const Vector3 localCentre = engine::world::LocalPositionOf(origin, {});
 			store.Set(entity, Transform{CFrame::LookAt(localEye, localCentre)});
 
-			if (engine::scene::Camera *lens = store.GetMutable<engine::scene::Camera>(entity)) {
+			if (engine::scene::Camera *orbitLens = store.GetMutable<engine::scene::Camera>(entity)) {
 				// The far plane follows the orbit rather than being a constant,
 				// so growing the scene does not clip its far side away.
-				lens->FarPlane = distance * 3.0f;
+				orbitLens->FarPlane = distance * 3.0f;
 			}
 		}
 

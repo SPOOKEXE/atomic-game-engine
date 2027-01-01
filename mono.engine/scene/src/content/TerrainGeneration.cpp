@@ -389,10 +389,10 @@ namespace engine::scene {
 					value - centreY,
 					static_cast<float>(row * spacing - extent * 0.5),
 				});
-				const int64_t x = column;
-				const int64_t z = row;
-				const float slopeX = (at(x + 1, z) - at(x - 1, z)) / twoSpacing;
-				const float slopeZ = (at(x, z + 1) - at(x, z - 1)) / twoSpacing;
+				const int64_t gridX = column;
+				const int64_t gridZ = row;
+				const float slopeX = (at(gridX + 1, gridZ) - at(gridX - 1, gridZ)) / twoSpacing;
+				const float slopeZ = (at(gridX, gridZ + 1) - at(gridX, gridZ - 1)) / twoSpacing;
 				geometry.Normals.push_back(core::Vector3{-slopeX, 1.0f, -slopeZ}.Unit());
 				geometry.UVs.push_back({
 					static_cast<float>(static_cast<double>(column) / resolution),
@@ -512,11 +512,11 @@ namespace engine::scene {
 		if (looks) {
 			needed = squares.Loose(false);
 			std::erase_if(needed, [&](const ChunkKey &key) { return !isKept(key); });
-			std::vector<uint8_t> passes(needed.size());
-			if (!needed.empty()) squares.Passes(needed, passes);
+			std::vector<uint8_t> passed(needed.size());
+			if (!needed.empty()) squares.Passes(needed, passed);
 			size_t kept = 0;
 			for (size_t index = 0; index < needed.size(); ++index)
-				if (passes[index] != 0) needed[kept++] = needed[index];
+				if (passed[index] != 0) needed[kept++] = needed[index];
 			needed.resize(kept);
 		}
 		// Without a request to observe, which would move every row under whoever holds one.

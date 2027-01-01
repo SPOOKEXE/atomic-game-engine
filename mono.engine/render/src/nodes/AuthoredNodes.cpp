@@ -200,7 +200,7 @@ namespace engine::render {
 		}
 		const std::vector<SDL_GPUTextureSamplerBinding> bindings = TextureBindings(context);
 		SDL_GPUGraphicsPipeline *raster =
-			State->GraphRasterFor(*Prepared.Pipeline, *node, formats, bindings.size());
+			State->GraphRasterFor(*Prepared.Pipeline, *node, formats, static_cast<uint32_t>(bindings.size()));
 		if (raster == nullptr) {
 			return true;
 		}
@@ -381,8 +381,8 @@ namespace engine::render {
 		SDL_GPUComputePipeline *compute = State->GraphComputeFor(
 			*Prepared.Pipeline,
 			*node,
-			bindings.size(),
-			writes.size(),
+			static_cast<uint32_t>(bindings.size()),
+			static_cast<uint32_t>(writes.size()),
 			readInstances ? 1u : 0u,
 			(readViewUniforms ? 1u : 0u) + (traceUniforms ? 1u : 0u),
 			localX,

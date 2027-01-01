@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <numeric>
@@ -34,6 +35,10 @@ namespace engine::script {
 			ScriptValue value(ValueTag::Number);
 			value.Number = number;
 			return value;
+		}
+		// Counts and sizes. A script number is a double, exact up to 2^53.
+		template <std::unsigned_integral T> ScriptValue Number(T number) {
+			return Number(static_cast<double>(number));
 		}
 		constexpr uint64_t MAX_EXACT_SCRIPT_INTEGER = (uint64_t{1} << 53u) - 1u;
 		ScriptValue Boolean(bool value) {

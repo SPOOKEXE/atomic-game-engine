@@ -752,12 +752,12 @@ namespace engine::render {
 			if (ticket.Channels[index] != DataCaptureChannel::ShadowVisibility) continue;
 			DataCapturePlane &plane = poll.Planes[index];
 			if (ticket.ChannelResourceIndices[index] == NO_DATA_CAPTURE_RESOURCE) continue;
-			ResourceImage &image = images[ticket.ChannelResourceIndices[index]];
-			if (image.Status == ResourceImageStatus::Failed) {
+			ResourceImage &channelImage = images[ticket.ChannelResourceIndices[index]];
+			if (channelImage.Status == ResourceImageStatus::Failed) {
 				plane.Status = DataCaptureStatus::Failed;
 				continue;
 			}
-			if (image.Status != ResourceImageStatus::Ok) continue;
+			if (channelImage.Status != ResourceImageStatus::Ok) continue;
 			const auto response = std::ranges::find_if(poll.Planes, [](const DataCapturePlane &candidate) {
 				return candidate.Channel == DataCaptureChannel::DirectionalResponse;
 			});
@@ -768,7 +768,7 @@ namespace engine::render {
 			DataCapturePlane temporary;
 			temporary.Channel = DataCaptureChannel::DirectionalResponse;
 			temporary.CaptureNode = ticket.CaptureNode;
-			FillPlane(temporary, image);
+			FillPlane(temporary, channelImage);
 			FillShadowVisibility(plane, temporary);
 		}
 		const auto secondDepth = std::ranges::find_if(poll.Planes, [](const DataCapturePlane &plane) {

@@ -22,7 +22,7 @@ namespace engine::scene {
 				for (const float part : {pad.TeamColour.R, pad.TeamColour.G, pad.TeamColour.B})
 					writer.WriteFloat(part);
 				writer.WriteUInt8(
-					static_cast<uint8_t>(pad.Neutral | pad.Forced << 1 | pad.Cell.has_value() << 2)
+					static_cast<uint8_t>(int(pad.Neutral) | pad.Forced << 1 | pad.Cell.has_value() << 2)
 				);
 				const world::CellUnit cell = pad.Cell.value_or(world::CellUnit{});
 				for (const int32_t axis : {cell.X, cell.Y, cell.Z})

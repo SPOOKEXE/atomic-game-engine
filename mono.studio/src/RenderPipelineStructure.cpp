@@ -652,14 +652,14 @@ namespace studio::render_pipeline {
 					break;
 				case EditKind::Parameter:
 					if (edit.Target == composite) {
-						for (const Edit &inner : inside->Edits())
-							if (inner.Kind == EditKind::Parameter && inner.Name == edit.Key)
-								if (Name target = driven(inner); reach(target))
+						for (const Edit &setting : inside->Edits())
+							if (setting.Kind == EditKind::Parameter && setting.Name == edit.Key)
+								if (Name target = driven(setting); reach(target))
 									out.Record(
 										{.Kind = EditKind::Parameter,
 										 .Name = edit.Name,
 										 .Target = target,
-										 .Key = inner.Key}
+										 .Key = setting.Key}
 									);
 						continue;
 					}

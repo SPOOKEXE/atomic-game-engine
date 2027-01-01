@@ -220,7 +220,7 @@ namespace engine::water {
 		const PlanetRivers *const rivers = ball.Land != nullptr ? ball.Land->AllRivers() : nullptr;
 		if (rivers == nullptr) return window;
 		const std::span<const PlanetRivers::Node> nodes = rivers->Nodes();
-		constexpr uint32_t NOWHERE = PlanetRivers::NOWHERE, POINTS = PlanetRivers::POINTS;
+		constexpr uint32_t NO_INDEX = PlanetRivers::NOWHERE, POINTS = PlanetRivers::POINTS;
 
 		// Those that may come near: none is longer than the way from its start to its end is by much.
 		std::unordered_map<uint32_t, uint32_t> chainOf;
@@ -228,19 +228,19 @@ namespace engine::water {
 		std::vector<uint32_t> near;
 		for (uint32_t at = 0; at < nodes.size(); ++at) {
 			const PlanetRivers::Node &node = nodes[at];
-			if (node.Next == NOWHERE) continue;
+			if (node.Next == NO_INDEX) continue;
 			if (LaidDot(node.Way, up) < wide && LaidDot(nodes[node.Next].Way, up) < wide) continue;
 			near.push_back(at);
-			chainOf.emplace(at, NOWHERE);
+			chainOf.emplace(at, NO_INDEX);
 		}
 		const auto runsOn = [&](uint32_t at) {
 			const PlanetRivers::Node &node = nodes[at];
-			return node.Into == NOWHERE && nodes[node.Next].Main == at && chainOf.contains(node.Next);
+			return node.Into == NO_INDEX && nodes[node.Next].Main == at && chainOf.contains(node.Next);
 		};
 		std::vector<LaidChain> chains;
 		for (const uint32_t first : near) {
-			const uint32_t before = nodes[first].Main;
-			if (before != NOWHERE && chainOf.contains(before) && runsOn(before)) continue;
+			const uint32_t upstream = nodes[first].Main;
+			if (upstream != NO_INDEX && chainOf.contains(upstream) && runsOn(upstream)) continue;
 			LaidChain &chain = chains.emplace_back();
 			for (uint32_t at = first;; at = nodes[at].Next) {
 				chainOf[at] = uint32_t(chains.size() - 1);
@@ -250,17 +250,18 @@ namespace engine::water {
 		}
 		for (LaidChain &chain : chains) {
 			const PlanetRivers::Node &last = nodes[chain.Nodes.back()];
-			const uint32_t other = last.Into != NOWHERE ? last.Into : last.Next;
+			const uint32_t other = last.Into != NO_INDEX ? last.Into : last.Next;
 			const auto into = chainOf.find(other);
 			if (into == chainOf.end() || &chains[into->second] == &chain) continue;
 			chain.Into = into->second;
 			chains[chain.Into].Meets.emplace_back(
-				other, last.Into != NOWHERE ? double(last.There) * POINTS : 0.0
+				other, last.Into != NO_INDEX ? double(last.There) * POINTS : 0.0
 			);
 		}
 		for (LaidChain &chain : chains)
 			// No ring is longer than all of them, and there is none.
-			for (uint32_t at = chain.Into; at != NOWHERE && chain.Ends <= chains.size(); at = chains[at].Into)
+			for (uint32_t at = chain.Into; at != NO_INDEX && chain.Ends <= chains.size();
+				 at = chains[at].Into)
 				++chain.Ends;
 
 		std::vector<uint32_t> above;
@@ -270,8 +271,8 @@ namespace engine::water {
 			double run = 0.0;
 			above.clear();
 			if (!lines)
-				for (uint32_t at = nodes[chain.Nodes.front()].Main; at != NOWHERE; at = nodes[at].Main) {
-					if (nodes[at].Into != NOWHERE) break;
+				for (uint32_t at = nodes[chain.Nodes.front()].Main; at != NO_INDEX; at = nodes[at].Main) {
+					if (nodes[at].Into != NO_INDEX) break;
 					above.push_back(at);
 				}
 			for (size_t at = above.size(); at-- > 0;)
@@ -394,7 +395,7 @@ namespace engine::water {
 					ways.resize(stretch.First);
 					meetings.resize(stretch.First);
 				} else {
-					if (to == finer.size() && chain.Into != NOWHERE && !finer.back().Still())
+					if (to == finer.size() && chain.Into != NO_INDEX && !finer.back().Still())
 						waits.emplace_back(stretches.size(), which);
 					stretches.push_back(stretch);
 				}
@@ -408,8 +409,8 @@ namespace engine::water {
 		}
 		for (const auto &[stretch, which] : waits) {
 			const PlanetRivers::Node &last = nodes[chains[which].Nodes.back()];
-			const uint32_t other = last.Into != NOWHERE ? last.Into : last.Next;
-			const double meets = last.Into != NOWHERE ? double(last.There) * POINTS : 0.0;
+			const uint32_t other = last.Into != NO_INDEX ? last.Into : last.Next;
+			const double meets = last.Into != NO_INDEX ? double(last.There) * POINTS : 0.0;
 			const Meeting *best = nullptr;
 			for (const Meeting &meeting : meetings)
 				if (meeting.Node == other &&

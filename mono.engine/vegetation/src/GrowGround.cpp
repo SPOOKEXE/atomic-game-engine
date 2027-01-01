@@ -307,13 +307,13 @@ namespace engine::vegetation {
 				if (recipe.BladeWidth > 0.25f && level < 3) {
 					std::array<Ring, 2> rings;
 					for (const size_t end : {size_t{0}, size_t{1}}) {
-						Ring &ring = rings[end];
-						ring.Centre = end == 0 ? out * (recipe.Spread * 0.05f) - UP * 0.05f : at;
-						ring.Radius = recipe.BladeWidth * (end == 0 ? 0.045f : 0.022f);
-						ring.Colour = green * (end == 0 ? 0.6f : 0.85f);
-						ring.Occlusion = end == 0 ? 0.35f : 0.7f;
-						ring.Sway = end == 0 ? 0.0f : std::clamp(at.Y / height, 0.0f, 1.0f);
-						ring.Phase = vertex.Phase;
+						Ring &stalkRing = rings[end];
+						stalkRing.Centre = end == 0 ? out * (recipe.Spread * 0.05f) - UP * 0.05f : at;
+						stalkRing.Radius = recipe.BladeWidth * (end == 0 ? 0.045f : 0.022f);
+						stalkRing.Colour = green * (end == 0 ? 0.6f : 0.85f);
+						stalkRing.Occlusion = end == 0 ? 0.35f : 0.7f;
+						stalkRing.Sway = end == 0 ? 0.0f : std::clamp(at.Y / height, 0.0f, 1.0f);
+						stalkRing.Phase = vertex.Phase;
 					}
 					builder.Tube(
 						rings,
@@ -639,12 +639,12 @@ namespace engine::vegetation {
 			uint32_t Pieces;
 			float Larger;
 		};
-		constexpr std::array<Plan, PLANT_LEVELS> PLANS{
+		constexpr std::array<Plan, PLANT_LEVELS> LITTER_PLANS{
 			{{1.0f, 6, 1.0f}, {1.0f, 2, 1.06f}, {0.5f, 2, 1.45f}, {0.25f, 1, 2.3f}}
 		};
 		const auto full = static_cast<size_t>(std::round(recipe.BladeCount * request.Leaves));
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
-			const Plan &plan = PLANS[level];
+			const Plan &plan = LITTER_PLANS[level];
 			PlantBuilder builder(plant.Levels[level]);
 			const auto count = static_cast<size_t>(std::ceil(static_cast<float>(full) * plan.Share));
 			for (size_t index = 0; index < count; ++index) {

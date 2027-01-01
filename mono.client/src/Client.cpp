@@ -710,15 +710,15 @@ namespace client {
 					const auto *node = graph->Graph.Find(engine::graph::NodeId{value});
 					if (node != nullptr) {
 						std::vector<std::string> dependencies;
-						const auto current = std::find_if(
+						const auto passRow = std::find_if(
 							graph->Profile.Passes.begin(),
 							graph->Profile.Passes.end(),
 							[value](const auto &pass) { return pass.Node.Value == value; }
 						);
-						if (current != graph->Profile.Passes.end()) {
+						if (passRow != graph->Profile.Passes.end()) {
 							for (const engine::graph::ResourceId read : node->Reads) {
 								const engine::graph::Node *producer = nullptr;
-								for (auto pass = graph->Profile.Passes.begin(); pass != current; ++pass) {
+								for (auto pass = graph->Profile.Passes.begin(); pass != passRow; ++pass) {
 									const auto *candidate = graph->Graph.Find(pass->Node);
 									if (candidate != nullptr &&
 										std::find(candidate->Writes.begin(), candidate->Writes.end(), read) !=
@@ -2400,7 +2400,7 @@ namespace client {
 			PlayerOwed = false;
 		}
 		if (fresh || engine::game::DecodeJoinNotice(message, notice)) {
-			Universe_->Enter(Replicated, [this, notice, fresh, &admission](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [notice, fresh, &admission](engine::ecs::Store &store) {
 				store.SetResource(engine::scene::LocalPlayer{notice.Player});
 				if (fresh) {
 					if (const auto *replica = store.Resource<engine::world::Replica>()) {

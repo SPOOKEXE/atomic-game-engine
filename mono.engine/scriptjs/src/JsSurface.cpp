@@ -2086,7 +2086,7 @@ namespace engine::script {
 	}
 
 	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype) {
-		static const JSCFunctionListEntry MEMBERS[] = {
+		static const JSCFunctionListEntry entries[] = {
 			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::SoundLoaded>, nullptr),
 			JS_CGETSET_DEF("Played", InstanceTreeSignal<SignalKind::SoundPlayed>, nullptr),
 			JS_CGETSET_DEF("Paused", InstanceTreeSignal<SignalKind::SoundPaused>, nullptr),
@@ -2096,7 +2096,7 @@ namespace engine::script {
 			JS_CGETSET_DEF("Ended", InstanceTreeSignal<SignalKind::SoundEnded>, nullptr),
 		};
 		JS_SetPropertyFunctionList(
-			context, prototype, MEMBERS, static_cast<int>(sizeof(MEMBERS) / sizeof(MEMBERS[0]))
+			context, prototype, entries, static_cast<int>(sizeof(entries) / sizeof(entries[0]))
 		);
 	}
 

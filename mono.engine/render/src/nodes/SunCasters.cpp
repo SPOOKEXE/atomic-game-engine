@@ -372,7 +372,7 @@ namespace engine::render {
 							 core::Vector3{light[0][0], light[1][0], light[2][0]}.Magnitude();
 		}
 		const bool simple = std::ranges::any_of(focal, [](float texels) { return texels > 0.0f; });
-		const uint8_t wide = every & uint8_t(~(1u << size_t(SunMap::Near)));
+		const uint8_t wide = uint8_t(every & ~(1u << size_t(SunMap::Near)));
 		const bool copies = simple && LoadPipeline(state);
 		if (copies) Copies.Update(state, command);
 
@@ -655,8 +655,8 @@ namespace engine::render {
 			Close.Rows.clear();
 			std::vector<uint32_t> &picked = PickedSlots[NEAR];
 			picked.clear();
-			for (const std::vector<uint32_t> &nearest : CloseSlots)
-				for (const uint32_t slot : nearest) {
+			for (const std::vector<uint32_t> &shareSlots : CloseSlots)
+				for (const uint32_t slot : shareSlots) {
 					picked.push_back(slot);
 					Close.Rows.push_back(residents[slot]);
 				}

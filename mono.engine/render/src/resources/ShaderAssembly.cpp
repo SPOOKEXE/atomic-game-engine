@@ -529,16 +529,17 @@ namespace engine::render {
 			// takes them twice, so there they are declared apart from being read.
 			std::string values, names, reads;
 			for (const scene::MaterialParameter &parameter : layout.Parameters) {
-				const size_t at = declared.find(" " + parameter.Name + " = (int(lighting.ParameterState");
-				const size_t start = declared.rfind('\n', at);
-				const size_t end = declared.find('\n', at);
+				const size_t declaredAt =
+					declared.find(" " + parameter.Name + " = (int(lighting.ParameterState");
+				const size_t start = declared.rfind('\n', declaredAt);
+				const size_t end = declared.find('\n', declaredAt);
 				values += declared.substr(
 					start == std::string::npos ? 0 : start + 1,
 					end - (start == std::string::npos ? 0 : start + 1) + 1
 				);
-				const std::string_view line = std::string_view(declared).substr(at, end - at);
-				names += declared.substr(start == std::string::npos ? 0 : start + 1, at - start - 1) + " " +
-						 parameter.Name + ";\n";
+				const std::string_view line = std::string_view(declared).substr(declaredAt, end - declaredAt);
+				names += declared.substr(start == std::string::npos ? 0 : start + 1, declaredAt - start - 1) +
+						 " " + parameter.Name + ";\n";
 				reads += "	" + std::string(Trim(line)) + "\n";
 			}
 			const std::string hook = WithoutComments(vertex);

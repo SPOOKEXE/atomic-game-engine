@@ -138,13 +138,13 @@ namespace engine::script {
 			TValue *first,
 			StkId rest
 		) {
-			using Value = typename Unwrapped<Result>::Type;
+			using Plain = typename Unwrapped<Result>::Type;
 			// The VM hands the first argument apart from the others.
 			const auto at = [&](size_t index) { return index == 0 ? first : rest + (index - 1); };
 			if (!(Holds<std::remove_cvref_t<Arguments>>(at(Index)) && ...)) return DECLINED;
-			if (!CanWrite<Value>(state)) return DECLINED;
+			if (!CanWrite<Plain>(state)) return DECLINED;
 			const Result made = WORK(Read<std::remove_cvref_t<Arguments>>(at(Index))...);
-			if constexpr (std::is_same_v<Value, Result>) {
+			if constexpr (std::is_same_v<Plain, Result>) {
 				Write(state, result, made);
 			} else {
 				if (!made.has_value()) return DECLINED;

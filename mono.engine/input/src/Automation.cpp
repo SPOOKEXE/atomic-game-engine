@@ -270,12 +270,12 @@ namespace engine::input {
 			event.gdevice.which = AUTOMATION_PAD;
 			sink.Feed(event);
 		}
-		const auto axis = [&](uint8_t which, float value, bool trigger) {
+		const auto axis = [&](SDL_GamepadAxis which, float value, bool trigger) {
 			event = {};
 			event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
 			event.common.timestamp = SDL_GetTicksNS();
 			event.gaxis.which = AUTOMATION_PAD;
-			event.gaxis.axis = which;
+			event.gaxis.axis = static_cast<uint8_t>(which);
 			event.gaxis.value = AxisOf(value, trigger);
 			sink.Feed(event);
 		};

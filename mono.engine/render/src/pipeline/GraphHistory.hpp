@@ -20,8 +20,8 @@ namespace engine::render {
 	) {
 		uint64_t signature = contentSignature;
 		for (const glm::mat4 *matrix : {&matrices.ViewProjection, &matrices.Projection})
-			for (size_t column = 0; column < 4; column++)
-				for (size_t row = 0; row < 4; row++)
+			for (glm::length_t column = 0; column < 4; column++)
+				for (glm::length_t row = 0; row < 4; row++)
 					signature =
 						scene::MixSignature(signature, std::bit_cast<uint32_t>((*matrix)[column][row]));
 		signature = scene::MixSignature(signature, width);

@@ -444,9 +444,10 @@ namespace client {
 						"##components", "component filter", ComponentFilter.data(), ComponentFilter.size()
 					);
 					for (const auto &world : shown.Worlds) {
-						const std::string title = world.Name + "  " + Number(world.Entities) + " entities, " +
-												  FormatBytes(world.ResidentBytes) + "###" + world.Name;
-						if (!ImGui::CollapsingHeader(title.c_str())) continue;
+						const std::string heading = world.Name + "  " + Number(world.Entities) +
+													" entities, " + FormatBytes(world.ResidentBytes) + "###" +
+													world.Name;
+						if (!ImGui::CollapsingHeader(heading.c_str())) continue;
 						ImGui::Text("%zu tables", world.Tables);
 						const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable |
 													  ImGuiTableFlags_SizingStretchProp |

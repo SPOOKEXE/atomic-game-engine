@@ -1318,8 +1318,8 @@ namespace engine::inputactions {
 			}
 			if (index == PEN_DEVICE) {
 				// It came over the surface before this world heard the pointer.
-				constexpr auto NEAR = static_cast<uint8_t>(PenButton::Near);
-				if (!up && row->Index != NEAR && !FrameLevels[PEN_DEVICE].Has(NEAR)) {
+				constexpr auto NEAR_BUTTON = static_cast<uint8_t>(PenButton::Near);
+				if (!up && row->Index != NEAR_BUTTON && !FrameLevels[PEN_DEVICE].Has(NEAR_BUTTON)) {
 					PhysicalEvent near = event;
 					near.Control = PenControl(PenButton::Near);
 					near.Kind = PhysicalEventKind::Press;
@@ -1327,7 +1327,7 @@ namespace engine::inputactions {
 					Enqueue(near, due, false);
 				}
 				processed =
-					event.Kind == PhysicalEventKind::Press && row->Index != NEAR && PointerTaken(host);
+					event.Kind == PhysicalEventKind::Press && row->Index != NEAR_BUTTON && PointerTaken(host);
 			}
 			Enqueue(event, due, processed);
 		}

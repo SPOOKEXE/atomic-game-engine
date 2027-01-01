@@ -470,11 +470,12 @@ namespace engine::water {
 					section.Fallen = height;
 					section.Luck = luck;
 				}
-				const float reach = std::min(LIP_DEPTHS * section.Depth, LONGEST_LIP);
-				for (uint32_t lip = segment + 1; lip < segments && ways[lip] - section.Way < reach; lip++) {
+				const float lipReach = std::min(LIP_DEPTHS * section.Depth, LONGEST_LIP);
+				for (uint32_t lip = segment + 1; lip < segments && ways[lip] - section.Way < lipReach;
+					 lip++) {
 					if (!Falls(points, lip)) continue;
 					section.Dip = DipOf(points, lip, HeightOf(points, lip), Rise) *
-								  EaseBetween(1.0f - (ways[lip] - section.Way) / reach);
+								  EaseBetween(1.0f - (ways[lip] - section.Way) / lipReach);
 					break;
 				}
 			}

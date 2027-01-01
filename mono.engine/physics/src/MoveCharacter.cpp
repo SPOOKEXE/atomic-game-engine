@@ -770,16 +770,16 @@ namespace engine::physics {
 					result.GroundNormal = stood;
 					result.GroundEntity = ground.Owner;
 					if (resolved.Y < 0.0f) resolved.Y = 0.0f;
-				} else if (const Rest rest = mover.RestAt(position, HOLD_REACH * skin, walkableY);
-						   rest.Touching) {
+				} else if (const Rest held = mover.RestAt(position, HOLD_REACH * skin, walkableY);
+						   held.Touching) {
 					// Nothing to stand on, but steep faces under it. Where they leave no
 					// way down that is steep itself, as in a ditch, they hold the body:
 					// it can walk along and jump there, and is not stuck falling.
-					result.GroundNormal = rest.Normal;
-					if (gentle(rest.Down)) {
-						position = rest.Position;
+					result.GroundNormal = held.Normal;
+					if (gentle(held.Down)) {
+						position = held.Position;
 						result.Grounded = true;
-						result.GroundEntity = rest.Owner;
+						result.GroundEntity = held.Owner;
 						if (resolved.Y < 0.0f) resolved.Y = 0.0f;
 					}
 				}

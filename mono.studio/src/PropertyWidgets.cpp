@@ -205,7 +205,7 @@ namespace studio {
 		case PropertyType::Float:
 			return ImGui::DragFloat("##value", &value.Float, StepFor(value.Float));
 		case PropertyType::Double: {
-			const double step = static_cast<double>(StepFor(static_cast<float>(value.Double)));
+			const float step = StepFor(static_cast<float>(value.Double));
 			return ImGui::DragScalar(
 				"##value", ImGuiDataType_Double, &value.Double, step, nullptr, nullptr, "%.17g"
 			);

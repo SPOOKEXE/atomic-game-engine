@@ -53,8 +53,8 @@ namespace installer {
 					break;
 				}
 				if (stat.m_is_directory) continue;
-				const std::filesystem::path name(stat.m_filename);
-				if (!SafeMember(name)) {
+				const std::filesystem::path member(stat.m_filename);
+				if (!SafeMember(member)) {
 					error = std::string("zip member escapes destination: ") + stat.m_filename;
 					ok = false;
 					break;
@@ -65,7 +65,7 @@ namespace installer {
 					ok = false;
 					break;
 				}
-				if (!WriteFile(dest / name, data.data(), data.size(), error)) ok = false;
+				if (!WriteFile(dest / member, data.data(), data.size(), error)) ok = false;
 			}
 			mz_zip_reader_end(&zip);
 			return ok;

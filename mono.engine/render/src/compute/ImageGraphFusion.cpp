@@ -260,7 +260,9 @@ namespace engine::render {
 				const auto close = [&] {
 					if (open.empty()) return;
 					std::ranges::sort(open, {}, [&](size_t node) { return Place[node]; });
-					passes.emplace_back().Nodes = {open.begin(), open.end()};
+					auto &taken = passes.emplace_back().Nodes;
+					for (const size_t node : open)
+						taken.push_back(static_cast<uint32_t>(node));
 					open.clear();
 				};
 				for (const auto &piece : pieces) {

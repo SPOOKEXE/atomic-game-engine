@@ -238,10 +238,10 @@ namespace engine::game {
 		Serve(ecs::Store &store, const world::TickExchangeRequest &request, std::vector<std::byte> &payload) {
 			using world::TickExchangeStatus;
 			const auto *shard = store.Resource<scene::WorldShard>();
-			const auto from =
-				shard == nullptr ? std::nullopt : shard->Table.ShardNamed(request.Stamp.SourceWorld);
 			auto *piles = store.ResourceMutable<ShardPiles>();
-			if (!from || *from == shard->Shard || piles == nullptr) return TickExchangeStatus::Refused;
+			if (shard == nullptr || piles == nullptr) return TickExchangeStatus::Refused;
+			const auto from = shard->Table.ShardNamed(request.Stamp.SourceWorld);
+			if (!from || *from == shard->Shard) return TickExchangeStatus::Refused;
 			core::ByteReader reader(request.Payload);
 			const uint8_t version = reader.ReadUInt8();
 			const uint32_t count = reader.ReadUInt32();

@@ -372,9 +372,9 @@ namespace engine::gui {
 		// of turning an unsuccessful edit into data loss.
 		if (to->MaxConnections == 1) {
 			for (const Entity existing : links) {
-				const NodeCanvasLink *wire = store.Get<NodeCanvasLink>(existing);
-				if (wire != nullptr && wire->ToNode == destination->Id && wire->ToPort == to->Id &&
-					wire->ToDirection == to->Direction) {
+				const NodeCanvasLink *previous = store.Get<NodeCanvasLink>(existing);
+				if (previous != nullptr && previous->ToNode == destination->Id &&
+					previous->ToPort == to->Id && previous->ToDirection == to->Direction) {
 					store.DestroyInstance(existing);
 				}
 			}

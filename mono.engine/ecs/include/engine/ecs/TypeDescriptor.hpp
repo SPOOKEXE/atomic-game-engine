@@ -223,8 +223,8 @@ namespace engine::ecs {
 		constexpr std::string_view opening = "";
 		constexpr std::string_view closing = "";
 #endif
-		const size_t start = signature.find(opening);
-		if (start == std::string_view::npos) {
+		constexpr size_t start = signature.find(opening);
+		if constexpr (start == std::string_view::npos) {
 			return signature;
 		}
 

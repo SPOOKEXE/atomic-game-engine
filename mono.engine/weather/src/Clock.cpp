@@ -220,9 +220,9 @@ namespace engine::weather {
 								 clock.TimeScaleQ16 != definition.TimeScaleQ16 ||
 								 clock.Paused != definition.Paused || clock.TickRate != definition.TickRate;
 			if (changed) {
-				const auto changed = Reanchor(WeatherAnchorOf(clock), definition, clock.Tick);
-				if (!changed) continue;
-				StoreAnchor(clock, *changed);
+				const auto anchor = Reanchor(WeatherAnchorOf(clock), definition, clock.Tick);
+				if (!anchor) continue;
+				StoreAnchor(clock, *anchor);
 				if (clock.TickRate != definition.TickRate) clock.ElapsedRemainder = 0;
 				// A new rate starts at the same bounded fraction of its current base tick.
 				clock.TickRate = definition.TickRate;

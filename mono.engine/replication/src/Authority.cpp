@@ -2738,7 +2738,7 @@ namespace engine::replication {
 			}
 
 			ComponentDelta &into = piece.Components[entry];
-			std::vector<std::byte> &bytes = candidate.Pose == NO_POSE ? into.Values : into.Poses;
+			std::vector<std::byte> &rowBytes = candidate.Pose == NO_POSE ? into.Values : into.Poses;
 			if (candidate.Pose != NO_POSE)
 				into.PoseCount++;
 			else if (candidate.Removed)
@@ -2746,7 +2746,7 @@ namespace engine::replication {
 			else
 				into.Entities.push_back(candidate.Entity);
 			const auto value = lane.Values.Bytes().subspan(candidate.Offset, candidate.Bytes);
-			bytes.insert(bytes.end(), value.begin(), value.end());
+			rowBytes.insert(rowBytes.end(), value.begin(), value.end());
 
 			used += needs;
 			rows++;

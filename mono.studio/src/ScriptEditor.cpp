@@ -424,11 +424,12 @@ namespace studio {
 					if (!tab.Lint.empty()) {
 						constexpr size_t SHOWN = 3;
 						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::ErrorColour());
-						for (size_t index = 0; index < std::min(SHOWN, tab.Lint.size()); index++) {
-							const engine::script::SourceDiagnostic &diagnostic = tab.Lint[index];
+						for (size_t lintIndex = 0; lintIndex < std::min(SHOWN, tab.Lint.size());
+							 lintIndex++) {
+							const engine::script::SourceDiagnostic &diagnostic = tab.Lint[lintIndex];
 							const std::string row = std::to_string(diagnostic.Line) + ":" +
 													std::to_string(diagnostic.Column) + "  " +
-													diagnostic.Message + "##lint" + std::to_string(index);
+													diagnostic.Message + "##lint" + std::to_string(lintIndex);
 							if (ImGui::Selectable(row.c_str())) {
 								tab.Edit.MoveCaretTo = static_cast<int>(std::min(
 									LineStartOf(tab.Text, diagnostic.Line) +

@@ -199,10 +199,10 @@ namespace engine::vegetation {
 		const float middle = Luminance(stand.Colour);
 		float dark = 0.0f;
 		for (size_t index = 0; index < grown.size(); ++index) {
-			const core::Color3 &leaves = grown[index].Leaves;
-			if (Luminance(leaves) >= middle) continue;
+			const core::Color3 &leafColour = grown[index].Leaves;
+			if (Luminance(leafColour) >= middle) continue;
 			dark += covers[index];
-			stand.Darker = stand.Darker + leaves * covers[index];
+			stand.Darker = stand.Darker + leafColour * covers[index];
 		}
 		stand.Dark = dark * by;
 		stand.Darker = dark > 0.0f ? stand.Darker * (1.0f / dark) : stand.Colour;

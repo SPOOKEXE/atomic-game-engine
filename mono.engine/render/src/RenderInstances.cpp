@@ -1227,8 +1227,8 @@ namespace engine::render {
 						float(ScatterShapes::SLICES)
 					);
 					values.Pieces = {float(first), float(many), slabs, pieceRound};
-					const glm::vec3 &surface = pieces->Stack.Surface[kind];
-					values.Coat = {pieceHeight, surface.x, surface.y, surface.z};
+					const glm::vec3 &coat = pieces->Stack.Surface[kind];
+					values.Coat = {pieceHeight, coat.x, coat.y, coat.z};
 					// The stage for plain vertices, whatever the mesh is.
 					encoder.VertexUniform(1, &values, sizeof(values));
 					const uint32_t quads = many * (uint32_t(slabs) + (fins != nullptr ? 1u : 0u));

@@ -1124,7 +1124,7 @@ namespace engine::render {
 			const SDL_GPUVertexBufferDescription buffers[] = {
 				{0, sizeof(glm::vec4) * 2, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
 			};
-			const SDL_GPUVertexAttribute attributes[] = {
+			const SDL_GPUVertexAttribute fieldAttributes[] = {
 				{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0},
 				{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, sizeof(glm::vec4)},
 			};
@@ -1143,7 +1143,7 @@ namespace engine::render {
 			field.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
 			field.vertex_input_state.vertex_buffer_descriptions = buffers;
 			field.vertex_input_state.num_vertex_buffers = 1;
-			field.vertex_input_state.vertex_attributes = attributes;
+			field.vertex_input_state.vertex_attributes = fieldAttributes;
 			field.vertex_input_state.num_vertex_attributes = 2;
 			field.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			field.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -1157,7 +1157,7 @@ namespace engine::render {
 			startup.Add(GpuParticleFieldPipeline, "GpuParticleFieldPipeline", field, true);
 			// Kept for content hook variants, as the particle description is.
 			std::copy_n(buffers, 1, ContentFieldBuffers);
-			std::copy_n(attributes, 2, ContentFieldAttributes);
+			std::copy_n(fieldAttributes, 2, ContentFieldAttributes);
 			ContentFieldTarget = colour;
 			ContentFieldInfo = field;
 			ContentFieldInfo.vertex_input_state.vertex_buffer_descriptions = ContentFieldBuffers;
@@ -2071,7 +2071,7 @@ namespace engine::render {
 			SDL_ReleaseGPUShader(Device, fragment);
 		}
 		GraphRasterPipelines.push_back(
-			{pipeline.Name, node.Name, std::vector(formats.begin(), formats.end()), samplers, built}
+			{pipeline.Name, node.Name, std::vector(formats.begin(), formats.end()), samplers, {built}}
 		);
 		return built;
 	}

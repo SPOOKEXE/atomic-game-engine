@@ -35,6 +35,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -56,6 +57,10 @@ namespace engine::script {
 			ScriptValue value(ValueTag::Number);
 			value.Number = number;
 			return value;
+		}
+		// Counts and sizes. A script number is a double, exact up to 2^53.
+		template <std::unsigned_integral T> ScriptValue Number(T number) {
+			return Number(static_cast<double>(number));
 		}
 		ScriptValue CFrame(const core::CFrame &frame) {
 			ScriptValue value(ValueTag::CFrame);

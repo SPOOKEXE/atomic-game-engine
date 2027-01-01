@@ -347,7 +347,7 @@ namespace engine::render {
 				return found->second;
 			};
 			const auto mix = [](uint64_t hash, uint64_t value) { return MixTrace(hash, value); };
-			const auto place = [&mix](uint64_t hash, const core::CFrame &at) {
+			const auto place = [](uint64_t hash, const core::CFrame &at) {
 				for (const core::Vector3 &part :
 					 {at.Position, at.RightVector(), at.UpVector(), at.LookVector()})
 					hash = MixTrace(hash, glm::vec4(part.X, part.Y, part.Z, 0.0f) + 0.0f);

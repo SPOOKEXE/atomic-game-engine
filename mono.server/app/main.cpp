@@ -504,8 +504,8 @@ int main(int argc, char **argv) {
 		options.DataStoreRoot = std::filesystem::path(*root);
 	}
 	if (auto environment = arguments.Get("datastore-environment")) {
-		const auto parsed = engine::world::SharedStoreEnvironmentOf(*environment);
-		if (!parsed) {
+		const auto storeEnvironment = engine::world::SharedStoreEnvironmentOf(*environment);
+		if (!storeEnvironment) {
 			std::fprintf(
 				stderr,
 				"--datastore-environment '%s' is not mock or live\n",
@@ -513,7 +513,7 @@ int main(int argc, char **argv) {
 			);
 			return 2;
 		}
-		options.DataStoreEnvironment = *parsed;
+		options.DataStoreEnvironment = *storeEnvironment;
 	}
 	if (auto host = arguments.Get("host")) {
 		options.HostName = std::string(*host);

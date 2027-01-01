@@ -652,9 +652,9 @@ namespace engine::assets {
 			density *= 0.5f;
 			// Every square is the smallest and there is still no room: fewer faces.
 			if (round >= 12) {
-				const size_t room = size_t(side / SMALLEST_TILE) * (side / SMALLEST_TILE);
+				const size_t fitting = size_t(side / SMALLEST_TILE) * (side / SMALLEST_TILE);
 				std::ranges::stable_sort(faces, std::greater{}, &Face::Longest);
-				faces.resize(std::min(faces.size(), room));
+				faces.resize(std::min(faces.size(), fitting));
 			}
 			if (round >= 16) return false;
 		}

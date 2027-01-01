@@ -245,10 +245,10 @@ namespace engine::script {
 					const size_t length = reader.ReadUInt16();
 					if (length > 1024 || length > reader.Remaining())
 						return Refuse(diagnostic, procedural::Status::LimitExceeded, "authority.spline");
-					const auto bytes = reader.ReadRawView(length);
+					const auto encoded = reader.ReadRawView(length);
 					procedural::AuthoredSpline spline;
 					if (procedural::DecodeAuthoredSpline(
-							std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()),
+							std::span(reinterpret_cast<const uint8_t *>(encoded.data()), encoded.size()),
 							spline,
 							diagnostic
 						) != procedural::Status::Ok)
@@ -265,10 +265,10 @@ namespace engine::script {
 					const size_t length = reader.ReadUInt16();
 					if (length > 1024 || length > reader.Remaining())
 						return Refuse(diagnostic, procedural::Status::LimitExceeded, "authority.override");
-					const auto bytes = reader.ReadRawView(length);
+					const auto encoded = reader.ReadRawView(length);
 					procedural::PlacementOverride overrideValue;
 					if (procedural::DecodePlacementOverride(
-							std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()),
+							std::span(reinterpret_cast<const uint8_t *>(encoded.data()), encoded.size()),
 							overrideValue,
 							diagnostic
 						) != procedural::Status::Ok)

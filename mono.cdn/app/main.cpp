@@ -641,7 +641,7 @@ int main(int argc, char **argv) {
 		// request, and a second thread would buy nothing but a place for two
 		// clocks to disagree.
 		if (presence) {
-			presence->Pump(serving->Local().Port, serving->Counters(), NowSeconds());
+			presence->Pump(serving->Local().Port, serving->Counters(), static_cast<double>(NowSeconds()));
 		}
 
 		// Beside the content pump rather than on a thread of its own: an
@@ -649,7 +649,7 @@ int main(int argc, char **argv) {
 		// table lookup, and a second thread would buy nothing but a place for
 		// two clocks to disagree.
 		if (stream) {
-			stream->Pump(NowSeconds());
+			stream->Pump(static_cast<double>(NowSeconds()));
 		}
 
 		if (dashboard) {

@@ -503,8 +503,8 @@ namespace engine::render {
 		}
 		static bool SameBindingDemand(const PortalImageBinding &left, const PortalImageBinding &right) {
 			if (!SameBindingProfile(left, right)) return false;
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					if (left.Sampling[column][row] != right.Sampling[column][row]) return false;
 			return true;
 		}

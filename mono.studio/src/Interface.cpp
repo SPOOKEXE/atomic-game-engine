@@ -1642,9 +1642,10 @@ namespace studio {
 			// or a server's view of another world the inspectors stay where they are.
 			if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
 							ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
-				const WorldId shown = ViewportWorld(index);
+				const WorldId pressedWorld = ViewportWorld(index);
 				ImGui::SetWindowFocus();
-				if (IsReplicaWorld(shown) || (index == FocusedViewport && shown == SelectionWorld)) {
+				if (IsReplicaWorld(pressedWorld) ||
+					(index == FocusedViewport && pressedWorld == SelectionWorld)) {
 					State->FlownViewport = NO_VIEWPORT;
 					EditThroughViewport(index);
 					FocusedIsViewport = true;

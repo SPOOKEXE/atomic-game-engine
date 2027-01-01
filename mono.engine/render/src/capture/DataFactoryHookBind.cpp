@@ -33,8 +33,8 @@ namespace engine::render {
 		observation.PipelineRevision =
 			recording.Prepared.Pipeline != nullptr ? recording.Prepared.Pipeline->Revision : 0;
 		const glm::mat4 camera = captureSource.CameraFrame.ToMatrix();
-		for (size_t column = 0; column < 4; ++column)
-			for (size_t row = 0; row < 4; ++row)
+		for (glm::length_t column = 0; column < 4; ++column)
+			for (glm::length_t row = 0; row < 4; ++row)
 				observation.Camera.WorldFromCamera[column * 4 + row] = camera[column][row];
 		observation.Camera.ProjectionAvailable = captureSource.ProjectionAvailable;
 		observation.Camera.Projection = captureSource.Projection;
@@ -135,14 +135,14 @@ namespace engine::render {
 					camera.ImageHeight <= maxHeight);
 		}
 		bool ValidProjection(const glm::mat4 &projection) {
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					if (!std::isfinite(projection[column][row])) return false;
 			const float determinant = glm::determinant(projection);
 			if (!std::isfinite(determinant) || std::abs(determinant) <= 1e-8f) return false;
 			const glm::mat4 inverse = glm::inverse(projection);
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					if (!std::isfinite(inverse[column][row])) return false;
 			return true;
 		}

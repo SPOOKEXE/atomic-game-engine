@@ -294,8 +294,8 @@ namespace engine::render {
 				output.reserve(names.size());
 				for (size_t index = 0; index < names.size(); ++index)
 					output.push_back({static_cast<uint32_t>(index + 1), names[index]});
-				for (const auto &[source, name] : identifiers) {
-					const auto found = std::lower_bound(names.begin(), names.end(), name, BytewiseLess);
+				for (const auto &[source, text] : identifiers) {
+					const auto found = std::lower_bound(names.begin(), names.end(), text, BytewiseLess);
 					labels.emplace(source, static_cast<uint32_t>(found - names.begin() + 1));
 				}
 			}

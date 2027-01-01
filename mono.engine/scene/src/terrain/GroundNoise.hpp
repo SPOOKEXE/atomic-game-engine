@@ -108,7 +108,7 @@ namespace engine::scene::detail {
 			// How far a patch is off the middle of its cell, and the square of how far
 			// it reaches. A patch two cells away is never in reach, or it would come
 			// in with a step, and one is always near enough.
-			constexpr double JITTER = 0.25, REACH = (1.5 - JITTER) * (1.5 - JITTER);
+			constexpr double JITTER = 0.25, REACH_SQUARED = (1.5 - JITTER) * (1.5 - JITTER);
 			const double acrossX = -alongZ, acrossZ = alongX;
 			const double lowX = std::floor(x), lowZ = std::floor(z);
 			Furrow sum{};
@@ -118,7 +118,7 @@ namespace engine::scene::detail {
 					const uint64_t hash = Hash(seed, int64_t(lowX) + right, int64_t(lowZ) + up);
 					const double fromX = x - lowX - right - 0.5 - Part(hash, 0) * JITTER;
 					const double fromZ = z - lowZ - up - 0.5 - Part(hash, 24) * JITTER;
-					const double left = std::max(1.0 - (fromX * fromX + fromZ * fromZ) / REACH, 0.0);
+					const double left = std::max(1.0 - (fromX * fromX + fromZ * fromZ) / REACH_SQUARED, 0.0);
 					if (left <= 0.0) continue;
 					const double weight = left * left * left;
 					const Wave wave = WaveOf(fromX * acrossX + fromZ * acrossZ);

@@ -171,7 +171,7 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("find unseen captures", core::ProfileCategory::Portals);
 			const auto reaches = [&](const SurfaceCaptureEntry &parent, int16_t slot) {
 				const scene::SurfaceRun &run = Prepared.Plan.Runs[slot];
-				for (const auto [first, count] :
+				for (const auto &[first, count] :
 					 {std::pair{run.OpaqueFirst, run.OpaqueCount},
 					  std::pair{run.BlendedFirst, run.BlendedCount}}) {
 					for (uint32_t at = first; at < first + count; ++at) {
@@ -357,7 +357,6 @@ namespace engine::render {
 		// the space of the mesh and not its vertices into the world: few panes get this far.
 		const auto outlineOutside = [&](const scene::SurfaceRun &run, const graph::Frustum &frustum) {
 			constexpr size_t MAX_VERTICES = 64;
-			constexpr float MARGIN = 1.0e-4f;
 			const uint32_t end = run.OpaqueFirst + run.OpaqueCount;
 			if (end > State->SlotMesh.size() || end > State->SceneOrder.size()) return false;
 			size_t total = 0;
@@ -372,6 +371,7 @@ namespace engine::render {
 				if (vertices == 0 || total > MAX_VERTICES) return false;
 			}
 			return std::ranges::any_of(frustum.Planes, [&](const graph::Plane &plane) {
+				constexpr float MARGIN = 1.0e-4f;
 				for (uint32_t slot = run.OpaqueFirst; slot < end; ++slot) {
 					const MeshEntry &mesh = *State->SlotMesh[slot];
 					const auto &instance = State->SceneInstances[State->SceneOrder[slot]];

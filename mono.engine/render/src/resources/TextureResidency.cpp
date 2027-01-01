@@ -246,12 +246,12 @@ namespace engine::render {
 					false
 				);
 			}
-			const size_t bytes = stream.ChainBytes[swap.Level];
+			const size_t chainBytes = stream.ChainBytes[swap.Level];
 			Retire(entry.Texture, entry.Bytes);
-			UploadedBytes = UploadedBytes - entry.Bytes + bytes;
-			IncomingBytes -= bytes;
+			UploadedBytes = UploadedBytes - entry.Bytes + chainBytes;
+			IncomingBytes -= chainBytes;
 			entry.Texture = swap.Texture;
-			entry.Bytes = bytes;
+			entry.Bytes = chainBytes;
 			if (entry.Content == 0) entry.Content = entry.Revision;
 			entry.Revision = ++ContentGeneration;
 			// What the picture showed before the swap is what it starts from after it.

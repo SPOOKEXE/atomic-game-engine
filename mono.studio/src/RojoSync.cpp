@@ -334,7 +334,8 @@ namespace studio {
 							!ReadImportedNumber(PropertyType::Float, entry.get<double>(), component)) {
 							return false;
 						}
-						basis[column][row] = component.Float;
+						basis[static_cast<glm::length_t>(column)][static_cast<glm::length_t>(row)] =
+							component.Float;
 					}
 				}
 				out.CFrame = engine::core::CFrame(translated.Vector3, glm::quat_cast(basis));

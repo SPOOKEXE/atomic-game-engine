@@ -163,9 +163,11 @@ namespace client {
 			frame["pending_content"] =
 				pending(ContentState) + (PortalPrevious ? pending(PortalPrevious->Content) : 0) +
 				(PortalNext ? pending(PortalNext->Content) : 0) +
-				std::accumulate(PortalCopies.begin(), PortalCopies.end(), 0, [&](auto sum, const auto &copy) {
-					return sum + pending(copy->Content);
-				});
+				std::accumulate(
+					PortalCopies.begin(), PortalCopies.end(), size_t{0}, [&](auto sum, const auto &copy) {
+						return sum + pending(copy->Content);
+					}
+				);
 			if (PortalPrevious)
 				frame["retained_world"] = std::string(Universe_->NameOf(PortalPrevious->World).Text());
 			// Whether every world behind a wormhole mouth of the input world has been

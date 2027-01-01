@@ -569,9 +569,9 @@ namespace engine::scene {
 			const bool speaks = shard->IsHome() || *other == 0;
 			if (speaks) {
 				size_t half = room / 2;
-				const size_t before = half;
+				const size_t offered = half;
 				ServeCommons(store, *shard, *other, reader.Commons, half, commons);
-				room -= before - half;
+				room -= offered - half;
 			}
 
 			const std::vector<Entity> died = DiedSince(store, reader);
@@ -676,10 +676,10 @@ namespace engine::scene {
 			for (const auto &entry : reader.Near)
 				if (!reader.Sent.contains(entry.second)) next.push_back(entry.second);
 			next.insert(next.end(), again.begin(), again.end());
-			for (size_t at = 0; all && at < next.size(); at += COPIED_AT_ONCE) {
+			for (size_t start = 0; all && start < next.size(); start += COPIED_AT_ONCE) {
 				std::vector<std::pair<uint64_t, std::vector<Entity>>> trees;
 				std::vector<Entity> expected;
-				for (size_t index = at; index < std::min(at + COPIED_AT_ONCE, next.size()); index++) {
+				for (size_t index = start; index < std::min(start + COPIED_AT_ONCE, next.size()); index++) {
 					const Entity root{next[index]};
 					if (!store.Alive(root) || !store.ClassOf(root).IsValid() || store.Has<ShardGhost>(root))
 						continue;

@@ -27,17 +27,22 @@ namespace engine::script {
 
 		static_assert(LUA_VECTOR_SIZE == 3);
 
+		// A frame has at most 255 registers, so the VM counts them in a byte.
+		IrOp Register(IrBuilder &build, int reg) {
+			return build.vmReg(static_cast<uint8_t>(reg));
+		}
+
 		IrOp Load(IrBuilder &build, int reg) {
-			return build.inst(IrCmd::LOAD_TVALUE, build.vmReg(reg), build.constInt(0));
+			return build.inst(IrCmd::LOAD_TVALUE, Register(build, reg), build.constInt(0));
 		}
 
 		void StoreVector(IrBuilder &build, int reg, IrOp value) {
-			build.inst(IrCmd::STORE_TVALUE, build.vmReg(reg), build.inst(IrCmd::TAG_VECTOR, value));
+			build.inst(IrCmd::STORE_TVALUE, Register(build, reg), build.inst(IrCmd::TAG_VECTOR, value));
 		}
 
 		void StoreFloat(IrBuilder &build, int reg, IrOp value) {
-			build.inst(IrCmd::STORE_DOUBLE, build.vmReg(reg), build.inst(IrCmd::FLOAT_TO_NUM, value));
-			build.inst(IrCmd::STORE_TAG, build.vmReg(reg), build.constTag(LUA_TNUMBER));
+			build.inst(IrCmd::STORE_DOUBLE, Register(build, reg), build.inst(IrCmd::FLOAT_TO_NUM, value));
+			build.inst(IrCmd::STORE_TAG, Register(build, reg), build.constTag(LUA_TNUMBER));
 		}
 
 		// Not `DOT_VEC`, which adds a zero of its own and so loses a negative one.
@@ -51,7 +56,7 @@ namespace engine::script {
 
 		void Cross(IrBuilder &build, int result, int left, int right) {
 			const auto axis = [&](int reg, int index) {
-				return build.inst(IrCmd::LOAD_FLOAT, build.vmReg(reg), build.constInt(index * 4));
+				return build.inst(IrCmd::LOAD_FLOAT, Register(build, reg), build.constInt(index * 4));
 			};
 			const IrOp a[] = {axis(left, 0), axis(left, 1), axis(left, 2)};
 			const IrOp b[] = {axis(right, 0), axis(right, 1), axis(right, 2)};
@@ -65,8 +70,8 @@ namespace engine::script {
 			const IrOp x = component(1, 2);
 			const IrOp y = component(2, 0);
 			const IrOp z = component(0, 1);
-			build.inst(IrCmd::STORE_VECTOR, build.vmReg(result), x, y, z);
-			build.inst(IrCmd::STORE_TAG, build.vmReg(result), build.constTag(LUA_TVECTOR));
+			build.inst(IrCmd::STORE_VECTOR, Register(build, result), x, y, z);
+			build.inst(IrCmd::STORE_TAG, Register(build, result), build.constTag(LUA_TVECTOR));
 		}
 
 		uint8_t FieldType(const char *member, size_t length) {
@@ -124,8 +129,9 @@ namespace engine::script {
 			if (MethodType(member, length) == LBC_TYPE_ANY || count != (lerp ? 3 : 2) || results > 1)
 				return false;
 			const int other = frame + 2;
-			build.loadAndCheckTag(build.vmReg(other), LUA_TVECTOR, build.vmExit(uint32_t(at)));
-			if (lerp) build.loadAndCheckTag(build.vmReg(frame + 3), LUA_TNUMBER, build.vmExit(uint32_t(at)));
+			build.loadAndCheckTag(Register(build, other), LUA_TVECTOR, build.vmExit(uint32_t(at)));
+			if (lerp)
+				build.loadAndCheckTag(Register(build, frame + 3), LUA_TNUMBER, build.vmExit(uint32_t(at)));
 
 			if (name == "Cross") {
 				Cross(build, frame, source, other);
@@ -135,7 +141,7 @@ namespace engine::script {
 				if (name == "Dot") {
 					StoreFloat(build, frame, Dot(build, a, b));
 				} else if (lerp) {
-					const IrOp amount = build.inst(IrCmd::LOAD_DOUBLE, build.vmReg(frame + 3));
+					const IrOp amount = build.inst(IrCmd::LOAD_DOUBLE, Register(build, frame + 3));
 					const IrOp scale =
 						build.inst(IrCmd::FLOAT_TO_VEC, build.inst(IrCmd::NUM_TO_FLOAT, amount));
 					const IrOp way = build.inst(IrCmd::MUL_VEC, build.inst(IrCmd::SUB_VEC, b, a), scale);
@@ -148,7 +154,7 @@ namespace engine::script {
 			}
 			// A caller that takes every result reads their number from the stack.
 			if (results == LUA_MULTRET)
-				build.inst(IrCmd::ADJUST_STACK_TO_REG, build.vmReg(frame), build.constInt(1));
+				build.inst(IrCmd::ADJUST_STACK_TO_REG, Register(build, frame), build.constInt(1));
 			return true;
 		}
 	}

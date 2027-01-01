@@ -3317,9 +3317,9 @@ namespace studio {
 					adornment.SecondaryDown = pointer.SecondaryDown;
 					adornment.Moved = pointerMoved;
 					adornment.Inside = panel.ContainsPanel(glm::vec2(panelPointer.x, panelPointer.y));
-					const std::span<const engine::gui::GuiEvent> routed =
+					const std::span<const engine::gui::GuiEvent> captured =
 						AdornmentRouters[index].Update(store, adornment, 0.1f);
-					events.insert(events.end(), routed.begin(), routed.end());
+					events.insert(events.end(), captured.begin(), captured.end());
 				}
 			}
 		});

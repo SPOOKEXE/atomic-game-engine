@@ -192,7 +192,9 @@ namespace engine::replication {
 							if (!local->Rows().empty()) {
 								std::unordered_set<uint32_t> localOwners;
 								store.EachEntity([&](ecs::Entity owner) {
-									if (ecs::Store::IsPredicted(owner)) localOwners.insert(owner.Id);
+									// The index half alone, as `AttributeRow::Entity` holds it.
+									if (ecs::Store::IsPredicted(owner))
+										localOwners.insert(static_cast<uint32_t>(owner.Id));
 								});
 								for (const ecs::AttributeRow &row : local->Rows()) {
 									if (localOwners.contains(row.Entity)) incoming.ReplaceRow(row);

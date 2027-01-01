@@ -361,7 +361,8 @@ namespace engine::scene {
 					normalized((std::to_integer<uint8_t>(packed[index / 2]) >> ((index & 1) * 4)) & 15u, 15);
 				break;
 			case EditablePackingFormat::Boolean:
-				out[index] = (std::to_integer<uint8_t>(packed[index / 8]) >> (index & 7)) & 1u;
+				out[index] =
+					static_cast<float>((std::to_integer<uint8_t>(packed[index / 8]) >> (index & 7)) & 1u);
 				break;
 			}
 		}

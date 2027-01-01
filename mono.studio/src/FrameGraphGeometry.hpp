@@ -133,8 +133,9 @@ namespace studio::frame_graph_detail {
 		cache.Vertices.assign(draw.VtxBuffer.begin() + firstVertex, draw.VtxBuffer.end());
 		cache.Indices.resize(static_cast<size_t>(draw.IdxBuffer.Size - firstIndex));
 		for (size_t index = 0; index < cache.Indices.size(); index++)
-			cache.Indices[index] =
-				static_cast<ImDrawIdx>(draw.IdxBuffer[firstIndex + index] - firstLocalVertex);
+			cache.Indices[index] = static_cast<ImDrawIdx>(
+				draw.IdxBuffer[firstIndex + static_cast<int>(index)] - firstLocalVertex
+			);
 		cache.Key = key;
 	}
 }

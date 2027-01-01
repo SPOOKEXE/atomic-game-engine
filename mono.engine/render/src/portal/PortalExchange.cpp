@@ -896,8 +896,8 @@ namespace engine::render {
 			};
 			for (size_t plane = 0; plane < ((encoding & 256) ? 4u : 3u); ++plane) {
 				reader.ReadRaw(hashes[plane]->Digest.data(), hashes[plane]->Digest.size());
-				const auto length = reader.ReadUInt32();
-				ambient[plane] = reader.ReadRawView(length);
+				const auto planeLength = reader.ReadUInt32();
+				ambient[plane] = reader.ReadRawView(planeLength);
 			}
 		}
 		if (reader.Failed() || !reader.AtEnd()) return Refuse(error, "invalid portal image payload length");

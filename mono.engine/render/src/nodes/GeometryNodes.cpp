@@ -1252,20 +1252,19 @@ namespace engine::render {
 				auto *batchPass = SDL_BeginGPURenderPass(Live.Command, &scratch, 1, &scratchDepth);
 				if (!batchPass) return false;
 				++recordedPasses;
-				const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 				SDL_SetGPUViewport(batchPass, &viewport);
 				const auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
-				WorldInterfaceCapture capture;
-				capture.Command = Live.Command;
-				capture.Pass = batchPass;
-				capture.ViewProjection = Prepared.Matrices.ViewProjection;
-				capture.Camera = Input.VisibilityCameraFrame;
-				capture.Ambient = {lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z};
-				capture.Sun = {lighting.Direction.x, lighting.Direction.y, lighting.Direction.z};
-				capture.Width = colour.Width;
-				capture.Height = colour.Height;
-				capture.Formats = PackTargetFormats(scratchColour.Format, scratchZ.Format);
-				const auto draws = interface->RecordWorldBatch(capture, batch);
+				WorldInterfaceCapture batchCapture;
+				batchCapture.Command = Live.Command;
+				batchCapture.Pass = batchPass;
+				batchCapture.ViewProjection = Prepared.Matrices.ViewProjection;
+				batchCapture.Camera = Input.VisibilityCameraFrame;
+				batchCapture.Ambient = {lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z};
+				batchCapture.Sun = {lighting.Direction.x, lighting.Direction.y, lighting.Direction.z};
+				batchCapture.Width = colour.Width;
+				batchCapture.Height = colour.Height;
+				batchCapture.Formats = PackTargetFormats(scratchColour.Format, scratchZ.Format);
+				const auto draws = interface->RecordWorldBatch(batchCapture, batch);
 				Result.DrawCalls += draws;
 				SDL_EndGPURenderPass(batchPass);
 				if (!draws) continue;
@@ -1288,7 +1287,6 @@ namespace engine::render {
 					layerFormats
 				);
 				SDL_SetGPUViewport(merge, &viewport);
-				const SDL_Rect scissor{0, 0, int(colour.Width), int(colour.Height)};
 				SDL_SetGPUScissor(merge, &scissor);
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{scratchColour.Texture, State->OverlaySampler},
@@ -1300,8 +1298,6 @@ namespace engine::render {
 					 State->OverlaySampler}
 				};
 				SDL_BindGPUFragmentSamplers(merge, 0, samplers, 4);
-				const auto eye = Input.VisibilityCameraFrame.Position;
-				const auto forward = Input.VisibilityCameraFrame.LookVector();
 				struct MergeUniforms {
 					PassUnclip Inverse;
 					glm::vec4 CameraDepth, Flags;

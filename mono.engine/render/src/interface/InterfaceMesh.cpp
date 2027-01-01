@@ -1091,13 +1091,16 @@ namespace engine::render {
 							// Coverage was rasterised on whole pixels. A quad between two
 							// of them blurs and loses its last row and column.
 							const float fine = glyph.Density;
-							const float left =
+							const float glyphLeft =
 								std::round((originX + placed.X) * fine + glyph.OffsetX) / fine + offsetX;
-							const float top =
+							const float glyphTop =
 								std::round((baseline + placed.Y) * fine + glyph.OffsetY) / fine + offsetY;
 							const float extent = static_cast<float>(ShapedGlyphAtlas::PAGE_EXTENT);
 							Push(
-								Rect{{left, top}, {left + glyph.Width / fine, top + glyph.Height / fine}},
+								Rect{
+									{glyphLeft, glyphTop},
+									{glyphLeft + glyph.Width / fine, glyphTop + glyph.Height / fine}
+								},
 								Rect{
 									{glyph.X / extent, glyph.Y / extent},
 									{static_cast<float>(glyph.X + glyph.Width) / extent,
@@ -1150,7 +1153,6 @@ namespace engine::render {
 					top = command.Bounds.Max.Y - blockHeight;
 				}
 
-				const Vector2 white = atlas.WhiteTexel();
 				constexpr std::string_view dots = "...";
 
 				// **`colouring` is false on the eight stroke passes.** They draw

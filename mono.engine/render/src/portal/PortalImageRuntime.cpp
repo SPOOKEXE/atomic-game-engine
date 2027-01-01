@@ -324,14 +324,14 @@ namespace engine::render {
 			auto layers =
 				state.Inbox.TakeLayers(Borrow(state.Replies), Borrow(preview->Producer), portal, now);
 			if (layers) {
-				const auto producer = Borrow(preview->ExpectedProducer);
+				const auto expected = Borrow(preview->ExpectedProducer);
 				const auto &camera = preview->CapturedCamera;
 				tree.emplace();
 				tree->Nodes.push_back(
-					{{std::string(producer.World),
-					  std::string(producer.Channel),
-					  producer.Session,
-					  producer.Generation},
+					{{std::string(expected.World),
+					  std::string(expected.Channel),
+					  expected.Session,
+					  expected.Generation},
 					 {camera.Position,
 					  camera.Orientation,
 					  camera.Frustum,

@@ -812,11 +812,11 @@ namespace engine::gui::detail {
 				for (const Vector2 &waypoint : waypointsAt) {
 					float nearest = std::numeric_limits<float>::max();
 					float at = 0.0f;
-					for (size_t index = 0; index < points.size(); index++) {
-						const float gap = Length(points[index] - waypoint);
+					for (size_t point = 0; point < points.size(); point++) {
+						const float gap = Length(points[point] - waypoint);
 						if (gap < nearest) {
 							nearest = gap;
-							at = lengths[index];
+							at = lengths[point];
 						}
 					}
 					stops.push_back(at);
@@ -825,10 +825,10 @@ namespace engine::gui::detail {
 				std::sort(stops.begin(), stops.end());
 				float middle = total * 0.5f;
 				float longest = -1.0f;
-				for (size_t index = 1; index < stops.size(); index++) {
-					if (stops[index] - stops[index - 1] > longest) {
-						longest = stops[index] - stops[index - 1];
-						middle = (stops[index] + stops[index - 1]) * 0.5f;
+				for (size_t stop = 1; stop < stops.size(); stop++) {
+					if (stops[stop] - stops[stop - 1] > longest) {
+						longest = stops[stop] - stops[stop - 1];
+						middle = (stops[stop] + stops[stop - 1]) * 0.5f;
 					}
 				}
 				InsertButton(

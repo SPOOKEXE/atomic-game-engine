@@ -478,8 +478,8 @@ namespace engine::angview {
 			verdict = ang::CheckNewLink(Document, Types, candidate);
 		} else {
 			ang::Graph probe = Document;
-			for (const ang::Link &wire : gone) {
-				probe.Apply(ang::edit::RemoveLink{wire});
+			for (const ang::Link &dropped : gone) {
+				probe.Apply(ang::edit::RemoveLink{dropped});
 			}
 			verdict = ang::CheckNewLink(probe, Types, candidate);
 		}

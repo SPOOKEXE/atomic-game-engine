@@ -206,7 +206,7 @@ namespace engine::render {
 		// Rendering may outrun completion. The scene still renders, but the
 		// interface keeps its last completed image until a retained slot is free.
 		if (selected == SceneSlot::NO_RETAINED_FRAME) {
-			Count(RenderCounter::SceneFrameRetentionSkipped, 1.0);
+			Count(RenderCounter::SceneFrameRetentionSkipped, 1);
 			return false;
 		}
 

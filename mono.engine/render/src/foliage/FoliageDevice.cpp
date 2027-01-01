@@ -2379,9 +2379,9 @@ namespace engine::render {
 		Bent.Wind.y = float(Now->GustsGone);
 		LayWind(frame.Ball, eye);
 		for (Tables *tables : {&Now->Own, &Now->Inner})
-			for (Eye &eye : tables->Eyes) {
-				eye.Draws.clear();
-				eye.Candidates = 0;
+			for (Eye &held : tables->Eyes) {
+				held.Draws.clear();
+				held.Candidates = 0;
 			}
 		if (Now->Own.Eyes.size() < frame.Looks.size()) Now->Own.Eyes.resize(frame.Looks.size());
 		HoldFields(view, world, name, eye);

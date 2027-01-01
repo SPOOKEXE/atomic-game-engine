@@ -266,16 +266,18 @@ namespace studio {
 				add(owner, "has no Attachment0");
 			else if (!engine::scene::JointBodies(store, joint, first, second))
 				add(owner, "an attachment is not on a part");
-			constexpr const char *AXES[] = {"X", "Y", "Z"};
+			constexpr const char *AXIS_NAMES[] = {"X", "Y", "Z"};
 			for (size_t axis = 0; axis < engine::scene::CONSTRAINT_AXES; axis++) {
 				if (joint.Linear[axis] == engine::scene::ConstraintMotion::Limited &&
 					!(joint.LinearLower[axis] <= joint.LinearUpper[axis]))
 					add(owner,
-						std::string("linear limit on ") + AXES[axis] + " has its lower end above the upper");
+						std::string("linear limit on ") + AXIS_NAMES[axis] +
+							" has its lower end above the upper");
 				if (joint.Angular[axis] == engine::scene::ConstraintMotion::Limited &&
 					!(joint.AngularLower[axis] <= joint.AngularUpper[axis]))
 					add(owner,
-						std::string("angular limit on ") + AXES[axis] + " has its lower end above the upper");
+						std::string("angular limit on ") + AXIS_NAMES[axis] +
+							" has its lower end above the upper");
 			}
 			const auto capped = [](float cap) { return std::isfinite(cap) && cap < UNBOUNDED_FORCE; };
 			if (joint.LinearActuator != engine::scene::ConstraintActuator::None && !capped(joint.MaxForce))

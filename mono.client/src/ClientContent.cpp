@@ -549,8 +549,8 @@ namespace client {
 				// - and that is a field `CollectWantedTextures` already reads. So
 				// the demand path needs no special case: the next pump asks for
 				// the sheets of the materials something is actually made of.
-				for (const engine::world::WorldId id : worlds) {
-					Universe_->Enter(id, [&name, &maps](engine::ecs::Store &store) {
+				for (const engine::world::WorldId world : worlds) {
+					Universe_->Enter(world, [&name, &maps](engine::ecs::Store &store) {
 						engine::scene::RecordMaterial(store, name, maps);
 					});
 				}
@@ -596,8 +596,8 @@ namespace client {
 							"content: {} texture sequence exceeds native atlas limits or upload failed",
 							asset->Name
 						);
-					for (const engine::world::WorldId id : worlds) {
-						Universe_->Enter(id, [&name, &facts](engine::ecs::Store &store) {
+					for (const engine::world::WorldId world : worlds) {
+						Universe_->Enter(world, [&name, &facts](engine::ecs::Store &store) {
 							engine::scene::RecordTexture(store, name, facts);
 						});
 					}
@@ -612,8 +612,8 @@ namespace client {
 				const auto record = [&name, &animation](engine::ecs::Store &store) {
 					(void)engine::render::RecordAnimation(store, name, animation);
 				};
-				for (const engine::world::WorldId id : worlds) {
-					Universe_->Enter(id, record);
+				for (const engine::world::WorldId world : worlds) {
+					Universe_->Enter(world, record);
 				}
 				ContentAnimations++;
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
@@ -1054,9 +1054,11 @@ namespace client {
 		if (engine::imagegraph::IsReference(name.Text())) return;
 		content.Asked.erase(ContentRequestKey(owner, name));
 		Renderer.StopExpectingTexture(name, owner);
-		const bool dropped = Renderer.DropMesh(name, owner) | Renderer.DropTexture(name, owner) |
-							 Renderer.DropContentShader(name, owner);
-		VisualResourcesChanged = dropped || VisualResourcesChanged;
+		// Each kind is dropped on its own line, because `||` would stop at the first hit.
+		const bool meshDropped = Renderer.DropMesh(name, owner);
+		const bool textureDropped = Renderer.DropTexture(name, owner);
+		const bool shaderDropped = Renderer.DropContentShader(name, owner);
+		VisualResourcesChanged = meshDropped || textureDropped || shaderDropped || VisualResourcesChanged;
 		if (std::any_of(content.Owners.begin(), content.Owners.end(), [&](engine::core::Name other) {
 				return content.Asked.contains(ContentRequestKey(other, name));
 			}))

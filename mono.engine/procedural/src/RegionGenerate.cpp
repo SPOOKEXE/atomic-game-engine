@@ -191,11 +191,11 @@ namespace engine::procedural {
 				const int64_t bend = static_cast<int64_t>(choice % choices) - settings.RoadBendCells;
 				const int64_t dx = village->Anchor.X - entrance->Anchor.X;
 				const int64_t dy = village->Anchor.Y - entrance->Anchor.Y;
-				const Point control{
+				const Point bendControl{
 					entrance->Anchor.X + dx / 2 - Sign(dy) * bend * SUBCELLS_PER_CELL,
 					entrance->Anchor.Y + dy / 2 + Sign(dx) * bend * SUBCELLS_PER_CELL
 				};
-				Point selectedControl = control;
+				Point selectedControl = bendControl;
 				for (const SplineFact *fact : queries.SplineLeaves) {
 					if (!Spend(result.Facts.WorkUnits, request.Limits.MaximumWorkUnits))
 						return detail::Refuse(diagnostic, Status::LimitExceeded, "region.work");

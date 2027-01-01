@@ -1368,8 +1368,8 @@ namespace engine::render {
 			}
 			if (request.Projection) {
 				glm::mat4 projection;
-				for (size_t column = 0; column < 4; ++column)
-					for (size_t row = 0; row < 4; ++row)
+				for (glm::length_t column = 0; column < 4; ++column)
+					for (glm::length_t row = 0; row < 4; ++row)
 						projection[column][row] = (*request.Projection)[column * 4 + row];
 				patch.Projection = projection;
 			}

@@ -508,7 +508,8 @@ namespace engine::gui {
 			return out;
 		}
 		const long pixelHeight = std::lround(request.PixelSize);
-		if (pixelHeight <= 0 || pixelHeight > std::numeric_limits<FT_UInt>::max()) {
+		if (pixelHeight <= 0 ||
+			static_cast<unsigned long>(pixelHeight) > std::numeric_limits<FT_UInt>::max()) {
 			out.Status = TextShapeStatus::NoUsableFont;
 			return out;
 		}
@@ -552,8 +553,8 @@ namespace engine::gui {
 			const SBRun *runs = SBLineGetRunsPtr(line);
 			const SBUInteger count = SBLineGetRunCount(line);
 			for (SBUInteger runIndex = 0; runIndex < count; runIndex++) {
-				const uint32_t begin = runs[runIndex].offset;
-				const uint32_t end = begin + runs[runIndex].length;
+				const uint32_t begin = static_cast<uint32_t>(runs[runIndex].offset);
+				const uint32_t end = begin + static_cast<uint32_t>(runs[runIndex].length);
 				const bool rightToLeft = (runs[runIndex].level & 1u) != 0;
 				std::vector<FaceSlice> slices;
 				size_t sliceBegin = 0;

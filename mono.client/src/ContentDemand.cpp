@@ -467,13 +467,13 @@ namespace client {
 			std::vector<uint32_t> before(listed.size());
 			if (!complete) content.Held.clear();
 			for (size_t at = 0; at < listed.size(); at++) {
-				const auto held = content.Held.find(listed[at].Id);
-				if (held != content.Held.end()) before[at] = held->second;
+				const auto row = content.Held.find(listed[at].Id);
+				if (row != content.Held.end()) before[at] = row->second;
 				if (present[at] == before[at]) continue;
 				if (present[at] == 0)
-					content.Held.erase(held);
-				else if (held != content.Held.end())
-					held->second = present[at];
+					content.Held.erase(row);
+				else if (row != content.Held.end())
+					row->second = present[at];
 				else
 					content.Held.emplace(listed[at].Id, present[at]);
 			}

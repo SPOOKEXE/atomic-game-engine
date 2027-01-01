@@ -102,10 +102,10 @@ namespace engine::effects {
 			instance.DepthFade = decal.DepthFade;
 			instance.EdgeFade = decal.EdgeFade;
 			// Kept apart so the shader's ramp never divides by zero.
-			constexpr float RADIANS = std::numbers::pi_v<float> / 180.0f;
-			instance.FadeStartCosine = std::cos(decal.AngleFadeStart * RADIANS);
+			constexpr float TO_RADIANS = std::numbers::pi_v<float> / 180.0f;
+			instance.FadeStartCosine = std::cos(decal.AngleFadeStart * TO_RADIANS);
 			instance.FadeEndCosine =
-				std::min(std::cos(decal.AngleFadeEnd * RADIANS), instance.FadeStartCosine - 0.001f);
+				std::min(std::cos(decal.AngleFadeEnd * TO_RADIANS), instance.FadeStartCosine - 0.001f);
 			instance.FadeDistance = decal.FadeDistance;
 			instance.TileSize = decal.TileSize;
 			instance.HeightMix = decal.HeightMix;

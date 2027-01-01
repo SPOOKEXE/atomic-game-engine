@@ -217,8 +217,8 @@ namespace engine::bake {
 
 		engine::core::CFrame ToCFrame(const rbxl::CFrame &source) {
 			glm::mat3 rotation(1.0f);
-			for (size_t row = 0; row < 3; row++) {
-				for (size_t column = 0; column < 3; column++) {
+			for (glm::length_t row = 0; row < 3; row++) {
+				for (glm::length_t column = 0; column < 3; column++) {
 					rotation[column][row] = source.rotation[row * 3 + column];
 				}
 			}

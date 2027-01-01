@@ -20,7 +20,6 @@
 namespace engine::scene {
 	namespace {
 		constexpr uint32_t WAY_BITS = 15;
-		constexpr uint32_t LEVELS = PlanetRivers::LEVELS;
 
 		double Dot(const PlanetPlace &a, const PlanetPlace &b) {
 			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

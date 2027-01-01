@@ -1165,9 +1165,9 @@ namespace studio {
 		// Saved graphs, including the ones image slots read by `imagegraph://` reference.
 		if (!state.ProjectRoot.empty() &&
 			ImGui::BeginCombo("##graphs", "Graphs", ImGuiComboFlags_NoPreview)) {
-			const auto open = std::filesystem::path(state.ProjectPath.data()).filename().string();
+			const auto openGraph = std::filesystem::path(state.ProjectPath.data()).filename().string();
 			for (const auto &graph : ListImageComposerGraphs(state.ProjectRoot)) {
-				if (!ImGui::Selectable(graph.c_str(), graph == open)) continue;
+				if (!ImGui::Selectable(graph.c_str(), graph == openGraph)) continue;
 				if (!OpenImageComposerProject(state, state.ProjectRoot / graph)) continue;
 				const auto asset = graph.substr(0, graph.size() - 11) + ".aimagegraph";
 				std::error_code error;

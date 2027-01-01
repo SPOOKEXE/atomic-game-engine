@@ -466,7 +466,7 @@ namespace engine::physics {
 					// chain of tests, because the chain is where a tetrahedron case
 					// is traditionally wrong.
 					constexpr int FACES[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-					float nearest = -1.0f;
+					float nearestSquared = -1.0f;
 
 					for (int face = 0; face < 4; face++) {
 						if (!outside[face]) {
@@ -488,11 +488,11 @@ namespace engine::physics {
 													corners[2]->Difference * triple[2];
 
 						const float reachSquared = point.MagnitudeSquared();
-						if (nearest >= 0.0f && reachSquared >= nearest) {
+						if (nearestSquared >= 0.0f && reachSquared >= nearestSquared) {
 							continue;
 						}
 
-						nearest = reachSquared;
+						nearestSquared = reachSquared;
 						closest = point;
 						keptCount = 0;
 						for (size_t index = 0; index < 3; index++) {

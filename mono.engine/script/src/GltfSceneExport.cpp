@@ -722,8 +722,8 @@ namespace engine::script {
 				}
 				material.EmissiveTexture = addImage(surface->EmissiveMap, emissive, "emissive", true);
 				if (roughness != nullptr || metalness != nullptr) {
-					if (const auto found = packedIndexes.find(pair); found != packedIndexes.end()) {
-						material.MetallicRoughnessTexture = found->second;
+					if (const auto known = packedIndexes.find(pair); known != packedIndexes.end()) {
+						material.MetallicRoughnessTexture = known->second;
 					} else {
 						const ImageSource &shape = *(roughness != nullptr ? roughness : metalness);
 						GltfExportTexture packed;

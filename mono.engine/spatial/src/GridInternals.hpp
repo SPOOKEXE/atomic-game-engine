@@ -275,7 +275,7 @@ namespace engine::spatial {
 			const uint32_t *const starts = bucketStart.data();
 			const uint32_t bucketMask = static_cast<uint32_t>(bucketStart.size() - 2);
 
-			const auto walk = [&](bool counted) {
+			const auto walk = [&]([[maybe_unused]] bool counted) {
 				for (size_t at = 0; at < held; at++) {
 					const Cell &cell = cells[at];
 					if constexpr (Bounded) {

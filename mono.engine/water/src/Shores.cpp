@@ -530,8 +530,8 @@ namespace engine::water {
 			box.Follows = body.ShoreFollowsViewer;
 			// Whole tiles, which is what it moves by.
 			if (box.Follows)
-				for (int32_t *cells : {&box.CellsX, &box.CellsZ})
-					*cells = std::max(*cells / scene::WATER_TILE_CELLS, 1) * scene::WATER_TILE_CELLS;
+				for (int32_t *count : {&box.CellsX, &box.CellsZ})
+					*count = std::max(*count / scene::WATER_TILE_CELLS, 1) * scene::WATER_TILE_CELLS;
 			return box;
 		}
 

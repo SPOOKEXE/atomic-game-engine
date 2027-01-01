@@ -79,7 +79,7 @@ namespace engine::render {
 				if (expected.Array != 0) {
 					if (field.array.size() != 1 || !field.array_size_literal[0] ||
 						field.array[0] != expected.Array ||
-						module.type_struct_member_array_stride(block, index) != (expected.Matrix ? 64 : 16))
+						module.type_struct_member_array_stride(block, index) != (expected.Matrix ? 64u : 16u))
 						return false;
 				} else if (!field.array.empty())
 					return false;

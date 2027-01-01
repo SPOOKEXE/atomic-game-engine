@@ -1055,7 +1055,7 @@ namespace engine::render {
 	}
 
 	void IndexResources(InstalledPipeline &pipeline) {
-		const uint32_t count = pipeline.Graph.ResourceCount();
+		const auto count = static_cast<uint32_t>(pipeline.Graph.ResourceCount());
 		pipeline.ResourceScopes.assign(count, graph::NodeScope::Frame);
 		pipeline.TargetNamesByName.clear();
 		for (uint32_t value = 1; value <= count; value++) {

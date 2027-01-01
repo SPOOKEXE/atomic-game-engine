@@ -152,8 +152,8 @@ namespace engine::ui {
 			} else {
 				const int right = std::max<int>(texture->UpdateRect.x + texture->UpdateRect.w, x + width);
 				const int bottom = std::max<int>(texture->UpdateRect.y + texture->UpdateRect.h, y + height);
-				texture->UpdateRect.x = std::min<int>(texture->UpdateRect.x, x);
-				texture->UpdateRect.y = std::min<int>(texture->UpdateRect.y, y);
+				texture->UpdateRect.x = static_cast<unsigned short>(std::min<int>(texture->UpdateRect.x, x));
+				texture->UpdateRect.y = static_cast<unsigned short>(std::min<int>(texture->UpdateRect.y, y));
 				texture->UpdateRect.w = static_cast<unsigned short>(right - texture->UpdateRect.x);
 				texture->UpdateRect.h = static_cast<unsigned short>(bottom - texture->UpdateRect.y);
 			}

@@ -331,13 +331,13 @@ namespace engine::render {
 			}
 		}
 		for (Entry &entry : Entries) {
-			const auto owner = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &target) {
+			const auto drawn = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &target) {
 				return target.Slot == entry.Slot;
 			});
 			// A failed submit, or one still running on the device, leaves another
 			// frame's image in this slot. Present only the owner's own pixels.
-			if (owner == Targets.end() || !owner->Owner.Owns(entry.Instance.Id) ||
-				renderer.SceneTextureGeneration(entry.Slot) < owner->Owner.FirstGeneration)
+			if (drawn == Targets.end() || !drawn->Owner.Owns(entry.Instance.Id) ||
+				renderer.SceneTextureGeneration(entry.Slot) < drawn->Owner.FirstGeneration)
 				continue;
 			const SceneExtent extent = render::SceneTextureExtent(renderer, entry.Slot);
 			entry.Texture = renderer.SceneTexture(entry.Slot);

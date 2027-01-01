@@ -121,8 +121,8 @@ namespace client {
 			};
 			for (const auto value : values)
 				if (!std::isfinite(value)) return false;
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					if (!std::isfinite(image.Projection[column][row])) return false;
 			return engine::scene::ValidLens(image.Camera);
 		}
@@ -176,8 +176,8 @@ namespace client {
 				 })
 				writer.WriteUInt32(value);
 			writer.WriteUInt8(static_cast<uint8_t>(image.Camera.Projection));
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					writer.WriteFloat(image.Projection[column][row]);
 			WriteText(writer, frame.Metadata.dump(), FRAME_OBSERVATION_CHANNEL_MAXIMUM_METADATA);
 			writer.WriteUInt32(static_cast<uint32_t>(image.Pixels.size()));
@@ -240,8 +240,8 @@ namespace client {
 				 })
 				*value = reader.ReadUInt32();
 			image.Camera.Projection = static_cast<engine::scene::CameraProjection>(reader.ReadUInt8());
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					image.Projection[column][row] = reader.ReadFloat();
 			const auto metadata = ReadText(reader, FRAME_OBSERVATION_CHANNEL_MAXIMUM_METADATA);
 			const auto pixels = reader.ReadUInt32();

@@ -523,7 +523,7 @@ namespace engine::render {
 		State->Graphics.Bind(
 			pass, State->DepthComposePipeline, PackTargetFormats(std::array{colour.Format, depth.Format})
 		);
-		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), bindings.size());
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(colour.Width), int(colour.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
@@ -1942,7 +1942,7 @@ namespace engine::render {
 		// Bake the field into the 3D texture the march reads, then march.
 		PlanWeatherBake(uniforms);
 		if (!EnsureWeatherBake(State->Device, generation->Bake, uniforms)) return true;
-		Result.ComputeDispatches += PrepareWeatherBake(
+		Result.ComputeDispatches += static_cast<uint32_t>(PrepareWeatherBake(
 			Live.Command,
 			State->WeatherBakeCompute,
 			State->WeatherDetailCompute,
@@ -1960,7 +1960,7 @@ namespace engine::render {
 				environment.HasWeatherClock ? environment.Clock.Tick : inputs->Time.PhaseTick,
 				Live.Command
 			)
-		);
+		));
 		ReadLocalShadows(context);
 		if (!RecordWeatherRays(
 				Live.Command,
@@ -2117,7 +2117,7 @@ namespace engine::render {
 			content = scene::MixSignature(content, std::bit_cast<uint32_t>(value));
 		const auto cloudLighting = WeatherLightingOf(LightingHere(Prepared.CurrentLighting, State->Place));
 		for (const auto colour : {cloudLighting.Direct, cloudLighting.Ambient, cloudLighting.Direction})
-			for (size_t lane = 0; lane < 3; ++lane)
+			for (glm::length_t lane = 0; lane < 3; ++lane)
 				content = scene::MixSignature(content, std::bit_cast<uint32_t>(colour[lane]));
 		WeatherTemporalFrame current;
 		current.Key.World = Input.World;

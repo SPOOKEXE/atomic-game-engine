@@ -321,7 +321,6 @@ namespace engine::render {
 
 		uint64_t uploadedBytes = 0;
 		if (uploadInstances) {
-			Impl::InstanceWorld *const world = State->ActiveInstanceWorld;
 			if (world == nullptr) {
 				SDL_EndGPUCopyPass(copy);
 				return false;
@@ -897,7 +896,7 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawWorldInto(
-		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter
+		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint64_t filter
 	) {
 
 		if (Prepared.SceneReflected > 0) {

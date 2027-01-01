@@ -1660,7 +1660,7 @@ namespace engine::render {
 					!EnsureLayer(resources, resources.LightFace, cube->Face, cube->Face, State->DepthFormat))
 					return false;
 				SDL_GPUTexture *const colour = alone ? resources.LightFace.Colour : cube->Colour;
-				SDL_GPUTexture *const depth = alone ? resources.LightFace.Depth : cube->Depth;
+				SDL_GPUTexture *const faceDepth = alone ? resources.LightFace.Depth : cube->Depth;
 				const uint32_t width = cube->Face * uint32_t(faceCount);
 				std::array<glm::mat4, CUBE_FACES> cameras;
 				for (size_t place = 0; place < faceCount; ++place)
@@ -1720,7 +1720,7 @@ namespace engine::render {
 				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};
 				SDL_GPURenderPass *pass = OpenScenePass(
 					colour,
-					depth,
+					faceDepth,
 					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
 					false,
 					&all,
@@ -1782,7 +1782,7 @@ namespace engine::render {
 					DrawPartPicture(pass, place, lighting, faceFrame, viewProjection);
 					const ForwardPicture picture{
 						.Rows =
-							{.Depth = {depth, width, cube->Face, State->DepthFormat},
+							{.Depth = {faceDepth, width, cube->Face, State->DepthFormat},
 							 .Area = scissor,
 							 .ViewProjection = viewProjection,
 							 .GroundLook = place},
@@ -1827,11 +1827,11 @@ namespace engine::render {
 				if (alone) {
 					SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(Live.Command);
 					if (copy == nullptr) return false;
-					SDL_GPUTextureLocation from{}, to{};
-					from.texture = colour;
+					SDL_GPUTextureLocation lit{}, to{};
+					lit.texture = colour;
 					to.texture = cube->Colour;
 					to.x = uint32_t(firstFace) * cube->Face;
-					SDL_CopyGPUTextureToTexture(copy, &from, &to, cube->Face, cube->Face, 1, false);
+					SDL_CopyGPUTextureToTexture(copy, &lit, &to, cube->Face, cube->Face, 1, false);
 					SDL_EndGPUCopyPass(copy);
 				}
 				SDL_GenerateMipmapsForGPUTexture(Live.Command, cube->Colour);
@@ -2412,12 +2412,12 @@ namespace engine::render {
 																						 layer.Stood
 																					 ))
 							return false;
-						const glm::vec2 whole(layer.Width, layer.Height), low(view.Rect.X, view.Rect.Y);
+						const glm::vec2 layerSize(layer.Width, layer.Height), low(view.Rect.X, view.Rect.Y);
 						before = {
 							layer.Unlit,
 							layer.Stood,
-							{(low + 0.5f) / whole,
-							 (low + glm::vec2(view.Rect.Width, view.Rect.Height) - 0.5f) / whole}
+							{(low + 0.5f) / layerSize,
+							 (low + glm::vec2(view.Rect.Width, view.Rect.Height) - 0.5f) / layerSize}
 						};
 						pass = open(true, true);
 						if (!pass) return false;
@@ -2951,7 +2951,7 @@ namespace engine::render {
 		}
 		SDL_EndGPURenderPass(pass);
 		if (!drawWaiting(waiting ? Live.SignsAtMouths->Mouths.size() + 1 : 0)) return false;
-		Result.DrawCalls += 1 + drawCount;
+		Result.DrawCalls += static_cast<uint32_t>(1 + drawCount);
 
 		Count(RenderCounter::WormholeMouths, drawCount);
 		Count(RenderCounter::WormholeLensPixels, lensPixels);

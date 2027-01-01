@@ -113,7 +113,7 @@ namespace engine::graph {
 		}();
 
 		consteval bool FormatsInOrder() {
-			if (std::size(FORMATS) != static_cast<size_t>(LAST_RESOURCE_FORMAT) + 1) return false;
+			if constexpr (std::size(FORMATS) != static_cast<size_t>(LAST_RESOURCE_FORMAT) + 1) return false;
 			for (size_t index = 0; index < std::size(FORMATS); ++index)
 				if (static_cast<size_t>(FORMATS[index].Format) != index) return false;
 			return true;

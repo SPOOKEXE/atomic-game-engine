@@ -3,7 +3,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/parallel/Process.hpp>
 
-#define WIN32_LEAN_AND_MEAN
 #include <cstring>
 #include <cwchar>
 #include <string>

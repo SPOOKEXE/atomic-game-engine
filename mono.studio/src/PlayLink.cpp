@@ -1231,11 +1231,12 @@ namespace studio {
 						// Over a simulated network the client knows only what the
 						// authority told it, as a real one does.
 						if (link.Wire_) (void)link.Moves_.Reconcile(link.Client.ConsumedInput());
-						const std::span<const engine::replication::Input> pending = link.Moves_.Pending();
+						const std::span<const engine::replication::Input> pendingMoves =
+							link.Moves_.Pending();
 						client::ReconcileLocalPlayerPrediction(
 							store,
 							step.Report.Applied,
-							pending.first(std::min(pending.size(), link.PredictedMoves()))
+							pendingMoves.first(std::min(pendingMoves.size(), link.PredictedMoves()))
 						);
 						link.Record(store);
 						if (link.ArrivingCamera_.has_value()) {

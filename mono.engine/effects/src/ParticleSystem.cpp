@@ -2798,7 +2798,7 @@ namespace engine::effects {
 
 					SpawnPlan plan;
 					plan.Block = static_cast<uint32_t>(index);
-					plan.Id = block.Owner.Id;
+					plan.Id = static_cast<uint32_t>(block.Owner.Id);
 					plan.Owed = owed;
 					runtime.Idle = 0.0f;
 					plans.push_back(plan);

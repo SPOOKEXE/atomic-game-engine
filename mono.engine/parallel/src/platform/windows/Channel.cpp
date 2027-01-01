@@ -33,7 +33,6 @@
 // regroups and sorts system includes and sorts "windows.h" ahead of
 // "winsock2.h". An ordering kept by a comment is one the formatter eventually
 // undoes.
-#define WIN32_LEAN_AND_MEAN
 #include <memory>
 #include <stdexcept>
 #include <string>
