@@ -46,6 +46,8 @@ namespace engine::render {
 		std::unique_ptr<State> Held;
 	};
 
+	// Remembers what the last picture was drawn from, and says whether it may stay. One for each
+	// picture that is kept.
 	class PictureRest {
 	  public:
 		// The pictures drawn after the last change at least. A shadow map may follow a

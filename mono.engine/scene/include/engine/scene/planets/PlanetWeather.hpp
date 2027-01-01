@@ -73,6 +73,7 @@ namespace engine::scene {
 		uint32_t Salt = 0;
 		// The share of the sky that is asked for, and how much taller than fair weather all stands.
 		float Asked = 0.5f, Taller = 0.0f;
+		// One storm that turns round its middle.
 		struct Storm {
 			// The middle in the weather's frame.
 			PlanetPlace At{};

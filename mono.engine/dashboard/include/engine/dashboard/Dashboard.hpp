@@ -71,6 +71,7 @@ namespace engine::dashboard {
 		uint64_t Rows = 0;
 		uint64_t Bytes = 0;
 	};
+	// A system of one world and what it cost.
 	struct SystemRow {
 		std::string Name;
 		// What it took in the world's last tick.

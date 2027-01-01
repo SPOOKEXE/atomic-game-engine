@@ -108,6 +108,7 @@ namespace engine::scene {
 
 	// The bodies of a world at one moment: small enough to copy into a job.
 	struct PlanetSet {
+		// One planet and where it is.
 		struct Body {
 			// From the world's zero, or from its origin in what `LocalPlanetsOf` gives.
 			PlanetPlace Middle{};

@@ -72,6 +72,7 @@ namespace engine::scene {
 
 	// The edited regions of one patch, packed. Nothing in it is ground until it is taken out.
 	struct TerrainPack {
+		// One edited region and where its bytes are in the pack.
 		struct Region {
 			TerrainRegionKey Place;
 			// `TerrainRegion::Key`.
@@ -179,6 +180,7 @@ namespace engine::scene {
 		// Always zero, so that equal rows have equal bytes.
 		std::array<uint8_t, 5> Spare{};
 	};
+	// The component that holds them. Rows from `Count` on are empty.
 	struct TerrainLateEdits {
 		std::array<TerrainLateEdit, 4> Edits{};
 		uint32_t Count = 0;
@@ -204,6 +206,7 @@ namespace engine::scene {
 	// first, and more only as its connection takes them. Everything on flat ground.
 	class TerrainInterest {
 	  public:
+		// One client that is sent edits.
 		struct Viewer {
 			// Of the connection, unlike any other's.
 			uint64_t Id = 0;

@@ -105,6 +105,7 @@ namespace engine::scene {
 		//@}
 	};
 
+	// One baked map, which never changes once made.
 	class PlanetMap {
 	  public:
 		// @param about `Lowest` and `Highest` as the cells have them.
@@ -212,6 +213,7 @@ namespace engine::scene {
 	// The maps a world has, by the name a planet asks for. Filled by its host, as
 	// `CollisionShapes` is, and never saved or sent.
 	struct PlanetMaps {
+		// A map and the name a planet asks for it by.
 		struct Row {
 			core::Name Name;
 			std::shared_ptr<const PlanetMap> Map;

@@ -18,6 +18,7 @@
 
 namespace engine::render {
 
+	// The rows that differ between the revisions `From` and `To` of one draw list.
 	struct WrittenRows {
 		// A game that fades or hides a thousand things at once is still told of. Past so many
 		// comparing all rows costs little more, and one that is full says nothing.

@@ -48,6 +48,7 @@ namespace engine::scene {
 		std::vector<float> Uplift;
 	};
 
+	// What a bake took and what came out of it.
 	struct PlanetBakeReport {
 		std::array<double, PLANET_BAKE_STEPS> Seconds{};
 		// Of the area.
@@ -61,6 +62,7 @@ namespace engine::scene {
 		PlanetBakeLayers Layers;
 	};
 
+	// How fine a bake is, and how its caller follows and stops it.
 	struct PlanetBakeOptions {
 		// Cells along a face of the map. A quick look takes 256 or 512.
 		uint32_t Side = 2048;

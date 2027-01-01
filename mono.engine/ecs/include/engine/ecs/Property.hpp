@@ -38,6 +38,7 @@ namespace engine::ecs {
 
 	// The two types of a pointer-to-member: what holds it, and what it is.
 	template <auto Member> struct FieldOf;
+	// `Component` holds the member and `Value` is its type.
 	template <class C, class V, V C::*Member> struct FieldOf<Member> {
 		using Component = C;
 		using Value = V;

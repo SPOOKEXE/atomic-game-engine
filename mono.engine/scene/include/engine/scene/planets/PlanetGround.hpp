@@ -45,6 +45,7 @@ namespace engine::scene {
 		double Level = 0.0;
 	};
 
+	// The land of one body, made once and never changed. Any thread may ask it.
 	class PlanetGround {
 	  public:
 		// Lays the rivers of a map on the calling thread, a second or more for a large one, unless

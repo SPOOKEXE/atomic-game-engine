@@ -22,8 +22,10 @@
 #include <vector>
 
 namespace engine::scene {
+	// The ground of all round bodies of a world at one moment, which never changes once made.
 	class RoundGround {
 	  public:
+		// One body: where it is, its size and its land.
 		struct Body {
 			PlanetPlace Middle{};
 			double Radius = 0.0;

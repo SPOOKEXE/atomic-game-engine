@@ -17,6 +17,7 @@ namespace engine::scene {
 }
 
 namespace engine::water {
+	// One lake of a map: where it is, how far it reaches and its level.
 	struct RoundLake {
 		// The way out through the middle of its cells.
 		scene::PlanetPlace Middle{0.0, 1.0, 0.0};

@@ -25,6 +25,7 @@ namespace engine::scene {
 	// The strongest pull a controller gives, in metres per second squared.
 	inline constexpr float MAXIMUM_CONTROLLED_GRAVITY = 1'000.0f;
 
+	// Pulls the body it is under its own way, instead of the way of the world.
 	struct GravityController {
 		// A part to fall towards, wherever it goes. Before `Direction` when it names one.
 		ecs::Entity Target;

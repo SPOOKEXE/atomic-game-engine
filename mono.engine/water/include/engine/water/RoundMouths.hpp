@@ -30,6 +30,7 @@
 #include <vector>
 
 namespace engine::water {
+	// One place where a river comes to still water or runs out of a lake.
 	struct RiverMouth {
 		// The place where the river is as low as the still water.
 		scene::PlanetPlace Way{0.0, 1.0, 0.0};
@@ -70,6 +71,7 @@ namespace engine::water {
 		static constexpr size_t POINTS = 8;
 		// Of `Points`: where the level is that of the still water, and where the land ends.
 		static constexpr size_t CROSSING = 2, COAST = 4;
+		// One point of the course, in the middle of the river's water.
 		struct Point {
 			float X = 0.0f, Z = 0.0f;
 			// Metres aside to which there is water of the river. All is up to 0.45 of that.

@@ -218,6 +218,7 @@ namespace engine::gui {
 
 		// The sums of the last scan of what layout reads, one for every step of it.
 		struct LayoutSums {
+			// What one step read: the revision its components were at, and the sum of it.
 			struct Step {
 				uint64_t Written = 0;
 				uint64_t Sum = 0;

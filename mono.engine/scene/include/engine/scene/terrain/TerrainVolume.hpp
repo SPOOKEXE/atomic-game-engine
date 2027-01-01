@@ -375,6 +375,8 @@ namespace engine::scene {
 	//@}
 }
 
-// An iterator is into the volume and not into the range, as with a span.
-template <>
-inline constexpr bool std::ranges::enable_borrowed_range<engine::scene::TerrainVolume::Range> = true;
+// An iterator is into the volume and not into the range, as with a span. The namespace is opened
+// because Doxygen does not match a qualified specialization to its declaration.
+namespace std::ranges {
+	template <> inline constexpr bool enable_borrowed_range<engine::scene::TerrainVolume::Range> = true;
+}

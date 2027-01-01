@@ -71,7 +71,9 @@ namespace engine::water {
 		size_t Dress = 0;
 	};
 
+	// All water of the round bodies of a world, and what each kind of it looks like.
 	struct RoundWater {
+		// The water of one body.
 		struct Ball {
 			// From the origin of the world, as a `Transform` is.
 			scene::PlanetPlace Middle{};

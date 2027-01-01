@@ -28,6 +28,7 @@ namespace engine::water {
 		Lines,
 	};
 
+	// The rivers round one place of a body, and the frame they are laid out in.
 	struct RiverWindow {
 		// The way out through its middle, and what its X and Z go along there.
 		//@{

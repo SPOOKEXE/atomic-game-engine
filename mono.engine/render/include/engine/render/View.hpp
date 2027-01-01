@@ -206,7 +206,7 @@ namespace engine::render {
 		// under the clouds of a planet, so that no weather is sampled on the device.
 		bool Even = false;
 		// Liquid, snow and hail in mm/h.
-		core::Vector3 Rates;
+		core::Vector3 Rates{};
 		bool operator==(const LocalPrecipitation &) const = default;
 	};
 

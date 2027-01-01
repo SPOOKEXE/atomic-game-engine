@@ -20,6 +20,7 @@
 
 namespace engine::scene {
 
+	// The rows that one eye is near enough to see. One for each eye, kept between frames.
 	class NearRows {
 	  public:
 		// Has the list follow the rows and the eye.
