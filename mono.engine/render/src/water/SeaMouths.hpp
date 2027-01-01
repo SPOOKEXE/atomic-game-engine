@@ -59,11 +59,14 @@ namespace engine::render {
 	// `water-mouth.glsl`.
 	//
 	// @param river What a clear river looks like.
-	void AddMouth(WaterBodyRow &row, const WaterBodyRow &river, float own, float silt);
+	// @param out   `water::MouthWater::Out`.
+	void AddMouth(WaterBodyRow &row, const WaterBodyRow &river, float own, float silt, float out);
 
 	// The same for an eye `down` metres under the surface, which sees no further than one over it does. It
 	// gets darker on the way down.
-	void AddMouthWithin(WaterBodyRow &row, const WaterBodyRow &river, float own, float silt, float down);
+	void AddMouthWithin(
+		WaterBodyRow &row, const WaterBodyRow &river, float own, float silt, float out, float down
+	);
 
 	// The water round a lens that is in the sea, in a lake or in a river: its row then has the colour and
 	// the earth of what is there.

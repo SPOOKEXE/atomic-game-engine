@@ -10,8 +10,8 @@
 
 #include "river-silt.glsl"
 
-// The light that the last of a plume sends back.
-const vec3 MOUTH_THIN = vec3(0.028, 0.092, 0.082);
+// The light that the last of a plume sends back, and one with little earth in it: milky, for it lies over pale ground.
+const vec3 MOUTH_THIN = vec3(0.028, 0.092, 0.082), MOUTH_MILKY = vec3(0.062, 0.108, 0.078);
 
 struct WaterMouths {
 	float Own, Silt, Waves, Out;
@@ -69,7 +69,9 @@ WaterMouths WaterMouthAt(int mouth, vec2 at, float seconds) {
 		b = WATER_MOUTH(mouth).Points[part + 1];
 		vec2 way = b.xy - a.xy, off = stirred - a.xy;
 		float square = max(dot(way, way), 1e-4), along = clamp(dot(off, way) / square, 0.0, 1.0);
-		float inside = 1.0 - smoothstep(0.45, 1.0, length(off - way * along) / mix(a.z, b.z, along));
+		// Out at sea it has no banks, and thins out all the way from its middle.
+		float even = part < MOUTH_COAST ? 0.45 : part == MOUTH_COAST ? mix(0.45, 0.1, along) : 0.1;
+		float inside = 1.0 - smoothstep(even, 1.0, length(off - way * along) / mix(a.z, b.z, along));
 		if (inside <= 0.0) continue;
 		float own = mix(a.w, b.w, along) * inside;
 		found.Own = max(found.Own, own);
@@ -91,8 +93,8 @@ WaterMouths WaterMouthAt(int mouth, vec2 at, float seconds) {
 		// As white as the river at first, or that would end in a line. Thinner from there on, and furthest in the middle.
 		float on = (max(at.x, 0.0) + 0.4 * aside) / (12.0 + 1.6 * half_);
 		// It spreads on its way and ends in tongues.
-		on *= 1.0 + 0.22 * sin(0.55 * at.y + 0.2 * at.x) + 0.16 * sin(1.3 * at.y - 0.35 * at.x);
-		float left = min(1.6 * rapids, 1.0) * exp(-2.2 * on) * (1.0 - smoothstep(0.3, 1.0, on)) *
+		on *= 1.0 + 0.2 * sin(0.31 * at.y + 0.17 * at.x + 1.0) + 0.12 * sin(0.67 * at.y - 0.11 * at.x) + 0.05 * sin(1.13 * at.y + 0.43 * at.x);
+		float left = min(1.6 * rapids, 1.0) * exp(-2.2 * on) * (1.0 - smoothstep(0.1, 1.15, on)) *
 					 (1.0 - smoothstep(0.35, 0.7, aside / (half_ * (1.0 + 0.9 * on))));
 		// It fades where the clock of the water starts over, for its pattern jumps there.
 		found.Foam = vec3(at.y, 0.7 * (at.x - WATER_MOUTH(mouth).Axis.w * seconds),
@@ -193,14 +195,17 @@ float WaterMouthsCalm(vec2 rest) {
 
 // Gives water that looks as `row` says the look of a river that owns so much of it: that of the river at
 // 1. `render::AddMouth` does the same.
-void WaterMouthLook(inout WaterBodyRow row, float own, float silt) {
+//
+// @param out_ `WaterMouths::Out`.
+void WaterMouthLook(inout WaterBodyRow row, float own, float silt, float out_) {
 	vec4 colour = mix(row.Colour, rows.Rows.MouthColour, own);
 	float held = silt * own;
 	row.Colour = vec4(SiltColour(colour.rgb, held),
 		SiltDensity(colour.a, held) + colour.a * (1.0 - own) * (1.0 - SiltClears(held)));
 	// Where little of it is left in deep water that is green and milky, and not a thin brown.
 	float thin = smoothstep(0.0, 0.3, held) * (1.0 - smoothstep(0.2, 0.7, held)) * (1.0 - own);
-	row.Colour.rgb = mix(row.Colour.rgb, MOUTH_THIN, thin);
+	float milky = smoothstep(0.0, 0.15, held) * (1.0 - smoothstep(0.3, 0.6, silt)) * out_;
+	row.Colour.rgb = mix(mix(row.Colour.rgb, MOUTH_THIN, thin), MOUTH_MILKY, milky);
 	row.Absorption.rgb = mix(row.Absorption.rgb, rows.Rows.MouthAbsorption.rgb, own) + SILT_TAKES * held;
 	row.Look.xyz = mix(row.Look.xyz, rows.Rows.MouthLook.xyz, own);
 	row.Drying.w *= 1.0 - smoothstep(0.08, 0.35, held);

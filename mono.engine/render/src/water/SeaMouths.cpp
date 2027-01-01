@@ -159,7 +159,7 @@ namespace engine::render {
 		return uint32_t(sizeof(RoundWaterRows) - left * sizeof(SeaMouthRow));
 	}
 
-	void AddMouth(WaterBodyRow &row, const WaterBodyRow &river, float own, float silt) {
+	void AddMouth(WaterBodyRow &row, const WaterBodyRow &river, float own, float silt, float out) {
 		if (!(own > 0.0f)) return;
 		const float held = silt * own;
 		row.Colour = glm::mix(row.Colour, river.Colour, own);
@@ -169,18 +169,25 @@ namespace engine::render {
 		);
 		row.Look = glm::vec4(glm::mix(glm::vec3(row.Look), glm::vec3(river.Look), own), row.Look.w);
 		AddSilt(row, held);
-		// `MOUTH_THIN` there.
+		// `MOUTH_THIN` and `MOUTH_MILKY` there.
 		const float thin =
 			glm::smoothstep(0.0f, 0.3f, held) * (1.0f - glm::smoothstep(0.2f, 0.7f, held)) * (1.0f - own);
+		const float milky =
+			glm::smoothstep(0.0f, 0.15f, held) * (1.0f - glm::smoothstep(0.3f, 0.6f, silt)) * out;
 		row.Colour =
 			glm::vec4(glm::mix(glm::vec3(row.Colour), glm::vec3(0.028f, 0.092f, 0.082f), thin), row.Colour.a);
+		row.Colour = glm::vec4(
+			glm::mix(glm::vec3(row.Colour), glm::vec3(0.062f, 0.108f, 0.078f), milky), row.Colour.a
+		);
 		row.Colour.a += more;
 	}
 
-	void AddMouthWithin(WaterBodyRow &row, const WaterBodyRow &river, float own, float silt, float down) {
+	void AddMouthWithin(
+		WaterBodyRow &row, const WaterBodyRow &river, float own, float silt, float out, float down
+	) {
 		if (!(own > 0.0f)) return;
 		const float clear = row.Colour.a, held = own * silt;
-		AddMouth(row, river, own, silt);
+		AddMouth(row, river, own, silt, out);
 		const float more = std::max(row.Colour.a - clear, 0.0f);
 		// `water-underwater.frag` lifts what clear water sends back by three, which would make mud glow: from
 		// above it sends back no more than its colour.
@@ -207,12 +214,12 @@ namespace engine::render {
 			const double level = away - ball.Radius + double(down) -
 								 (river != nullptr ? std::max(double(river->Over), 0.0) : 0.0);
 			const water::RoundMouths::Still mouth = ball.Mouths->At({up.x, up.y, up.z}, level, seconds);
-			AddMouthWithin(lens.Row, clear, mouth.Own, mouth.Silt, down);
+			AddMouthWithin(lens.Row, clear, mouth.Own, mouth.Silt, mouth.Out, down);
 		}
 		const float shown = river != nullptr ? water::RiverShown(river->Over) : 0.0f;
 		if (!(shown > 0.0f)) return;
 		WaterBodyRow runs = still;
-		AddMouthWithin(runs, clear, 1.0f, river->Silt, down);
+		AddMouthWithin(runs, clear, 1.0f, river->Silt, 0.0f, down);
 		lens.Row.Colour = glm::mix(lens.Row.Colour, runs.Colour, shown);
 		lens.Row.Absorption = glm::mix(lens.Row.Absorption, runs.Absorption, shown);
 		lens.Row.Look = glm::mix(lens.Row.Look, runs.Look, shown);

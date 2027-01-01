@@ -127,7 +127,7 @@ void main() {
 	row.Colour = rows.Rows.Row[0].Shape;
 	row.Absorption = rows.Rows.Row[0].Motion;
 	row.Look = row.Drying = vec4(1.0);
-	WaterMouthLook(row, found.Own, found.Silt);
+	WaterMouthLook(row, found.Own, found.Silt, found.Out);
 	results.Values[index].Offset = vec4(found.Own, found.Silt, found.Waves, found.Out);
 	results.Values[index].Normal = vec4(found.Flow, WaterMouthsCalm(rest), row.Absorption.r);
 	results.Values[index].Ground = row.Colour;
@@ -463,7 +463,7 @@ TEST_CASE(
 		const glm::vec2 runs = axis * told.FlowX + glm::vec2{-axis.y, axis.x} * told.FlowZ;
 		flow = std::max(flow, glm::length(glm::vec2(found.Normal) - runs));
 		WaterBodyRow mixed = sea;
-		AddMouth(mixed, river, told.Own, told.Silt);
+		AddMouth(mixed, river, told.Own, told.Silt, told.Out);
 		look = std::max(look, glm::length(found.Ground - mixed.Colour));
 		look = std::max(look, std::abs(found.Normal.w - mixed.Absorption.r));
 		most = std::max(most, told.Own);
@@ -477,7 +477,7 @@ TEST_CASE(
 	CHECK(look < 0.01f);
 	// At its crossing the sea is that river.
 	WaterBodyRow whole = sea, runs = river;
-	AddMouth(whole, river, 1.0f, mouth.Silt), AddSilt(runs, mouth.Silt);
+	AddMouth(whole, river, 1.0f, mouth.Silt, 0.0f), AddSilt(runs, mouth.Silt);
 	CHECK(glm::length(whole.Colour - runs.Colour) < 1.0e-4f);
 	CHECK(glm::length(whole.Absorption - runs.Absorption) < 1.0e-4f);
 }
@@ -515,13 +515,13 @@ TEST_CASE("river water has one colour from above and from within", "[render][gpu
 	// No light dances on a bed that nobody sees.
 	CHECK(net == 0.0f);
 	WaterBodyRow shallow = clear, deep = clear;
-	AddMouthWithin(shallow, clear, 1.0f, 0.8f, 0.5f);
-	AddMouthWithin(deep, clear, 1.0f, 0.8f, 6.0f);
+	AddMouthWithin(shallow, clear, 1.0f, 0.8f, 0.0f, 0.5f);
+	AddMouthWithin(deep, clear, 1.0f, 0.8f, 0.0f, 6.0f);
 	CHECK(deep.Colour.r < 0.5f * shallow.Colour.r);
 	// An eye in it sees as far as one over it, whatever it carries, and no mud glows.
 	for (const float silt : {0.1f, 0.4f, 0.8f, 1.0f}) {
 		WaterBodyRow above = clear, within = clear;
-		AddSilt(above, silt), AddMouthWithin(within, clear, 1.0f, silt, 0.0f);
+		AddSilt(above, silt), AddMouthWithin(within, clear, 1.0f, silt, 0.0f, 0.0f);
 		CAPTURE(silt);
 		CHECK(within.Colour.a == above.Colour.a);
 		CHECK(within.Absorption == above.Absorption);
@@ -530,7 +530,7 @@ TEST_CASE("river water has one colour from above and from within", "[render][gpu
 	}
 	// Where a river has gone over into the sea, the sea keeps its own colour.
 	WaterBodyRow sea = clear;
-	AddMouthWithin(sea, clear, 0.0f, 0.8f, 3.0f);
+	AddMouthWithin(sea, clear, 0.0f, 0.8f, 1.0f, 3.0f);
 	CHECK(std::memcmp(&sea, &clear, sizeof(sea)) == 0);
 }
 

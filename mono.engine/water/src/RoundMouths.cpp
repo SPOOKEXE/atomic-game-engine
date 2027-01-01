@@ -215,7 +215,11 @@ namespace engine::water {
 			const float t = std::clamp((offX * wayX + offZ * wayZ) / square, 0.0f, 1.0f);
 			const float leftX = offX - wayX * t, leftZ = offZ - wayZ * t;
 			const float aside = std::sqrt(leftX * leftX + leftZ * leftZ) / (a.Half + (b.Half - a.Half) * t);
-			const float inside = 1.0f - MouthSmooth(0.45f, 1.0f, aside);
+			// Out at sea it has no banks, and thins out all the way from its middle.
+			const float even = part < MouthCourse::COAST	? 0.45f
+							   : part == MouthCourse::COAST ? 0.45f - 0.35f * t
+															: 0.1f;
+			const float inside = 1.0f - MouthSmooth(even, 1.0f, aside);
 			if (inside <= 0.0f) continue;
 			const float own = (a.Own + (b.Own - a.Own) * t) * inside;
 			out.Own = std::max(out.Own, own);
@@ -546,9 +550,9 @@ namespace engine::water {
 		// Clear water is lost in clear water on the way to the coast. It would lie there as a dark spot with
 		// an edge.
 		const double earth = drains ? 1.0 : MouthEase(0.05, 0.35, double(mouth.Silt)),
-					 shows = 0.1 + 0.9 * earth;
-		points[MouthCourse::COAST - 1].Own = float(0.7 + 0.3 * earth);
-		points[MouthCourse::COAST].Own = float(0.25 + 0.75 * earth);
+					 shows = 0.03 + 0.97 * earth;
+		points[MouthCourse::COAST - 1].Own = float(0.3 + 0.7 * earth);
+		points[MouthCourse::COAST].Own = float(0.06 + 0.94 * earth);
 		size_t next = MouthCourse::COAST + 1;
 		for (int at = 1; at <= STEPS; ++at) {
 			heading += drifts;

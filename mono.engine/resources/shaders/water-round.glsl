@@ -283,7 +283,7 @@ float WaterGoRound() {
 		inChannel = vec4(mouths.Foam.xy, 0.0, mouths.Foam.z);
 		inWater.x *= mouths.Waves;
 		inFlow.xz += mouths.Flow;
-		if (mouths.Own > 0.0) WaterMouthLook(body.Row, mouths.Own, mouths.Silt);
+		if (mouths.Own > 0.0) WaterMouthLook(body.Row, mouths.Own, mouths.Silt, mouths.Out);
 		// Or the two would mirror other parts of the sky, and a pale river end in a dark sea.
 		mouthNear = mouths.Own * (1.0 - mouths.Out);
 		body.Row.Wind.xy *= mix(1.0, rows.Rows.MouthAbsorption.w, mouthNear);
