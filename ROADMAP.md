@@ -180,6 +180,7 @@ ENGINE:
 - [_] different type of game shaders; cartoon, outlines only, anime-aesthetic, toy-cartoon, cell-shaded, etc. these are built-in shaders which can be applied directly to the local camera (server and client and studio) that apply the effect on all rendering - works for wormholes/portals, foliage and all that.
 - [_] built-in color picker, gradient builder, etc. roblox reference but nicer looking and support algorithmic generation (via scripts, scripting bindings like ColorGradient.new/fromKeypoints, etc).
 - [_] revisit the the large demos with big bottleneck issues (the big bottleneck document) and improve it by making it scale with the card.
+- [_] revisit systems that can "cache" results and lets compute it in a way where we pre-step to compute re-usable values and then post-step where we apply computations using that precompute. it can have many pre and post steps, as long as, more than one instance of usage is used and its worth the cost. i.e. rendering and shaders could benefit a lot
 
 STUDIO:
 - [_] create tooling for each new addition in v0.28;
