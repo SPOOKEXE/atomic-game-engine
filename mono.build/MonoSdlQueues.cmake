@@ -103,12 +103,14 @@ function(mono_prepare_sdl_queues root output revision_output)
 		message(FATAL_ERROR "SDL source-cache key collision or invalid stamp: ${destination}")
 	endif()
 
+	# Git for Windows turns line ends into CRLF on the way out. A patch that adds a file then
+	# fails on its own carriage returns, so nothing here is converted.
 	set(staging "${cache}/.prepare-${key}")
 	set(archive "${cache}/.archive-${key}.tar")
 	file(REMOVE_RECURSE "${staging}")
 	file(MAKE_DIRECTORY "${staging}")
 	execute_process(
-		COMMAND ${git} -C "${source}" archive --format=tar "--output=${archive}" "${pinned_commit}"
+		COMMAND ${git} -c core.autocrlf=false -C "${source}" archive --format=tar "--output=${archive}" "${pinned_commit}"
 		ERROR_VARIABLE error RESULT_VARIABLE result
 	)
 	if(NOT result EQUAL 0)
@@ -124,7 +126,7 @@ function(mono_prepare_sdl_queues root output revision_output)
 	foreach(patch IN LISTS patches)
 		get_filename_component(patch_name "${patch}" NAME)
 		execute_process(
-			COMMAND ${git} -C "${root}" apply --whitespace=error "--directory=${staging_relative}" "${patch}"
+			COMMAND ${git} -c core.autocrlf=false -C "${root}" apply --whitespace=error "--directory=${staging_relative}" "${patch}"
 			ERROR_VARIABLE error RESULT_VARIABLE result
 		)
 		if(NOT result EQUAL 0)
