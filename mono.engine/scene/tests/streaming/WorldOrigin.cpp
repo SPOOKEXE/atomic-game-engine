@@ -344,6 +344,17 @@ TEST_CASE("on a planet the origin follows by itself, also an eye that flies free
 	CHECK(steps() == Steps{30, 0, 0});
 	CHECK(world.At(ada) == stood - Vector3{1'024.0f, 0.0f, 0.0f});
 
+	// A host that tells where its clients look from: those eyes count, and not this camera. Two that
+	// are far apart leave the origin with the body.
+	store.SetResource(scene::OriginOnlookers{{{31'000.0, -500'000.0, 0.0}}});
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == Steps{30, -488, 0});
+	store.SetResource(scene::OriginOnlookers{{{31'000.0, -500'000.0, 0.0}, {31'000.0, 500'000.0, 0.0}}});
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == Steps{30, 0, 0});
+	store.SetResource(scene::OriginOnlookers{});
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+
 	// With a second player the bodies have it, wherever this machine looks from.
 	const Entity other = scene::AddPlayer(store, "Bea");
 	const Entity second = scene::LoadCharacter(store, other, CFrame(world.At(ada)));

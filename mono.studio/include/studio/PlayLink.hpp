@@ -323,6 +323,15 @@ namespace studio {
 			const RuntimeLookup &runtimeOf = {}
 		);
 
+		// Tells each authority where its clients look from, so that its origin follows an
+		// eye that flies without a body. Once a frame, before the universe ticks.
+		static void TellEyes(engine::world::Universe &universe, std::span<PlayLink *const> links);
+
+		// Moves each replica to its authority's origin. A panel draws the authority's
+		// ground through the replica's eye, and a tick that moved the origin would leave the
+		// two whole steps apart until the next message. Once a frame, after the universe ticked.
+		static void AlignOrigins(engine::world::Universe &universe, std::span<PlayLink *const> links);
+
 		// Puts this client on a simulated network, or takes it off one.
 		//
 		// The first profile that does anything stands a `PlayWire` up, and the

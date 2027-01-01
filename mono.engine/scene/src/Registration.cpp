@@ -119,6 +119,7 @@
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainIsles.hpp>
@@ -2701,6 +2702,10 @@ namespace engine::scene {
 		 "Temporary per-view camera frame, and lens when the host brings one, used during presentation "
 		 "without changing what the camera was authored with.",
 		 true},
+		{"scene.OriginOnlookers",
+		 "Resource: where the clients of a Play authority look from, as places in the world. The origin "
+		 "follows them in place of the authority's own camera. Set by the host, never saved or sent.",
+		 true},
 		{"scene.ViewportPoints",
 		 "Resource: the live camera's image in the logical pixels the interface and the pointer use, on "
 		 "a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved.",
@@ -4184,6 +4189,15 @@ namespace engine::scene {
 				auto *views = static_cast<ViewEye *>(destination);
 				for (size_t index = 0; index < count; ++index)
 					views[index] = {};
+			}
+		);
+		ecs::Components::Register<OriginOnlookers>(
+			"scene.OriginOnlookers",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *onlookers = static_cast<OriginOnlookers *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					onlookers[index] = {};
 			}
 		);
 		ecs::Components::Register<ViewportPoints>(

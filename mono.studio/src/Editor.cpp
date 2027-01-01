@@ -2093,7 +2093,9 @@ namespace studio {
 		}
 
 		Advancing = true;
+		PlayLink::TellEyes(*Universe, ActivePlayLinks);
 		Universe->Tick(frameSeconds);
+		PlayLink::AlignOrigins(*Universe, ActivePlayLinks);
 		// Camera arms that left last frame through a mouth into another world
 		// are cast there now, between ticks, for this frame's camera to read.
 		client::ServeWormholeFarCasts(*Universe);

@@ -159,7 +159,9 @@ weather, a `GpuBodyField`, a far model stored outside the world, and a wormhole 
 **When it moves.** `WorldStreamingService.OriginDistance` is zero by default, which means never, or from 2,048 m in a
 world with a `TerrainPlanet`. Past that distance the origin goes to the step nearest the middle of everybody: the
 players' characters, or the streaming leases with no characters, or the camera with neither. If they lie too far apart
-it stays. Only the authority decides. A replica follows, and adopts the origin before it writes a row.
+it stays. Only the authority decides. A replica follows, and adopts the origin before it writes a row. Play in Studio
+tells its authority where the clients look from (`scene::OriginOnlookers`), so there an eye with no body counts as the
+camera does. A server over the network does not hear of such an eye.
 
 **One world has one origin.** One for each island would give `Transform` two meanings in one store. It serves 4,096 m to
 each side. Players who part for good get a world for each region, joined by a `Wormhole` with a `DestinationWorld`. The

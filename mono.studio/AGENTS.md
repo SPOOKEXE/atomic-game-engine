@@ -12,6 +12,8 @@ The editor. `client` tier, with a named escape to `Mono::server`.
   a change: a tag written every frame moves `Store::ChangeVersion` and rebuilds the static broadphase every tick.
 - A server in Play is told where its panels look from (`VegetationOnlookers`), or its plants would stand round the
   players alone. It is local, and nothing the simulation decides may read it.
+- A panel on a Play client draws the authority's ground through the client's eye, so both worlds need one origin.
+  `PlayLink::TellEyes` runs before each tick of the universe and `PlayLink::AlignOrigins` after it.
 - The panels are drawn in turn, one a frame. A world's picture is moved on by `State->PresentedTime.Take(world)`, never by
   the length of the frame: a client beside the server's panel would run at half speed and jump.
 

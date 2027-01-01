@@ -21,6 +21,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Nameplates.hpp>
@@ -32,6 +33,7 @@
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -865,6 +867,55 @@ namespace studio {
 			link.Last = step.Report;
 		}
 		return delivered;
+	}
+
+	void PlayLink::TellEyes(engine::world::Universe &universe, std::span<PlayLink *const> links) {
+		for (size_t index = 0; index < links.size(); ++index) {
+			if (links[index] == nullptr || !links[index]->IsRunning()) continue;
+			const engine::world::WorldId authority = links[index]->Authority_;
+			const auto sharesAuthority = [authority](const PlayLink *link) {
+				return link != nullptr && link->IsRunning() && link->Authority_ == authority;
+			};
+			// Once for each authority, by its first client.
+			if (std::ranges::any_of(links.first(index), sharesAuthority)) continue;
+			engine::scene::OriginOnlookers onlookers;
+			for (const PlayLink *link : links) {
+				if (!sharesAuthority(link)) continue;
+				universe.Enter(link->Replica_, [&onlookers](const Store &store) {
+					const auto *active = store.Resource<engine::scene::ActiveCamera>();
+					const auto *placement =
+						active == nullptr ? nullptr : store.Get<engine::scene::Transform>(active->Entity);
+					if (placement != nullptr)
+						onlookers.Eyes.push_back(
+							engine::world::WorldPointOf(store, placement->Frame.Position)
+						);
+				});
+			}
+			universe.Enter(authority, [&onlookers](Store &store) {
+				store.SetResource(std::move(onlookers));
+			});
+		}
+	}
+
+	void PlayLink::AlignOrigins(engine::world::Universe &universe, std::span<PlayLink *const> links) {
+		for (const PlayLink *link : links) {
+			if (link == nullptr || !link->IsRunning()) continue;
+			engine::world::WorldOrigin wanted;
+			universe.Enter(link->Authority_, [&wanted](const Store &store) {
+				wanted = engine::world::WorldOriginOf(store);
+			});
+			universe.Enter(link->Replica_, [&wanted](Store &store) {
+				const engine::world::WorldOrigin held = engine::world::WorldOriginOf(store);
+				// Steps of another size come with the first message.
+				if (held.Step != wanted.Step || held.Steps == wanted.Steps) return;
+				(void)engine::world::ShiftWorldOrigin(
+					store,
+					{wanted.Steps[0] - held.Steps[0],
+					 wanted.Steps[1] - held.Steps[1],
+					 wanted.Steps[2] - held.Steps[2]}
+				);
+			});
+		}
 	}
 
 	void PlayLink::StepMany(

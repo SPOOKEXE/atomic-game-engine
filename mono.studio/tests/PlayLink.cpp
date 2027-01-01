@@ -64,6 +64,7 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -75,6 +76,7 @@
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
@@ -678,6 +680,67 @@ TEST_CASE(
 		});
 		CHECK(editor.Universe->NameOf(world) == Name("particle-stress"));
 	}
+}
+
+// The Planet demo's flight: a client with no body, whose script puts the eye somewhere each tick.
+TEST_CASE("the origin goes along with the eye of a play client", "[studio][playlink][world-origin]") {
+	namespace world = engine::world;
+	Fixture fixture;
+	fixture.Worlds.Enter(fixture.Authority, [](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(
+			store.CreateInstance(engine::ecs::Classes::Find(Name("TerrainPlanet"))),
+			engine::scene::TerrainInstanceOf(store)
+		));
+		engine::scene::RegisterWorldOriginSystem(systems);
+	});
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	PlayLink *const links[] = {&link};
+	// The order of `Editor::Simulate`.
+	const auto frame = [&] {
+		PlayLink::StepMany(fixture.Worlds, links);
+		PlayLink::TellEyes(fixture.Worlds, links);
+		fixture.Worlds.Tick(FRAME_SECONDS);
+		PlayLink::AlignOrigins(fixture.Worlds, links);
+	};
+	const auto originOf = [&](WorldId id) {
+		world::WorldOrigin origin;
+		fixture.Worlds.Enter(id, [&](const Store &store) { origin = world::WorldOriginOf(store); });
+		return origin;
+	};
+	for (int index = 0; index < 8; ++index)
+		frame();
+
+	uint32_t moved = 0;
+	for (int index = 0; index < 60; ++index) {
+		// A kilometre a tick, a thousand kilometres out.
+		const world::WorldPoint wanted{-671'620.0 - 1'000.0 * index, -685'185.03, 671'172.41};
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			const Entity eye = studio::RuntimeCameraOf(store);
+			REQUIRE(eye != engine::ecs::NULL_ENTITY);
+			store.Set(eye, Transform{CFrame(world::LocalPositionOf(store, wanted))});
+		});
+		const auto before = originOf(fixture.Authority).Steps;
+		frame();
+		const world::WorldOrigin authority = originOf(fixture.Authority);
+		moved += authority.Steps != before ? 1 : 0;
+		// Both agree in each picture, also in the one whose tick moved the origin.
+		REQUIRE(authority.Steps == originOf(link.ReplicaWorld()).Steps);
+		if (index == 0) continue;
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+			const Vector3 eye = store.Get<Transform>(studio::RuntimeCameraOf(store))->Frame.Position;
+			CHECK(eye.Magnitude() < world::EXACT_REACH);
+			const world::WorldPoint at = world::WorldPointOf(store, eye);
+			CHECK(std::abs(at.X - wanted.X) < 0.001);
+			CHECK(std::abs(at.Y - wanted.Y) < 0.001);
+			CHECK(std::abs(at.Z - wanted.Z) < 0.001);
+		});
+	}
+	CHECK(moved > 15);
+	link.Stop(fixture.Worlds);
 }
 
 TEST_CASE("a play client's own scripts reach the editor's breakpoints", "[studio][playlink][debugger]") {

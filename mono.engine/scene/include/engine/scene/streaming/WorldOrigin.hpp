@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -20,6 +21,14 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+
+	// Where the clients of a Play authority look from, told by the host that runs both.
+	// Resource: local, never saved or sent. `FollowWorldOrigin` reads these in place of the
+	// authority's own camera, which nobody looks through.
+	struct OriginOnlookers {
+		// Places in the world, so a shift leaves them as they are.
+		std::vector<world::WorldPoint> Eyes;
+	};
 
 	// Moves the origin to the step nearest the middle of everybody when that is
 	// farther from it than `StreamingSettings::OriginDistance`, or than
@@ -29,7 +38,8 @@ namespace engine::scene {
 	// Everybody is the players' characters, or the streaming leases when there
 	// are no characters, or the active camera when there are neither. With one
 	// character and a planet it is the camera alone once that is more than
-	// `world::EXACT_REACH` from the character: an eye that flies free. While they
+	// `world::EXACT_REACH` from the character: an eye that flies free. Where a host
+	// tells `OriginOnlookers`, those stand for the camera. While they
 	// lie as far from their middle as the middle is from the origin, it stays:
 	// moving would take it away from one of them. Does nothing on a replica,
 	// which follows its authority.

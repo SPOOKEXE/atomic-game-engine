@@ -365,16 +365,21 @@ namespace engine::scene {
 				return !std::isfinite(point.X) || !std::isfinite(point.Y) || !std::isfinite(point.Z);
 			};
 			std::erase_if(points, nowhere);
-			const auto *active = store.Resource<ActiveCamera>();
-			const auto *placement = active == nullptr ? nullptr : store.Get<Transform>(active->Entity);
-			if (placement == nullptr) return points;
-			const WorldPoint eye = world::WorldPointOf(origin, placement->Frame.Position);
+			std::vector<WorldPoint> eyes;
+			if (const auto *onlookers = store.Resource<OriginOnlookers>()) eyes = onlookers->Eyes;
+			if (eyes.empty()) {
+				const auto *active = store.Resource<ActiveCamera>();
+				if (const auto *placement =
+						active == nullptr ? nullptr : store.Get<Transform>(active->Entity))
+					eyes.push_back(world::WorldPointOf(origin, placement->Frame.Position));
+			}
+			std::erase_if(eyes, nowhere);
+			if (eyes.empty()) return points;
 			// On a planet an eye that leaves its one player behind is what the picture shakes for,
 			// and a body that stands still gets its place back to the bit (`world::FarPlace`).
-			const bool free =
-				points.size() == 1 && PlanetsOf(store).Any() && Apart(points[0], eye) > world::EXACT_REACH;
-			if ((points.empty() || free) && !nowhere(eye)) points.assign(1, eye);
-			return points;
+			const bool free = points.size() == 1 && eyes.size() == 1 && PlanetsOf(store).Any() &&
+							  Apart(points[0], eyes[0]) > world::EXACT_REACH;
+			return points.empty() || free ? eyes : points;
 		}
 
 		// How far below the world's zero the lowest player with nothing underfoot is, in metres.

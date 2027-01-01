@@ -398,6 +398,7 @@ state until v0.19.
 | `scene.ObjectValue` | 8 | 8 | yes | yes | . | . | . | The entity reference stored by an `ObjectValue` instance. |
 | `scene.ObservationTrace` | 8 | 8 | yes | . | . | . | . | Optional caller-chosen id stamped on observation records about this body. It travels with the body through wormholes, so one id follows a player across worlds and processes. |
 | `scene.OfferedPiles` | 24 | 8 | yes | . | . | . | . | Piles over a border that go to another shard at the end of this tick. Never saved. |
+| `scene.OriginOnlookers` | 24 | 8 | yes | . | . | . | yes | Resource: where the clients of a Play authority look from, as places in the world. The origin follows them in place of the authority's own camera. Set by the host, never saved or sent. |
 | `scene.OutsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.OwnGravity` | 24 | 8 | yes | yes | . | . | . | On a body that a `GravityController` reaches: which one, and what last pulled the body. Worked out on each machine, and never sent. |
 | `scene.ParkedMotion` | 64 | 8 | yes | . | . | . | yes | Resource: which moving bodies physics leaves out of the tick under way because their region is over its quota, so gravity does not speed them up either. Empty between ticks. |
@@ -688,4 +689,4 @@ state until v0.19.
 
 ---
 
-584 components registered by the engine, 0 without a description.
+585 components registered by the engine, 0 without a description.
