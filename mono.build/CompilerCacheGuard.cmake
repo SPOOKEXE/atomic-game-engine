@@ -4,7 +4,8 @@
 # MAX_AGE belongs to a deleted file, an old branch or a dropped preset. Those are
 # evicted at most once an hour (the walk touches every cache file), tracked by a
 # stamp in the build directory, before the size check so they never count
-# against it. A cache still nearly full after that gives up progressively younger
+# against it. Below ROOMY_PERCENT nothing is: a preset that is built once a week,
+# such as `release`, then still finds its vendor objects. A cache still nearly full after that gives up progressively younger
 # entries before the build is stopped, since the oldest are the cheapest to lose.
 #
 # A full ccache evicts entries to admit new ones, so builds slow down with no
@@ -16,25 +17,6 @@
 # Set MONO_CCACHE_FULL_OK=1 in the environment to build anyway.
 if(CMAKE_ARGC LESS 4)
 	message(FATAL_ERROR "CompilerCacheGuard.cmake expects: <ccache>")
-endif()
-
-set(MAX_AGE "48h")
-set(stamp "${CMAKE_BINARY_DIR}/ccache-evicted.stamp")
-string(TIMESTAMP now "%s" UTC)
-set(last 0)
-if(EXISTS "${stamp}")
-	file(READ "${stamp}" last)
-	string(STRIP "${last}" last)
-endif()
-math(EXPR age "${now} - ${last}")
-if(age GREATER_EQUAL 3600)
-	execute_process(COMMAND "${CMAKE_ARGV3}" --evict-older-than ${MAX_AGE}
-		OUTPUT_QUIET ERROR_QUIET)
-	file(WRITE "${stamp}" "${now}\n")
-endif()
-
-if("$ENV{MONO_CCACHE_FULL_OK}" STREQUAL "1")
-	return()
 endif()
 
 # Sets `size` and `limit` in KiB and `percent`, or leaves `percent` empty when
@@ -58,6 +40,27 @@ function(measure_cache)
 	set(limit "${limit}" PARENT_SCOPE)
 	set(percent "${filled}" PARENT_SCOPE)
 endfunction()
+
+set(MAX_AGE "48h")
+set(ROOMY_PERCENT 70)
+set(stamp "${CMAKE_BINARY_DIR}/ccache-evicted.stamp")
+string(TIMESTAMP now "%s" UTC)
+set(last 0)
+if(EXISTS "${stamp}")
+	file(READ "${stamp}" last)
+	string(STRIP "${last}" last)
+endif()
+math(EXPR age "${now} - ${last}")
+measure_cache()
+if(age GREATER_EQUAL 3600 AND (percent STREQUAL "" OR percent GREATER_EQUAL ROOMY_PERCENT))
+	execute_process(COMMAND "${CMAKE_ARGV3}" --evict-older-than ${MAX_AGE}
+		OUTPUT_QUIET ERROR_QUIET)
+	file(WRITE "${stamp}" "${now}\n")
+endif()
+
+if("$ENV{MONO_CCACHE_FULL_OK}" STREQUAL "1")
+	return()
+endif()
 
 # ccache trims to about 90% when it passes the limit, so 95% means it is
 # already evicting or about to.

@@ -602,8 +602,8 @@ if(MONO_CCACHE)
 		set(CMAKE_CXX_COMPILER_LAUNCHER ${MONO_CACHE_LAUNCHER})
 		message(STATUS "compiler cache: ${MONO_COMPILER_CACHE}")
 
-		# Runs before any compile: evicts entries unused for 48 hours (once an hour), then
-		# fails the build when ccache is nearly full.
+		# Runs before any compile: evicts entries unused for 48 hours (once an hour, and
+		# only from a cache that is filling up), then fails the build when ccache is nearly full.
 		# The dependencies are added at the end of this file, once every target
 		# exists. See mono.build/CompilerCacheGuard.cmake.
 		if(MONO_COMPILER_CACHE_NAME STREQUAL "ccache")

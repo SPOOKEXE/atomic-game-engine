@@ -287,19 +287,23 @@ if [ "$1" = --evict-older-than ]; then
 	echo "$2" >> "$here/evicted"
 	exit 0
 fi
-size=99
-grep -qx "$(cat "$here/frees")" "$here/evicted" && size=80
+size=$(cat "$here/size")
+grep -qsx "$(cat "$here/frees")" "$here/evicted" && size=80
 printf 'cache_size_kibibyte\t%s\nmax_cache_size_kibibyte\t100\n' "$size"
 ]=])
 file(CHMOD "${guardRoot}/ccache" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-function(check_guard frees passes expectedAges)
+function(check_guard size frees passes expectedAges)
+	file(WRITE "${guardRoot}/size" "${size}\n")
 	file(WRITE "${guardRoot}/frees" "${frees}\n")
 	file(REMOVE "${guardRoot}/evicted" "${guardRoot}/ccache-evicted.stamp")
 	unset(ENV{MONO_CCACHE_FULL_OK})
 	execute_process(COMMAND "${CMAKE_COMMAND}" -P "${sourceRoot}/mono.build/CompilerCacheGuard.cmake"
 		"${guardRoot}/ccache" WORKING_DIRECTORY "${guardRoot}"
 		RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
-	file(STRINGS "${guardRoot}/evicted" ages)
+	set(ages "")
+	if(EXISTS "${guardRoot}/evicted")
+		file(STRINGS "${guardRoot}/evicted" ages)
+	endif()
 	set(passed OFF)
 	if(status STREQUAL "0")
 		set(passed ON)
@@ -309,10 +313,11 @@ function(check_guard frees passes expectedAges)
 	endif()
 	message(FATAL_ERROR "Guard with ${frees}: status ${status}, evicted '${ages}': ${output}${error}")
 endfunction()
-check_guard(48h ON "48h")
-check_guard(12h ON "48h;24h;12h")
-check_guard(never OFF "48h;24h;12h;6h")
-message(STATUS "compiler-cache-check: the guard evicts by age before it stops a build")
+check_guard(40 never ON "")
+check_guard(99 48h ON "48h")
+check_guard(99 12h ON "48h;24h;12h")
+check_guard(99 never OFF "48h;24h;12h;6h")
+message(STATUS "compiler-cache-check: the guard keeps all while there is room, and evicts by age before it stops a build")
 
 set(ENV{CCACHE_DIR} "${testRoot}/cache")
 set(ENV{CCACHE_STATSLOG} "${testRoot}/stats.log")
