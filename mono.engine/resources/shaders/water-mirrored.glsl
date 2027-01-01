@@ -169,7 +169,7 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	return sky * (open + left * (1.0 - hidden));
 }
 
-#ifdef WATER_ROUND_RIVER
+#ifdef WATER_ROUND
 // The share of the water's light that `Reflected` gives.
 float mirrorShare = 1.0;
 #endif
@@ -180,11 +180,18 @@ float mirrorShare = 1.0;
 vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun, float shade, out vec4 seen) {
 	vec3 total = vec3(0.0);
 	seen = vec4(0.0);
-#ifdef WATER_ROUND_RIVER
-	// Seen from above it mirrors little, and one ray does.
+#ifdef WATER_ROUND
+	// A sea fills more of the picture than a pond, and its waves blur what it mirrors, so two rays do. Seen from above it
+	// mirrors little, and one does.
 	float second = 0.5 * smoothstep(0.05, 0.1, mirrorShare);
+	float apart = 3.2 * second * spread, lower = apart;
+#ifdef WATER_ROUND_RIVER
 	// The lower one stops at the horizon: turned back up from under it, it would pass over the bank that far water mirrors.
-	float apart = 3.2 * second * spread, lower = min(apart, max(dot(mirror, mirrorsUp), 0.0));
+	lower = min(apart, max(dot(mirror, mirrorsUp), 0.0));
+#elif defined(WATER_ROUND_MOUTHS)
+	// Near a river it does so too.
+	lower = mix(apart, min(apart, max(dot(mirror, mirrorsUp), 0.0)), mouthNear);
+#endif
 	for (int index = 0; index < (second > 0.0 ? 2 : 1); index++) {
 		vec3 ray = normalize(mirror + mirrorsUp * (index == 0 ? -lower : apart));
 		vec4 met = vec4(0.0);
@@ -194,25 +201,11 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 	}
 	return total;
 #else
-#ifdef WATER_ROUND
-	// A sea fills more of the picture than a pond, and its waves blur what it mirrors.
-	const int RAYS = 2;
-#else
 	const int RAYS = 4;
-#endif
 	for (int index = 0; index < RAYS; index++) {
 		// The middles of equal shares of the slopes. A slope turns a ray twice as far.
-#ifdef WATER_ROUND
-		float share = index == 0 ? -0.8 : 0.8;
-#else
 		float share = index == 0 ? -1.15 : index == 1 ? -0.32 : index == 2 ? 0.32 : 1.15;
-#endif
-		float turns = share * spread * 2.0;
-#ifdef WATER_ROUND_MOUTHS
-		// Near a river it stops at the horizon as that of the river does.
-		if (index == 0) turns = mix(turns, -min(-turns, max(dot(mirror, mirrorsUp), 0.0)), mouthNear);
-#endif
-		vec3 ray = normalize(mirror + mirrorsUp * turns);
+		vec3 ray = normalize(mirror + mirrorsUp * (share * spread * 2.0));
 		total += ReflectedAlong(from, ray, distance, toSun, shade, seen);
 	}
 	seen *= 1.0 / float(RAYS);

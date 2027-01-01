@@ -570,7 +570,7 @@ void main() {
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
 		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
-#ifdef WATER_ROUND_RIVER
+#ifdef WATER_ROUND
 		// Sight does not get so far into brown water that the light there is another.
 		if (!hidden && body.Row.Colour.a < 1.5)
 #else
@@ -580,7 +580,7 @@ void main() {
 		vec3 sky = vec3(0.0);
 		float left = (1.0 - scattered) * (1.0 - fresnel);
 		if (open && past) sky = SkyBehind(seen, -eye) * changes * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
-#ifdef WATER_ROUND_RIVER
+#ifdef WATER_ROUND
 		if (!open && left > 0.004) {
 #else
 		if (!open) {
@@ -599,7 +599,7 @@ void main() {
 			mirrored = vec4(0.0);
 			sky += SkyMirrored(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z), toSun, shade) * fresnel;
 		} else {
-#ifdef WATER_ROUND_RIVER
+#ifdef WATER_ROUND
 			mirrorShare = fresnel;
 #endif
 			sky += Reflected(inWorld, mirror, WaterAway(distance_), spread, toSun, shade, mirrored) * fresnel;

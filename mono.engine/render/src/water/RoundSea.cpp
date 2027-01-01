@@ -27,8 +27,8 @@ namespace engine::render {
 		constexpr double SEA_MESH_METRES = 1500.0, SEA_MESH_SHARE = 0.15;
 		// The foam of water nobody spoke for: more makes a crest one solid patch of white.
 		constexpr float SEA_PLAIN_FOAM = 0.5f;
-		// Metres under the level of a sea from which on its bed counts as open, in a trough too.
-		constexpr double SEABED_LEAST = 2.0;
+		// Metres under the deepest trough of a sea from which on its bed counts as open.
+		constexpr double SEABED_LEAST = 0.1;
 		// Metres that water in the ground goes down where nothing is known of it, for its foam.
 		constexpr float SEA_DEEP = 400.0f;
 
@@ -173,8 +173,8 @@ namespace engine::render {
 		const glm::dvec3 from = glm::dvec3(view.Eye) - SeaPlaceOf(ball.Middle);
 		const double away = glm::length(from), over = away - ball.Radius - ball.Sea;
 		const double reach = seas->Water->Dresses[ball.SeaDress].Waves.Reach;
-		// From under the waves the surface mirrors the bed.
-		if (!(over > reach)) return rows;
+		// Deeper than any trough the eye sees the water from below alone, which asks for no such ground.
+		if (!(over > -reach)) return rows;
 		// Clip x, y and w of a way to look, which a place far from the zero of the world has no part in.
 		const glm::dmat4 clip = glm::transpose(glm::dmat4(viewProjection));
 		const glm::dmat3 looks = glm::inverse(

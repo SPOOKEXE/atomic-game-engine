@@ -28,6 +28,10 @@ WaterShore WaterShoreOf(WaterShoreRow row) {
 // @param grain As `WaterWaves` takes it.
 WaterShoreSurface WaterWavesOver(vec2 rest, float fade, vec4 grain, float later) {
 	int count = int(body.Row.Flow.w);
+#ifdef WATER_ROUND
+	// Rivers, their mouths and the rims of lakes have none.
+	if (fade <= 0.0) count = 0;
+#endif
 	WaterShore shore = WaterShoreOf(body.Row.Shore);
 	if (WaterOverShore(shore, rest)) return WaterShoreWaves(shore, rest, count, grain, later);
 	WaterShoreSurface open;

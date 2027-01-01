@@ -1526,6 +1526,8 @@ TEST_CASE("water that knows where only sky is mirrors what it would by looking",
 	CHECK(water->Worlds.begin()->second.Round != nullptr);
 	both("a mast in a sea", {-30, 2, -200}, {0, 2, 6}, {0, 1, -40});
 	both("a sea from high up", {4, 2, -20}, {0, 60, 30}, {0, 0, -400});
+	// The floor lies little deeper than the lowest wave, and the eye no higher than the highest.
+	both("a board from among the waves", {3, 1.5f, -12}, {0, 0.9f, 6}, {0, 0.7f, -10});
 }
 
 TEST_CASE("a lake mirrors the fall behind it, and what a stone hides is no sky", "[render][gpu][water][.]") {
