@@ -3,7 +3,7 @@
 // Included inside of a namespace after `EightLanes.inl`, once for each width of register.
 
 // Eight rows of eight numbers, turned so that each comes out as eight of its own.
-ENGINE_EIGHT_INLINE std::array<Eight, 8> Turned(const std::array<const float *, 8> &rows) {
+ENGINE_EIGHT_WHOLE std::array<Eight, 8> Turned(const std::array<const float *, 8> &rows) {
 	std::array<std::array<float, 8>, 8> out;
 #if ENGINE_EIGHT_SSE
 	for (size_t lanes = 0; lanes < 8; lanes += 4)
@@ -33,7 +33,7 @@ struct EightInCells {
 	std::array<Eight, 2> X, Y, Z;
 	Eight Right, Up, On;
 
-	ENGINE_EIGHT_INLINE EightInCells(uint64_t seed, const std::array<Eight, 3> &at) {
+	ENGINE_EIGHT_WHOLE EightInCells(uint64_t seed, const std::array<Eight, 3> &at) {
 		const Eight lowX = Floor(at[0]), lowY = Floor(at[1]), lowZ = Floor(at[2]);
 		X = {at[0] - lowX, at[0] - lowX - 1.0};
 		Y = {at[1] - lowY, at[1] - lowY - 1.0};
@@ -62,7 +62,7 @@ struct EightInCells {
 			   ((corner & 4) != 0 ? On : 1.0 - On);
 	}
 };
-ENGINE_EIGHT_INLINE Eight Noise(uint64_t seed, const Eight &x, const Eight &y, const Eight &z) {
+ENGINE_EIGHT_WHOLE Eight Noise(uint64_t seed, const Eight &x, const Eight &y, const Eight &z) {
 	const EightInCells in(seed, {x, y, z});
 	std::array<Eight, 8> tall;
 	for (size_t corner = 0; corner < 8; ++corner)
@@ -73,7 +73,7 @@ ENGINE_EIGHT_INLINE Eight Noise(uint64_t seed, const Eight &x, const Eight &y, c
 	};
 	return Mix(level(0), level(4), in.On) * 1.4;
 }
-ENGINE_EIGHT_INLINE std::array<Eight, 3>
+ENGINE_EIGHT_WHOLE std::array<Eight, 3>
 Noises(uint64_t seed, const Eight &x, const Eight &y, const Eight &z) {
 	const EightInCells in(seed, {x, y, z});
 	std::array<Eight, 3> sum{0.0, 0.0, 0.0};
@@ -88,7 +88,7 @@ Noises(uint64_t seed, const Eight &x, const Eight &y, const Eight &z) {
 	return {sum[0] * 1.4, sum[1] * 1.4, sum[2] * 1.4};
 }
 
-ENGINE_EIGHT_INLINE Fold<Eight>
+ENGINE_EIGHT_WHOLE Fold<Eight>
 Folds(uint64_t seed, const std::array<Eight, 3> &at, const std::array<Eight, 3> &across, double patch) {
 	const EightInCells in(seed, at);
 	Eight cosines = 0.0, sines = 0.0;
@@ -102,7 +102,7 @@ Folds(uint64_t seed, const std::array<Eight, 3> &at, const std::array<Eight, 3> 
 	return {cosines, sines, -2.0 * std::numbers::pi * sines};
 }
 // As `Wavered` for one.
-ENGINE_EIGHT_INLINE std::array<Eight, 3>
+ENGINE_EIGHT_WHOLE std::array<Eight, 3>
 Wavered(uint64_t seed, const std::array<Eight, 3> &way, double cells) {
 	std::array<Eight, 3> out = way;
 	double wave = 1.9, far = 0.75;
@@ -176,7 +176,7 @@ ENGINE_EIGHT_INLINE Eight EachOf(const std::array<PlanetMapPlace, 8> &of, double
 		of[0].*part, of[1].*part, of[2].*part, of[3].*part, of[4].*part, of[5].*part, of[6].*part, of[7].*part
 	};
 }
-ENGINE_EIGHT_INLINE Place<Eight>
+ENGINE_EIGHT_WHOLE Place<Eight>
 EachOf(const std::array<PlanetMapPlace, 8> &of, PlanetPlace PlanetMapPlace::*part) {
 	Place<Eight> out;
 	for (size_t axis = 0; axis < 3; ++axis)
@@ -201,7 +201,7 @@ struct OnFace {
 	// Whether all of them are on it, and whether no other face has a cell in reach of one.
 	bool All = false, Alone = false;
 
-	ENGINE_EIGHT_INLINE OnFace(const PlanetMap &map, const Place<Eight> &way) {
+	ENGINE_EIGHT_WHOLE OnFace(const PlanetMap &map, const Place<Eight> &way) {
 		const double side = map.About().Side;
 		Face = FaceOf({way[0].Out()[0], way[1].Out()[0], way[2].Out()[0]});
 		const FaceAxes &axes = FACE_AXES[Face];
@@ -225,7 +225,7 @@ struct OnFace {
 // `PlanetMap::Gather`.
 //
 // @return False when it is not for this: `out` is not whole then.
-ENGINE_EIGHT_INLINE bool
+ENGINE_EIGHT_WHOLE bool
 MapOnFace(const PlanetMap &map, const Place<Eight> &way, const OnFace &on, EightMapPlaces &out) {
 	const PlanetMapAbout &about = map.About();
 	const auto side = int32_t(about.Side);
@@ -338,7 +338,7 @@ ENGINE_EIGHT_INLINE PlanetMapPlace MapAt(const PlanetMap &map, const Place<doubl
 }
 // `PlanetMap::Gather` for eight. For any that lie far apart, at the edge of a face or by a lake
 // it asks one by one.
-ENGINE_EIGHT_INLINE EightMapPlaces MapAt(const PlanetMap &map, const Place<Eight> &way) {
+ENGINE_EIGHT_WHOLE EightMapPlaces MapAt(const PlanetMap &map, const Place<Eight> &way) {
 	EightMapPlaces place;
 	if (const OnFace on(map, way); on.Alone && MapOnFace(map, way, on, place)) return place;
 	const Eight::Lanes x = way[0].Out(), y = way[1].Out(), z = way[2].Out();
@@ -371,7 +371,7 @@ ENGINE_EIGHT_INLINE double Carved(
 	);
 }
 // Most cells have none near, so where one has it is asked for one by one.
-ENGINE_EIGHT_INLINE Eight Carved(
+ENGINE_EIGHT_WHOLE Eight Carved(
 	const LandNumbers &land,
 	const Place<Eight> &way,
 	const Eight &height,

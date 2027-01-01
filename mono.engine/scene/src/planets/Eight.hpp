@@ -44,6 +44,14 @@
 #define ENGINE_EIGHT_INLINE [[maybe_unused]] inline
 #endif
 
+// The pieces that are hundreds of steps each. MSVC makes functions of them: with all of them in
+// one, `PlanetGround.cpp` took it an hour and a half.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define ENGINE_EIGHT_WHOLE [[maybe_unused, msvc::noinline]] inline
+#else
+#define ENGINE_EIGHT_WHOLE ENGINE_EIGHT_INLINE
+#endif
+
 namespace engine::scene::detail {
 	namespace {
 #define ENGINE_EIGHT_WIDE 0
