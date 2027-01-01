@@ -47,7 +47,7 @@
 
 TEST_SUITE_ID("engine.game.swimming")
 TEST_DEPENDS("engine.game.charactercontroller")
-TEST_DEPENDS("engine.water.waterstep")
+TEST_DEPENDS("engine.water.step")
 
 using namespace engine;
 using core::CFrame;

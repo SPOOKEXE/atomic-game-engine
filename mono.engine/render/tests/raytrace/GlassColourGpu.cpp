@@ -18,7 +18,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.render.raytrace.glass_colour")
-TEST_DEPENDS("engine.render.raytrace.lighting")
+TEST_DEPENDS("engine.render.raytrace.realtime")
 
 namespace {
 	using namespace engine;

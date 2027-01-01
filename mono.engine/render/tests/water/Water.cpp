@@ -30,7 +30,7 @@
 #include <utility>
 
 TEST_SUITE_ID("engine.render.water")
-TEST_DEPENDS("engine.water.waterfield")
+TEST_DEPENDS("engine.water.field")
 TEST_DEPENDS("engine.render.water-waves-gpu")
 
 namespace {

@@ -25,7 +25,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.water.spray")
-TEST_DEPENDS("engine.water.waterfield")
+TEST_DEPENDS("engine.water.field")
 TEST_DEPENDS("engine.water.shore-surface")
 
 namespace {

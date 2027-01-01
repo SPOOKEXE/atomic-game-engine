@@ -27,7 +27,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.water.roundworld")
-TEST_DEPENDS("engine.water.waterstep")
+TEST_DEPENDS("engine.water.step")
 TEST_DEPENDS("engine.scene.planetground")
 
 using namespace engine;

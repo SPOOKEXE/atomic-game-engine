@@ -64,8 +64,11 @@ mono_add_library(core
 		GLM_FORCE_DEPTH_ZERO_TO_ONE   # Vulkan clip space, not OpenGL's -1..1
 		GLM_ENABLE_EXPERIMENTAL       # gtx/quaternion: quatLookAt, toMat4, slerp
 
-	# Their own translation units so the contraction flag below reaches only them.
+	# The `math` files are their own translation units so the contraction flag below
+	# reaches only them. `Chars.cpp` is one because `just apple-library-check` finds
+	# the one file that may call `std::from_chars` for decimals by its object.
 	NO_UNITY
+		src/Chars.cpp
 		src/math/Deform.cpp
 		src/math/Kinematics.cpp
 		src/math/Mesh.cpp

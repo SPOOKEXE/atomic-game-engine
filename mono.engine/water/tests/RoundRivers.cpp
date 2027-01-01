@@ -14,7 +14,7 @@
 #include <cmath>
 
 TEST_SUITE_ID("engine.water.roundrivers")
-TEST_DEPENDS("engine.water.riverchannels")
+TEST_DEPENDS("engine.water.field")
 TEST_DEPENDS("engine.scene.planetrivers")
 
 using namespace engine;
