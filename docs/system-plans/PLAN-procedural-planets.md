@@ -20,12 +20,14 @@ costs 0.63 to 0.77 ms a tick on average with 64 players who walk and 1.1 to 1.5 
 once, the last has the edits near it after 1 s, and their colliders can still take one tick 265 ms. A ball of 4 m dug on a mountain takes 0.5 ms of the tick at p95 and its
 colliders 1.3 (goal 2); one of 100 m by a script lands in 1.2 ms ten ticks later, its colliders over some 40 ticks more, and with three workers it holds the tick up for as much as 38 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and a brown one fills the picture for 1.56 ms. One place on the map still hangs 14.8 m over its land.
 Biomes differ by up to 0.23 over 100 m beside lakes (goal 0.05, which 99 % of the places there hold and 99.9 % of all land), and a look up of biomes takes 1.0 to
-1.2 µs, 4.1 with the height (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
-machine and not on six threads, which keep up at 15. Mirrors, doorways and wormholes show no woods from afar, and clouds drop no
-rain.
+1.2 µs, 4.1 with the height (goal 1 for all). Plants keep up with an eye at 50 m/s, in woods and meadows
+also on six threads, but a savanna was found bare there in 16 of 1,079 looks. Clouds drop no rain.
+
+Mirrors, doorways and wormholes show the woods from afar as the eye would see them there `[M]`. One doorway costs for it 2 to 4 ms more at 2560x1440. Ground cleared of
+trees or dug stays bare from afar if it is 8 m in radius or wider, the 16 such places that look widest in each view.
 
 Low plants from afar cost 0.37 ms over a meadow, 0.22 over a savanna, 0.14 over a desert and 0.55 over a tundra (goal 0.3), at 1280x720. Crowns
-from afar are within 6 of 255 of real trees up to 1,000 m in five biomes, up to 10 too bright in the Dry Tropical Forest and 13 in the Dry Scrub.
+from afar are beside real trees, seen from 350 m up, up to 37 of 255 too bright in the Temperate Rain Forest, 15 in the Rain Forest and 9 in the Temperate Forest; the two dry woods are within 5.
 Woods as patches cost 0.17 ms at 500 m and about 2 ms at 4 km (goal 0.1). One coral on a dive comes late, at 64 m.
 Animals take 0.30 ms of script time, 0.67 at p95 (goal 0.5, measured on a busy machine).
 
