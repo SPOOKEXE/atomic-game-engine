@@ -1086,12 +1086,7 @@ namespace studio {
 		// A name nothing answers to is reported and the run carries on, which
 		// is the menu's behaviour for a demo whose file went missing.
 		if (!Settings.Demo.empty()) {
-			const engine::examples::DemosLoader demos;
-			std::optional<engine::examples::DemoEntry> demo =
-				demos.Find(engine::examples::DemoKind::Script, Settings.Demo);
-			if (!demo) {
-				demo = demos.Find(engine::examples::DemoKind::World, Settings.Demo);
-			}
+			const auto demo = engine::examples::DemosLoader().Find(Settings.Demo);
 			if (!demo || !AddExampleWorld(*demo)) {
 				ENGINE_WARN("--demo: no bundled demo called '{}'", Settings.Demo);
 			}

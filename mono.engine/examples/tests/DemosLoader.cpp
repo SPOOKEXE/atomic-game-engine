@@ -76,6 +76,36 @@ TEST_CASE("demo loader lists scripts and worlds by kind", "[examples][demos]") {
 	CHECK(all[8].Kind == engine::examples::DemoKind::World);
 }
 
+TEST_CASE("demo loader names every demo once and finds each without its kind", "[examples][demos]") {
+	const Fixture fixture;
+	fixture.Write("beta/beta.luau");
+	const engine::examples::DemosLoader demos(fixture.Root);
+
+	const std::vector<std::string> names = demos.Names();
+	CHECK(
+		names == std::vector<std::string>{
+					 "Alpha.luau",
+					 "Arena.aworld",
+					 "beta.luau",
+					 "BufferCompute.js",
+					 "BufferCompute.luau",
+					 "ForestVillage.js",
+					 "ForestVillage.luau",
+					 "TownCadence.js",
+					 "TownCadence.luau",
+					 "Zeta.luau"
+				 }
+	);
+	for (const std::string &name : names) {
+		INFO(name);
+		const auto found = demos.Find(name);
+		REQUIRE(found.has_value());
+		CHECK(found->Name == name);
+	}
+	CHECK_FALSE(demos.Find("missing.luau").has_value());
+	CHECK_FALSE(demos.Find("").has_value());
+}
+
 TEST_CASE("demo loader resolves only a demo's own files of the requested kind", "[examples][demos]") {
 	const Fixture fixture;
 	const engine::examples::DemosLoader demos(fixture.Root);

@@ -4,8 +4,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <launcher/Catalogue.hpp>
 #include <set>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("launcher.catalogue")
 
@@ -61,4 +64,16 @@ TEST_CASE("a service mode is supervised and a session mode is not", "[launcher]"
 
 	// A mode that is not there answers null.
 	CHECK(FindMode(modes, "nonsense") == nullptr);
+}
+
+TEST_CASE("play and studio show the demos first hand, and play runs one thing", "[launcher]") {
+	const auto modes = Modes();
+	const auto pins = [&](const char *id) { return FindMode(modes, id)->Pinned; };
+	CHECK(pins("play").front() == "demo");
+	const auto studio = pins("studio");
+	CHECK(std::find(studio.begin(), studio.end(), "demo") != studio.end());
+
+	// The client refuses a demo beside a game or a script.
+	CHECK(FindMode(modes, "play")->OneOf == std::vector<std::string>{"demo", "game", "script"});
+	CHECK(FindMode(modes, "studio")->OneOf.empty());
 }

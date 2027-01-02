@@ -376,6 +376,10 @@ namespace client {
 		// Read staged data from here instead of from beside the binary.
 		std::filesystem::path AssetsDirectory;
 
+		// The file name of a built-in demo to play, such as `Rally.luau`. Startup turns it
+		// into `ScriptPath` or `GameFile`, and refuses a name that no demo has.
+		std::optional<std::string> Demo;
+
 		// The scene script to build the world from. Empty means `Rings.luau`.
 		//
 		// The extension picks the VM, so this is the only place either one is

@@ -26,7 +26,7 @@ Run `just` from the repository root. `just` lists every recipe and each program 
 
 | Program | Load | Stop | Capture |
 |---|---|---|---|
-| client | `--script FILE.luau` or `--game FILE` | `--headless --frames N` or `--profile-seconds S` | `--capture out.bmp`, `--capture-sequence DIR` |
+| client | `--demo NAME.luau`, `--script FILE.luau` or `--game FILE` | `--headless --frames N` or `--profile-seconds S` | `--capture out.bmp`, `--capture-sequence DIR` |
 | server | `--game FILE` (also a script) | `--ticks N`, `--seconds N` | `--record PATH`, `--replay PATH` |
 | studio | `--game FILE`, `--demo NAME.luau` | `--headless --frames N` | `--capture out.bmp`, `--capture-world NAME`, `--run edit\|server\|play` |
 

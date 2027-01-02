@@ -243,6 +243,7 @@ namespace launcher {
 							 }
 							 if (enabled && option->TakesValue) SetRows(form, row, values);
 							 form.Options[row].Enabled = enabled;
+							 if (enabled) TurnOn(form, *mode, *option, row);
 							 if (enabled && option->TakesValue) {
 								 for (size_t index = row + 1;
 									  index < form.Options.size() && form.Options[index].Option == name;

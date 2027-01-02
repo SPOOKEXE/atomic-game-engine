@@ -59,6 +59,10 @@ namespace launcher {
 
 		// The one-line description, shown as the field's tooltip.
 		std::string Description;
+
+		// The values the program offers, or empty when any text will do. A row with
+		// some is a list to pick from.
+		std::vector<std::string> Choices = {};
 	};
 
 	// One setting from `core::Flags`' declared table.

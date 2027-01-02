@@ -8,8 +8,9 @@ These are built-in demo projects that are available to all users under the dropd
 <img src="../assets/demos/built-in-demo-dropdown-list.png" width="500px">
 
 Each is one folder of [builtin_demos](../builtin_demos/README.md), with its script,
-its assets and its modules. In Studio, open the `Demos` menu. In the client, pass the path:
-`just run --script builtin_demos/Cloth/Cloth.luau`. Each script
+its assets and its modules. In the launcher, open Play and pick one from the `demo` list. In Studio,
+open the `Demos` menu. In the client, pass the name, `just run --demo Cloth.luau`, or the path of a
+script you are changing: `just run --script builtin_demos/Cloth/Cloth.luau`. Each script
 starts with a comment that says what it shows and how to run it.
 
 A demo that can start in several ways reads attributes of its script. Give them to the client,

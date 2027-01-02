@@ -2,6 +2,7 @@
 
 #include "../src/FrameObservationChannel.hpp"
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/control/DeviceBridge.hpp>
@@ -17,6 +18,7 @@
 #include <engine/core/OpenFiles.hpp>
 #include <engine/dashboard/Dashboard.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/net/ConditionOptions.hpp>
@@ -194,6 +196,7 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
 
+	arguments.Value("demo", "NAME", "Built-in demo to play (for example Rally.luau)");
 	arguments.Value("script", "PATH", "Luau script to run at startup (v0.6)");
 	arguments.Value("game", "PATH", "Game or world file to play single-player (.agame or .aworld)");
 	arguments.Value(
@@ -327,11 +330,19 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 	if (parsed.DescribeRequested) {
+		// A program that ships as one file has its demos in the bundle.
+		(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
+		arguments.Choices("demo", engine::examples::DemosLoader().Names());
 		std::fputs(arguments.Describe().c_str(), stdout);
 		return 0;
 	}
 	if (arguments.Has("uncapped") && arguments.Has("vsync")) {
 		std::fputs("--uncapped and --vsync cannot be combined.\n", stderr);
+		return 2;
+	}
+
+	if (arguments.Has("demo") && (arguments.Has("script") || arguments.Has("game"))) {
+		std::fputs("--demo cannot be combined with --script or --game.\n", stderr);
 		return 2;
 	}
 
@@ -539,6 +550,9 @@ int main(int argc, char **argv) {
 		options.ProfilerWaitSeconds = arguments.GetNumber("enable-profiler", 10.0);
 	}
 
+	if (auto demo = arguments.Get("demo")) {
+		options.Demo = std::string(*demo);
+	}
 	if (auto script = arguments.Get("script")) {
 		options.ScriptPath = std::string(*script);
 	}

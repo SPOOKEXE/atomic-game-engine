@@ -80,6 +80,9 @@ namespace launcher {
 		// What is filled in when the mode is first opened.
 		std::vector<ModePreset> Presets;
 
+		// Options that each say what to run, so that only one can be on.
+		std::vector<std::string> OneOf = {};
+
 		// What happens after the child starts.
 		Lifetime After = Lifetime::HandOver;
 	};

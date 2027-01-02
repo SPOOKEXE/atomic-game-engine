@@ -75,6 +75,12 @@ namespace engine::examples {
 		// Finds a listed demo by its file name using the same rules as `List`.
 		std::optional<DemoEntry> Find(DemoKind kind, std::string_view name) const;
 
+		// Finds a listed demo of either kind, a script before a world.
+		std::optional<DemoEntry> Find(std::string_view name) const;
+
+		// The file name of every listed demo, sorted without regard to case. `Find` takes each.
+		std::vector<std::string> Names() const;
+
 		// Resolves the demo root from the current assets configuration.
 		static std::filesystem::path DefaultRoot();
 

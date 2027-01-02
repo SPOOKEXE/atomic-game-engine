@@ -79,6 +79,11 @@ namespace launcher {
 			option.TakesValue = Boolean(entry, "takesValue");
 			option.ValueName = Text(entry, "valueName");
 			option.Description = Text(entry, "description");
+			if (const auto choices = entry.find("choices"); choices != entry.end() && choices->is_array()) {
+				for (const nlohmann::json &choice : *choices) {
+					if (choice.is_string()) option.Choices.push_back(choice.get<std::string>());
+				}
+			}
 			if (!option.Name.empty()) {
 				description.Options.push_back(std::move(option));
 			}

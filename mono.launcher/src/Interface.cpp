@@ -224,18 +224,58 @@ namespace launcher {
 		ImGui::End();
 	}
 
+	bool Launcher::DrawChoices(const DescribedOption &option, std::string &value) {
+		const char *shown = value.empty() ? option.ValueName.c_str() : value.c_str();
+		// Grey while nothing is picked, as the hint of a text field is.
+		if (value.empty()) ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+		const bool open = ImGui::BeginCombo("##value", shown, ImGuiComboFlags_HeightLarge);
+		if (value.empty()) ImGui::PopStyleColor();
+		if (!open) return false;
+
+		if (ImGui::IsWindowAppearing()) {
+			ChoiceQuery.clear();
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		engine::ui::TextField("##filter", ChoiceQuery, "filter");
+
+		// Its own scrolling region, so that the filter stays in sight.
+		bool picked = false;
+		if (ImGui::BeginChild("##choices", ImVec2(0.0f, Scaled(300.0f)))) {
+			const std::vector<std::string> choices = MatchingChoices(option, ChoiceQuery);
+			if (choices.empty()) Muted("Nothing matches.");
+			for (const std::string &choice : choices) {
+				const bool selected = choice == value;
+				if (ImGui::Selectable(choice.c_str(), selected)) {
+					value = choice;
+					picked = true;
+				}
+				if (selected && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
+			}
+		}
+		ImGui::EndChild();
+		// A selectable inside a child does not close the list around it.
+		if (picked) ImGui::CloseCurrentPopup();
+		ImGui::EndCombo();
+		return picked;
+	}
+
 	void Launcher::DrawOption(const DescribedOption &option, size_t row) {
 		const auto form = Forms.find(Open_);
 		if (form == Forms.end() || row >= form->second.Options.size()) {
 			return;
 		}
+		const Mode *mode = FindMode(Catalogue, Open_);
+		if (mode == nullptr) return;
 		FieldState &field = form->second.Options[row];
 
 		ImGui::TableNextRow();
 		ImGui::PushID(static_cast<int>(row));
 
 		ImGui::TableSetColumnIndex(0);
-		ImGui::Checkbox("##on", &field.Enabled);
+		if (ImGui::Checkbox("##on", &field.Enabled) && field.Enabled) {
+			TurnOn(form->second, *mode, option, row);
+		}
 		Explain(option.Description);
 		ImGui::SameLine();
 		ImGui::TextUnformatted(option.Name.c_str());
@@ -248,11 +288,14 @@ namespace launcher {
 
 		ImGui::TableSetColumnIndex(1);
 		ImGui::SetNextItemWidth(-FLT_MIN);
-		if (engine::ui::TextField("##value", field.Value, option.ValueName.c_str())) {
+		const bool answered = option.Choices.empty()
+								  ? engine::ui::TextField("##value", field.Value, option.ValueName.c_str())
+								  : DrawChoices(option, field.Value);
+		if (answered) {
 			// Typing into a row turns it on. A value somebody typed that did
 			// not reach the command line is the one behaviour a form like this
 			// must not have.
-			field.Enabled = true;
+			TurnOn(form->second, *mode, option, row);
 		}
 
 		ImGui::TableSetColumnIndex(2);
@@ -507,8 +550,15 @@ namespace launcher {
 			}
 		}
 
+		const Mode *mode = FindMode(Catalogue, Open_);
+		const Description *description = mode == nullptr ? nullptr : Programs.Find(mode->Program);
 		if (engine::ui::FilePrompt(FILE_DIALOG, BrowsePath, "Choose", {}, false)) {
 			SetRows(form->second, BrowseRow, {BrowsePath});
+			if (description != nullptr && BrowseRow < form->second.Options.size()) {
+				if (const auto *option = description->Option(form->second.Options[BrowseRow].Option)) {
+					TurnOn(form->second, *mode, *option, BrowseRow);
+				}
+			}
 		}
 
 		if (engine::ui::FolderPrompt(FOLDER_DIALOG, BrowsePath, "Choose")) {

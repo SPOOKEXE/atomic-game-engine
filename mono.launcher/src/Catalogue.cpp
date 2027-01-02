@@ -11,8 +11,9 @@ namespace launcher {
 				.Label = "Play",
 				.Blurb = "Run a game on this machine, with no server and no network.",
 				.Program = "client",
-				.Pinned = {"game", "worlds", "entities", "tick-rate", "width", "height", "sound"},
+				.Pinned = {"demo", "game", "worlds", "entities", "tick-rate", "width", "height", "sound"},
 				.Presets = {},
+				.OneOf = {"demo", "game", "script"},
 				.After = Lifetime::HandOver,
 			}
 		);
@@ -79,7 +80,7 @@ namespace launcher {
 				.Label = "Studio",
 				.Blurb = "Open the editor, on a game file or on a new place.",
 				.Program = "studio",
-				.Pinned = {"game", "rojo", "viewports", "width", "height", "scale"},
+				.Pinned = {"game", "demo", "rojo", "viewports", "width", "height", "scale"},
 				.Presets = {},
 				.After = Lifetime::HandOver,
 			}

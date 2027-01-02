@@ -141,3 +141,26 @@ TEST_CASE("a missing settings array is empty and a nameless option is dropped", 
 	REQUIRE(nameless->Options.size() == 1);
 	CHECK(nameless->Options[0].Name == "keep");
 }
+
+TEST_CASE("the choices a program lists for an option survive the trip", "[launcher]") {
+	engine::core::Arguments arguments("client", "Generated command-line metadata");
+	arguments.Value("demo", "NAME", "A demo");
+	arguments.Value("game", "PATH", "A game");
+	arguments.Choices("demo", {"Rally.luau", "Space Demo.luau"});
+
+	std::string failure;
+	const auto description = ParseDescription(arguments.Describe(), failure);
+	INFO(failure);
+	REQUIRE(description.has_value());
+	CHECK(description->Option("demo")->Choices == std::vector<std::string>{"Rally.luau", "Space Demo.luau"});
+	CHECK(description->Option("game")->Choices.empty());
+
+	// An older or stranger program gives a row to type in.
+	const auto odd = ParseDescription(
+		R"({"options": [{"name": "a", "takesValue": true, "choices": "b"}, {"name": "c", "choices": [1, "d"]}]})",
+		failure
+	);
+	REQUIRE(odd.has_value());
+	CHECK(odd->Option("a")->Choices.empty());
+	CHECK(odd->Option("c")->Choices == std::vector<std::string>{"d"});
+}

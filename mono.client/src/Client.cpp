@@ -468,6 +468,23 @@ namespace client {
 			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
+		// After the bundle, which a program that ships as one file has its demos in.
+		if (Settings.Demo) {
+			auto demo = engine::examples::DemosLoader().Find(*Settings.Demo);
+			if (!demo) {
+				ENGINE_ERROR("--demo: no built-in demo called '{}'", *Settings.Demo);
+				return false;
+			}
+			if (demo->Kind == engine::examples::DemoKind::World) {
+				Settings.GameFile = std::move(demo->Path);
+			} else {
+				Settings.ScriptPath = demo->Path.string();
+				DemoWorlds = std::move(demo->Worlds);
+				// Worlds joined by doorways share one coordinate frame.
+				if (!DemoWorlds.empty()) Settings.ViewSpacing = 0.0f;
+			}
+		}
+
 		if (!Settings.ScriptPath.empty()) {
 			ENGINE_INFO("scene from {}", Settings.ScriptPath);
 		}
@@ -1284,7 +1301,8 @@ namespace client {
 				engine::graph::DefaultPbrDataCaptureDocument()
 			);
 		}
-		const uint32_t worlds = std::max(1u, Settings.Worlds);
+		const uint32_t worlds =
+			DemoWorlds.empty() ? std::max(1u, Settings.Worlds) : static_cast<uint32_t>(DemoWorlds.size());
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfBoth();
 		limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
@@ -1297,8 +1315,11 @@ namespace client {
 			// envelope, a snapshot and a view header all carry. The first keeps
 			// the name it has always had, so nothing that referred to it has to
 			// learn a new one.
+			// A demo of several worlds finds its place by the names it was written with.
 			world.Name = engine::core::Name(
-				index == 0 ? std::string("client.world") : "client.world." + std::to_string(index)
+				!DemoWorlds.empty() ? DemoWorlds[index]
+				: index == 0		? std::string("client.world")
+									: "client.world." + std::to_string(index)
 			);
 			world.TickRate = Settings.TickRate;
 			world.RenderingProfile = PipelineSelected;

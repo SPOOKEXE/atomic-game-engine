@@ -54,7 +54,7 @@ Animation clips are not read from any model format above. `.blend` modifiers are
 | Program | What it does | Facts |
 |---|---|---|
 | `mono.cdn` (`cdn`) | Serves a store over HTTP, or publishes into it | `--publish` needs `--signing-key`. Serving needs `--grant-key`, `--port` 9080. Also upstream proxy, `--ingest-key` uploads, `--advertise`, `--gui`. |
-| `mono.launcher` (`launcher`) | Window that builds a command line and starts a program | Modes `play`, `join`, `host`, `studio`, `cdn` (`--mode`). `just launch`. |
+| `mono.launcher` (`launcher`) | Window that builds a command line and starts a program | Modes `play`, `join`, `host`, `studio`, `cdn` (`--mode`). Play has a list of the built-in demos. `just launch`. |
 | `mono.installer` (`installer`) | Downloads verified components from a GitHub release | `runtime`, `client`, `server`, `cdn`, `studio`, `launcher`. `--repo`, `--root`, and without a window `--list`, `--install`, `--remove`, `--release`. |
 | `mono.discord` | Discord rich presence library, linked by client, server, Studio and cdn | Off by default. `--flag discord.enabled=true --flag discord.app-id=ID`, `discord.hide-names`. |
 

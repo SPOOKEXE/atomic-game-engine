@@ -530,3 +530,51 @@ TEST_CASE("a game file resolves to itself and a folder to its one game", "[launc
 
 	std::filesystem::remove_all(root);
 }
+
+TEST_CASE("a picked demo takes the place of a game, and only in a mode that says so", "[launcher]") {
+	Description description = Client();
+	description.Options.push_back(Value("demo", "NAME"));
+	description.Options.back().Choices = {"Arena.aworld", "Rally.luau", "Rings.luau"};
+	const DescribedOption &demo = *description.Option("demo");
+
+	Mode play = Join();
+	play.Presets.clear();
+	play.OneOf = {"demo", "game", "script"};
+	Form form = NewForm(play, description);
+	REQUIRE(ApplyGame(form, "mine.agame"));
+	const size_t row = form.Options.size() - 1;
+	REQUIRE(form.Options[row].Option == "demo");
+
+	// A tick alone has to give a line that runs.
+	TurnOn(form, play, demo, row);
+	CHECK(CommandLine(form, description) == std::vector<std::string>{"--demo", "Arena.aworld"});
+	form.Options[row].Value = "Rally.luau";
+	TurnOn(form, play, demo, row);
+	CHECK(CommandLine(form, description) == std::vector<std::string>{"--demo", "Rally.luau"});
+
+	// And back: the game keeps the path it had.
+	const auto game = static_cast<size_t>(Row(form, "game") - form.Options.data());
+	TurnOn(form, play, *description.Option("game"), game);
+	CHECK(CommandLine(form, description) == std::vector<std::string>{"--game", "mine.agame"});
+
+	// Studio adds a demo to the game that is open.
+	Mode studio = play;
+	studio.OneOf.clear();
+	TurnOn(form, studio, demo, row);
+	CHECK(Row(form, "game")->Enabled);
+	CHECK(Row(form, "demo")->Enabled);
+
+	TurnOn(form, play, demo, form.Options.size());
+	CHECK(Row(form, "game")->Enabled);
+}
+
+TEST_CASE("the filter of a list of choices ignores case and keeps the order", "[launcher]") {
+	DescribedOption demo = Value("demo", "NAME");
+	demo.Choices = {"Mirrors-1-world.luau", "Rally.luau", "StressMirrors.luau"};
+	CHECK(MatchingChoices(demo, "") == demo.Choices);
+	CHECK(
+		MatchingChoices(demo, "mirror") ==
+		std::vector<std::string>{"Mirrors-1-world.luau", "StressMirrors.luau"}
+	);
+	CHECK(MatchingChoices(demo, "no such demo").empty());
+}

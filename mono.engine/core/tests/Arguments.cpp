@@ -225,6 +225,22 @@ TEST_CASE("describe carries what a form needs and escapes description text", "[a
 	}
 }
 
+TEST_CASE("describe lists the choices of an option that has some", "[arguments]") {
+	Arguments arguments("client", "Test harness");
+	arguments.Value("demo", "NAME", "A demo");
+	arguments.Value("game", "PATH", "A game");
+	CHECK(arguments.Describe().find("choices") == std::string::npos);
+
+	arguments.Choices("demo", {"Rings.luau", R"(a "b".luau)"});
+	arguments.Choices("no-such-option", {"lost"});
+	const std::string json = arguments.Describe();
+	CHECK(
+		json.find(R"("description":"A demo","choices":["Rings.luau","a \"b\".luau"]})") != std::string::npos
+	);
+	CHECK(json.find(R"("description":"A game"})") != std::string::npos);
+	CHECK(json.find("lost") == std::string::npos);
+}
+
 TEST_CASE("argument declarations own temporary text used after registration", "[arguments]") {
 	const std::string expectedProgram = "dynamic-" + std::string(64, 'p');
 	const std::string expectedSummary = "Generated summary " + std::string(128, 's');

@@ -5,6 +5,7 @@
 // test binary needs something to link, and a program that is one executable's
 // worth of globbed sources cannot be driven by one.
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
@@ -17,6 +18,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/OpenFiles.hpp>
 #include <engine/dashboard/Dashboard.hpp>
+#include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/ScriptNetwork.hpp>
 #include <engine/net/ConditionOptions.hpp>
@@ -187,6 +189,9 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 	if (parsed.DescribeRequested) {
+		// A program that ships as one file has its demos in the bundle.
+		(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
+		arguments.Choices("demo", engine::examples::DemosLoader().Names());
 		std::fputs(arguments.Describe().c_str(), stdout);
 		return 0;
 	}

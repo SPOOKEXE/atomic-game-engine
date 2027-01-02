@@ -1090,6 +1090,9 @@ namespace client {
 		// ordinary case and draws the renderer's standard frame.
 		engine::core::Name PipelineSelected;
 
+		// The names of the worlds `--demo` has to make, for a demo of several. Else empty.
+		std::vector<std::string> DemoWorlds;
+
 		// Every world this client simulates, in creation order.
 		std::vector<engine::world::WorldId> Simulated;
 

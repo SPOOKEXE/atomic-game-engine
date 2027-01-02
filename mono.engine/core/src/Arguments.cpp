@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <sstream>
+#include <utility>
 
 namespace engine::core {
 
@@ -117,6 +118,7 @@ namespace engine::core {
 				.ValueName = {},
 				.Description = std::string(description),
 				.TakesValue = false,
+				.Choices = {},
 				.Present = false,
 				.Given = {},
 				.All = {},
@@ -133,11 +135,17 @@ namespace engine::core {
 				.ValueName = std::string(valueName),
 				.Description = std::string(description),
 				.TakesValue = true,
+				.Choices = {},
 				.Present = false,
 				.Given = {},
 				.All = {},
 			}
 		);
+		return *this;
+	}
+
+	Arguments &Arguments::Choices(std::string_view name, std::vector<std::string> values) {
+		if (Option *option = Find(name)) option->Choices = std::move(values);
 		return *this;
 	}
 
@@ -320,6 +328,14 @@ namespace engine::core {
 			WriteJsonString(out, option.ValueName);
 			out << ",\"description\":";
 			WriteJsonString(out, option.Description);
+			if (!option.Choices.empty()) {
+				out << ",\"choices\":[";
+				for (size_t index = 0; index < option.Choices.size(); index++) {
+					if (index != 0) out << ",";
+					WriteJsonString(out, option.Choices[index]);
+				}
+				out << "]";
+			}
 			out << "}";
 		}
 		out << "]";

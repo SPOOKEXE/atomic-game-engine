@@ -115,6 +115,21 @@ namespace launcher {
 		return form;
 	}
 
+	void TurnOn(Form &form, const Mode &mode, const DescribedOption &option, size_t row) {
+		if (row >= form.Options.size()) return;
+		FieldState &field = form.Options[row];
+		field.Enabled = true;
+		if (field.Value.empty() && !option.Choices.empty()) field.Value = option.Choices.front();
+
+		const auto exclusive = [&](const std::string &name) {
+			return std::find(mode.OneOf.begin(), mode.OneOf.end(), name) != mode.OneOf.end();
+		};
+		if (!exclusive(field.Option)) return;
+		for (FieldState &other : form.Options) {
+			if (other.Option != field.Option && exclusive(other.Option)) other.Enabled = false;
+		}
+	}
+
 	bool ApplyGame(Form &form, const std::filesystem::path &game) {
 		for (FieldState &field : form.Options) {
 			if (field.Option != "game") {
@@ -233,6 +248,14 @@ namespace launcher {
 
 	bool Matches(std::string_view query, std::string_view name, std::string_view description) {
 		return query.empty() || ContainsFolded(name, query) || ContainsFolded(description, query);
+	}
+
+	std::vector<std::string> MatchingChoices(const DescribedOption &option, std::string_view query) {
+		std::vector<std::string> kept;
+		for (const std::string &choice : option.Choices) {
+			if (Matches(query, choice, {})) kept.push_back(choice);
+		}
+		return kept;
 	}
 
 	std::vector<std::string> MatchingOptions(

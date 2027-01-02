@@ -177,6 +177,12 @@ namespace launcher {
 	// @return `true` when the row should stay visible.
 	bool Matches(std::string_view query, std::string_view name, std::string_view description);
 
+	// Which of an option's choices the filter of its list leaves, in their order.
+	//
+	// @param option What the program declared.
+	// @param query  What was typed. Empty keeps every choice.
+	std::vector<std::string> MatchingChoices(const DescribedOption &option, std::string_view query);
+
 	// Which of these option names the search leaves on screen, in the order
 	// they were given.
 	//
@@ -252,6 +258,17 @@ namespace launcher {
 	// @param row  The row to remove. Out of range does nothing.
 	// @return `true` when a row was actually removed.
 	bool RemoveRow(Form &form, size_t row);
+
+	// Turns a row on, and off every row the mode allows only in its place.
+	//
+	// A row with choices and no value takes the first choice, so that a tick alone
+	// gives a command line that runs.
+	//
+	// @param form   The form to change.
+	// @param mode   The mode it is for. See `Mode::OneOf`.
+	// @param option What the program declared for this row.
+	// @param row    The row. Out of range does nothing.
+	void TurnOn(Form &form, const Mode &mode, const DescribedOption &option, size_t row);
 
 	// Turns the form's `game` row on and points it at a file.
 	//

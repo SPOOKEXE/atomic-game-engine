@@ -149,6 +149,11 @@ namespace launcher {
 		// field off the panel, which is what a fixed `SameLine` offset did.
 		void DrawOption(const DescribedOption &option, size_t row);
 
+		// A row's value as a list to pick from, with a filter above it.
+		//
+		// @return Whether a value was picked.
+		bool DrawChoices(const DescribedOption &option, std::string &value);
+
 		// Every row naming this option, in form order.
 		//
 		// A separate pass rather than an index, because `+`, `-` and a
@@ -191,6 +196,9 @@ namespace launcher {
 
 		// What the search box holds, per mode.
 		std::string Query;
+
+		// What the filter of the open list of choices holds.
+		std::string ChoiceQuery;
 
 		// Whether the previous frame had a search running.
 		//

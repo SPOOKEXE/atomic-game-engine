@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <iterator>
 #include <system_error>
 #include <utility>
@@ -185,6 +186,26 @@ namespace engine::examples {
 			.Game = IsGame(kind, name),
 			.Worlds = WorldsOf(kind, name)
 		};
+	}
+
+	std::optional<DemoEntry> DemosLoader::Find(std::string_view name) const {
+		std::optional<DemoEntry> script = Find(DemoKind::Script, name);
+		return script ? script : Find(DemoKind::World, name);
+	}
+
+	std::vector<std::string> DemosLoader::Names() const {
+		std::vector<std::string> names;
+		for (DemoEntry &demo : List())
+			names.push_back(std::move(demo.Name));
+		const auto lower = [](char character) { return std::tolower(static_cast<unsigned char>(character)); };
+		std::sort(names.begin(), names.end(), [&](const std::string &left, const std::string &right) {
+			return std::lexicographical_compare(
+				left.begin(), left.end(), right.begin(), right.end(), [&](char one, char other) {
+					return lower(one) < lower(other);
+				}
+			);
+		});
+		return names;
 	}
 
 	std::filesystem::path DemosLoader::DefaultRoot() {

@@ -59,6 +59,13 @@ namespace engine::core {
 		// `--name=value`.
 		Arguments &Value(std::string_view name, std::string_view valueName, std::string_view description);
 
+		// Lists the values a declared option can have, so that `Describe` tells a launcher
+		// to offer them. `Parse` does not hold an answer against the list. An unknown
+		// option is ignored.
+		//
+		// @since v0.29
+		Arguments &Choices(std::string_view name, std::vector<std::string> values);
+
 		// Parses `argv[1]` onward against the declared options.
 		//
 		// One or two leading dashes name the same option. A bare `--` ends option
@@ -140,6 +147,7 @@ namespace engine::core {
 			std::string ValueName;
 			std::string Description;
 			bool TakesValue = false;
+			std::vector<std::string> Choices;
 
 			bool Present = false;
 			std::string_view Given;

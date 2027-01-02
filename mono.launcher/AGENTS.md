@@ -15,6 +15,9 @@ something from a program, add a flag to that program.
   startup. A new option must appear here with no change to this module. A copied table goes stale unseen.
 - `Catalogue.cpp` names modes, programs and pinned options only. Pinning is a reading order, not a filter: the All
   options tab shows every declared option, pinned ones too.
+- A row is a list when `--describe` gives its option `choices` (`core::Arguments::Choices`). The built-in demos arrive
+  that way from the client and Studio, so no demo is named here and the launcher does not link `Engine::examples`.
+- `Mode::OneOf` names the options that exclude each other. Every place that turns a row on goes through `TurnOn`.
 - A pinned name the program does not declare is silently skipped, so the launcher works beside an older staged tree.
 - Engine settings are written as `--flag NAME=VALUE`, the source that outranks the config file and the environment.
 
