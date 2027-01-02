@@ -2322,7 +2322,7 @@ namespace engine::script {
 	}
 
 	void LuauRuntime::SetHost(HostSurface *host) {
-		if (host != nullptr && !Can(ScriptCapabilities::PluginHost)) {
+		if (host != nullptr && !TakesHost()) {
 			Error = "script runtime lacks the 'plugin-host' capability";
 			return;
 		}

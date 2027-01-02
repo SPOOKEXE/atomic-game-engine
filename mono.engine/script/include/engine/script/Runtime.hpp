@@ -132,6 +132,11 @@ namespace engine::script {
 	enum class ScriptOrigin : uint8_t {
 		Game,
 		Plugin,
+		// The engine's own interface, such as the Escape menu. Only a host that compiled the
+		// source in names it, and only for a world that no game and no plugin has a handle to.
+		//
+		// @since v0.29
+		Engine,
 	};
 
 	// Independently grantable pieces of the scripting surface.
@@ -151,6 +156,11 @@ namespace engine::script {
 		PluginHost = 1u << 7,
 		// Playing the game through the player's own input. See `AutomationService.hpp`.
 		Automation = 1u << 8,
+		// A host surface for the engine's own interface. `RuntimeLimits` drops it from every set
+		// whose origin is not `ScriptOrigin::Engine`, and no manifest can ask for it.
+		//
+		// @since v0.29
+		Engine = 1u << 9,
 
 		// Ask `RuntimeLimits` to derive the profile. This bit is never present in
 		// the effective set exposed by a runtime.
@@ -195,6 +205,8 @@ namespace engine::script {
 			return "plugin-host";
 		case ScriptCapabilities::Automation:
 			return "automation";
+		case ScriptCapabilities::Engine:
+			return "engine";
 		case ScriptCapabilities::None:
 			return "none";
 		case ScriptCapabilities::Automatic:
@@ -204,6 +216,10 @@ namespace engine::script {
 	}
 
 	constexpr ScriptCapabilities CapabilitiesFor(const HostRole &role, ScriptOrigin origin) {
+		// The same wherever it stands: its own world, what its person presses, and its host.
+		// Nothing that leaves that world.
+		if (origin == ScriptOrigin::Engine)
+			return ScriptCapabilities::World | ScriptCapabilities::Input | ScriptCapabilities::Engine;
 		// Input and audio are safe service surfaces on every host. A headless
 		// world answers an empty input state and runs no mixer, which lets one
 		// shared script query them on both halves of a game. Explicit capability
@@ -330,7 +346,7 @@ namespace engine::script {
 		// Where scripts running under this runtime are standing.
 		HostRole Role;
 
-		// Whether the source belongs to the game or to an editor plugin.
+		// Whether the source belongs to the game, to an editor plugin or to the engine.
 		ScriptOrigin Origin = ScriptOrigin::Game;
 
 		// The exact API grants, or `Automatic` for the profile derived from the
@@ -353,11 +369,15 @@ namespace engine::script {
 		// @since v0.28
 		bool ProfileSources = false;
 
-		// Resolves an automatic profile or returns the explicitly granted set.
+		// Resolves an automatic profile or returns the explicitly granted set, without `Engine`
+		// unless that is the origin.
 		constexpr ScriptCapabilities EffectiveCapabilities() const {
-			return HasCapabilities(Capabilities, ScriptCapabilities::Automatic)
-					   ? CapabilitiesFor(Role, Origin)
-					   : Capabilities;
+			if (HasCapabilities(Capabilities, ScriptCapabilities::Automatic))
+				return CapabilitiesFor(Role, Origin);
+			if (Origin == ScriptOrigin::Engine) return Capabilities;
+			return static_cast<ScriptCapabilities>(
+				static_cast<uint16_t>(Capabilities) & ~static_cast<uint16_t>(ScriptCapabilities::Engine)
+			);
 		}
 	};
 
@@ -908,7 +928,7 @@ namespace engine::script {
 			return HostRoleValue;
 		}
 
-		// Whether this runtime was created for game or plugin source.
+		// Who supplied this runtime's source.
 		ScriptOrigin Origin() const {
 			return ScriptOriginValue;
 		}
@@ -916,6 +936,11 @@ namespace engine::script {
 		// Reports whether this runtime grants every required capability.
 		bool Can(ScriptCapabilities required) const {
 			return HasCapabilities(ScriptCapabilitiesValue, required);
+		}
+
+		// Reports whether `SetHost` takes a surface here.
+		bool TakesHost() const {
+			return Can(ScriptCapabilities::PluginHost) || Can(ScriptCapabilities::Engine);
 		}
 
 		// Reports whether this runtime is restricted to package execution.
