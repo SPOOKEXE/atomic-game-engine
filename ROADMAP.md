@@ -329,6 +329,23 @@ look through every panel of [PyroViz](https://app.pyroviz.com/). Six decisions i
 - [_] N11: four new shows (Countdown, Still Water, Match Night, One Giant) and one command that films a show with its sound.
 - [_] N12: three rounds of optimisation against the plan's budgets, then the README and the effects guide.
 
+BUILD AND RELEASE (what the logs of the v0.28.0 release and its checks showed; no job failed). Fix the cause of a warning, do not silence it, unless it is proven false:
+- [_] browser: `GrownCorners.cpp:97` shifts a hash by 48 bits, and `size_t` has 32 in a page, so the shard a brick goes to is undefined. Look for the same in every other hash that is split.
+- [_] GCC 13 says that `EightLand.inl` and `EightLanes.inl` read past the end of their arrays (planet heights, in both register widths). Prove it with the address sanitizer, then fix the code or write down why it is false.
+- [_] GCC 13 says that a `SetParam` value at `MaterialGraphPanel.cpp:61` may be read before it is set, and that a sort of `Name`s reached from `LiveImageGraphs.cpp:236` reads past its end. Same treatment.
+- [_] compares of signed with unsigned counts in `weather/src/Events.cpp:254` and `world/src/PresentationBus.cpp:249`.
+- [_] finish or remove what nothing uses: `PackageUsed` in `JavaScriptRuntime.hpp`, `Rows` in the clip half of `SceneDepth.hpp` and `CaptureWordBytes` in `ResourceImage.cpp` in a page, and `recoverRowsName` in `Authority.cpp` without the profiler.
+- [_] page scripts inside C++ (`UdpTransport.cpp`, `DeviceShaders.cpp`): `??=` is a trigraph and `$` is no standard name.
+- [_] the three generated texts over 64 KiB (shader sources, Luau declarations, API dump) become embedded bytes, which every compiler has to take.
+- [_] MSVC flags that override each other, 1306 lines in the two Windows builds: `/O2` then `/O1` in the dev flavour, and `/W2` to `/W4` then `/w` for vendor code. Set each once.
+- [_] QuickJS under MSVC: 5 values that may be read before they are set, and 9 pieces of code that are never reached. Check the 5, then patch or turn the warning off for that file alone.
+- [_] macOS links `engine_core`, `engine_assets`, `engine_render` and `shaderc_util` twice.
+- [_] `client.portalsession` failed once, on a busy machine: the cancelled client was still alive at the end. Find out whether the test or the client is too slow.
+- [_] a test for mirrors and surface cameras with a tag over number 32, which drew wrong until v0.28.0.
+- [_] the height of planets on Windows: measure it, since its larger steps are functions there now so that MSVC compiles them in seconds.
+- [_] play the Windows and macOS programs by hand. Nobody has for v0.28.0.
+- [_] the browser build and a local MSVC build (`windows-msvc`) become part of the checks before a release.
+
 DEMOS:
 - [_] upgrade snow castle, rally race, astronaut cutscene, minecraft pbr, island, oasis, and tuft.
 
