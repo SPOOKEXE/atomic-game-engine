@@ -49,6 +49,8 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	class BlockGround;
+
 	// On the Terrain instance: how its ground is meshed when it is smooth.
 	struct SmoothTerrain {
 		// Metres between two samples of the field. Edits are stored at it, so a
@@ -196,6 +198,10 @@ namespace engine::scene {
 		// The planets that have no ground yet, because their maps are on their way, or null.
 		// `Round` is without them, and null when there are no others.
 		std::shared_ptr<const PlanetSet> Awaited;
+		// The cubes the land is made of, or null for ground that is not: see `BlockGround.hpp`. Then
+		// `Volume` is their edits, `VoxelSize` the width of one, and `Field` the height of the
+		// column a corner is in.
+		std::shared_ptr<const BlockGround> Blocks;
 		uint64_t Seed = 0;
 		float VerticalExtent = 0.0f;
 		float VoxelSize = 1.0f;
