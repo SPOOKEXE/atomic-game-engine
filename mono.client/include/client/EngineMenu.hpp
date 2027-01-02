@@ -63,8 +63,8 @@ namespace client {
 		// The size of what is drawn into, in pixels.
 		uint32_t PixelWidth = 0;
 		uint32_t PixelHeight = 0;
-		// What the person did, in the same coordinates. Escape is ignored here: it goes
-		// through `PressEscape`.
+		// What the person did, in the same coordinates. A press counts by its sample, not by
+		// `Pointer.Down` alone. Escape is ignored here: it goes through `PressEscape`.
 		GuiFrameInput Input;
 		// The keys that are down, so that a held arrow moves on.
 		engine::scene::KeyBits Held;
@@ -226,6 +226,8 @@ namespace client {
 		uint32_t DrawnWidth = 0;
 		uint32_t DrawnHeight = 0;
 		bool PointerWasDown = false;
+		// The mouse as 0 and the fingers whose press began in the open menu.
+		std::vector<uint32_t> Contacts;
 		bool Shown = false;
 		bool Failed = false;
 	};

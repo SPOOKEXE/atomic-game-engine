@@ -3,15 +3,12 @@
 
 #include "EngineMenuFixture.hpp"
 
-#include <engine/ecs/Attributes.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
-
-#include <chrono>
 
 TEST_SUITE_ID("client.enginemenu")
 TEST_DEPENDS("client.gui_pointer")
@@ -318,6 +315,7 @@ TEST_CASE("an open menu that nobody touches stays as it is", "[client][menu]") {
 	MenuHand hand(menu);
 	hand.Settle();
 	const uint64_t still = menu.Signature();
+	REQUIRE(menu.List().Commands().Commands.size() > 20);
 	for (int frame = 0; frame < 120; ++frame)
 		REQUIRE_FALSE(hand.Step());
 	CHECK(menu.Signature() == still);
@@ -348,6 +346,8 @@ TEST_CASE("a menu whose script fails keeps its three rows", "[client][menu]") {
 		std::string_view("this is no program"),
 		std::string_view("menu.Listen(function(what) if what == 'open' then error('no') end end)"),
 		std::string_view("menu.Listen(function(what) if what == 'rows' then error('no') end end)"),
+		std::string_view("menu.Listen(function() end) "
+						 "game:GetService('RunService').Heartbeat:Connect(function() error('no') end)"),
 		std::string_view("menu.Listen(function(what) if what == 'step' then while true do end end end)")
 	);
 	CAPTURE(source);
@@ -394,7 +394,8 @@ TEST_CASE("no script of a game or a plugin finds the engine menu", "[client][men
 	MenuHost host;
 	const std::string marked = std::string(client::EngineMenuSource()) +
 							   "\ngame:GetService('CollectionService'):AddTag(panel, 'engine-menu-mark')\n"
-							   "panel:SetAttribute('Secret', 1)\n_G.Leak = panel\nshared.Leak = panel\n";
+							   "panel:SetAttribute('Secret', 1)\n"
+							   "pcall(function() _G.Leak = panel end)\npcall(function() shared.Leak = panel end)\n";
 	EngineMenu menu(marked);
 	REQUIRE(menu.Initialise(host));
 	menu.Open();
@@ -444,9 +445,10 @@ look('global', function() return _G.Leak or shared.Leak end)
 look('menu env', function() return getfenv().menu end)
 look('selected', function() return game:GetService('GuiService').SelectedObject end)
 look('clear', function() players.LocalPlayer.PlayerGui:ClearAllChildren() game:GetService('StarterGui'):ClearAllChildren() return false end)
-workspace:SetAttribute('Found', table.concat(found, ','))
+error('FOUND[' .. table.concat(found, ',') .. ']')
 )LUAU"
 																			: R"JS(
+(() => {
 const found = [];
 function look(name, work) {
 	try { if (work()) found.push(name); } catch (error) {}
@@ -463,16 +465,19 @@ look('host', () => menu);
 look('global', () => globalThis.menu || globalThis.Leak);
 look('selected', () => game.GetService('GuiService').SelectedObject);
 look('clear', () => { players.LocalPlayer.PlayerGui.ClearAllChildren(); return false; });
-workspace.SetAttribute('Found', found.join(','));
+throw new Error('FOUND[' + found.join(',') + ']');
+})();
 )JS";
-		const bool ran = vm->Run(source, "Hostile");
+		// It answers by the error it ends with, because a client script may write to little.
+		// First against a menu of that name in its own world, which the search has to find.
+		const ecs::Entity screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "EngineMenu");
+		REQUIRE(store.SetParent(screen, scene::WorkspaceOf(store)));
+		CHECK_FALSE(vm->Run(source, "Hostile"));
+		CHECK(vm->LastError().find("FOUND[descendants") != std::string::npos);
+		store.DestroyInstance(screen);
+		CHECK_FALSE(vm->Run(source, "Hostile"));
 		INFO(vm->LastError());
-		REQUIRE(ran);
-		for (int beat = 0; beat < 4; ++beat)
-			CHECK(vm->Heartbeat(1.0f / 60.0f));
-		ecs::AttributeValue found;
-		REQUIRE(ecs::GetAttribute(store, scene::WorkspaceOf(store), core::Name("Found"), found));
-		CHECK(found.String == "");
+		CHECK(vm->LastError().find("FOUND[]") != std::string::npos);
 	});
 
 	// And it is still there and answers.

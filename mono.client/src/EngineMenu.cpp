@@ -210,6 +210,8 @@ namespace client {
 			limits.Origin = engine::script::ScriptOrigin::Engine;
 			limits.BareChunkNames = true;
 			limits.MemoryBytes = 32u * 1024u * 1024u;
+			// A loop without an end gives the person the fallback in a fraction of a second.
+			limits.StepBudget = 20u * 1000u * 1000u;
 			Vm = engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
 			Vm->SetHost(Offered.get());
 			ran = Vm->Run(Source, "EngineMenu");
@@ -247,8 +249,8 @@ namespace client {
 		GameEscape.reset();
 		HeldStep.reset();
 		Pending.clear();
-		// A press that is held already is the game's.
-		PointerWasDown = true;
+		PointerWasDown = false;
+		Contacts.clear();
 		Router.Forget();
 		// Another try: what broke it may have been one row's value.
 		Failed = false;
@@ -462,7 +464,20 @@ namespace client {
 				if (!Tell("step", Text(NAMES[static_cast<size_t>(step)]))) return false;
 			}
 
-			// Against the list of the frame before, which is the one the person saw.
+			// A press that was held as the menu opened is the game's, until it is lifted.
+			GuiFrameInput input = frame.Input;
+			std::vector<engine::input::PrimaryPointerSample> samples;
+			for (const auto &sample : frame.Input.Samples) {
+				const auto contact = std::ranges::find(Contacts, sample.Finger);
+				const bool known = contact != Contacts.end();
+				if (sample.Motion && !known) continue;
+				if (!sample.Down && known) Contacts.erase(contact);
+				if (sample.Down && !known) Contacts.push_back(sample.Finger);
+				samples.push_back(sample);
+			}
+			input.Samples = samples;
+			if (std::ranges::find(Contacts, 0u) == Contacts.end()) input.Pointer.Down = false;
+
 			const float scale = std::max(frame.Display.InterfaceScale, 0.01f);
 			const auto point = [&](const engine::core::Vector2 &at, bool down, bool touch) {
 				if (!down && !PointerWasDown) return true;
@@ -477,8 +492,9 @@ namespace client {
 			};
 			bool stepped = true;
 			(void)Universe->Enter(Menu, [&](engine::ecs::Store &store) {
+				// Against the list of the frame before, which is the one the person saw.
 				GuiFrameEvents events;
-				RouteGuiPointerFrame(store, Compiled.Commands(), frame.Display, Router, frame.Input, events);
+				RouteGuiPointerFrame(store, Compiled.Commands(), frame.Display, Router, input, events);
 				Vm->DeliverGuiEvents(events.Pointer);
 				store.FlushSignals();
 				stepped = Vm->Heartbeat(static_cast<float>(delta));
@@ -486,11 +502,10 @@ namespace client {
 				if (!stepped) ENGINE_ERROR("engine menu: {}", Vm->LastError());
 			});
 			if (!stepped) return false;
-			for (const auto &sample : frame.Input.Samples)
+			for (const auto &sample : samples)
 				if (!point(sample.Position, sample.Down && !sample.Cancelled, sample.Finger != 0))
 					return false;
-			if (!frame.Touch && !point(frame.Input.Pointer.Position, frame.Input.Pointer.Down, false))
-				return false;
+			if (input.Pointer.Down && !point(input.Pointer.Position, true, false)) return false;
 			return RunWishes();
 		};
 		if (!run()) {
@@ -506,7 +521,6 @@ namespace client {
 		engine::gui::CompileRequest request;
 		request.Display = frame.Display;
 		request.Seconds = frame.Seconds;
-		request.ScreenGuis = engine::gui::ScreenGuiSource::PlayerGui;
 		request.Hovered = Router.Hovered();
 		request.Pressed = Router.Pressed();
 		if (Interface != nullptr) {

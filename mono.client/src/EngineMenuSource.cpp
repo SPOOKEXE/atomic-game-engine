@@ -17,6 +17,7 @@ local RAISED = Color3.fromRGB(18, 18, 18)
 local LINE = Color3.fromRGB(31, 31, 35)
 local EDGE = Color3.fromRGB(63, 63, 70)
 local WHITE = Color3.new(1, 1, 1)
+local DIM = Color3.fromRGB(140, 140, 150)
 local GREY = Color3.fromRGB(161, 161, 170)
 local FAINT = Color3.fromRGB(113, 113, 122)
 local ACCENT = Color3.fromRGB(59, 130, 246)
@@ -192,7 +193,7 @@ local function shownRows()
 	end
 	if page == 'Game' then
 		for _, action in actions do
-			table.insert(list, { Id = 'game:' .. action.Id, Action = action.Id, Label = action.Label, Kind = 'press', Shown = 'Press', Choices = {} })
+			table.insert(list, { Id = 'game:' .. action.Id, Action = action.Id, Label = action.Label, Kind = 'press', Shown = 'Select', Choices = {} })
 		end
 		if #list == 0 then
 			table.insert(list, { Id = 'none', Label = 'This game has no rows of its own.', Kind = 'text', Choices = {} })
@@ -288,13 +289,13 @@ local function build(row)
 		LayoutOrder = 2,
 		Size = UDim2.fromScale(1, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
-		TextColor3 = FAINT,
-		TextSize = 12,
+		TextColor3 = DIM,
+		TextSize = 13,
 		TextWrapped = true,
 		TextTruncate = Enum.TextTruncate.None,
 		TextYAlignment = Enum.TextYAlignment.Top,
 	})
-	make('UIPadding', w.Note, { PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16), PaddingBottom = UDim.new(0, 8) })
+	w.NotePad = make('UIPadding', w.Note, { PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16), PaddingBottom = UDim.new(0, 8) })
 	if row.Kind == 'text' then return w end
 
 	w.Mark = box(w.Line, 'Mark', { Size = UDim2.new(0, 2, 1, 0), BackgroundColor3 = ACCENT, BackgroundTransparency = 0 })
@@ -354,8 +355,7 @@ local function build(row)
 		})
 		w.Track.MouseButton1Down:Connect(function() startDrag(w.Row, w.Track) end)
 		w.Track.InputEnded:Connect(function()
-			-- A finger that turned out to scroll the list.
-			if touch and drag and not drag.Moved then drag = nil end
+			if drag then drag.Ended = true end
 		end)
 	else
 		w.ControlLine = outline(w.Control, EDGE)
@@ -380,8 +380,8 @@ local function paintChoices(w, height)
 			item.Why = label(item.Button, 'Why', {
 				AnchorPoint = Vector2.new(1, 0),
 				Position = UDim2.new(1, -16, 0, 0),
-				TextColor3 = FAINT,
-				TextSize = 12,
+				TextColor3 = DIM,
+				TextSize = 13,
 				TextXAlignment = Enum.TextXAlignment.Right,
 			})
 			item.Dot = box(item.Button, 'Dot', { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 16, 0.5, 0), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = ACCENT, BackgroundTransparency = 0 })
@@ -418,7 +418,8 @@ local function paintRow(w, index)
 	local note = if refusedId == row.Id then refusedWhy elseif not can then row.Refusal else row.Note or ''
 	set(w.Note, 'Text', note)
 	set(w.Note, 'Visible', note ~= '')
-	set(w.Note, 'TextColor3', if refusedId == row.Id then WHITE else FAINT)
+	set(w.NotePad, 'PaddingTop', UDim.new(0, if stacked then 6 else 0))
+	set(w.Note, 'TextColor3', if refusedId == row.Id then WHITE else DIM)
 	if row.Kind == 'text' then
 		set(w.Label, 'Position', UDim2.fromOffset(16, 0))
 		set(w.Label, 'Size', UDim2.new(1, -32, 1, 0))
@@ -644,6 +645,11 @@ local function pointed(at)
 	if not drag then return end
 	local w = widgets[drag.Id]
 	if not w or not w.Track or opened then
+		drag = nil
+		return
+	end
+	if drag.Ended and drag.From and at.Touch and at.Down and not drag.Moved then
+		-- The press ended and the finger is still there: it scrolls the list.
 		drag = nil
 		return
 	end

@@ -224,9 +224,9 @@ namespace client::tests {
 
 		void Press(engine::core::Vector2 at, bool down, uint32_t finger = 0, bool motion = false) {
 			Samples.push_back({.Position = at, .Down = down, .Motion = motion, .Finger = finger});
-			Frame.Input.Pointer.Position = at;
-			Frame.Input.Pointer.Down = down;
-			Frame.Input.Pointer.Inside = true;
+			Frame.Input.Pointer.Inside = finger == 0;
+			Frame.Input.Pointer.Down = down && finger == 0;
+			if (finger == 0) Frame.Input.Pointer.Position = at;
 			Step();
 		}
 		// A click on a spot of an element, as a share of its width.
