@@ -1545,7 +1545,7 @@ namespace engine::render {
 
 		size_t written = 0;
 		std::atomic_bool hasFullyTransparent = false;
-		std::atomic_bool hasInterpolation = false;
+		std::atomic_size_t blended = 0;
 		{
 			// Parallel, and this is the loop that earns it. The arithmetic
 			// stopped being the cost once the interpolation lost its
@@ -1592,7 +1592,7 @@ namespace engine::render {
 			// split on the component instead
 			// and each half is a walk with a required column list. Every
 			// other field is written by the same function in both.
-			const auto write = [out, capacity, alpha, &hasFullyTransparent, &hasInterpolation](
+			const auto write = [out, capacity, alpha, &hasFullyTransparent, &blended](
 								   size_t base,
 								   size_t first,
 								   size_t rows,
@@ -1617,10 +1617,10 @@ namespace engine::render {
 				}
 				rows = std::min(rows, capacity - at);
 				bool foundFullyTransparent = false;
-				bool foundInterpolation = false;
+				size_t foundBlended = 0;
 
 				for (size_t row = 0; row < rows; row++) {
-					foundInterpolation |= !SamePresentedFrame(previous[row].Frame, transforms[row].Frame);
+					foundBlended += SamePresentedFrame(previous[row].Frame, transforms[row].Frame) ? 0 : 1;
 					// Interpolated, not the tick position. At 300 fps
 					// against a 60 Hz tick, drawing tick positions shows
 					// each one five times and then jumps - which reads as
@@ -1652,9 +1652,7 @@ namespace engine::render {
 				if (foundFullyTransparent) {
 					hasFullyTransparent.store(true, std::memory_order_relaxed);
 				}
-				if (foundInterpolation) {
-					hasInterpolation.store(true, std::memory_order_relaxed);
-				}
+				if (foundBlended != 0) blended.fetch_add(foundBlended, std::memory_order_relaxed);
 			};
 
 			const size_t loose = PresentationSource::QueryWorldDrawables(store)
@@ -1730,7 +1728,8 @@ namespace engine::render {
 
 			written = loose + rigged;
 		}
-		drawList->HasInterpolation = hasInterpolation.load(std::memory_order_relaxed);
+		drawList->HasInterpolation = blended.load(std::memory_order_relaxed) != 0;
+		CountBlendedRows(blended.load(std::memory_order_relaxed));
 		// Every row of the world is made anew here, the ones that stand with them.
 		ENGINE_DELTA_ROWS("render.draws.build", written, sourceChanges.Rows.size());
 		drawList->RowsMade += written;

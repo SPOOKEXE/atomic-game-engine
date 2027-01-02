@@ -3,6 +3,7 @@
 #include "presentation/PresentationSource.hpp"
 
 #include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -185,6 +186,10 @@ namespace engine::render {
 		}
 	}
 
+	void CountBlendedRows(size_t rows) {
+		if (rows != 0) core::Metrics::Count("presentation.rows.blended", static_cast<double>(rows));
+	}
+
 	bool JoinPresentationSourceRows(
 		const ecs::Store &store,
 		DrawList &drawList,
@@ -217,6 +222,7 @@ namespace engine::render {
 		stayed.erase(repeated.begin(), repeated.end());
 		if (gone.empty() && came.empty()) return true;
 		changed = true;
+		size_t blended = 0;
 		for (auto &[source, place] : came) {
 			const std::optional<MadeRow> made = MakeRow(store, ecs::Entity(source), alpha);
 			if (!made) {
@@ -233,11 +239,14 @@ namespace engine::render {
 			if (!drawList.SourceRows.empty() || unseen) drawList.SourceRows.push_back(slot);
 			if (!drawList.SourceMoves.empty()) drawList.SourceMoves.push_back(0);
 			if (!unseen) SetMoving(drawList, place, made->Moves);
+			blended += made->Moves ? 1 : 0;
 			if (!drawList.LodResolvedParents.empty())
 				PresentationSource::RecordLodAncestry(
 					store, ecs::Entity(source), drawList.LodResolvedParents
 				);
 		}
+
+		CountBlendedRows(blended);
 
 		// Both lists are by entity, as the ones they are worked into.
 		static thread_local std::vector<uint64_t> mergedIds;
@@ -305,6 +314,7 @@ namespace engine::render {
 			const size_t looked = drawList.MovingSources;
 			const uint32_t listed = written.Count;
 			size_t went = 0;
+			size_t blended = 0;
 			for (size_t place = 0; place < capacity; place++) {
 				if (drawList.SourceMoves[place] == 0) continue;
 				const ecs::Entity source(drawList.DrawableSourceOrder[place]);
@@ -314,7 +324,10 @@ namespace engine::render {
 				const uint32_t slot = RowAt(drawList, place);
 				scene::DrawInstance &row = drawList.Instances[slot];
 				if (row.Source != source.Id) return false;
-				const core::CFrame presented = PresentedFrame(previous->Frame, transform->Frame, alpha);
+				const bool moves = !SamePresentedFrame(previous->Frame, transform->Frame);
+				const core::CFrame presented =
+					moves ? previous->Frame.NLerp(transform->Frame, alpha) : transform->Frame;
+				blended += moves ? 1 : 0;
 				if (!SamePresentedFrame(row.Frame, presented)) {
 					row.Frame = presented;
 					written.Add(slot);
@@ -322,11 +335,12 @@ namespace engine::render {
 				}
 				// Only a call that knows what was written may let go of a row: a limb that
 				// stands for a tick is moved on without a mark.
-				if (moved && SamePresentedFrame(previous->Frame, transform->Frame)) {
+				if (moved && !moves) {
 					drawList.SourceMoves[place] = 0;
 					drawList.MovingSources--;
 				}
 			}
+			CountBlendedRows(blended);
 			changed |= went > 0;
 			if (listed <= WrittenRows::MOST && written.Count > WrittenRows::MOST) {
 				written.Count = listed;
@@ -457,6 +471,7 @@ namespace engine::render {
 		drawList.MovingSources = movingSources.load(std::memory_order_relaxed);
 		drawList.HasInterpolation = drawList.MovingSources != 0;
 		drawList.RowsPlaced += loose + rigged;
+		CountBlendedRows(drawList.MovingSources);
 		ENGINE_DELTA_ROWS("render.draws.place", loose + rigged, drawList.MovingSources);
 		const size_t went = placed.Count.load(std::memory_order_relaxed);
 		changed |= went != 0;
@@ -480,11 +495,13 @@ namespace engine::render {
 		if (!drawList.DrawableSourcesReady || sources.size() > MostPatchedRows(drawList)) return false;
 		ENGINE_PROFILE_CAT("patch draw rows", core::ProfileCategory::Simulation);
 		size_t renewed = 0;
+		size_t blended = 0;
 		for (const ecs::Entity source : sources) {
 			const auto found = std::lower_bound(ids.begin(), ids.end(), source.Id);
 			if (found == ids.end() || *found != source.Id) continue;
 			std::optional<MadeRow> maybe = MakeRow(store, source, alpha);
 			if (!maybe) return false;
+			blended += maybe->Moves ? 1 : 0;
 			scene::DrawInstance &made = maybe->Row;
 			drawList.RowsMade++;
 			const uint32_t place = drawList.DrawableSourcePositions[static_cast<size_t>(found - ids.begin())];
@@ -519,6 +536,7 @@ namespace engine::render {
 			changed = true;
 			renewed++;
 		}
+		CountBlendedRows(blended);
 		ENGINE_DELTA_ROWS("render.draws.patch", sources.size(), renewed);
 		return true;
 	}

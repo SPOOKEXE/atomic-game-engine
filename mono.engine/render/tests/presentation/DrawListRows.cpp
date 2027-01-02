@@ -1,6 +1,7 @@
 // Counts the draw rows a collection makes, and checks that a list kept up row by
 // row is the one a collection from nothing builds.
 
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -406,6 +407,40 @@ TEST_CASE("few rows that moved are named though all were looked at", "[render][p
 			CHECK(scene::SignatureOf(before) == scene::SignatureOf(list.Instances));
 		}
 		before = list.Instances;
+	}
+	parallel::Jobs::Stop();
+}
+
+TEST_CASE("only rows between two ticks count as blended", "[render][presentation][draw-list]") {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	parallel::Jobs::Start(4);
+	constexpr size_t PARTS = 4000;
+	World world("draw-list-blended", PARTS);
+	world.Collect(1.0f);
+	const auto blended = [&](float alpha) {
+		(void)core::Metrics::Drain();
+		world.Collect(alpha);
+		double rows = 0.0;
+		for (const auto &counter : core::Metrics::Drain())
+			if (counter.Name == core::Name("presentation.rows.blended")) rows += counter.Value;
+		return size_t(rows);
+	};
+	CHECK(blended(0.5f) == 0);
+
+	// Few are looked up one at a time and many by a walk over all.
+	for (const size_t moved : {size_t{3}, PARTS}) {
+		INFO(moved << " moved");
+		world.Store.ClearChanges();
+		scene::CapturePreviousTransforms(world.Store);
+		for (size_t part = 0; part < moved; part++)
+			world.Write<scene::Transform>(part, [](scene::Transform &at) { at.Frame.Position.Y += 1.0f; });
+		CHECK(blended(0.25f) == moved);
+		// The same tick is blended again in each picture.
+		CHECK(blended(0.75f) == moved);
+		world.Store.ClearChanges();
+		scene::CapturePreviousTransforms(world.Store);
+		CHECK(blended(0.25f) == 0);
 	}
 	parallel::Jobs::Stop();
 }

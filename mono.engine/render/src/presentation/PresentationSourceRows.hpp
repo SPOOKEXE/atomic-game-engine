@@ -29,6 +29,10 @@ namespace engine::render {
 		return SamePresentedFrame(previous, current) ? current : previous.NLerp(current, alpha);
 	}
 
+	// Counts frames that were worked out between two ticks on the processor, as
+	// `presentation.rows.blended`. A row that is made and then placed counts for both.
+	void CountBlendedRows(size_t rows);
+
 	// How many rows may be looked up one at a time before it is less work to make them all.
 	inline size_t MostPatchedRows(const DrawList &drawList) {
 		return std::max<size_t>(64, drawList.DrawableSourceIds.size() / 8);
