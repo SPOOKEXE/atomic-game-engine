@@ -619,6 +619,28 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+      # One page for every platform. It is packed from the shaders and baked
+      # assets of the native build above, so it is made here and not in a job of
+      # its own. Last, so that a page that fails takes no program with it.
+      - name: Build the browser client
+        if: matrix.platform == 'linux-x86_64' && matrix.flavour == 'release'
+        run: |
+          # Uploaded above, and a runner has little room for both.
+          rm -rf dist
+          scripts/toolchain/browser-setup.sh
+          cmake --preset browser "-DMONO_BROWSER_NATIVE=$PWD/.cache/build/${{ matrix.preset }}"
+          cmake --build --preset browser --target browser_page
+          scripts/release/package-browser.sh .cache/build/browser "${{ needs.version.outputs.version }}" dist-browser
+          df -h .
+
+      - name: Upload the browser client
+        if: matrix.platform == 'linux-x86_64' && matrix.flavour == 'release'
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-browser
+          path: dist-browser/
+          if-no-files-found: error
+
   publish:
     needs: [version, build]
     if: needs.version.outputs.release == 'true'
