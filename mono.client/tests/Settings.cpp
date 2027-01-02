@@ -92,11 +92,18 @@ TEST_CASE(
 	REQUIRE(help.ExitCode == 0);
 	CHECK(help.Output.find("--vsync") != std::string::npos);
 	CHECK(help.Output.find("--max-fps") != std::string::npos);
+	for (const char *option : {"--ray-tracing", "--quality", "--fullscreen", "--master-volume", "--settings"})
+		CHECK(help.Output.find(option) != std::string::npos);
 
 	const auto conflict = engine::parallel::Capture({program.string(), "--uncapped", "--vsync"});
 	REQUIRE(conflict.Started);
 	CHECK(conflict.ExitCode == 2);
 	CHECK(conflict.Output.find("--uncapped and --vsync cannot be combined") != std::string::npos);
+
+	const auto wrong = engine::parallel::Capture({program.string(), "--ray-tracing", "sometimes"});
+	REQUIRE(wrong.Started);
+	CHECK(wrong.ExitCode == 2);
+	CHECK(wrong.Output.find("Game, Off, Performance, Quality, PathTraced") != std::string::npos);
 }
 
 TEST_CASE(
@@ -164,4 +171,25 @@ TEST_CASE(
 	REQUIRE(Flags::Set("client.upscaler", "xess", FlagSource::Environment) == FlagStatus::Applied);
 	CHECK(client::OptionsFromFlags().Upscale.Method == Upscaler::Default);
 	CHECK(client::OptionsFromFlags().Upscale.TargetLines == 1440);
+}
+
+TEST_CASE("the player settings of the settings file are start values", "[client][settings]") {
+	using engine::core::Flags;
+	using engine::core::FlagSource;
+	using engine::core::FlagStatus;
+	const FlagScope flags;
+	REQUIRE(client::DeclareFlags());
+	const client::Options untouched = client::OptionsFromFlags();
+	CHECK(untouched.Graphics == engine::scene::PlayerGraphics{});
+	CHECK(untouched.MasterVolume == 1.0f);
+	CHECK_FALSE(untouched.Fullscreen);
+	REQUIRE(Flags::Set("client.ray-tracing", "pathtraced", FlagSource::ConfigFile) == FlagStatus::Applied);
+	REQUIRE(Flags::Set("client.quality", "ultra", FlagSource::ConfigFile) == FlagStatus::Applied);
+	REQUIRE(Flags::Set("client.master-volume", "40", FlagSource::ConfigFile) == FlagStatus::Applied);
+	REQUIRE(Flags::Set("client.fullscreen", "true", FlagSource::ConfigFile) == FlagStatus::Applied);
+	const client::Options configured = client::OptionsFromFlags();
+	CHECK(configured.Graphics.RayTracing == engine::scene::RayTracingChoice::PathTraced);
+	CHECK(configured.Graphics.Quality == engine::scene::QualityLevel::Game);
+	CHECK(configured.MasterVolume == 0.4f);
+	CHECK(configured.Fullscreen);
 }

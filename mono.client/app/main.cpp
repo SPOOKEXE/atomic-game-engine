@@ -35,6 +35,7 @@
 
 #include <cctype>
 #include <client/Client.hpp>
+#include <client/PlayerSettings.hpp>
 #include <client/Scene.hpp>
 #include <client/Settings.hpp>
 #include <cmath>
@@ -174,6 +175,7 @@ int main(int argc, char **argv) {
 	arguments.Flag("disable-particles", "Do not draw particles");
 	arguments.Flag("disable-post-processing", "Do not run world post-processing shaders");
 	client::DeclareUpscaleOptions(arguments);
+	client::DeclareSettingOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value(
 		"surface-bounces",
@@ -193,6 +195,12 @@ int main(int argc, char **argv) {
 		"DIR",
 		"Folder of this person's own controls, or none (default: input beside the content store, and none "
 		"with --headless, --frames or --profile-seconds)"
+	);
+	arguments.Value(
+		"settings",
+		"FILE",
+		"File of this person's own settings, or none (default: settings.json beside the content store, and "
+		"none with --headless, --frames or --profile-seconds)"
 	);
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
 
@@ -398,6 +406,10 @@ int main(int argc, char **argv) {
 		std::fprintf(stderr, "%s\n", error.c_str());
 		return 2;
 	}
+	if (std::string error; !client::ReadSettingOptions(arguments, options, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	options.DataFactory = arguments.Has("data-factory");
 	options.AllowScriptInput = !arguments.Has("no-script-input");
@@ -417,6 +429,11 @@ int main(int argc, char **argv) {
 		if (*profiles != "none") options.InputProfiles = *profiles;
 	} else if (somebodyPlays) {
 		options.InputProfiles = ownFolder / "input";
+	}
+	if (auto file = arguments.Get("settings")) {
+		if (*file != "none") options.PlayerSettingsFile = *file;
+	} else if (somebodyPlays) {
+		options.PlayerSettingsFile = ownFolder / "settings.json";
 	}
 	if (somebodyPlays) options.PlayKeyFolder = ownFolder / "identity";
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;

@@ -4,11 +4,13 @@
 #include <engine/core/Log.hpp>
 
 #include <algorithm>
+#include <client/PlayerSettings.hpp>
 #include <client/Settings.hpp>
 #include <format>
 #include <limits>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace client {
@@ -74,6 +76,24 @@ namespace client {
 					"client.upscale-sharpness",
 					std::format("{}", defaults.Upscale.Sharpness),
 					"How much client.upscaler's picture is sharpened, 0 to 1"
+				);
+				built.Text(
+					"client.ray-tracing",
+					engine::scene::NameOf(defaults.Graphics.RayTracing),
+					"Ray tracing before what the game says: Game (the game decides), Off, Performance, "
+					"Quality "
+					"or PathTraced"
+				);
+				built.Text(
+					"client.quality",
+					engine::scene::NameOf(defaults.Graphics.Quality),
+					"How much of what the game asked for is drawn: Game (all of it), Low, Medium or High"
+				);
+				built.Boolean("client.fullscreen", defaults.Fullscreen, "Cover the whole screen");
+				built.Number(
+					"client.master-volume",
+					defaults.MasterVolume * 100.0f,
+					"Loudness of every sound on top of the game's own, 0 to 100 percent"
 				);
 				built.Boolean(
 					"client.shader-edits-behind",
@@ -234,6 +254,14 @@ namespace client {
 			);
 			!wrong.empty())
 			ENGINE_WARN("client settings: {}; using the default", wrong);
+		for (const auto &[flag, setting] : {
+				 std::pair{"client.ray-tracing", "ray-tracing"},
+				 std::pair{"client.quality", "quality"},
+				 std::pair{"client.master-volume", "master-volume"},
+			 })
+			if (std::string wrong; !TakeSetting(options, setting, Flag(flag).Text(), wrong))
+				ENGINE_WARN("client settings: {}; using the default", wrong);
+		options.Fullscreen = Flag("client.fullscreen").Boolean();
 		options.ShaderEditsBehind = Flag("client.shader-edits-behind").Boolean();
 		options.SurfaceBounces = static_cast<int>(Flag("client.surface-bounces").Integer());
 		options.MaximumFrameRate = static_cast<uint32_t>(
