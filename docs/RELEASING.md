@@ -111,7 +111,9 @@ manual run leaves out.
    `client studio server cdn launcher installer` (with `-k 0`, so one run reports every
    file that fails to compile), build `release-tests` and run
    `test_testrunner "[process]"` (shipped flavour only), then
-   `scripts/release/package-release.sh` and upload `dist-<platform>-<flavour>`. ccache
+   `scripts/release/package-release.sh` and upload `dist-<platform>-<flavour>`. The shipped
+   Linux entry then builds the browser client and packs it with
+   `scripts/release/package-browser.sh`. ccache
    and the AccessKit Cargo build are cached between runs with
    `actions/cache`; `scripts/toolchain/build-profile.py` reports cache behaviour and the
    raw logs upload as `build-profile-*`.
@@ -179,6 +181,7 @@ least as new as the one of the build machine.
 | Linux x86_64 | `atomic-<version>-linux-x86_64.tar.gz`, `atomic-<version>-linux-x86_64-dev.tar.gz`, `atomic-client-<version>-linux-x86_64.AppImage`, `atomic-studio-<version>-linux-x86_64.AppImage`, `atomic-launcher-<version>-linux-x86_64.AppImage` |
 | Windows x86_64 | `atomic-<version>-windows-x86_64.zip`, `atomic-<version>-windows-x86_64-dev.zip` |
 | macOS arm64 | `atomic-<version>-macos-arm64.tar.gz`, `atomic-<version>-macos-arm64-dev.tar.gz` |
+| Any platform | `atomic-browser-<version>.zip`: the browser client's page with its demos, and `serve.py`, which serves it on `localhost` |
 | Once | `schema.toml`, `schema-data.toml`, `LICENSE`, `THIRD_PARTY_NOTICES.md` |
 
 **The dev flavour is built for a tag, and on request.** It doubles the matrix.

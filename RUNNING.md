@@ -354,6 +354,7 @@ limits.
 ### The browser client
 
 The client as a web page, in desktop Chrome or Edge 137 and later. It is early: demos play and servers can be joined.
+Each release has it ready to serve, as `atomic-browser-<version>.zip` with a README inside.
 
 ```sh
 just browser-setup          # once: Emscripten and the rest, 1.8 GB in .cache/vendor
